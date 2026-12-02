@@ -2,6 +2,10 @@
 
 Rules for working in this repo. This file is public: it holds rules only, never state.
 
+- **This repo is public, so everything you write for it is world-readable and permanent:** every commit, PR title and
+  body, review-thread reply and issue comment. None may carry a secret or a personal detail. It extends § Private
+  material and § Leak check below.
+
 ## Identity and attribution
 
 - Commits use the owner's name and their GitHub noreply address, never a personal email. The leak check does not
