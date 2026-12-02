@@ -195,10 +195,12 @@ env PATH="$CORE/bin:$PATH" orch-inbox address set --dir "$REC" --token "$TOK" --
 env PATH="$CORE/bin:$PATH" orch-continuation-lint --kind orchestrator --print-template | sed 's/<[^>]*>/none/g' > "$WORK/continuation.md"
 check "the continuation template lints clean once filled in" 0 env PATH="$CORE/bin:$PATH" orch-continuation-lint --kind orchestrator "$WORK/continuation.md"
 env PATH="$CORE/bin:$PDX/bin:$PATH" orch-reseat --dir "$REC" --workspace ws-none --agent claude --model claude-sonnet-5-5 \
-    --prompt-file "$WORK/continuation.md" --token "$TOK" --no-background-tasks --terminal term-none --dry-run > "$WORK/dry.out" 2>&1
+    --prompt-file "$WORK/continuation.md" --token "$TOK" --no-background-tasks --terminal term-none --dry-run \
+    --no-model-check > "$WORK/dry.out" 2>&1
 rc=$?
 [ "$rc" -eq 0 ] && pass "orch-reseat --dry-run runs from the cache" || fail "orch-reseat --dry-run runs from the cache" "exit $rc: $(head -c 300 "$WORK/dry.out")"
-contains "the dry run prints the launch command and executes none" "$WORK/dry.out" "superset agents create"
+contains "the dry run prints the launch command and launches none" "$WORK/dry.out" "superset agents create"
+contains "the dry run says the model check was skipped, so the gate never reaches a real launcher" "$WORK/dry.out" "model check: not run (--no-model-check)"
 contains "the dry run reads the default bound from the installed manifest" "$WORK/dry.out" "--bound-minutes 20"
 
 # The boot commands run from the cache: orch-boot goes online in a fresh records folder, orch-own-workspace answers -h.
