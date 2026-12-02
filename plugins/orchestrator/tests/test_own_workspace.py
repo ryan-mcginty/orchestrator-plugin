@@ -711,8 +711,9 @@ class OwnCase(unittest.TestCase):
     # fixtures are SYNTHETIC: those two indents are unvalidated; a mismatch with a real wrap stays `other`.
 
     NOTICE_UD = "✔ Update installed · /restart to apply"
-    # The harness's other wording (a user's report: `Update installed · Restart to update`). Whether a glyph precedes
-    # it is not known, so both are accepted. Every fixture and screen built from it is SYNTHETIC: no capture.
+    # The harness's other wording: `✔ Update installed · Restart to update` is REPORTED (a tracker issue's lines, not a
+    # byte-for-byte capture). The glyphless form is accepted too; no line reports it, so every fixture and screen built
+    # from the glyphless form (the two `*-synthetic.txt` ones) stays SYNTHETIC.
     NOTICE_UD_NEW = "Update installed · Restart to update"
     NOTICE_UD_VARIANTS = ("✔ Update installed · /restart to apply", "Update installed · /restart to apply",
                           "✔ Update installed · Restart to update", "Update installed · Restart to update")
@@ -802,8 +803,8 @@ class OwnCase(unittest.TestCase):
             self.assert_class(self.region_screen([self.right(notice)]), "other")
 
     def test_synthetic_restart_to_update_fixtures_are_finished(self):
-        """SYNTHETIC fixtures (a user's reported wording, no capture): the notice alone, and joined with the task
-        notice."""
+        """SYNTHETIC fixtures (the glyphless form of `Restart to update`, which no reported line has): the notice
+        alone, and joined with the task notice. They stay: the reported fixtures hold the glyph form."""
         for name in ("finished-update-notice-restart-to-update-synthetic.txt",
                      "finished-recap-notices-restart-to-update-synthetic.txt"):
             with self.subTest(name):
@@ -854,11 +855,84 @@ class OwnCase(unittest.TestCase):
         self.assertIn("  prompt row: has text (a suggestion or a draft; the read cannot tell)", block)
 
     def test_old_and_new_wording_on_one_line_stay_other(self):
-        """A known gap (awaiting a capture): both wordings joined on one line are not accepted, either order."""
+        """Two update wordings on one line are a repeated segment: no capture has them, and they stay `other`."""
         for line in (self.NOTICE_UD + " · " + self.NOTICE_UD_NEW, self.NOTICE_UD_NEW + " · " + self.NOTICE_UD):
             with self.subTest(line):
                 self.setUp_reset()
                 self.assert_class(self.region_screen([self.right(line)]), "other")
+
+    # --- the combined notice line (issue reported in the tracker) ---
+    #
+    # PROVENANCE: the notice LINES below are the text of a tracker report (a plugin update during a self re-seat); they
+    # are not a byte-for-byte terminal capture. The rest of each screen and the padding are SYNTHETIC (an edit of the
+    # synthetic restart-to-update fixture, the notice right-aligned to the rule width). The glyph form of
+    # `Restart to update` is therefore reported; the glyphless form stays accepted and stays SYNTHETIC.
+
+    NOTICE_PU = "Plugins updated: 4 plugins · Run /reload-plugins to apply"
+    NOTICE_UD_GLYPH_NEW = "✔ Update installed · Restart to update"
+
+    def wide(self, notice):
+        """The notice right-aligned in a field wider than the line (the rule is at least as wide), with the leading
+        whitespace asserted: a line too wide for its field has none and reads `other` for that reason alone."""
+        line = self.right(notice, width=max(120, len(notice) + 4))
+        self.assertTrue(line.startswith(" ") and line.strip() == notice)
+        return line
+
+    def assert_notice(self, notice, want):
+        self.setUp_reset()
+        self.assert_class(self.region_screen([self.wide(notice)]), want)
+
+    def test_reported_notice_line_fixtures_are_finished(self):
+        for name, want in (("finished-update-notice-line-reported.txt", self.NOTICE_UD_GLYPH_NEW),
+                           ("finished-update-notice-combined-line-reported.txt",
+                            self.NOTICE_PU + " · " + self.NOTICE_UD_GLYPH_NEW)):
+            with self.subTest(name):
+                self.setUp_reset()
+                text = self.screen(name)
+                self.assertIn(want, text)
+                self.assertTrue([l for l in text.split("\n") if l.endswith(want) and l.startswith(" ")])
+                self.assert_class(text, "finished")
+
+    def test_plugins_updated_segment_singular_and_plural_alone_and_in_every_order(self):
+        import itertools
+        segments = ("Plugins updated: %s · Run /reload-plugins to apply" % "4 plugins", self.NOTICE_UD_GLYPH_NEW,
+                    self.NOTICE_TASK)
+        notices = ["Plugins updated: 1 plugin · Run /reload-plugins to apply",
+                   "Plugins updated: 12 plugins · Run /reload-plugins to apply"]
+        for n in (1, 2, 3):
+            for combo in itertools.permutations(segments, n):
+                notices.append(" · ".join(combo))
+        for notice in notices:
+            with self.subTest(notice):
+                self.assert_notice(notice, "finished")
+
+    def test_notice_negatives_each_with_a_positive_twin(self):
+        """(negative, twin that differs only in the offending part). Segments match whole, never as halves."""
+        pu, ud, task = self.NOTICE_PU, self.NOTICE_UD_GLYPH_NEW, self.NOTICE_TASK
+        pairs = [
+            (pu + " · ✔ Something else", pu),                       # an unknown segment
+            (pu + " · " + pu, pu + " · " + ud),                      # a repeated segment
+            (ud + " · " + task + " · " + ud, ud + " · " + task),     # a repeated segment, not adjacent
+            (pu + " now", pu),                                       # a known segment plus trailing text
+            (pu + " · " + ud + " and more", pu + " · " + ud),
+            ("Plugins updated: 4 plugins", pu),                      # a half alone
+            ("Run /reload-plugins to apply", pu),                    # the other half alone
+            ("Run /reload-plugins to apply · Restart to update", pu + " · " + ud),
+            ("Plugins updated: 4 plugins · " + ud, pu + " · " + ud),     # half of one joined to a whole other
+            ("Run /reload-plugins to apply · " + ud, pu + " · " + ud),
+            ("Plugins updated: plugins · Run /reload-plugins to apply", "Plugins updated: 2 plugins · Run /reload-plugins to apply"),
+            ("Plugins updated: four plugins · Run /reload-plugins to apply", pu),
+            ("Plugins updated:  plugins · Run /reload-plugins to apply", pu),
+            ("Plugins updated: 4 plugins · Run /reload-plugins to apply.", pu),
+        ]
+        for bad, good in pairs:
+            with self.subTest(bad):
+                self.assert_notice(bad, "other")
+                self.assert_notice(good, "finished")
+
+    def test_combined_notice_without_leading_whitespace_is_other(self):
+        self.setUp_reset()
+        self.assert_class(self.region_screen([self.NOTICE_PU + " · " + self.NOTICE_UD_GLYPH_NEW]), "other")
 
     def test_new_wording_with_no_leading_whitespace_stays_other(self):
         self.assert_class(self.region_screen([self.NOTICE_UD_NEW]), "other")

@@ -162,7 +162,16 @@ Probed with scratch workspaces and sessions (Claude Code 2.1.327, superset CLI 2
   whether the reuse key is the branch alone.
 - `--model` takes the CLI's own aliases (`haiku`, `sonnet`, `opus`, ...) and a fixed list of full ids; a full id missing
   from that list exits 1 with `Unsupported model`, prints the accepted list (`Choose one of: …`) and creates
-  nothing.
+  nothing. That is `workspaces create`; the `orch-reseat` model check rests on `agents create` (next entry).
+- `agents create --workspace <own> --local --agent claude --model <an unknown name> --prompt <text> --json` (probed on
+  CLI 2.0.13, non-TTY, stdout and stderr captured separately, 2026-12-02): exit 1, stdout empty, stderr
+  `Error: Unsupported model "<name>" for Claude. Choose one of: fable, opus, sonnet, haiku, claude-fable-5-2, ...,
+  claude-haiku-4-5.` (the list ends with a sentence period; aliases and full names mixed). `terminals list` for the
+  workspace was byte-identical before and after: nothing was created. `orch-reseat` reads the accepted names from that
+  rejection and uses an invalid sentinel as the model. `superset schema` and `agents list --local --json` carry no
+  model list. Unprobed: whether the launcher's match is case-sensitive, other agent presets (`orch-reseat` checks
+  `claude` only; any other agent is "cannot check"), and the message under a CLI version that words it differently
+  (the check then fails closed). A provider-prefixed id (`<prefix>.<vendor>.<name>`) is refused locally, with no call.
 - Not probed: whether `CLAUDE_PLUGIN_OPTION_*` reaches a plugin's `bin/` command run by the Bash tool (the docs say the
   `CLAUDE_PLUGIN_*` variables don't), so `orch-reseat` falls back to its manifest default and takes `--bound-minutes`.
 

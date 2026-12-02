@@ -53,19 +53,24 @@ while you still have room, the gate holds and you fire then.
 | A plugin update installed (the status line shows an "Update installed" notice; its wording varies by harness version) | A trigger to judge at a boundary, not to fire on at once: judge it (the `orchestrator` skill's `references/plugin-update.md` (§ A plugin update is a re-seat trigger)). When it touches your next stretch, re-seat then, once the gate holds |
 | Not authorised | The human path; never `orch-reseat` |
 
-Run it with `--dry-run` first when you are unsure of the arguments: it prints every command and runs none. A real
+Run it with `--dry-run` first when you are unsure of the arguments: it prints every command, runs none that writes or
+launches, and does run the model check (read-only), saying `model check: accepted`, `rejected` or `not run (<reason>)`. A real
 run takes up to the three timeouts together (about 9.5 minutes at the defaults, 570 s: launch 120 + banner 120 + 30 +
 online 300); give the shell call a 600000 ms timeout. The command refuses a sum over 570 s (exit 2, `--dry-run`
-included), so keep any override's total under that. The gate's and the poll's own calls ride on top (up to 100 s when
-every one hangs), so a very slow run can still outlive the shell call: see the background row below.
+included), so keep any override's total under that. The gate's, the model check's and the poll's own calls ride on top
+(up to 120 s when every one hangs), so a very slow run can still outlive the shell call: see the background row below.
 
 ```
-orch-reseat --dir <records> --workspace <your workspace id> --agent <preset> --model <full model id> \
+orch-reseat --dir <records> --workspace <your workspace id> --agent <preset> --model <a model name the launcher accepts> \
   --prompt-file <continuation> --token <yours> --no-background-tasks
 ```
 
-Pass the model as a full id, so the successor runs on the model the next stretch needs, never on whatever default the
-launcher has.
+Pass the model by a name the launcher accepts (the one the policy names: no provider or region prefix, so not the id your
+own session reports if that carries one), so the successor runs on the model the next stretch needs, never on whatever
+default the launcher has. `orch-reseat` checks the name BEFORE it writes `reseating`: a prefixed id, or a name the
+launcher's own list lacks, is refused with exit 2 and nothing written, and the error prints the accepted names. Pass
+`--no-model-check` only when the message says the list could not be read, and only with a name you know the launcher
+takes (an alias the policy names); never after a rejection. It does not skip the prefixed-id refusal.
 
 ## After `reseating`: you only read back
 
@@ -83,7 +88,7 @@ That read-back is your last act. From the moment `reseating` is written:
 | `orch-reseat` exit | Meaning | Do this |
 | --- | --- | --- |
 | 0 | Successor online at a new epoch | End your turn. Issue nothing further, not even a `done` you forgot: the successor reconciles it. **Your reply's LAST line is your continuation's absolute path, nothing after it:** your successor closes your terminal by what it finds: that path as your finished turn's last line, or the address naming your terminal and your successor online (the hand-over path), so keep the path last either way |
-| 2 | Bad arguments (timeouts summing past 570 s included), or a command missing from `PATH`; nothing was written | You are still online. Fix what the error names, or hold |
+| 2 | Bad arguments (timeouts summing past 570 s included), a model the launcher does not accept (or a check that could not be made, or one that started a session: the error names it and how to close it), or a command missing from `PATH`; nothing was written | You are still online. Fix what the error names, or hold |
 | 3 | The gate refused; nothing was written | You are still online. Fix what the refusal names, or hold |
 | 4 | Launched, but the read-back failed (no banner, or no new epoch in time); or the `reseating` write timed out and its outcome could not be read, or another session now holds the address (nothing was launched) | Leave `reseating` standing. Tell your partner in your own reply (not a message to a seat): the successor's terminal id (none if nothing was launched), the item paths anyone is waiting on, and that the bound runs out at `since + bound_minutes`. Print your continuation's path last. Then stop |
 | 5 | The launch command failed, or hung past `--launch-timeout` (default 120 s) | As for 4: leave `reseating`, tell your partner, stop |

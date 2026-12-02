@@ -21,7 +21,7 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    workspace under any tag that holds your branch is one a create reuses (observed; whether anything else also
    triggers reuse isn't probed, so step 5's check stays the authority).
 4. `superset workspaces create --local --project <project id> --name <domain>-<slice> --branch <branch>
-   --skip-branch-prefix --tag <domain> --agent <preset> --model <full model id> --prompt "Read <dispatch path> and
+   --skip-branch-prefix --tag <domain> --agent <preset> --model <a model name the launcher accepts> --prompt "Read <dispatch path> and
    follow it." --json`. A new branch starts from `--base-branch` (default: the project's default branch). The model is
    the one the core's seat-model rule chose for the next stretch. `--skip-branch-prefix` makes `--branch` be used
    exactly as given, not namespaced under the project's branch prefix. Without it the branch can come out with a prefix,

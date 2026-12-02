@@ -18,12 +18,17 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
     <rule line>
     <footer lines, none naming a shell, a task or `to manage`>
 
-Between the path and the rule, in that order only, nothing else is accepted. A notice line is one or both of
-`new task? /clear to save <n>k tokens` and `[✔ ]Update installed · [/]restart to <word>` (the harness's wording varies
-by version: `/restart to apply`, `Restart to update`; the second form is SYNTHETIC from a reported wording, no capture),
-joined by ` · `, with leading whitespace; no other notice is invented (effort-level, usage-limit, context-warning and
-cache-expired notices are known gaps: they read `other` until a real capture adds them; so does the old and the new
-update wording on one line, awaiting a capture). A recap's wrap lines (a) follow with no blank between,
+Between the path and the rule, in that order only, nothing else is accepted. A notice line is any ` · `-joined
+sequence of these whole segments, each at most once, in any order, with leading whitespace: `new task? /clear to save
+<n>k tokens`; `Plugins updated: <n> plugin(s) · Run /reload-plugins to apply`; and `[✔ ]Update installed · [/]restart
+to <word>` (the harness's wording varies by version: `/restart to apply`, `Restart to update`). What a capture or report
+backs: the update segment alone and with the task notice (captures); `Plugins updated: <n> plugins · Run
+/reload-plugins to apply · ✔ Update installed · Restart to update` and `✔ Update installed · Restart to update`
+(REPORTED lines from a tracker issue, not a byte-for-byte terminal capture: the glyph form of `Restart to update` is
+reported; the glyphless form is accepted and stays SYNTHETIC). The other orders and subsets of the three segments are
+accepted without a capture. No other notice is invented (effort-level, usage-limit, context-warning and cache-expired
+notices are known gaps: they read `other` until a real capture adds them; so do two update wordings on one line, which
+no capture has, and a notice too wide for the terminal, which may wrap or be cut in a way nobody has captured). A recap's wrap lines (a) follow with no blank between,
 (b) are indented as the recap line is, two columns in (the one real capture), or aligned to where its text starts, (c) do not start with `❯ ⏺ ✻ ⎿ ※` or look
 like a spinner, (d) keep the block's text within 400 characters plus 40 slack, and (e) are word-wrap proven: the
 previous line plus a space plus the next line's first word would exceed the terminal width (the rule line's length).
@@ -61,8 +66,36 @@ NOTICE_TASK = r"new task\? /clear to save \d+(?:\.\d+)?k tokens"
 # Matched by its stable parts, since the harness words it differently by version: an optional `✔ `, `Update installed`
 # as drawn, ` · `, `/restart` or `Restart` (the `r` in either case), ` to ` and one word.
 NOTICE_UPDATE = r"(?:✔ )?Update installed · /?[Rr]estart to [a-z]+"
-NOTICE_LINE = re.compile(r"^\s+(?:%s(?: · %s)?|%s(?: · %s)?)\s*$" % (NOTICE_TASK, NOTICE_UPDATE, NOTICE_UPDATE,
-                                                                   NOTICE_TASK))
+# The third known segment, from a tracker report of a plugin update: the count, singular or plural, then the reload hint.
+NOTICE_PLUGINS = r"Plugins updated: \d+ plugins? · Run /reload-plugins to apply"
+NOTICE_SEGMENT = re.compile(r"(?:(?P<task>%s)|(?P<plugins>%s)|(?P<update>%s))" % (NOTICE_TASK, NOTICE_PLUGINS, NOTICE_UPDATE))
+NOTICE_SEP = " · "
+
+
+class NoticeLine(object):
+    """A notice line: leading whitespace, then known segments joined by ` · `, each segment at most once, in any order.
+    A segment is matched WHOLE (two of them contain ` · ` inside), so this walks the line segment by segment rather
+    than splitting on the separator, and a half of a segment is not a segment."""
+
+    def match(self, line):
+        if not line[:1].isspace():
+            return None
+        text = line.strip()
+        pos, seen = 0, set()
+        while True:
+            found = NOTICE_SEGMENT.match(text, pos)
+            if found is None or found.lastgroup in seen:
+                return None
+            seen.add(found.lastgroup)
+            pos = found.end()
+            if pos == len(text):
+                return True
+            if not text.startswith(NOTICE_SEP, pos):
+                return None
+            pos += len(NOTICE_SEP)
+
+
+NOTICE_LINE = NoticeLine()
 STRUCTURE_GLYPHS = "❯⏺✻⎿※"
 RECAP_CAP = 440
 WINDOW_MINUTES = 5

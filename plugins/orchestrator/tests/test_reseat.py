@@ -26,6 +26,13 @@ EXIT_REFUSED = 3
 EXIT_READBACK = 4
 EXIT_LAUNCH = 5
 
+SENTINEL = "__orch_probe_invalid__"
+# The accepted list of CLI 2.0.13, as its rejection of an unknown model printed it (probed), then the test ids.
+CAPTURED_MODELS = ("fable,opus,sonnet,haiku,claude-fable-5-2,claude-fable-5-1,claude-fable-5,claude-opus-5-5,claude-opus-5,"
+                   "claude-sonnet-5-5,claude-sonnet-5,claude-opus-4-8,claude-opus-4-7,claude-opus-4-6,claude-opus-4-5,"
+                   "claude-sonnet-4-6,claude-haiku-4-5")
+TEST_MODELS = CAPTURED_MODELS + ",claude-test-model-1,m-1"
+
 STUB = textwrap.dedent(r'''
     #!/usr/bin/env python3
     import json, os, subprocess, sys
@@ -35,6 +42,35 @@ STUB = textwrap.dedent(r'''
     def opt(name):
         return args[args.index(name) + 1] if name in args else None
     if args[:2] == ["agents", "create"]:
+        # The launcher validates --model before it creates anything (CLI 2.0.13, probed: exit 1, nothing created, the
+        # accepted list on stderr). STUB_CHECK shapes what the sentinel (the model check) gets instead.
+        model = opt("--model")
+        mode = os.environ.get("STUB_CHECK", "reject") if model == "__orch_probe_invalid__" else None
+        accepted = os.environ.get("STUB_MODELS", @@MODELS@@).split(",")
+        if mode == "creates":
+            print(json.dumps({"kind": "terminal", "sessionId": "term-probe", "label": "Claude"}))
+            sys.exit(0)
+        if mode == "hang":
+            import time
+            time.sleep(60)
+        if mode == "noparse":
+            sys.stderr.write("Error: something unrelated broke\n")
+            sys.exit(1)
+        if mode == "nolist":
+            sys.stderr.write('Error: Unsupported model "%s" for Claude.\n' % model)
+            sys.exit(1)
+        if mode == "othermodel":
+            sys.stderr.write('Error: Unsupported model "something-else" for Claude. Choose one of: claude-test-model-1.\n')
+            sys.exit(1)
+        if mode == "emptylist":
+            sys.stderr.write('Error: Unsupported model "%s" for Claude. Choose one of: .\n' % model)
+            sys.exit(1)
+        if mode == "stdout":
+            print('Error: Unsupported model "%s" for Claude. Choose one of: %s.' % (model, ", ".join(accepted)))
+            sys.exit(1)
+        if mode == "reject" or (mode is None and model not in accepted):
+            sys.stderr.write('Error: Unsupported model "%s" for Claude. Choose one of: %s.\n' % (model, ", ".join(accepted)))
+            sys.exit(1)
         if os.environ.get("STUB_CREATE") == "hang":
             import time
             time.sleep(60)
@@ -81,7 +117,7 @@ class ReseatCase(unittest.TestCase):
         os.makedirs(self.stubdir)
         stub = os.path.join(self.stubdir, "superset")
         with open(stub, "w") as fh:
-            fh.write(STUB.replace("/usr/bin/env python3", sys.executable, 1))
+            fh.write(STUB.replace("@@MODELS@@", repr(TEST_MODELS)).replace("/usr/bin/env python3", sys.executable, 1))
         os.chmod(stub, 0o755)
         self.successor = os.path.join(self.tmp, "successor.py")
         with open(self.successor, "w") as fh:
@@ -138,11 +174,21 @@ class ReseatCase(unittest.TestCase):
         args += list(extra)
         return subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env or self.env())
 
-    def calls(self):
+    def all_calls(self):
         if not os.path.exists(self.log):
             return []
         with open(self.log) as fh:
             return [json.loads(line) for line in fh]
+
+    def is_check(self, call):
+        return call[:2] == ["agents", "create"] and "--model" in call and call[call.index("--model") + 1] == SENTINEL
+
+    def calls(self):
+        """Every call but the model check's: the launch and the wait keep the meaning the tests below give them."""
+        return [c for c in self.all_calls() if not self.is_check(c)]
+
+    def check_calls(self):
+        return [c for c in self.all_calls() if self.is_check(c)]
 
     def addr(self):
         # The file itself: `address get` no longer prints the token, and these tests assert who holds it.
@@ -160,12 +206,14 @@ class ReseatCase(unittest.TestCase):
 
 
 class GateTests(ReseatCase):
-    def test_dry_run_executes_nothing(self):
+    def test_dry_run_launches_nothing_writes_nothing_and_runs_the_model_check_once(self):
         before = self.snapshot()
         proc = self.reseat("--no-background-tasks", "--dry-run", env=self.env(STUB_SUCCESSOR="1", STUB_BANNER="1"))
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertUntouched(before)
+        self.assertUntouched(before)  # no launch, no wait, the address as it was
+        self.assertEqual(len(self.check_calls()), 1)
         out = proc.stdout
+        self.assertIn("model check: accepted", out)
         for needle in ("orch-inbox address get", "orch-continuation-lint --kind orchestrator",
                        "--state reseating", "--prev-terminal term-old", "superset agents create",
                        "--model claude-test-model-1", "superset terminals wait", "Claude Code v[0-9]"):
@@ -350,9 +398,14 @@ class HandOverTests(ReseatCase):
     def test_a_command_that_cannot_start_after_reseating_is_a_failed_launch(self):
         # `superset` is on PATH but can't be executed (its interpreter is gone): the failure comes after the
         # write, so it must read as a failed launch with `reseating` standing, not as bad input.
+        # The model check (before the write) runs through the stub first, which answers it, then breaks itself, so the
+        # LAUNCH is the call that cannot start.
         stub = os.path.join(self.stubdir, "superset")
         with open(stub, "w") as fh:
-            fh.write("#!/nonexistent/interpreter\n")
+            fh.write("#!%s\nimport sys\n"
+                     "print('Error: Unsupported model \"__orch_probe_invalid__\" for Claude. Choose one of: "
+                     "claude-test-model-1.', file=sys.stderr)\n"
+                     "open(%r, 'w').write('#!/nonexistent/interpreter\\n')\nsys.exit(1)\n" % (sys.executable, stub))
         os.chmod(stub, 0o755)
         proc = self.reseat("--no-background-tasks", env=self.env(STUB_SUCCESSOR="1", STUB_BANNER="1"))
         self.assertEqual(proc.returncode, EXIT_LAUNCH, proc.stderr)
@@ -580,6 +633,206 @@ class CallTimeoutTests(ReseatCase):
         proc = self.run_hung("poll", flags=("--online-timeout", "30"), HANG_TIMES="1")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("handed over", proc.stdout)
+
+
+class ModelCheckTests(ReseatCase):
+    """The model check: the launcher's own rejection of an unknown model (probed on CLI 2.0.13: exit 1, nothing
+    created, the accepted list on stderr) read BEFORE `reseating` is written. Every refusal here asserts the address
+    file is byte-identical and nothing was launched. Ids use an invented prefix and vendor."""
+
+    PREFIXED = "zz.vendor.claude-test-model-1"
+
+    def go(self, *extra, **env):
+        return self.reseat("--no-background-tasks", *extra, env=self.env(STUB_SUCCESSOR="1", STUB_BANNER="1", **env))
+
+    def model_args(self, model, *more, agent="claude"):
+        return ["--dir", self.records, "--workspace", "ws-1", "--agent", agent, "--model", model,
+                "--prompt-file", self.continuation, "--token", "old-token", "--terminal", "term-old",
+                "--banner-timeout", "5", "--online-timeout", "5", "--no-background-tasks"] + list(more)
+
+    def refused(self, proc, snapshot, checks=None):
+        self.assertEqual(proc.returncode, EXIT_BAD, proc.stderr)
+        with open(self.address) as fh:
+            self.assertEqual(fh.read(), snapshot)  # byte-identical: nothing was written
+        self.assertEqual(self.calls(), [])  # no launch, no wait
+        if checks is not None:
+            self.assertEqual(len(self.check_calls()), checks)
+
+    def test_a_rejected_model_exits_2_before_anything_is_written_and_prints_the_accepted_names(self):
+        before = self.snapshot()
+        proc = self.reseat(*self.model_args("claude-nope-9"), base=False, env=self.env(STUB_SUCCESSOR="1", STUB_BANNER="1"))
+        self.refused(proc, before, checks=1)
+        self.assertIn("claude-nope-9", proc.stderr)
+        for name in ("fable", "claude-sonnet-5-5", "claude-haiku-4-5", "claude-test-model-1"):
+            self.assertIn(name, proc.stderr)
+        self.assertNotIn("--no-model-check", proc.stderr)  # a rejection never offers the override
+
+    def test_an_accepted_model_is_checked_once_before_the_launch_and_the_run_hands_over(self):
+        proc = self.go()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(self.check_calls()), 1)
+        order = [("check" if self.is_check(c) else c[0] + " " + c[1]) for c in self.all_calls()]
+        self.assertEqual(order, ["check", "agents create", "terminals wait"])
+
+    def test_the_check_argv_is_the_launch_argv_with_only_model_and_prompt_replaced(self):
+        proc = self.go()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        check, launch = self.check_calls()[0], self.calls()[0]
+
+        def without(call):
+            out = list(call)
+            for flag in ("--model", "--prompt"):
+                i = out.index(flag)
+                out[i + 1] = "<%s>" % flag
+            return out
+        self.assertEqual(without(check), without(launch))
+        self.assertEqual(check[check.index("--model") + 1], SENTINEL)
+        for flag in ("--local", "--json"):
+            self.assertIn(flag, check)
+        self.assertNotEqual(check[check.index("--prompt") + 1], launch[launch.index("--prompt") + 1])
+        self.assertEqual(launch[launch.index("--model") + 1], "claude-test-model-1")  # verbatim, never rewritten
+
+    def test_the_check_runs_for_agent_claude_only_any_other_agent_cannot_be_checked(self):
+        before = self.snapshot()
+        proc = self.reseat(*self.model_args("claude-test-model-1", agent="codex"), base=False, env=self.env())
+        self.refused(proc, before, checks=0)
+        self.assertIn("cannot check", proc.stderr)
+        self.assertIn("--no-model-check", proc.stderr)
+
+    def test_a_check_that_started_a_session_is_its_own_outcome_with_the_close_command(self):
+        before = self.snapshot()
+        proc = self.go(STUB_CHECK="creates")
+        self.refused(proc, before, checks=1)
+        self.assertIn("started a session", proc.stderr)
+        self.assertIn("term-probe", proc.stderr)
+        self.assertIn("superset terminals close --workspace ws-1 --local --terminal term-probe", proc.stderr)
+        self.assertIn("Nothing was written", proc.stderr)
+
+    def test_an_unreadable_list_fails_closed_and_names_the_reason_and_the_override(self):
+        for mode in ("noparse", "nolist", "emptylist", "othermodel"):
+            with self.subTest(mode):
+                if os.path.exists(self.log):
+                    os.remove(self.log)
+                before = self.snapshot()
+                proc = self.go(STUB_CHECK=mode)
+                self.refused(proc, before, checks=1)
+                self.assertIn("cannot check the model", proc.stderr)
+                self.assertIn("--no-model-check", proc.stderr)
+
+    def test_a_check_that_times_out_is_cannot_check(self):
+        before = self.snapshot()
+        proc = self.go(STUB_CHECK="hang", ORCH_RESEAT_CALL_TIMEOUT="1")
+        self.refused(proc, before, checks=1)
+        self.assertIn("cannot check the model", proc.stderr)
+        self.assertIn("timed out", proc.stderr)
+
+    def test_a_superset_that_cannot_start_is_a_cannot_check_before_anything_is_written(self):
+        stub = os.path.join(self.stubdir, "superset")
+        with open(stub, "w") as fh:
+            fh.write("#!/nonexistent/interpreter\n")
+        os.chmod(stub, 0o755)
+        before = self.snapshot()
+        proc = self.go()
+        self.assertEqual(proc.returncode, EXIT_BAD, proc.stderr)
+        self.assertIn("cannot check the model", proc.stderr)
+        with open(self.address) as fh:
+            self.assertEqual(fh.read(), before)
+
+    def test_the_list_is_read_from_stdout_too(self):
+        proc = self.go(STUB_CHECK="stdout")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_the_override_skips_the_check_when_the_list_is_unreadable(self):
+        proc = self.go("--no-model-check", STUB_CHECK="noparse")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.check_calls(), [])
+        self.assertIn("model check skipped (--no-model-check)", proc.stderr)
+        self.assertEqual(self.addr()["state"], "online")
+
+    def test_a_prefixed_id_is_refused_locally_with_no_launcher_call_and_the_override_does_not_skip_it(self):
+        for extra in ((), ("--no-model-check",)):
+            with self.subTest(extra=extra):
+                if os.path.exists(self.log):
+                    os.remove(self.log)
+                before = self.snapshot()
+                proc = self.reseat(*self.model_args(self.PREFIXED, *extra), base=False,
+                                   env=self.env(STUB_SUCCESSOR="1", STUB_BANNER="1"))
+                self.refused(proc, before)
+                self.assertEqual(self.all_calls(), [])  # no launcher call at all
+                self.assertIn("claude-test-model-1", proc.stderr)  # the plain name, named
+                self.assertIn("did you mean", proc.stderr)
+                self.assertNotIn("--no-model-check", proc.stderr)
+
+    def test_the_plain_name_hint_for_a_prefixed_id(self):
+        for tail in ("", "-20251001-v1:0", "[1m]", ":0", "-v2"):
+            with self.subTest(tail=tail):
+                before = self.snapshot()
+                proc = self.reseat(*self.model_args("zz.vendor.claude-test-model-1" + tail), base=False, env=self.env())
+                self.refused(proc, before)
+                self.assertIn("did you mean `claude-test-model-1`", proc.stderr)
+
+    def test_a_list_rejection_hints_the_longest_listed_name_the_id_starts_with_never_an_alias(self):
+        for model, want in (("claude-test-model-1-20251001-v1:0", "claude-test-model-1"),
+                            ("claude-test-model-1[1m]", "claude-test-model-1"),
+                            ("claude-haiku-4-5-20251001", "claude-haiku-4-5"),
+                            ("claude-opus-5-5-v2", "claude-opus-5-5")):
+            with self.subTest(model):
+                if os.path.exists(self.log):
+                    os.remove(self.log)
+                before = self.snapshot()
+                proc = self.reseat(*self.model_args(model), base=False, env=self.env())
+                self.refused(proc, before, checks=1)
+                self.assertIn("did you mean `%s`" % want, proc.stderr)
+        for model in ("haiku-extra", "claude-nothing-1", "opus5", "claude-test-model-10"):  # an alias is hinted only when the id IS the alias
+            with self.subTest(model):
+                if os.path.exists(self.log):
+                    os.remove(self.log)
+                before = self.snapshot()
+                proc = self.reseat(*self.model_args(model), base=False, env=self.env())
+                self.refused(proc, before, checks=1)
+                self.assertNotIn("did you mean", proc.stderr)
+
+    def test_the_verbatim_capture_parses_including_its_last_name_and_its_sentence_period(self):
+        proc = self.reseat(*self.model_args("claude-haiku-4-5"), base=False,
+                           env=self.env(STUB_MODELS=CAPTURED_MODELS, STUB_SUCCESSOR="1", STUB_BANNER="1"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)  # `claude-haiku-4-5.` was not read as one rejected name
+
+    def test_dry_run_reports_each_outcome(self):
+        proc = self.go("--dry-run")
+        self.assertEqual((proc.returncode, "model check: accepted" in proc.stdout), (0, True), proc.stderr)
+        before = self.snapshot()
+        proc = self.reseat(*self.model_args("claude-nope-9", "--dry-run"), base=False, env=self.env())
+        self.assertEqual(proc.returncode, EXIT_BAD, proc.stderr)  # a definite rejection is exit 2, dry run or not
+        self.assertIn("model check: rejected", proc.stdout + proc.stderr)
+        proc = self.go("--dry-run", STUB_CHECK="noparse")  # an unreadable list is reported, not fatal
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("model check: not run (", proc.stdout)
+        proc = self.go("--dry-run", "--no-model-check")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("model check: not run (--no-model-check)", proc.stdout)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.calls(), [])
+
+    def test_dry_run_without_superset_on_the_path_still_works_and_says_the_check_did_not_run(self):
+        env = self.env()
+        env["PATH"] = os.pathsep.join([CORE_BIN, os.path.dirname(sys.executable), "/usr/bin", "/bin"])
+        proc = self.reseat("--no-background-tasks", "--dry-run", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("model check: not run (superset is not on PATH)", proc.stdout)
+
+    def test_the_check_comes_after_the_local_validation_and_the_gate(self):
+        """A bad poll, a refused gate: no launcher call at all (a session that does not hold the address should not
+        poke the launcher)."""
+        proc = self.go(ORCH_RESEAT_POLL="soon")
+        self.assertEqual(proc.returncode, EXIT_BAD, proc.stderr)
+        self.assertEqual(self.all_calls(), [])
+        proc = self.reseat(env=self.env())  # no --no-background-tasks
+        self.assertEqual(proc.returncode, EXIT_REFUSED, proc.stderr)
+        self.assertEqual(self.all_calls(), [])
+        self.write_continuation(valid=False)
+        proc = self.go()
+        self.assertEqual(proc.returncode, EXIT_REFUSED, proc.stderr)
+        self.assertEqual(self.all_calls(), [])
 
 
 if __name__ == "__main__":
