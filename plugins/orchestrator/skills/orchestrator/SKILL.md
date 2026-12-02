@@ -98,6 +98,20 @@ The default reading list is `CLAUDE.md`, every doc it marks required, and `CONTR
   PR conflicted, and nobody is looking at it (`carrying-a-pr` § Post-readiness watch). One
   `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --dir <records> --reader orchestrator` per PR; a
   `mergeable=unknown` there means read again, not "clean".
+- **A turn ends on a wake source or a hand-off, never on a list of your own next steps.** After the post-merge reads,
+  do the next item you own that is unblocked now, in the same turn: one slice's plan up to its next planning seam,
+  one dispatch written and launched, or the checkpoint asked. Then end the turn only when one of these holds:
+  (a) work is in flight that reports back by itself: a seat on a dispatch that tells it to report, or a harness
+  background task of your own (a background subagent, a `run_in_background` call, a Monitor). A wake can still be
+  lost, so read `orch-inbox list` at every boundary and wake (§ The inbox and the address file; § Planning the clear,
+  the stopped-seat and idle-seat bullets). (b) a question on disk or in the form that is your partner's by
+  § Surfacing a decision (the gate); "whether to proceed" is not one. Do owned work first and record the questions
+  last: `orch-questions add`'s "end the turn" means "don't wait for the answer". (c) your partner has said they hold
+  the next move. (d) the effort is closed (`references/effort-lifecycle.md` § Closing out the effort).
+  **This yields to every stop another rule orders** (a seam notice, anything after `reseating`, a gate that cannot
+  hold or failed, a refused boot or claim, the human clear path): there the owned work goes into the continuation's
+  *Next step* and the turn ends on the hand-over. A planning seam where a clear is due is such a hand-over. The rule
+  gives no spend or usage reason to end or to continue a turn.
 - **Before you send a seat a change for a PR, read whether the PR is queued.** A push takes it out of the merge queue
   (`carrying-a-pr` § Merge queue).
 - **If the profile's readiness bar requires your partner's UI pass, get their design look before the PR opens.** Once
@@ -424,6 +438,7 @@ the rushed continuation that omits the dead ends; deciding early is what makes a
 - **Clearable boundaries:** a push landed and nothing is in flight; the change merged; gates green and the
   continuation validated; scope widened, which is also the prompt to ask whether the widened part belongs to a fresh
   seat. Each is recognisable from outside the seat, and a successor resumes from it without re-deriving live state.
+  A boundary says a clear is safe; it does not end your own turn (§ Merging and readiness).
 - **Before starting in-process work, ask whether it can end before the next seam.** If it can't, it is a seat's work.
 - **Not a boundary:** mid review round, gates running, a required check pending, a question out to your partner
   mid-brainstorm. A successor would have to re-derive live state. A question recorded on disk is not "out": it is
@@ -663,3 +678,4 @@ permanent document becomes a false rule.
 | Letting your own text become the bloat | Put standing constraints in one file and cite it; per-dispatch boilerplate and prose ledgers cost more than the reads they avoid. An edit to that file reaches a running seat only by message: list the running seats and tell each, or record which started before the edit |
 | Setting `reseating` by hand, then trying `orch-reseat` | `orch-reseat` is refused: it needs `online`, and nothing goes back to `online` after `reseating`. Choose the fork first (§ Planning the clear) |
 | Acting on a seat's message before `orch-inbox claim` succeeds | The message is a doorbell. Without the claim, two holders can act on one report across a hand-over, and a refused claim is your signal to stop |
+| Ending a turn on a list of your own next steps | Nothing wakes you; the effort stalls until the partner notices (§ Merging and readiness) |
