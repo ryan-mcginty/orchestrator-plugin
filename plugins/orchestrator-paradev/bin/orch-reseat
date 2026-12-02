@@ -219,7 +219,9 @@ def model_check(args, launch, call_timeout):
                              "it with `superset terminals list --workspace %s --local`. Nothing was written"
                    % (" %s" % started if started else "", args.workspace, started or "<id>", args.workspace))
     if proc.returncode == 124:
-        return "cannot", "the check call %s" % (proc.stderr.strip() or "timed out")
+        return "cannot", ("the check call %s, so a session may have started: look with `superset terminals list "
+                          "--workspace %s --local` and close any you did not start" % (
+                              proc.stderr.strip() or "timed out", args.workspace))
     found = REJECTION.search(out)
     if not found or found.group("model") != SENTINEL_MODEL:
         return "cannot", "the launcher's answer (exit %d) carried no accepted-model list I can read" % proc.returncode

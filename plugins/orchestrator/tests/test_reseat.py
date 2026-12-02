@@ -725,6 +725,7 @@ class ModelCheckTests(ReseatCase):
         self.refused(proc, before, checks=1)
         self.assertIn("cannot check the model", proc.stderr)
         self.assertIn("timed out", proc.stderr)
+        self.assertIn("superset terminals list --workspace ws-1 --local", proc.stderr)  # a session may have started
 
     def test_a_superset_that_cannot_start_is_a_cannot_check_before_anything_is_written(self):
         stub = os.path.join(self.stubdir, "superset")
