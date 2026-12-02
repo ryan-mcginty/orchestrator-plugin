@@ -880,7 +880,12 @@ class OwnCase(unittest.TestCase):
 
     def assert_notice(self, notice, want):
         self.setUp_reset()
-        self.assert_class(self.region_screen([self.wide(notice)]), want)
+        line = self.wide(notice)
+        text = self.region_screen([line])
+        # A screen cannot hold a notice wider than its rules: widen every rule line to the notice's field too.
+        text = "\n".join("─" * len(line) if l.strip() and set(l.strip()) == {"─"} and len(l) < len(line) else l
+                         for l in text.split("\n"))
+        self.assert_class(text, want)
 
     def test_reported_notice_line_fixtures_are_finished(self):
         for name, want in (("finished-update-notice-line-reported.txt", self.NOTICE_UD_GLYPH_NEW),

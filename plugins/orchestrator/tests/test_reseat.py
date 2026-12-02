@@ -816,7 +816,7 @@ class ModelCheckTests(ReseatCase):
 
     def test_dry_run_without_superset_on_the_path_still_works_and_says_the_check_did_not_run(self):
         env = self.env()
-        env["PATH"] = os.pathsep.join([CORE_BIN, os.path.dirname(sys.executable), "/usr/bin", "/bin"])
+        env["PATH"] = CORE_BIN  # a controlled PATH: no `superset` (reseat() starts Python by its absolute path)
         proc = self.reseat("--no-background-tasks", "--dry-run", env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("model check: not run (superset is not on PATH)", proc.stdout)

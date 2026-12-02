@@ -28,7 +28,8 @@ backs: the update segment alone and with the task notice (captures); `Plugins up
 reported; the glyphless form is accepted and stays SYNTHETIC). The other orders and subsets of the three segments are
 accepted without a capture. No other notice is invented (effort-level, usage-limit, context-warning and cache-expired
 notices are known gaps: they read `other` until a real capture adds them; so do two update wordings on one line, which
-no capture has, and a notice too wide for the terminal, which may wrap or be cut in a way nobody has captured).
+no capture has, and a notice too wide for the terminal, which would wrap onto a second line (two notice lines read `other`) or be
+cut, in a way nobody has captured; the width is not checked against the rule line).
 A recap's wrap lines (a) follow with no blank between,
 (b) are indented as the recap line is, two columns in (the one real capture), or aligned to where its text starts, (c) do not start with `❯ ⏺ ✻ ⎿ ※` or look
 like a spinner, (d) keep the block's text within 400 characters plus 40 slack, and (e) are word-wrap proven: the
