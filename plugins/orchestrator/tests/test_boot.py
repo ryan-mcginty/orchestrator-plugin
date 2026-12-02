@@ -1,0 +1,363 @@
+"""Tests for orch-boot: the inbox boot (token, online, inbox, questions, how) in one call.
+
+The real bin runs under `subprocess` against a temp records dir, except the race test, which loads the bin in-process
+so it can wrap `address.read`. `HOME` and `CLAUDE_CONFIG_DIR` point into the temp dir: nothing here reads a real
+config or records folder.
+"""
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CORE = os.path.dirname(HERE)
+BIN = os.path.join(CORE, "bin")
+BOOT = os.path.join(BIN, "orch-boot")
+INBOX = os.path.join(BIN, "orch-inbox")
+QUESTIONS = os.path.join(BIN, "orch-questions")
+sys.path.insert(0, os.path.join(CORE, "lib"))
+from orchlib import address  # noqa: E402
+
+HEX32 = "0123456789abcdef0123456789abcdef"
+
+
+def question(header="Pick"):
+    return {"question": "Which way?", "header": header, "multiSelect": False,
+            "options": [{"label": l, "description": "the %s way" % l} for l in ("A (Recommended)", "B")]}
+
+
+class BootCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.dir = os.path.join(self.tmp, "records")
+        os.mkdir(self.dir)
+        self.env = dict(os.environ, HOME=self.tmp, CLAUDE_CONFIG_DIR=os.path.join(self.tmp, "cfg"))
+        self.env.pop("CLAUDE_CODE_SESSION_ID", None)
+
+    def run_cmd(self, argv, env=None, stdin=None):
+        return subprocess.run(argv, capture_output=True, text=True, env=env or self.env, input=stdin)
+
+    def boot(self, *extra, **kw):
+        argv = [sys.executable, BOOT, "--dir", self.dir, "--name", kw.pop("name", "alpha-1a"),
+                "--live-seats", "0"] + list(extra)
+        return self.run_cmd(argv, **kw)
+
+    def inbox(self, *args):
+        return self.run_cmd([sys.executable, INBOX] + list(args) + ["--dir", self.dir]) if args[0] != "token" \
+            else self.run_cmd([sys.executable, INBOX, "token"])
+
+    def lines(self, proc):
+        return proc.stdout.splitlines()
+
+    def token_of(self, proc):
+        for line in self.lines(proc):
+            if line.startswith("token: "):
+                return line[len("token: "):]
+        return None
+
+    def set_state(self, token, epoch, state, name, ref=None, session=None, bound=None):
+        argv = [sys.executable, INBOX, "address", "set", "--dir", self.dir, "--token", token, "--epoch", str(epoch),
+                "--state", state, "--name", name]
+        if ref:
+            argv += ["--ref", ref]
+        if session:
+            argv += ["--session", session]
+        if bound:
+            argv += ["--bound-minutes", str(bound)]
+        proc = self.run_cmd(argv)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def after(self, lines, prefix):
+        """The line after the first line starting with `prefix`."""
+        for i, line in enumerate(lines):
+            if line.startswith(prefix):
+                return lines[i + 1]
+        self.fail("no line starts with %r in %r" % (prefix, lines))
+
+    # --- the address ---
+
+    def test_fresh_dir_goes_online_epoch_1(self):
+        proc = self.boot()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = self.lines(proc)
+        self.assertRegex(out[0], r"^token: [0-9a-f]{32}$")
+        self.assertIn("epoch: 1 (was 0)", out)
+        self.assertIn("online: alpha-1a", out)
+        self.assertIn("previous: none (no address file)", out)
+        got = self.run_cmd([sys.executable, INBOX, "address", "get", "--dir", self.dir, "--token", self.token_of(proc)])
+        self.assertIn("holder: yes", got.stdout)
+        self.assertNotIn(self.token_of(proc), got.stdout)
+        # control: a made-up token is not the holder
+        bad = self.run_cmd([sys.executable, INBOX, "address", "get", "--dir", self.dir, "--token", HEX32])
+        self.assertIn("holder: no", bad.stdout)
+
+    def test_ref_and_session_recorded(self):
+        proc = self.boot("--ref", "abc123", "--session", "sess-9")
+        out = self.lines(proc)
+        self.assertIn("online: alpha-1a [abc123]", out)
+        self.assertIn("session: sess-9", out)
+        got = self.run_cmd([sys.executable, INBOX, "address", "get", "--dir", self.dir])
+        self.assertIn("ref: abc123", got.stdout)
+        self.assertIn("session: sess-9", got.stdout)
+
+    def test_session_default_from_env(self):
+        env = dict(self.env, CLAUDE_CODE_SESSION_ID="envsess-1")
+        proc = self.boot(env=env)
+        self.assertIn("session: envsess-1", self.lines(proc))
+        # control: an explicit --session beats the variable
+        proc = self.boot("--session", "flag-2", env=env, name="alpha-1b")
+        self.assertIn("session: flag-2", self.lines(proc))
+
+    def test_session_none_line(self):
+        proc = self.boot()
+        self.assertIn("session: none: the footer shows only the cross-orchestrator count and no mode row; "
+                      "tell your partner once", self.lines(proc))
+
+    def test_empty_session_flag_is_none(self):
+        """`--session ""` is no session, as an unset variable is: the none line prints and the address file holds no
+        session line. Control: a real value prints and is recorded."""
+        def address_lines():
+            with open(os.path.join(self.dir, "ORCHESTRATOR")) as fh:
+                return fh.read().splitlines()
+        proc = self.boot("--session", "")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue([l for l in self.lines(proc) if l.startswith("session: none")], proc.stdout)
+        self.assertEqual([l for l in address_lines() if l.startswith("session:")], [])
+        proc = self.boot("--session", "sess-1", name="alpha-2b")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("session: sess-1", address_lines())
+
+    def test_reseating_predecessor_handover(self):
+        first = self.boot()
+        tok = self.token_of(first)
+        self.set_state(tok, 1, "reseating", "alpha-1a", bound=20)
+        proc = self.boot(name="alpha-2b")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = self.lines(proc)
+        self.assertIn("epoch: 2 (was 1)", out)
+        self.assertTrue(any(l.startswith("previous: alpha-1a state=reseating since=") for l in out), out)
+        self.assertFalse([l for l in out if "WARNING" in l], out)
+
+    def test_online_takeover_warns(self):
+        first = self.boot("--ref", "r1", "--session", "s1")
+        self.assertEqual(first.returncode, 0)
+        proc = self.boot("--ref", "r2", name="alpha-2b")
+        out = self.lines(proc)
+        prev = [l for l in out if l.startswith("previous:")]
+        self.assertEqual(len(prev), 1, out)
+        self.assertIn("alpha-1a [r1]", prev[0])
+        self.assertIn("session=s1", prev[0])
+        self.assertIn("state=online", prev[0])
+        warn = [l for l in out if l.startswith("WARNING the address was online")]
+        self.assertEqual(len(warn), 1, out)
+        self.assertIn("two orchestrators may be acting", warn[0])
+        # same stem (alpha-1a, alpha-2b): no stem warning
+        self.assertFalse([l for l in out if "different stem" in l], out)
+
+    def test_online_takeover_different_stem_stronger_warning(self):
+        self.boot(name="alpha-1a")
+        proc = self.boot(name="beta-2b")
+        out = self.lines(proc)
+        stem = [l for l in out if "different stem" in l]
+        self.assertEqual(len(stem), 1, out)
+        self.assertIn("alpha", stem[0])
+        self.assertIn("beta", stem[0])
+        self.assertIn("wrong records folder", stem[0])
+
+    # --- refusal and input ---
+
+    def test_moved_epoch_exit_3_real_race(self):
+        # The address starts at epoch 4 under a holder; the boot reads it, and a racer takes epoch 5 before the
+        # boot's set. The race is a real set_state by another token wrapped around the FIRST read.
+        first = self.boot()
+        tok = self.token_of(first)
+        self.set_state(tok, 1, "reseating", "alpha-1a", bound=20)
+        loader = importlib.machinery.SourceFileLoader("orch_boot_under_test", BOOT)
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        real_read = mod.address.read
+        state = {"calls": 0}
+
+        def racing_read(records):
+            view = real_read(records)
+            state["calls"] += 1
+            if state["calls"] == 1:
+                mod.address.set_state(records, token="racer" + "0" * 27, expected_epoch=view["epoch"],
+                                      state="online", name="racer-1a")
+            return view
+
+        mod.address.read = racing_read
+        out = io.StringIO()
+        old_env = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+        try:
+            with redirect_stdout(out):
+                code = mod.main(["--dir", self.dir, "--name", "alpha-2b", "--live-seats", "0"])
+        finally:
+            if old_env is not None:
+                os.environ["CLAUDE_CODE_SESSION_ID"] = old_env
+            mod.address.read = real_read
+        text = out.getvalue()
+        self.assertEqual(code, 3, text)
+        self.assertNotIn("token:", text)
+        self.assertIn("refused:", text)
+        self.assertIn("never retry with a guessed epoch", text)
+        addr = address.read(self.dir)
+        self.assertEqual(addr["name"], "racer-1a")
+        self.assertEqual(addr["epoch"], 2)
+        self.assertEqual(addr["token"], "racer" + "0" * 27)
+
+    def test_bad_input_writes_nothing(self):
+        base = [sys.executable, BOOT]
+        cases = {
+            "missing dir": base + ["--dir", os.path.join(self.tmp, "nope"), "--name", "a-1", "--live-seats", "0"],
+            "empty name": base + ["--dir", self.dir, "--name", "", "--live-seats", "0"],
+            "newline in name": base + ["--dir", self.dir, "--name", "a\nb", "--live-seats", "0"],
+            "negative seats": base + ["--dir", self.dir, "--name", "a-1", "--live-seats", "-1"],
+        }
+        for label, argv in cases.items():
+            with self.subTest(label):
+                proc = self.run_cmd(argv)
+                self.assertEqual(proc.returncode, 2, proc.stderr + proc.stdout)
+                self.assertNotIn("token:", proc.stdout)
+                self.assertFalse(os.path.exists(address.address_path(self.dir)))
+        # control: a valid run creates the file
+        self.assertEqual(self.boot().returncode, 0)
+        self.assertTrue(os.path.exists(address.address_path(self.dir)))
+
+    def test_empty_name_never_inherits_the_previous_name(self):
+        # set_state falls back to the file's name for an empty --name: only orch-boot's own check stops it.
+        self.assertEqual(self.boot(name="alpha-1a").returncode, 0)
+        with open(address.address_path(self.dir), "rb") as fh:
+            before = fh.read()
+        for bad in ("", "  "):
+            with self.subTest(repr(bad)):
+                proc = self.boot(name=bad)
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        with open(address.address_path(self.dir), "rb") as fh:
+            self.assertEqual(fh.read(), before)
+
+    # --- what it prints beside each result ---
+
+    def test_rows_carry_instructions(self):
+        first = self.boot()
+        tok = self.token_of(first)
+        # a reconcile item: written, claimed under epoch 1, then a new holder boots at epoch 2
+        item = self.run_cmd([sys.executable, INBOX, "write", "--dir", self.dir, "--from", "seat-a", "--file", "-"],
+                            stdin="report one\n").stdout.strip()
+        claimed = self.run_cmd([sys.executable, INBOX, "claim", item, "--dir", self.dir, "--token", tok]).stdout.strip()
+        self.assertTrue(claimed)
+        # an answered question
+        qfile = os.path.join(self.tmp, "q.json")
+        with open(qfile, "w") as fh:
+            json.dump(question(), fh)
+        qpath = self.run_cmd([sys.executable, QUESTIONS, "add", "--dir", self.dir, "--token", tok, "--file", qfile]).stdout.strip()
+        ans = self.run_cmd([sys.executable, QUESTIONS, "answer", qpath, "--dir", self.dir, "--token", tok,
+                            "--choice", "B"])
+        self.assertEqual(ans.returncode, 0, ans.stderr)
+        # a pending item written after
+        self.run_cmd([sys.executable, INBOX, "write", "--dir", self.dir, "--from", "seat-b", "--file", "-"],
+                     stdin="report two\n")
+        self.set_state(tok, 1, "reseating", "alpha-1a", bound=20)
+        proc = self.boot(name="alpha-2b")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = self.lines(proc)
+        self.assertIn("inbox: 2 item(s)", out)
+        pending = [i for i, l in enumerate(out) if l.startswith("pending ")]
+        recon = [i for i, l in enumerate(out) if l.startswith("reconcile ")]
+        self.assertEqual(len(pending), 1, out)
+        self.assertEqual(len(recon), 1, out)
+        self.assertEqual(out[pending[0] + 1], "  -> claim it, act, then done")
+        self.assertTrue(out[recon[0] + 1].startswith("  -> an earlier holder claimed it: check whether its action "
+                                                     "happened"), out)
+        self.assertIn("questions: 0 open, 1 answered, 0 orphan-withdrawn", out)
+        ans_i = [i for i, l in enumerate(out) if l.startswith("answered ")]
+        self.assertEqual(len(ans_i), 1, out)
+        nxt = out[ans_i[0] + 1]
+        # names the effect check, as a `reconcile` row does: the predecessor may have acted without marking it
+        self.assertEqual(nxt, "  -> an answer your predecessor never acted on, or a question your partner withdrew: "
+                              "check for its effect, act, then orch-questions acted <id> --dir %s --token <token>"
+                         % self.dir)
+        # the real token is printed once, in line 1 only
+        self.assertEqual(proc.stdout.count(self.token_of(proc)), 1)
+
+    def test_how_line_labelled_now(self):
+        out = self.lines(self.boot())
+        hows = [l for l in out if l.startswith("how")]
+        self.assertEqual(len(hows), 1, out)
+        self.assertTrue(hows[0].startswith("how (now; re-run orch-questions how before asking): "), hows[0])
+        i = out.index(hows[0])
+        self.assertEqual(len(out) - i, 3, out)  # the three `how` lines end the output
+
+    def notes_before_how(self, proc):
+        """The `->` lines printed between the `questions:` count (no question rows here) and the `how` line."""
+        out = self.lines(proc)
+        q = [i for i, l in enumerate(out) if l.startswith("questions: ")]
+        h = [i for i, l in enumerate(out) if l.startswith("how (now;")]
+        self.assertEqual((len(q), len(h)), (1, 1), out)
+        self.assertEqual(len(out) - h[0], 3, out)  # the three `how` lines still end the output
+        return out[q[0] + 1:h[0]]
+
+    def stamp_footer(self):
+        with open(os.path.join(self.dir, "footer-seen"), "w") as fh:
+            fh.write("")
+
+    def test_boot_footer_not_seen_note(self):
+        notes = self.notes_before_how(self.boot())  # no stamp: `footer: not seen`
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith("-> the footer is not showing: tell your partner once per session"),
+                        notes)
+        self.assertIn("orch-questions snippet", notes[0])
+
+    def test_boot_mode_unknown_note(self):
+        self.stamp_footer()
+        with open(os.path.join(self.dir, "ask-mode"), "w") as fh:
+            fh.write("loud\n")
+        notes = self.notes_before_how(self.boot())
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith("-> the mode is unreadable (file), so it behaves as `auto`"), notes)
+        self.assertIn("/orch-ask auto", notes[0])
+
+    def test_boot_no_note_when_seen_and_mode_known(self):
+        self.stamp_footer()
+        self.assertEqual(self.notes_before_how(self.boot()), [])
+
+    def test_boot_prints_only_the_two_boot_notes(self):
+        # `form` mode with seats running puts the watch gap on the mode line; that note is `how`'s, not the boot's
+        self.stamp_footer()
+        with open(os.path.join(self.dir, "ask-mode"), "w") as fh:
+            fh.write("form\n")
+        proc = self.boot("--live-seats", "2")
+        self.assertTrue(self.lines(proc)[-1].endswith("(watch gap: seats are running)"), proc.stdout)
+        self.assertEqual(self.notes_before_how(proc), [])
+
+    def test_failure_after_online_exit_1(self):
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root ignores a mode-000 folder")
+        inbox_dir = os.path.join(self.dir, "inbox")
+        os.makedirs(inbox_dir, exist_ok=True)
+        os.chmod(inbox_dir, 0)
+        self.addCleanup(os.chmod, inbox_dir, 0o755)
+        proc = self.boot()
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        out = self.lines(proc)
+        self.assertRegex(out[0], r"^token: [0-9a-f]{32}$")
+        stopped = [l for l in out if l.startswith("stopped at inbox:")]
+        self.assertEqual(len(stopped), 1, out)
+        self.assertIn("you are online at epoch 1", stopped[0])
+        self.assertIn("orch-inbox list --dir %s" % self.dir, stopped[0])
+        self.assertFalse([l for l in out if l.startswith("questions:")], out)  # nothing runs after the failure
+        self.assertEqual(address.read(self.dir)["state"], "online")
+
+
+if __name__ == "__main__":
+    unittest.main()

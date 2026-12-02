@@ -1,0 +1,31 @@
+{
+  "name": "orchestrator-nx",
+  "description": "Preset for the orchestrator plugin: a build-tool lane helper preconfigured for Nx, so parallel runs across worktrees take turns.",
+  "author": {
+    "name": "Ryan McGinty"
+  },
+  "dependencies": [
+    "orchestrator"
+  ],
+  "userConfig": {
+    "nx_wait_enabled": {
+      "type": "boolean",
+      "title": "Nx wait hook on",
+      "description": "Make a Bash call that runs Nx wait for the Nx lane to clear before it starts. Off by default: enabling the preset alone never blocks a Bash call.",
+      "default": false
+    },
+    "nx_wait_seconds": {
+      "type": "number",
+      "title": "Nx wait (seconds)",
+      "description": "How long the hook waits for the lane before it blocks the call. Capped below the hook's own timeout.",
+      "default": 60,
+      "min": 1
+    },
+    "nx_wait_extra_match": {
+      "type": "string",
+      "title": "Extra command match (regex)",
+      "description": "An extended regular expression over the Bash command text. A command that matches also waits for the lane, for example ^git (commit|push) where commit hooks run Nx. It is applied to the command's pieces before data commands are skipped, so it matches the command itself (a command with a leading VAR=value word does not match ^git), never the body of a heredoc. Empty means none.",
+      "default": ""
+    }
+  }
+}

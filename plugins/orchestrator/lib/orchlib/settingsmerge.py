@@ -1,0 +1,703 @@
+"""Consent-gated, reversible edits to Claude Code settings and the policy file.
+
+Every operation is computed first as (path, old text, new text) with nothing written. `plan` shows the diff. `apply`
+backs the file up, writes atomically, re-parses the result, and restores the backup if the re-parse disagrees. A file
+that is not valid JSON, or not a JSON object, is refused and left byte-identical. Keys this module does not know are
+kept as they are. A managed settings file is reported and never edited, under any spelling: a settings file that is
+the managed file through a symlink or a hard link, or that a managed path links to, is managed too. Planning and the
+write itself both check this. `~/.claude.json` is read (a legacy autoCompactEnabled value counts as the user's
+choice when no settings file sets the key), never written. After a retire, the seam scripts left on disk are listed,
+never moved or deleted.
+"""
+from __future__ import annotations
+
+import difflib
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+
+from . import config, handhook, profilelines, repoid
+
+POLICY_NAME = "orchestrator-policy.md"
+PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+
+
+class Refused(Exception):
+    """The input cannot be edited safely (invalid JSON, not an object)."""
+
+
+class Managed(Refused):
+    """The target is a managed settings file under some spelling; it is reported and never edited."""
+
+
+class Stale(Exception):
+    """The files no longer match what `plan` showed (the fingerprint differs)."""
+
+
+class Changed(Exception):
+    """The target changed between the read and the write."""
+
+
+class WriteFailed(Exception):
+    """A write or its verification failed; the original is intact."""
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", newline="") as fh:  # newline="": a CRLF file stays CRLF, byte for byte
+            return fh.read()
+    except FileNotFoundError:
+        return None
+    except UnicodeDecodeError:
+        raise Refused("%s is not valid UTF-8; not touching it" % path)
+
+
+def fingerprint(paths, what=()):
+    """SHA-256 over `what` (the operation and its value) and the sorted (path, bytes) pairs of every file a plan reads.
+    An absent file hashes differently from an empty one, so a file that appears or disappears after `plan` changes the
+    result too."""
+    digest = hashlib.sha256()
+    for part in what:
+        raw = part.encode("utf-8", "surrogateescape")
+        digest.update(b"what")
+        digest.update(len(raw).to_bytes(8, "big"))
+        digest.update(raw)
+    for path in sorted(set(paths)):
+        try:
+            with open(path, "rb") as fh:
+                data = b"present:" + fh.read()
+        except FileNotFoundError:
+            data = b"absent"
+        except OSError as exc:  # unreadable or a directory: the scan skips these, so hash a marker instead of failing
+            data = b"unreadable:%d" % (exc.errno or 0)
+        name = path.encode("utf-8", "surrogateescape")
+        for part in (name, data):
+            digest.update(len(part).to_bytes(8, "big"))
+            digest.update(part)
+    return digest.hexdigest()
+
+
+def output_fingerprint(edits):
+    """SHA-256 over the sorted (path, new bytes) pairs of every file `apply` would write, from the planned
+    (path, old, new) edits. A file that would not be written is absent from the hash, so "no write" differs from
+    "write an empty file". This holds "what is written is what was approved" whatever input the planner read."""
+    digest = hashlib.sha256()
+    for path, new in sorted((p, n) for p, o, n in edits if o != n):
+        for part in (path.encode("utf-8", "surrogateescape"), new.encode("utf-8", "surrogateescape")):
+            digest.update(len(part).to_bytes(8, "big"))
+            digest.update(part)
+    return digest.hexdigest()
+
+
+def combine(inputs_fingerprint, outputs_fingerprint):
+    """The one value `plan` prints: the inputs' hash and the planned output's hash, joined."""
+    return hashlib.sha256(("in:%s\nout:%s" % (inputs_fingerprint, outputs_fingerprint)).encode("ascii")).hexdigest()
+
+
+def parse_settings(path, text):
+    if text is None:
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise Refused("%s is not valid JSON (%s); not touching it" % (path, exc))
+    if not isinstance(data, dict):
+        raise Refused("%s is not a JSON object; not touching it" % path)
+    return data
+
+
+def _indent(text):
+    match = re.search(r"^( +|\t)\S", text or "", re.M)
+    if not match:
+        return 2
+    return "\t" if match.group(1) == "\t" else len(match.group(1))
+
+
+def _eol(text, old_text):
+    """`text` (written with \\n) in the line ending `old_text` uses, so an edit never rewrites every line."""
+    return text.replace("\n", "\r\n") if old_text and "\r\n" in old_text else text
+
+
+def render(data, old_text):
+    return _eol(json.dumps(data, indent=_indent(old_text), ensure_ascii=False) + "\n", old_text)
+
+
+def user_settings_path(env):
+    return os.path.join(config.config_dir(env), "settings.json")
+
+
+def policy_path(env):
+    return os.path.join(config.config_dir(env), POLICY_NAME)
+
+
+def _same_hook(hook, found):
+    return (hook.get("command"), hook.get("args")) == (found["command"], found["args"])
+
+
+def retire_hooks(data, found):
+    """Remove the hook entries in `found` from the parsed settings `data`; drop groups and keys that end up empty."""
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict):
+        return data
+    for event in list(hooks):
+        groups = hooks[event]
+        if not isinstance(groups, list):
+            continue
+        kept = []
+        for group in groups:
+            inner = group.get("hooks") if isinstance(group, dict) else None
+            if not isinstance(inner, list):
+                kept.append(group)
+                continue
+            left = [h for h in inner if not (isinstance(h, dict) and any(f["event"] == event and _same_hook(h, f) for f in found))]
+            if len(left) == len(inner):
+                kept.append(group)
+            elif left:
+                kept.append(dict(group, hooks=left))
+        if kept:
+            hooks[event] = kept
+        elif groups:
+            del hooks[event]
+    if not hooks:
+        del data["hooks"]
+    return data
+
+
+def managed_paths(managed_path):
+    """Every managed settings path to protect: the one in force (which $ORCH_MANAGED_SETTINGS may override) and the
+    platform's own."""
+    out = [managed_path] if managed_path else []
+    default = config.managed_settings_path()
+    if default not in out:
+        out.append(default)
+    return out
+
+
+def managed_alias(path, managed):
+    """The path in `managed` that `path` is the same file as (same realpath, or same inode), else None."""
+    for candidate in managed:
+        if os.path.realpath(path) == os.path.realpath(candidate) or \
+                config.file_identity(path) == config.file_identity(candidate):
+            return candidate
+    return None
+
+
+def managed_message(path, owner):
+    what = "%s is managed settings" % path if path == owner else "%s is the managed settings file %s" % (path, owner)
+    return "%s; managed settings are never edited here, ask an administrator" % what
+
+
+def refuse_managed(edits, managed):
+    """Raise Managed when any planned edit targets a managed settings file, under whatever spelling."""
+    for path, _old, _new in edits:
+        owner = managed_alias(path, managed)
+        if owner is not None:
+            raise Managed(managed_message(path, owner))
+
+
+def plan_retire_hook(env, cwd, managed_path):
+    """([(path, old, new)], [managed findings], [leftover scripts]) for every settings file that carries a
+    hand-installed seam hook.
+
+    A file that is a managed settings file under another spelling is a managed finding, never an edit. Each managed
+    finding carries `managed`, the managed path its file is. A leftover is a seam script a retired entry ran that no
+    entry in the planned post-retire settings (the managed file included) still runs; see `leftover_scripts`."""
+    edits, managed, retired = [], [], []
+    protected = managed_paths(managed_path)
+    paths = handhook.settings_paths(env, cwd, managed_path=managed_path)
+    for path in paths:
+        owner = managed_alias(path, protected)
+        if owner is None:
+            parse_settings(path, read_text(path))  # an editable file that is not valid JSON refuses the whole op
+        found = handhook.find([path], base=cwd)
+        if not found:
+            continue
+        if owner is not None:
+            managed.extend(dict(f, managed=owner) for f in found)
+            continue
+        old = read_text(path)
+        data = parse_settings(path, old)
+        new = render(retire_hooks(data, found), old)
+        edits.append((path, old, new))
+        for f in found:
+            retired.extend(handhook.seam_scripts(f["command"], f["args"], cwd))
+    return edits, managed, leftover_scripts(env, cwd, paths, edits, retired)
+
+
+def _git_toplevel(path):
+    """The work tree root holding `path`, or None (not in one, or git is unavailable)."""
+    try:
+        proc = _git(os.path.dirname(path) or ".", ["rev-parse", "--show-toplevel"])
+    except Refused:
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else None
+
+
+def _under(path, root):
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def leftover_scripts(env, cwd, paths, edits, retired):
+    """The lines `leftover: ...` for the seam scripts in `retired` that stay on disk after the planned edits.
+
+    Left out: a script that an entry still in the planned post-retire settings runs (the new text of an edited file, the
+    file on disk otherwise, the managed file included), and the plugin's own scripts (under <config dir>/plugins or this
+    tool's plugin root), which the plugin runs from its own hooks.json and no hand-installed entry owns.
+    A symlink is shown with its target, and a script inside a git work tree with that tree: both are the person's to
+    move, and this tool moves nothing."""
+    planned = {p: n for p, _o, n in edits}
+    running = set()
+    for path in paths:
+        try:
+            data = json.loads(planned[path] if path in planned else read_text(path) or "{}")
+        except (ValueError, Refused, OSError):  # unreadable or not JSON: it runs nothing we can see
+            continue
+        if isinstance(data, dict):
+            running |= handhook.hook_files(data, cwd)
+    plugin_dirs = [os.path.realpath(os.path.join(config.config_dir(env), "plugins")), PLUGIN_ROOT]
+    seen, lines = set(), []
+    for script in sorted(set(retired)):
+        real = os.path.realpath(script)
+        if real in seen or real in running or any(_under(real, d) or _under(script, d) for d in plugin_dirs):
+            continue
+        seen.add(real)
+        line = "leftover: %s" % script
+        if real != script:
+            line += " -> %s" % real
+        top = _git_toplevel(real) or (_git_toplevel(script) if real != script else None)
+        if top:
+            line += " (in a git work tree: %s)" % top
+        lines.append(line)
+    return lines
+
+
+LEFTOVER_NOTE = ("leftover-note: this tool moves and deletes nothing; the files above are yours to keep, move or "
+                 "delete. Only the settings files it scans (the user file, this folder's project and project-local "
+                 "files, and the managed file) were checked, so ask whether anything else, such as another repo's "
+                 "settings or a shell script, still runs them")
+
+
+def plan_autocompact(env, value):
+    path = user_settings_path(env)
+    old = read_text(path)
+    data = parse_settings(path, old)
+    if autocompact_where(env, value) is not None:
+        return [(path, old, old)]  # the legacy global config already holds `value` and no settings file overrides it
+    data["autoCompactEnabled"] = value
+    return [(path, old, render(data, old))]
+
+
+def autocompact_where(env, value):
+    """The global config's path when it holds autoCompactEnabled=`value` and the user settings.json sets no boolean
+    key: Claude Code reads that legacy file only while no settings file sets the key (read from 2.1.330, see
+    docs/platform-notes.md), so there is nothing to write. None otherwise."""
+    path = user_settings_path(env)
+    user = config._load_json(path)
+    if user is not None and isinstance(user.get("autoCompactEnabled"), bool):
+        return None
+    legacy_path, legacy = config.global_autocompact(env)
+    return legacy_path if legacy is value else None
+
+
+_policy_key = config.policy_key
+policy_groups = config.policy_groups
+
+
+def merge_policy(existing, incoming):
+    """Replace policy bullets (with their wrapped continuation lines) by key, keep every other line, append new keys.
+    Idempotent."""
+    new_lines = {}
+    order = []
+    for key, group in policy_groups(incoming.splitlines()):
+        if key is not None:
+            if key not in new_lines:
+                order.append(key)
+            new_lines[key] = [ln.rstrip() for ln in group]
+    if existing is None:
+        head = ["# Orchestrator policy", ""]
+        return "\n".join(head + [ln for k in order for ln in new_lines[k]]) + "\n"
+    out, used = [], set()
+    for key, group in policy_groups(existing.splitlines()):
+        if key in new_lines:
+            if key not in used:
+                out.extend(new_lines[key])
+                used.add(key)
+            continue
+        out.extend(group)
+    while out and out[-1] == "":
+        out.pop()
+    out.extend(ln for k in order if k not in used for ln in new_lines[k])
+    return _eol("\n".join(out) + "\n", existing)
+
+
+def plan_policy(env, source):
+    try:
+        with open(source, encoding="utf-8") as fh:
+            incoming = fh.read()
+    except UnicodeDecodeError:
+        raise Refused("%s is not valid UTF-8; not touching it" % source)
+    path = policy_path(env)
+    old = read_text(path)
+    return [(path, old, merge_policy(old, incoming))]
+
+
+def diff(path, old, new):
+    return "".join(difflib.unified_diff(
+        (old or "").splitlines(True), new.splitlines(True),
+        fromfile=path if old is not None else "/dev/null", tofile=path))
+
+
+def _stamp():
+    return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+
+
+def _write_backup(path, old, backup_dir=None):
+    """Create `<path>.bak-<UTC ts>` (in `backup_dir` instead, when given, under the file's own name) exclusively with
+    owner-only permissions (settings can hold secrets) and return it."""
+    stem = path
+    if backup_dir:
+        os.makedirs(backup_dir, mode=0o700, exist_ok=True)
+        stem = os.path.join(backup_dir, os.path.basename(path))
+    n = 0
+    while True:
+        backup = "%s.bak-%s%s" % (stem, _stamp(), "-%d" % n if n else "")
+        try:
+            fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            n += 1
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(old)
+        return backup
+
+
+def _restore_beside(path, old, mode):
+    """Put `old` back by a temp file in the target's own directory and `os.replace`, the write's own atomic path, so a
+    kill mid-restore leaves either the unverified file or the old one, never a truncated one."""
+    fd, tmp = tempfile.mkstemp(prefix=".orch-merge-", dir=os.path.dirname(path) or ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(old)
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def apply_edit(path, old, new, verify, *, managed, backup_dir=None):
+    """Write `new` to `path` (backing up `old` first). Returns the backup path or None. Raises WriteFailed, or Managed
+    before creating anything when `path` is one of the `managed` settings files under any spelling.
+
+    Every file this writes beside the target (the target, `<target>.bak-*`, a temp file, a missing directory, a
+    restore) sits under the target's realpath, so the one check below covers them all; a backup in `backup_dir` is the
+    one write elsewhere. The write is a rename onto that resolved path, which
+    replaces a directory entry and never writes through a link swapped in after the check.
+
+    With `backup_dir` the backup sits there, possibly on another filesystem than the target, where `os.replace` of the
+    backup raises EXDEV, so a failed apply restores from `old` through a temp file beside the target (`_restore_beside`),
+    replaced over it atomically."""
+    if old == new:
+        return None
+    owner = managed_alias(path, managed)
+    if owner is not None:
+        raise Managed(managed_message(path, owner))
+    path = os.path.realpath(path)  # a symlinked settings file (dotfiles) is edited in place, never replaced by a file
+    backup = None
+    replaced = False
+    directory = os.path.dirname(path) or "."
+    orig_mode = os.stat(path).st_mode & 0o7777 if os.path.exists(path) else None
+    try:
+        os.makedirs(directory, exist_ok=True)
+        if old is not None:
+            backup = _write_backup(path, old, backup_dir)
+        fd, tmp = tempfile.mkstemp(prefix=".orch-merge-", dir=directory)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+                fh.write(new)
+            if os.path.exists(path):
+                os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+            if read_text(path) != old:  # another writer changed the target since it was read: never overwrite that
+                raise Changed("changed by another process since it was read; nothing was written, run plan again")
+            os.replace(tmp, path)
+            replaced = True
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
+        verify(read_text(path))
+    except Exception as exc:
+        if not replaced:
+            if backup and os.path.exists(backup):
+                os.unlink(backup)  # nothing was written, so the backup records nothing
+        elif old is None:
+            if os.path.exists(path):
+                os.unlink(path)  # nothing existed before, so nothing unverified may stay
+        else:
+            try:
+                current = read_text(path)
+            except (Refused, OSError):
+                current = None  # unreadable or not UTF-8 is not `old` (never None here): restore, don't escape
+            if current != old and backup and os.path.exists(backup):
+                if backup_dir:
+                    _restore_beside(path, old, orig_mode)
+                else:
+                    os.replace(backup, path)
+                if orig_mode is not None:
+                    os.chmod(path, orig_mode)  # the backup is owner-only; the restored file gets its own mode back
+            elif backup and os.path.exists(backup) and current == old:
+                os.unlink(backup)
+        raise WriteFailed("%s: %s" % (path, exc))
+    return backup
+
+
+def verify_json(expected_new):
+    want = json.loads(expected_new)
+
+    def check(text):
+        if json.loads(text) != want:
+            raise ValueError("re-read content differs from what was written")
+    return check
+
+
+def verify_text(expected_new):
+    def check(text):
+        if text != expected_new:
+            raise ValueError("re-read content differs from what was written")
+    return check
+
+
+def writable(path):
+    """True when `apply_edit` could write `path`: an existing file is writable, or its directory takes a new file."""
+    real = os.path.realpath(path)
+    if os.path.exists(real):
+        return os.access(real, os.W_OK) and os.access(os.path.dirname(real) or ".", os.W_OK)
+    probe = os.path.dirname(real) or "."
+    while probe and not os.path.exists(probe):
+        probe = os.path.dirname(probe)
+    return os.access(probe or ".", os.W_OK)
+
+
+def autocompact_override(env, cwd, managed_path, value):
+    """(path or label, its value) of a higher-precedence source that keeps autoCompactEnabled from being `value`, else None."""
+    for var in ("DISABLE_AUTO_COMPACT", "DISABLE_COMPACT"):
+        if config._truthy(env.get(var)) and value is True:
+            return "$" + var, False
+    project = env.get("CLAUDE_PROJECT_DIR") or cwd
+    sources = [managed_path]
+    if project:
+        sources += [os.path.join(project, ".claude", "settings.local.json"), os.path.join(project, ".claude", "settings.json")]
+    user = config.file_identity(user_settings_path(env))
+    for path in sources:
+        if path != managed_path and config.file_identity(path) == user:
+            continue  # the home folder as the working folder: the project file is the user file, not a higher source
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and isinstance(data.get("autoCompactEnabled"), bool):
+            return (path, data["autoCompactEnabled"]) if data["autoCompactEnabled"] != value else None
+    return None
+
+
+# ------------------------------------------------------------------------------------------------- profile writes
+
+PROFILE_REL = os.path.join(".claude", "skills", "orchestrator-profile", "SKILL.md")
+NEGATION_LINES = (".claude/*", "!.claude/skills/", ".claude/skills/*", "!.claude/skills/orchestrator-profile/")
+_USERINFO_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s@]+@")
+
+
+def _git(cwd, args):
+    """The CompletedProcess of `git -C <cwd> <args>`; a missing git or a hung one is a refusal, never a traceback."""
+    if shutil.which("git") is None:
+        raise Refused("git is not installed (or not on PATH); nothing was changed")
+    try:
+        return subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, errors="replace",
+                              stdin=subprocess.DEVNULL, timeout=20)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Refused("git could not be run (%s)" % type(exc).__name__)
+
+
+def _read_draft(source):
+    try:
+        with open(source, encoding="utf-8", newline="") as fh:
+            return fh.read()
+    except UnicodeDecodeError:
+        raise Refused("%s is not valid UTF-8; not touching it" % source)
+
+
+def repo_top(cwd):
+    """The realpath of the repo's top level, or a refusal when `cwd` is not in a repo."""
+    proc = _git(cwd, ["rev-parse", "--show-toplevel"])
+    top = proc.stdout.strip()
+    if proc.returncode != 0 or not top:
+        raise Refused("%s is not inside a git repository; nothing was changed" % cwd)
+    return os.path.realpath(top)
+
+
+def _inside(top, path):
+    real = os.path.realpath(path)
+    return real == top or real.startswith(top.rstrip(os.sep) + os.sep)
+
+
+def _ignore_message(top, target, verbose_line):
+    """Where the matching ignore rule lives, without a path outside the repo."""
+    source, _, rest = verbose_line.partition("\t")[0].partition(":")
+    pattern = rest.partition(":")[2]
+    if os.path.isabs(source):
+        real = os.path.realpath(source)
+        where = "your local exclude file" if real.endswith(os.path.join("info", "exclude")) else "your global excludes file"
+    elif source.endswith("info/exclude"):
+        where = "your local exclude file"
+    else:
+        where = "the repo's %s" % source
+    return where, pattern
+
+
+def _guard_draft(draft, env, top, config_dir, cwd=None):
+    literals = [("the home directory", env.get("HOME")), ("the config folder", config_dir),
+                ("this repo's absolute top level", top)]
+    if cwd:  # the spelling the person's shell shows (`/tmp/x`), when it differs from the resolved one (`/private/tmp/x`)
+        cdup = _git(cwd, ["rev-parse", "--show-cdup"])
+        if cdup.returncode == 0:
+            spelled = os.path.normpath(os.path.join(os.path.abspath(cwd), cdup.stdout.strip() or "."))
+            if spelled != top:
+                literals.append(("this repo's absolute top level", spelled))
+    for label, literal in literals:
+        literal = (literal or "").rstrip("/")
+        if not literal:
+            continue  # a home of `/` is skipped: `apps/root/...` is not a hit
+        if re.search(r"(?<![A-Za-z0-9_.-])%s(?![A-Za-z0-9_-])" % re.escape(literal), draft):
+            raise Refused("the draft contains %s; a shared profile never holds an absolute path" % label)
+    if _USERINFO_URL.search(draft):
+        raise Refused("the draft contains a URL with user information (user@host or user:token@host); remove it")
+
+
+def _checked_draft(source, personal):
+    draft = _read_draft(source)
+    try:
+        wanted = profilelines._parse_draft(draft, personal)
+    except profilelines.ProfileError as exc:
+        raise Refused(str(exc))
+    if not personal:
+        for _heading, items in wanted:
+            for item in items:
+                if item.key in profilelines.PERSONAL_ONLY_KEYS:
+                    raise Refused("`%s` is a personal-only key: it belongs in the personal file "
+                                  "(write-profile-local), not the shared profile" % item.key)
+    return draft
+
+
+def profile_target(cwd):
+    return os.path.join(repo_top(cwd), PROFILE_REL)
+
+
+def plan_profile(env, cwd, source):
+    """[(path, old, new)] for `write-profile`: the repo's shared profile with the draft's keyed items merged in."""
+    top = repo_top(cwd)
+    target = os.path.join(top, PROFILE_REL)
+    draft = _checked_draft(source, False)
+    _guard_draft(draft, env, top, config.config_dir(env), cwd)
+    ignored = _git(top, ["check-ignore", "-v", "--", target])
+    if ignored.returncode == 0:
+        where, pattern = _ignore_message(top, target, ignored.stdout.strip())
+        if where.startswith("the repo's"):
+            raise Refused("the profile is ignored by git: %s has the line `%s`. Un-ignore only the profile folder: "
+                          "replace a `.claude/` line with these lines in the repo's .gitignore (they expose only the "
+                          "profile folder; every other .claude file stays ignored):\n  %s"
+                          % (where, pattern, "\n  ".join(NEGATION_LINES)))
+        raise Refused("the profile is ignored by git: %s has the line `%s`. Lines in the repo's .gitignore cannot "
+                      "undo a rule on the whole `.claude/` folder in another file, so replace that line there with "
+                      "these lines (they expose only the profile folder; every other .claude file stays "
+                      "ignored):\n  %s" % (where, pattern, "\n  ".join(NEGATION_LINES)))
+    if ignored.returncode != 1:
+        raise Refused("git check-ignore could not decide about the profile path: %s"
+                      % (ignored.stderr.strip() or "exit %d" % ignored.returncode))
+    if not _inside(top, target):
+        raise Refused("the profile path resolves outside the repo (%s); nothing was written" % os.path.realpath(target))
+    old = read_text(target)
+    try:
+        new = profilelines.merge_profile(old, draft, repoid.main_checkout_name(top))
+    except profilelines.ProfileError as exc:
+        raise Refused(str(exc))
+    return [(target, old, new)]
+
+
+def profile_backup_dir(env, cwd):
+    """`<config dir>/orchestrator-backups/<host>/<owner>/<repo>/`, or `_local/<path_key>/` for a repo with no usable
+    remote (or an ambiguous one): never inside the repo."""
+    key = repoid.repo_key(repo_top(cwd))
+    base = os.path.join(config.config_dir(env), "orchestrator-backups")
+    if "ambiguous" in key or key.get("host") is None:
+        return os.path.join(base, "_local", repoid._path_key(repo_top(cwd), subprocess.run))
+    return os.path.join(base, key["host"], *key["owner"].split("/"), key["repo"])
+
+
+def plan_profile_local(env, cwd, source):
+    """[(path, old, new)] for `write-profile-local`: the personal file with the draft merged in."""
+    draft = _checked_draft(source, True)
+    key = repoid.repo_key(cwd)
+    if "ambiguous" in key:
+        raise Refused("the remote is ambiguous (%s), so there is no one personal file. Settle it with `gh repo "
+                      "set-default <owner>/<repo>` or `git config remote.<name>.gh-resolved base`, then run this again"
+                      % ", ".join(key["ambiguous"]))
+    target = repoid.personal_profile_path(env, cwd)
+    probe = os.path.dirname(os.path.realpath(target))
+    while probe and not os.path.exists(probe):
+        probe = os.path.dirname(probe)
+    inside = _git(probe, ["rev-parse", "--is-inside-work-tree"])
+    if inside.returncode == 0 and inside.stdout.strip() == "true":
+        ignored = _git(probe, ["check-ignore", "-q", "--", os.path.realpath(target)])
+        if ignored.returncode not in (0, 1):
+            raise Refused("git check-ignore could not decide whether the personal file is ignored: %s"
+                          % (ignored.stderr.strip() or "exit %d" % ignored.returncode))
+        if ignored.returncode == 1:
+            top = _git(probe, ["rev-parse", "--show-toplevel"]).stdout.strip()
+            raise Refused("the personal file would sit inside a git work tree that does not ignore it. Add the line "
+                          "`orchestrator-profiles/` to that work tree's .gitignore (%s), then run this again"
+                          % os.path.join(os.path.basename(top) or "the work tree", ".gitignore"))
+    old = read_text(target)
+    try:
+        new = profilelines.merge_personal(old, draft)
+    except profilelines.ProfileError as exc:
+        raise Refused(str(exc))
+    return [(target, old, new)]
+
+
+def plan_remove_policy(env, source):
+    """[(path, old, new)] for `remove-policy`: each listed line's first occurrence removed, with the indented
+    continuation lines of a wrapped bullet; no other line changes. A continuation line may also be listed on its own."""
+    wanted = [ln for ln in _read_draft(source).splitlines() if ln.strip()]
+    path = policy_path(env)
+    old = read_text(path)
+    lines = (old or "").splitlines(True)
+    stripped = [ln.rstrip("\r\n") for ln in lines]
+    followers = {}  # a bullet's line index -> the indexes of its continuation lines
+    idx = 0
+    for _key, group in policy_groups(stripped):
+        followers[idx] = list(range(idx + 1, idx + len(group)))
+        idx += len(group)
+    listed, taken, absent = set(), set(), []
+    for want in wanted:
+        for idx, line in enumerate(stripped):
+            if idx not in listed and line == want.rstrip("\r\n"):
+                listed.add(idx)
+                taken.add(idx)
+                taken.update(followers.get(idx, ()))
+                break
+        else:
+            absent.append(want)
+    if absent and taken:
+        raise Refused("%d of the %d listed policy lines are not in the policy; nothing was changed. Run the drafting "
+                      "again so the list matches the file" % (len(absent), len(wanted)))
+    if not taken:
+        return [(path, old, old)]
+    return [(path, old, "".join(line for idx, line in enumerate(lines) if idx not in taken))]

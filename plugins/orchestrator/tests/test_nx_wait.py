@@ -1,0 +1,895 @@
+"""Tests for the opt-in Nx wait hook (plugins/orchestrator-nx/hooks/nx_wait.py) and `orch-nx-lane names-nx`.
+
+The hook runs against a temporary copy of the nx plugin whose bin/orch-nx-lane is a stub: `names-nx` execs the real
+script (one match definition, exercised for real), and `wait` logs the call and then behaves as the test says (free at
+once, free after a delay, or held until its --timeout). Every behaviour test has a control: the same input with the
+switch or the condition flipped, which must produce the opposite result.
+"""
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CORE = os.path.dirname(HERE)
+NX = os.path.join(os.path.dirname(CORE), "orchestrator-nx")
+REAL_LANE = os.path.join(NX, "bin", "orch-nx-lane")
+sys.path.insert(0, os.path.join(CORE, "lib"))
+sys.path.insert(0, os.path.join(NX, "hooks"))
+sys.dont_write_bytecode = True
+import nx_wait  # noqa: E402  (the pure functions: analyse, pieces)
+
+with open(os.path.join(NX, ".claude-plugin", "plugin.json"), encoding="utf-8") as _fh:
+    CFG = json.load(_fh)["userConfig"]
+with open(os.path.join(NX, "hooks", "hooks.json"), encoding="utf-8") as _fh:
+    HOOK_TIMEOUT = json.load(_fh)["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"]
+
+STUB = """#!/bin/sh
+echo "$@" >> "$STUB_LOG"
+case $1 in
+    names-nx) [ -z "${STUB_NAMES_FAIL:-}" ] || { echo bad >&2; exit 3; }; exec "$REAL_LANE" "$@" ;;
+    wait)
+        case ${STUB_WAIT:-free} in
+            free) exit 0 ;;
+            slow) sleep 1; exit 0 ;;
+            held) echo "orch-lane: waiting for the lane; held by:" >&2; echo "4242 node /x/node_modules/.bin/nx build" >&2
+                  echo "orch-lane: timed out; the lane is still held by:" >&2; echo "4242 node /x/node_modules/.bin/nx build" >&2
+                  echo "    cwd /work/tree-a" >&2; exit 124 ;;
+            broken) echo "boom" >&2; exit 7 ;;
+        esac ;;
+esac
+exit 2
+"""
+
+
+class HookCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root = os.path.join(self.tmp, "orchestrator-nx")
+        shutil.copytree(NX, self.root, ignore=shutil.ignore_patterns("skills"))
+        stub = os.path.join(self.root, "bin", "orch-nx-lane")
+        with open(stub, "w") as fh:
+            fh.write(STUB)
+        os.chmod(stub, os.stat(stub).st_mode | stat.S_IXUSR)
+        self.log = os.path.join(self.tmp, "stub.log")
+        open(self.log, "w").close()
+        self.env = {}
+
+    def run_hook(self, command, background=False, tool="Bash", **opts):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_PLUGIN_OPTION_")}
+        env.update({"CLAUDE_PLUGIN_ROOT": self.root, "STUB_LOG": self.log, "REAL_LANE": REAL_LANE,
+                    "CLAUDE_CONFIG_DIR": os.path.join(self.tmp, "cfg")})
+        env.update(self.env)
+        payload = {"hook_event_name": "PreToolUse", "tool_name": tool,
+                   "tool_input": {"command": command, "run_in_background": background}}
+        if opts.get("cwd"):
+            payload["cwd"] = opts["cwd"]
+        res = subprocess.run([sys.executable, "-B", os.path.join(self.root, "hooks", "nx_wait.py")],
+                             input=json.dumps(payload) if opts.get("raw") is None else opts["raw"],
+                             capture_output=True, text=True, env=env, timeout=60)
+        return res
+
+    def on(self, **extra):
+        self.env["CLAUDE_PLUGIN_OPTION_NX_WAIT_ENABLED"] = "true"
+        for k, v in extra.items():
+            self.env["CLAUDE_PLUGIN_OPTION_" + k.upper()] = v
+
+    def calls(self):
+        with open(self.log) as fh:
+            return fh.read().splitlines()
+
+    def waited(self):
+        return [c for c in self.calls() if c.startswith("wait")]
+
+
+class ManifestShape(unittest.TestCase):
+    def test_keys_and_defaults(self):
+        self.assertEqual(sorted(CFG), ["nx_wait_enabled", "nx_wait_extra_match", "nx_wait_seconds"])
+        self.assertEqual((CFG["nx_wait_enabled"]["type"], CFG["nx_wait_enabled"]["default"]), ("boolean", False))
+        self.assertEqual((CFG["nx_wait_extra_match"]["type"], CFG["nx_wait_extra_match"]["default"]), ("string", ""))
+        self.assertEqual(CFG["nx_wait_seconds"]["type"], "number")
+        for key, opt in CFG.items():
+            self.assertTrue(opt.get("title") and opt.get("description"), key)
+
+    def test_wait_seconds_default_below_hook_timeout(self):
+        self.assertLess(CFG["nx_wait_seconds"]["default"], HOOK_TIMEOUT)
+
+
+class NamesNx(unittest.TestCase):
+    def names(self, text):
+        return subprocess.run([REAL_LANE, "names-nx"], input=text, capture_output=True, text=True,
+                              env=dict(os.environ, PATH=os.path.join(CORE, "bin") + os.pathsep + os.environ["PATH"])).returncode
+
+    def test_matches_and_controls(self):
+        for text in ("pnpm nx build web", "pnpm exec nx test api", "npx nx@21.4.1 lint", "./node_modules/.bin/nx run-many -t test"):
+            self.assertEqual(self.names(text), 0, text)
+        for text in ("ls -la", "git status", "pnpm nx serve web", "pnpm nx mcp", "echo hello"):
+            self.assertEqual(self.names(text), 1, text)
+
+    def test_each_exclude_is_live(self):
+        # EX2 (`<project>:serve`) and EX3 (`-t serve`) drop a dev server; a build next to them is still a lane user
+        for text in ("pnpm nx run web:serve", "pnpm nx run-many -t serve"):
+            self.assertEqual(self.names(text), 1, text)
+        for text in ("pnpm nx run web:build", "pnpm nx run-many -t build", "pnpm nx run-many -t serve,lint"):
+            self.assertEqual(self.names(text), 0, text)
+
+    def test_any_line_counts(self):
+        self.assertEqual(self.names("ls\npnpm nx build\n"), 0)
+        self.assertEqual(self.names("ls\ngit log\n"), 1)
+
+
+class Gate(HookCase):
+    def test_off_by_default_never_calls_lane(self):
+        r = self.run_hook("pnpm nx build web")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(self.calls(), [])
+
+    def test_switch_false_never_calls_lane(self):
+        self.env["CLAUDE_PLUGIN_OPTION_NX_WAIT_ENABLED"] = "false"
+        self.run_hook("pnpm nx build web")
+        self.assertEqual(self.calls(), [])
+
+    def test_control_switch_true_calls_lane(self):
+        self.on()
+        self.run_hook("pnpm nx build web")
+        self.assertEqual(len(self.waited()), 1)
+
+    def test_unparseable_switch_is_off(self):
+        self.env["CLAUDE_PLUGIN_OPTION_NX_WAIT_ENABLED"] = "yes"
+        self.run_hook("pnpm nx build web")
+        self.assertEqual(self.calls(), [])
+
+
+class Behaviour(HookCase):
+    def setUp(self):
+        super().setUp()
+        self.on()
+
+    def test_non_nx_returns_at_once(self):
+        self.env["STUB_WAIT"] = "held"
+        r = self.run_hook("git status && ls")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(self.waited(), [])
+
+    def test_non_bash_tool_ignored(self):
+        self.run_hook("pnpm nx build", tool="Read")
+        self.assertEqual(self.calls(), [])
+
+    def test_nx_lane_clear_allows(self):
+        r = self.run_hook("pnpm nx build web")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(len(self.waited()), 1)
+
+    def test_nx_lane_clearing_after_a_delay_allows(self):
+        self.env["STUB_WAIT"] = "slow"
+        r = self.run_hook("pnpm nx build web")
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(len(self.waited()), 1)
+
+    def test_wait_timeout_blocks_with_holders_and_advice(self):
+        self.env["STUB_WAIT"] = "held"
+        r = self.run_hook("pnpm nx build web")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("4242 node /x/node_modules/.bin/nx build", r.stderr)
+        self.assertIn("cwd /work/tree-a", r.stderr)
+        self.assertIn("orch-nx-lane run --", r.stderr)  # the retry advice
+
+    def test_wrapped_in_lane_run_passes_through(self):
+        self.env["STUB_WAIT"] = "held"
+        for cmd in ("orch-nx-lane run -- pnpm nx test", "orch-lane run nx --match node -- pnpm nx test",
+                    "cd /x && orch-nx-lane run --timeout 600 -- pnpm nx build"):
+            r = self.run_hook(cmd)
+            self.assertEqual(r.returncode, 0, cmd)
+        self.assertEqual(self.waited(), [])
+        # control: the same text unwrapped is held
+        self.assertEqual(self.run_hook("pnpm nx test").returncode, 2)
+
+    def test_path_qualified_and_quoted_wrapper_passes_through(self):
+        self.env["STUB_WAIT"] = "held"
+        for cmd in ('/abs/bin/orch-nx-lane run -- nx test', '"$CLAUDE_PLUGIN_ROOT"/bin/orch-nx-lane run -- pnpm nx build',
+                    "orch-nx-lane run -- sh -c 'pnpm nx lint && pnpm nx build'"):
+            self.assertEqual(self.run_hook(cmd).returncode, 0, cmd)
+        self.assertEqual(self.waited(), [])
+        # control: a quoted separator does not hide a bare nx call after the real one
+        self.assertEqual(self.run_hook("echo 'a && b' && pnpm nx build").returncode, 2)
+
+    def test_wrapper_text_that_is_not_at_command_position_does_not_pass(self):
+        self.env["STUB_WAIT"] = "held"
+        for cmd in ("pnpm nx build # orch-nx-lane run -- x", "echo $(orch-lane run x -- y) nx build",
+                    'pnpm nx build --note "orch-lane run"'):
+            self.assertEqual(self.run_hook(cmd).returncode, 2, cmd)
+        self.assertEqual(self.run_hook("CI=1 orch-nx-lane run -- pnpm nx build").returncode, 0)  # control: env words allowed
+
+    def test_block_message_names_holders_once(self):
+        self.env["STUB_WAIT"] = "held"
+        self.assertEqual(self.run_hook("pnpm nx build").stderr.count("4242 node"), 1)
+
+    def test_infinite_seconds_falls_back_to_default(self):
+        self.on(nx_wait_seconds="inf")
+        self.run_hook("pnpm nx build")
+        self.assertEqual(self.waited(), ["wait --timeout %d" % CFG["nx_wait_seconds"]["default"]])
+
+    def test_wrapped_segment_does_not_hide_a_bare_one(self):
+        self.env["STUB_WAIT"] = "held"
+        r = self.run_hook("orch-nx-lane run -- pnpm nx lint && pnpm nx build")
+        self.assertEqual(r.returncode, 2)
+
+    def test_dev_server_then_build_is_held(self):
+        self.env["STUB_WAIT"] = "held"
+        self.assertEqual(self.run_hook("pnpm nx serve web & pnpm nx build").returncode, 2)
+        self.assertEqual(self.run_hook("pnpm nx serve web").returncode, 0)  # control: a lone dev server is no lane user
+
+    def test_extra_match_only_when_configured(self):
+        self.env["STUB_WAIT"] = "held"
+        self.assertEqual(self.run_hook("git commit -m x").returncode, 0)
+        self.assertEqual(self.waited(), [])
+        self.on(nx_wait_extra_match="^git (commit|push)")
+        self.assertEqual(self.run_hook("git commit -m x").returncode, 2)
+        self.assertEqual(self.run_hook("git status").returncode, 0)  # control: the regex does not match everything
+
+    def test_bad_extra_regex_fails_open_with_note(self):
+        self.on(nx_wait_extra_match="(")
+        r = self.run_hook("git commit -m x")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("nx wait hook", json.loads(r.stdout)["systemMessage"])
+
+    def test_background_flag_changes_nothing_one_wait_per_start(self):
+        self.env["STUB_WAIT"] = "held"
+        self.assertEqual(self.run_hook("pnpm nx build", background=True).returncode, 2)
+        self.env["STUB_WAIT"] = "free"
+        self.assertEqual(self.run_hook("pnpm nx build", background=True).returncode, 0)
+        self.assertEqual(len(self.waited()), 2)  # one wait per start, never one per later poll
+
+    def test_wait_gets_configured_seconds(self):
+        self.on(nx_wait_seconds="20")
+        self.run_hook("pnpm nx build")
+        self.assertEqual(self.waited(), ["wait --timeout 20"])
+
+    def test_wait_seconds_clamped_below_hook_timeout(self):
+        self.on(nx_wait_seconds=str(HOOK_TIMEOUT * 10))
+        self.run_hook("pnpm nx build")
+        secs = int(self.waited()[0].split()[-1])
+        self.assertLess(secs, HOOK_TIMEOUT)
+        self.on(nx_wait_seconds="5")  # control: a small value is passed as given
+        self.run_hook("pnpm nx build")
+        self.assertEqual(self.waited()[-1], "wait --timeout 5")
+
+    def test_default_seconds_come_from_manifest(self):
+        self.run_hook("pnpm nx build")
+        self.assertEqual(self.waited(), ["wait --timeout %d" % CFG["nx_wait_seconds"]["default"]])
+
+    def test_lane_error_fails_open_with_visible_note(self):
+        self.env["STUB_WAIT"] = "broken"
+        r = self.run_hook("pnpm nx build")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("nx wait hook", json.loads(r.stdout)["systemMessage"])
+
+    def test_names_nx_error_fails_open_with_visible_note(self):
+        self.env["STUB_NAMES_FAIL"] = "1"
+        self.env["STUB_WAIT"] = "held"
+        r = self.run_hook("pnpm nx build")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("names-nx failed", json.loads(r.stdout)["systemMessage"])
+        self.assertEqual(self.waited(), [])
+
+    def test_missing_lane_tool_fails_open_with_visible_note(self):
+        os.remove(os.path.join(self.root, "bin", "orch-nx-lane"))
+        r = self.run_hook("pnpm nx build")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("nx wait hook", json.loads(r.stdout)["systemMessage"])
+
+    def test_bad_stdin_fails_open(self):
+        r = self.run_hook("", raw="not json")
+        self.assertEqual(r.returncode, 0)
+
+
+class SlotsEndToEnd(HookCase):
+    """The hook with the REAL orch-nx-lane and orch-lane over a fake process table: ORCH_NX_LANE_SLOTS in the hook's
+    environment (set through settings.json `env`) decides whether one running job holds the lane."""
+
+    LAUNCHER = "9001 1 /usr/local/bin/node /w/.pnpm/bin/pnpm nx build a"
+    CHILD = "9002 9001 /usr/local/bin/node /w/node_modules/.bin/nx build a"  # the launcher's child: one job together
+    OTHER = "9003 1 /usr/local/bin/node /w/node_modules/.bin/nx test b"
+
+    def setUp(self):
+        super().setUp()
+        self.on(nx_wait_seconds="1")
+        shutil.copy(REAL_LANE, os.path.join(self.root, "bin", "orch-nx-lane"))
+        core_bin = os.path.join(self.tmp, "orchestrator", "bin")
+        os.makedirs(core_bin)
+        shutil.copy(os.path.join(CORE, "bin", "orch-lane"), core_bin)
+        self.table = os.path.join(self.tmp, "ps-table")
+        psbin = os.path.join(self.tmp, "psbin")
+        os.makedirs(psbin)
+        real_ps = shutil.which("ps")
+        with open(os.path.join(psbin, "ps"), "w") as fh:
+            fh.write('#!/bin/sh\ncase "$*" in *-A*) cat "%s" ;; *) exec "%s" "$@" ;; esac\n' % (self.table, real_ps))
+        os.chmod(os.path.join(psbin, "ps"), 0o755)
+        self.env["PATH"] = psbin + os.pathsep + os.environ["PATH"]
+        self.env["ORCH_LANE_DIR"] = os.path.join(self.tmp, "locks")
+
+    def table_of(self, *lines):
+        with open(self.table, "w") as fh:
+            fh.write("\n".join(lines) + "\n")
+
+    def test_slots_two_allows_with_one_job(self):
+        self.table_of(self.LAUNCHER, self.CHILD)
+        self.env["ORCH_NX_LANE_SLOTS"] = "2"
+        r = self.run_hook("pnpm nx build web")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+
+    def test_control_unset_waits_and_times_out(self):
+        self.table_of(self.LAUNCHER, self.CHILD)
+        r = self.run_hook("pnpm nx build web")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("9002 /usr/local/bin/node", r.stderr)
+
+    def test_control_empty_means_one(self):
+        self.table_of(self.LAUNCHER, self.CHILD)
+        self.env["ORCH_NX_LANE_SLOTS"] = ""
+        self.assertEqual(self.run_hook("pnpm nx build web").returncode, 2)
+
+    def test_control_two_jobs_at_two_slots_still_blocks(self):
+        self.table_of(self.LAUNCHER, self.CHILD, self.OTHER)
+        self.env["ORCH_NX_LANE_SLOTS"] = "2"
+        self.assertEqual(self.run_hook("pnpm nx build web").returncode, 2)
+
+    def test_bad_value_fails_open_with_a_note_naming_the_variable(self):
+        self.table_of(self.LAUNCHER, self.CHILD, self.OTHER)  # held: only a failed lane call lets the call through
+        for bad in ("0", "65", "two", "1.5", " 2"):
+            self.env["ORCH_NX_LANE_SLOTS"] = bad
+            r = self.run_hook("pnpm nx build web")
+            self.assertEqual(r.returncode, 0, bad)
+            self.assertIn("ORCH_NX_LANE_SLOTS", json.loads(r.stdout)["systemMessage"], bad)
+
+
+class CoreLocation(HookCase):
+    def test_core_bin_found_as_sibling_directory(self):
+        self.on()
+        sib = os.path.join(self.tmp, "orchestrator", "bin")
+        os.makedirs(sib)
+        shutil.copy(os.path.join(CORE, "bin", "orch-lane"), sib)
+        stub = os.path.join(self.root, "bin", "orch-nx-lane")
+        with open(stub, "w") as fh:
+            fh.write("#!/bin/sh\nif [ \"$1\" = names-nx ]; then exec \"$REAL_LANE\" \"$@\"; fi\ncommand -v orch-lane >> \"$STUB_LOG\"\n")
+        os.chmod(stub, 0o755)
+        self.run_hook("pnpm nx build")
+        self.assertIn(os.path.join(sib, "orch-lane"), self.calls())
+
+    def test_core_bin_found_via_installed_plugins_when_not_on_path(self):
+        self.on()
+        cfg = os.path.join(self.tmp, "cfg", "plugins")
+        core = os.path.join(self.tmp, "somewhere", "orchestrator")
+        os.makedirs(cfg)
+        os.makedirs(os.path.join(core, "bin"))
+        shutil.copy(os.path.join(CORE, "bin", "orch-lane"), os.path.join(core, "bin", "orch-lane"))
+        with open(os.path.join(cfg, "installed_plugins.json"), "w") as fh:
+            json.dump({"version": 2, "plugins": {"orchestrator@mp": [{"installPath": core}]}}, fh)
+        # the stub records PATH so the test can see the core's bin was put on it
+        stub = os.path.join(self.root, "bin", "orch-nx-lane")
+        with open(stub, "w") as fh:
+            fh.write("#!/bin/sh\nif [ \"$1\" = names-nx ]; then exec \"$REAL_LANE\" \"$@\"; fi\ncommand -v orch-lane >> \"$STUB_LOG\"\n")
+        os.chmod(stub, 0o755)
+        self.run_hook("pnpm nx build")
+        self.assertIn(os.path.join(core, "bin", "orch-lane"), self.calls())
+
+
+BT = chr(96)
+RUN = "pnpm nx build web"  # a real Nx run: the control for every text that only mentions it
+
+
+def doc(owner, *body, end="EOF"):
+    """A command line `owner` followed by a heredoc body and its terminator line."""
+    return "\n".join([owner] + list(body) + [end])
+
+
+class DataSkip(HookCase):
+    """A call whose Nx mentions are all data is not waited for; every call that runs Nx still waits. The lane is held
+    throughout, so a wait shows as exit 2. Every test pairs its pass case with a control that waits (or the reverse)."""
+
+    def setUp(self):
+        super().setUp()
+        self.on()
+        self.env["STUB_WAIT"] = "held"
+
+    def waits(self, cmd):
+        return self.run_hook(cmd).returncode == 2
+
+    def kept(self, cmd):
+        return nx_wait.analyse(cmd)[0]
+
+    def passes(self, cmd, control, kept=()):
+        self.assertFalse(self.waits(cmd), "should pass: %r" % cmd)
+        self.assertEqual(self.kept(cmd), list(kept), cmd)
+        self.assertTrue(self.waits(control), "control should wait: %r" % control)
+
+    def holds(self, cmd, control):
+        self.assertTrue(self.waits(cmd), "should wait: %r" % cmd)
+        self.assertTrue(self.kept(cmd), cmd)
+        self.assertFalse(self.waits(control), "control should pass: %r" % control)
+
+    # --- data commands and data heredocs -------------------------------------------------------------------------
+    def test_plain_data_commands_pass(self):
+        for cmd in ('git commit -m "fix nx cache"', "printf '%s\\n' 'pnpm nx build web'", "grep -rn nx docs/",
+                    "ls packages/nx", "command -v nx", "echo nx", "(grep -rn nx docs/)", "gh pr comment 1 --body 'ran %spnpm nx test web%s green'" % (BT, BT)):
+            self.assertFalse(self.waits(cmd), cmd)
+            self.assertEqual(self.kept(cmd), [], cmd)
+        self.assertFalse(self.waits("{ echo nx; }"))  # a lone `}` piece is kept but names nothing
+        for text in ("fix nx cache", "pnpm nx test web"):
+            self.assertTrue(self.waits(text), text)  # control: the same words as the command
+
+    def test_records_commands_are_data_even_when_the_records_path_names_nx(self):
+        path = "/p/nx/records"
+        for cmd in ("orch-workspace-mark --dir %s --token t" % path, "orch-questions list --dir %s --count" % path):
+            self.assertEqual(self.kept(cmd), [], cmd)  # dropped as data before the match
+        control = "orch-other --dir %s --token t" % path  # control: a command off the data list is kept for the match
+        self.assertEqual(self.kept(control), [control])
+
+    def test_heredoc_file_write_then_handover_passes(self):
+        body = "ran pnpm nx affected -t test"
+        write = doc("cat > f <<'EOF'", body) + "\norch-inbox write --dir /x --from me --file f"
+        self.passes(write, doc("bash <<'EOF'", body))
+        same_line = doc("cat > f <<'EOF' && orch-inbox write --file f && git add f", body)
+        self.passes(same_line, doc("bash <<'EOF' && git add f", body))
+
+    def test_heredoc_delimiter_forms_pass(self):
+        for owner in ("cat > f << 'EOF'", "cat > f <<\\EOF", 'cat > f <<"EOF"', "cat > f <<EOF"):
+            self.passes(doc(owner, "ran " + RUN), doc(owner.replace("cat > f", "bash"), "ran " + RUN))
+        self.passes(doc("cat > f <<-EOF", "\t" + RUN, end="\tEOF"), doc("bash <<-EOF", "\t" + RUN, end="\tEOF"))
+        two = "cat > a <<'A' && cat > b <<'B'\n" + RUN + "\nA\nsecond " + RUN + "\nB"
+        self.passes(two, two.replace("cat > b", "bash"))
+
+    def test_commit_and_pr_body_idiom_passes(self):
+        commit = 'tools/leak-check.sh && git commit -m "$(cat <<\'EOF\'\nfix: cache\n\nran pnpm nx test web\nEOF\n)"'
+        self.passes(commit, "tools/leak-check.sh && pnpm nx test web", kept=["tools/leak-check.sh"])
+        spaced = 'git commit -m "$(cat <<\'EOF\'\nran pnpm nx test web\nEOF\n\n  )"'  # blank lines before the paren
+        self.passes(spaced, "ran pnpm nx test web")
+        pr = 'gh pr create --title t --body "$(cat <<\'EOF\'\n## Test plan\npnpm nx affected -t test\nEOF\n)"'
+        self.passes(pr, "pnpm nx affected -t test")
+        # control: with the close paren on the terminator's line it is not the idiom, the heredoc never ends
+        self.assertTrue(self.waits(commit.replace("EOF\n)", "EOF)")))
+
+    def test_multiline_dash_m_naming_nx_passes(self):
+        self.passes('git commit -m "fix: cache\n\nran pnpm nx test web"', "ran pnpm nx test web")
+
+    def test_commit_dash_F_stdin_heredoc_passes(self):
+        self.passes(doc("git commit -F - <<'EOF'", "ran pnpm nx test web"), doc("bash - <<'EOF'", "ran pnpm nx test web"))
+
+    def test_git_dash_C_commit_idiom_passes(self):
+        cmd = 'git -C /repo commit -m "$(cat <<\'EOF\'\nran pnpm nx test web\nEOF\n)"'
+        self.passes(cmd, cmd + "\n" + RUN)
+
+    def test_idiom_text_handed_to_a_non_data_program_waits(self):
+        idiom = '"$(cat <<\'EOF\'\n%s\nEOF\n)"' % RUN
+        for cmd in ("$(cat <<'EOF'\n%s\nEOF\n)" % RUN, "ssh host " + idiom, "sudo " + idiom, "pnpm exec " + idiom,
+                    "echo %s | ssh host" % idiom):
+            self.assertTrue(self.waits(cmd), cmd)
+        self.assertFalse(self.waits("git commit -m " + idiom))  # control: a data program receives it
+
+    def test_unquoted_idiom_delimiter_still_waits(self):
+        # an unquoted delimiter expands the body, so a substitution in it can run Nx; the quoted form is plain data
+        body = "ran $(pnpm nx show projects)"
+        self.holds('git commit -m "$(cat <<EOF\n%s\nEOF\n)"' % body, 'git commit -m "$(cat <<\'EOF\'\n%s\nEOF\n)"' % body)
+        # an unquoted delimiter over a substitution-free body is data too (the spec's data-body test)
+        plain = 'git commit -m "$(cat <<EOF\nran pnpm nx test web\nEOF\n)"'
+        self.passes(plain, "pnpm nx test web")
+
+    def test_heredoc_operator_without_a_body_matches_raw(self):
+        self.holds("cat > f <<'EOF' && echo fix nx cache", "cat > f && echo fix nx cache")  # nothing to read: raw
+        self.assertFalse(self.waits("cat > f <<'EOF' && echo fix cache"))
+
+    def test_here_string_is_not_a_heredoc(self):
+        self.passes("grep x <<< 'pnpm nx build web'", "pnpm nx build web")
+        self.holds("cat <<< hello\n" + RUN, "cat <<< hello")
+
+    def test_nx_after_data_heredoc_waits(self):
+        data = doc("cat > f <<'EOF'", "it's a \"note\"", "more")
+        self.holds(data + "\n" + RUN, data)
+        self.assertTrue(self.waits(RUN))  # control C0: the Nx line alone
+
+    # --- the owner and executor rules ----------------------------------------------------------------------------
+    def test_heredoc_owned_by_executor_waits(self):
+        data_owner = doc("cat <<'EOF'", RUN)
+        self.assertFalse(self.waits(data_owner))
+        for owner, body in (("sudo bash <<'EOF'", [RUN]), ("/bin/bash <<'EOF'", [RUN]), ("env CI=1 bash <<'EOF'", [RUN]),
+                            ("python3.11 <<'EOF'", ["import os", "os.system('%s')" % RUN]), ("time sh <<'EOF'", [RUN]),
+                            ("docker exec -i c sh <<'EOF'", [RUN]), ("parallel <<'EOF'", [RUN, "pnpm nx build api"])):
+            self.assertTrue(self.waits(doc(owner, *body)), owner)
+
+    def test_heredoc_read_by_a_non_executor_owner_waits(self):
+        # ssh and the like read the body as commands but are not executor words: the owner rule keeps the body
+        self.holds(doc("ssh host <<'EOF'", RUN), doc("cat <<'EOF'", RUN))
+        self.holds(doc("kubectl exec -i pod -- cat <<'EOF' | ssh host", RUN), doc("cat <<'EOF' | tee f", RUN))
+
+    def test_data_piped_into_a_program_off_the_list_waits(self):
+        for sink in ("ssh host", "$SHELL", "${SHELL}", "while read c; do $c; done", "make -f -", "bun run -", "su root"):
+            self.assertTrue(self.waits("echo '%s' | %s" % (RUN, sink)), sink)
+        self.assertTrue(self.waits("cat <<'EOF' | ssh host\n%s\nEOF" % RUN))
+        self.assertTrue(self.waits("echo '%s' |& ssh host" % RUN))
+        for ok in ("echo '%s' | tee f" % RUN, "grep -rn nx docs/ | wc -l", "echo '%s' || echo failed" % RUN):  # control: data sinks
+            self.assertFalse(self.waits(ok), ok)
+
+    def test_leading_assignment_makes_a_piece_raw(self):
+        for cmd in ("GIT_EDITOR='%s' git commit" % RUN, "PAGER='%s' git log" % RUN, "CI=1 grep -rn nx docs/"):
+            self.assertTrue(self.waits(cmd), cmd)
+        self.assertFalse(self.waits("git commit -m x"))  # control: the same program without the variable
+
+    def test_command_is_data_only_with_v(self):
+        self.holds("command pnpm nx build web", "command -v pnpm")
+
+    def test_data_piped_to_python_waits(self):
+        self.holds("echo 'import os; os.system(\"%s\")' | python3" % RUN, "echo 'import os' | tee f")
+
+    def test_echo_piped_to_prefixed_shell_waits(self):
+        for shell in ("sudo sh", "/bin/sh", "bash"):
+            self.assertTrue(self.waits("echo '%s' | %s" % (RUN, shell)), shell)
+        self.assertFalse(self.waits("echo '%s' | tee f" % RUN))  # control
+
+    def test_executor_word_outside_first_position(self):
+        self.holds("cat <<'EOF' | bash\n%s\nEOF" % RUN, "cat <<'EOF' > f\n%s\nEOF" % RUN)
+        # `.` counts only as a first word: `git add .` is routine
+        self.passes(doc("cat > f <<'EOF'", RUN) + "\ngit add .", doc("cat > f <<'EOF'", RUN) + "\n. ./env.sh")
+
+    def test_executor_scan_reads_shell_words(self):
+        for cmd in ('git commit -m "bump node for nx cache"', "echo 'run python3 and nx'", 'git commit -m "use bash and nx"'):
+            self.assertFalse(self.waits(cmd), cmd)  # a quoted multi-word argument is one word
+        for cmd in ('echo "bash" nx', "echo bash nx", "echo python3 nx", "echo --shell=bash nx", "echo /usr/bin/node nx",
+                    "cat <<'EOF' | \"bash\"\n%s\nEOF" % RUN):
+            self.assertTrue(self.waits(cmd), cmd)  # a quoted single word is still a word
+
+    # --- a file the call writes and then uses ---------------------------------------------------------------------
+    def test_written_file_run_waits(self):
+        body = RUN
+        for cmd in (doc("cat > /tmp/g.sh <<'EOF'", body) + "\ntime bash /tmp/g.sh",
+                    doc("cat > g.sh <<'EOF'", body) + "\nchmod +x g.sh && ./g.sh",
+                    doc("tee /tmp/g.sh <<'EOF' >/dev/null", body) + "\n/tmp/g.sh",
+                    doc("cat > /tmp/g.mjs <<'EOF'", body) + "\npnpm tsx /tmp/g.mjs",
+                    "echo '%s' > g.sh\n./g.sh" % RUN):
+            self.assertTrue(self.waits(cmd), cmd)
+        self.assertTrue(self.waits(doc("cat > ./g.sh <<'EOF'", RUN) + "\n./g.sh"))  # ./ on both sides is the same file
+        for use in ("orch-inbox write --file f", "git add f"):  # control: the data-list hand-over passes
+            self.assertFalse(self.waits(doc("cat > f <<'EOF'", body) + "\n" + use), use)
+
+    def test_skill_diff_on_the_nx_presets_cache_folder_is_data(self):
+        # The command's arguments name the nx preset's version folder; it only prints, so nothing of it is kept.
+        path = "~/.claude/plugins/cache/orchestrator-marketplace/orchestrator-nx/abc123"
+        self.assertEqual(self.kept("orch-skill-diff --from %s" % path), [])
+        self.assertEqual(self.kept("orch-skill-diff %s %s2" % (path, path)), [])
+        # control: a command not on the data list keeps the same text
+        self.assertEqual(len(self.kept("orch-skill-differ --from %s" % path)), 1)
+        self.assertEqual(self.kept("orch-boot --dir %s" % path), [])
+        self.assertEqual(len(self.kept("orch-booty --dir %s" % path)), 1)
+        self.assertEqual(self.kept("orch-own-workspace --dir %s --continuation x" % path), [])
+        self.assertEqual(len(self.kept("orch-own-workspaces --dir %s" % path)), 1)
+
+    def test_write_without_a_space_and_reached_by_another_path_waits(self):
+        for cmd in ('echo "%s">run.sh; chmod +x run.sh; ./run.sh' % RUN, 'echo "%s" > scripts/run.sh; cd scripts && ./run.sh' % RUN,
+                    'echo "%s" > a; mv a b; ./b' % RUN, 'echo "%s" > a; cp a b; ./b' % RUN):
+            self.assertTrue(self.waits(cmd), cmd)
+        for cmd in ('echo "%s">run.sh' % RUN, 'echo "%s" > a; mv a b' % RUN):  # control: written, never run
+            self.assertFalse(self.waits(cmd), cmd)
+
+    def test_git_config_is_not_data(self):
+        self.holds('git config alias.b "!%s"; git b' % RUN, 'git status; git log')
+        self.assertFalse(self.waits("git config user.name Someone"))
+
+    # --- a file a tool runs by naming convention ------------------------------------------------------------------
+    def test_write_to_a_convention_file_waits(self):
+        for target in ("Makefile", "GNUmakefile", "rules.mk", "./sub/justfile", "package.json", "apps/web/project.json",
+                       "nx.json", "makefile"):
+            cmd = doc("cat > %s <<'EOF'" % target, "build:", "\t" + RUN) + "\nmake build"
+            self.assertTrue(self.waits(cmd), cmd)
+            self.assertTrue(self.waits(doc("cat > %s <<'EOF'" % target, "build:", "\t" + RUN)), target)  # never run in the call
+        for target in ("notes.md", "/tmp/msg", "Makefile.md"):  # control: any other file is data
+            self.assertFalse(self.waits(doc("cat > %s <<'EOF'" % target, "build:", "\t" + RUN) + "\nmake build"), target)
+
+    def test_more_convention_files_written_then_run_wait(self):
+        for target, run in (("Rakefile", "rake"), ("Taskfile.yml", "task build"), ("setup.py", "pip install ."),
+                            ("conftest.py", "pytest"), ("lefthook.yml", "lefthook run pre-commit"),
+                            (".pre-commit-config.yaml", "pre-commit run"), ("tox.ini", "tox"), ("Procfile", "foreman start"),
+                            ("build.gradle", "gradle build"), (".envrc", "direnv allow"), ("vite.config.ts", "vite build")):
+            cmd = "echo '%s' > %s && %s" % (RUN, target, run)
+            self.assertTrue(self.waits(cmd), cmd)
+            control = "echo '%s' > notes-%s.txt && %s" % (RUN, target.lstrip("."), run)  # the same call, an ordinary file
+            self.assertFalse(self.waits(control), control)
+
+    def test_every_listed_convention_name_matches_and_only_by_name(self):
+        for name in sorted(nx_wait.CONVENTION):
+            for target in (name, "sub/dir/" + name.upper() if name.isalpha() else "sub/" + name):
+                self.assertTrue(nx_wait.runs_by_convention(target, ""), target)
+            self.assertFalse(nx_wait.runs_by_convention(name + ".bak", ""), name)  # a different file
+        for target in ("a.mk", "vite.config.ts", "x.config.mjs"):
+            self.assertTrue(nx_wait.runs_by_convention(target, ""), target)
+        self.assertFalse(nx_wait.runs_by_convention("config.ts", ""))
+        self.assertGreaterEqual(len(nx_wait.CONVENTION), 50)
+
+    def test_routine_write_then_run_passes(self):
+        cmd = doc("cat > /tmp/msg <<'EOF'", "ran " + RUN) + "\ntools/leak-check.sh && git commit -F /tmp/msg"
+        self.assertFalse(self.waits(cmd))
+        self.assertEqual(self.kept(cmd), ["tools/leak-check.sh"])
+        self.assertTrue(self.waits(cmd.replace("tools/leak-check.sh", "/tmp/msg")))  # control: the piece names the file
+
+    def test_write_into_a_hooks_folder_waits(self):
+        for dest in (".husky/pre-commit", "./.husky/_/h", ".git/hooks/pre-push", "/repo/.git/hooks/pre-commit"):
+            self.assertTrue(self.waits(doc("cat > %s <<'EOF'" % dest, RUN)), dest)
+            self.assertTrue(self.waits("echo '%s' | tee %s" % (RUN, dest)), dest)
+        for dest in ("docs/hooks/pre-commit", ".github/hooks.md"):  # control: a folder that only looks like one
+            self.assertFalse(self.waits(doc("cat > %s <<'EOF'" % dest, RUN)), dest)
+
+    def test_write_into_the_configured_hooks_path_waits(self):
+        repo = os.path.join(self.tmp, "repo")
+        os.mkdir(repo)
+        self.env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        git = lambda *a: subprocess.run(["git", "-C", repo] + list(a), check=True, capture_output=True,
+                                        env=dict(os.environ, **self.env))
+        git("init", "-q", "-b", "main")
+        cmd = doc("cat > .githooks/pre-commit <<'EOF'", RUN)
+        self.assertFalse(self.run_hook(cmd, cwd=repo).returncode == 2)  # control: hooksPath not set, an ordinary file
+        git("config", "core.hooksPath", ".githooks")
+        self.assertEqual(self.run_hook(cmd, cwd=repo).returncode, 2)
+        self.assertEqual(self.run_hook(doc("cat > sub/.githooks/x <<'EOF'", RUN), cwd=repo).returncode, 2)
+        self.assertEqual(self.run_hook(doc("cat > githooks/x <<'EOF'", RUN), cwd=repo).returncode, 0)  # control
+        git("config", "core.hooksPath", os.path.join(self.tmp, "abs-hooks"))
+        self.assertEqual(self.run_hook(doc("cat > %s/abs-hooks/pre-push <<'EOF'" % self.tmp, RUN), cwd=repo).returncode, 2)
+        self.assertEqual(self.run_hook(doc("cat > %s/other/pre-push <<'EOF'" % self.tmp, RUN), cwd=repo).returncode, 0)  # control
+
+    def test_write_to_a_glob_waits(self):
+        for cmd in ("echo '%s' > scripts/*.sh" % RUN, "echo '%s' | tee run-?.sh" % RUN, "echo '%s' > a; cp a rules*" % RUN):
+            self.assertTrue(self.waits(cmd), cmd)
+        self.assertFalse(self.waits("echo '%s' > scripts/run.sh" % RUN))  # control
+
+    def test_dd_output_file_waits(self):
+        self.assertTrue(self.waits("echo '%s' > a; dd if=a of=hook" % RUN))
+        self.assertFalse(self.waits("echo '%s' > a; cp a hook" % RUN))  # control: cp to an ordinary name
+
+    def test_copy_or_move_destination_by_convention_waits(self):
+        for cmd in ("echo '%s' > a; cp a Makefile", "echo '%s' > a; mv a .husky/pre-commit", "echo '%s' > a; cp a .git/hooks/",
+                    "echo '%s' > a; mv a build.mk", "echo '%s' > a; cp -f a ./package.json"):
+            self.assertTrue(self.waits(cmd % RUN), cmd)
+        self.assertFalse(self.waits("echo '%s' > a; cp Makefile backup.txt" % RUN))  # control: a Makefile only read
+
+    def test_arrow_in_a_quoted_message_is_not_a_write(self):
+        for cmd in ('git commit -m "a -> [b] nx cache"', 'git commit -m "x => package.json nx cache"'):
+            self.assertFalse(self.waits(cmd), cmd)
+        for cmd in ("echo '%s' > [b]" % RUN, "echo '%s' > package.json" % RUN, "echo '%s' > 'package.json'" % RUN):
+            self.assertTrue(self.waits(cmd), cmd)  # control: the same targets as real redirects
+
+    def test_trailing_true_or_exit_is_data(self):
+        for tail in ("|| true", "|| :", "|| exit 1", "|| false"):
+            self.assertFalse(self.waits('git commit -m "fix nx cache" ' + tail), tail)
+        self.assertTrue(self.waits('git commit -m "fix nx cache" || pnpm nx build web'))  # control
+
+    def test_written_file_run_through_a_glob_waits(self):
+        self.assertTrue(self.waits("echo '%s' > run.sh && ./r*" % RUN))
+        self.assertTrue(self.waits("printf '%s\\n' > build.sh && sh ./b?ild.sh" % RUN))
+        self.assertFalse(self.waits("echo '%s' > run.sh && ./q*" % RUN))  # control: the glob cannot match the file
+
+    def test_hooks_path_absolute_and_target_relative_waits(self):
+        repo = os.path.join(self.tmp, "repo2")
+        os.mkdir(repo)
+        self.env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        for args in (("init", "-q", "-b", "main"), ("config", "core.hooksPath", os.path.join(repo, ".githooks"))):
+            subprocess.run(["git", "-C", repo] + list(args), check=True, capture_output=True, env=dict(os.environ, **self.env))
+        self.assertEqual(self.run_hook(doc("cat > .githooks/pre-commit <<'EOF'", RUN), cwd=repo).returncode, 2)
+        self.assertEqual(self.run_hook(doc("cat > docs/notes <<'EOF'", RUN), cwd=repo).returncode, 0)  # control
+
+    def test_escaped_space_before_hash_is_not_a_comment(self):
+        self.assertTrue(self.waits("echo a\\ #b; pnpm nx build web"))
+        self.assertFalse(self.waits("echo a #b; pnpm nx build web"))  # control: a real comment
+
+    def test_eleven_data_heredocs_still_pass(self):
+        cmd = "\n".join(doc("cat > f%d <<'EOF'" % i, RUN) for i in range(12))
+        self.assertFalse(self.waits(cmd))
+        self.assertTrue(self.waits(cmd.replace("cat > f11", "bash > f11")))  # control: one owner that is not data
+
+    def test_a_write_after_a_directory_change_waits(self):
+        w = "echo '%s' > pre-commit" % RUN
+        for cmd in ("cd .githooks && %s && cd .. && git commit -m x" % w, "pushd .githooks && %s" % w,
+                    "popd; %s" % w, "(cd .githooks && %s)" % w, "git -C sub status; %s" % w, "git --git-dir=g status; %s" % w,
+                    "git --work-tree=t status; %s" % w, "env -C .githooks true; %s" % w, "env --chdir=.githooks true; %s" % w,
+                    "x=$(cd d && pwd); %s" % w, "%s; cd .." % w):
+            self.assertTrue(self.waits(cmd), cmd)
+        for cmd in ("cd .githooks && git commit -m 'fix nx cache'", "git -C sub commit -m 'fix nx cache'",  # control: no write
+                    "cd d && git commit -m 'fix nx cache' 2>/dev/null", "%s && git commit -m x" % w):  # nor a mover
+            self.assertFalse(self.waits(cmd), cmd)
+
+    def test_the_directory_change_repro_in_a_configured_repo_waits(self):
+        repo = os.path.join(self.tmp, "repo3")
+        os.mkdir(repo)
+        self.env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        for args in (("init", "-q", "-b", "main"), ("config", "core.hooksPath", ".githooks")):
+            subprocess.run(["git", "-C", repo] + list(args), check=True, capture_output=True, env=dict(os.environ, **self.env))
+        write = "echo '%s' > .githooks/pre-commit && git commit -m x" % RUN
+        self.assertEqual(self.run_hook(write, cwd=repo).returncode, 2)  # control: resolvable, matched by the hooks rule
+        moved = "cd .githooks && echo '%s' > pre-commit && cd .. && git commit -m x" % RUN
+        self.assertEqual(self.run_hook(moved, cwd=repo).returncode, 2)
+        self.assertEqual(self.run_hook("git commit -m 'fix nx cache'", cwd=repo).returncode, 0)
+
+    def test_a_write_to_an_unresolvable_target_waits(self):
+        for cmd in ("echo '%s' > ~/.githooks/pre-commit" % RUN, "echo '%s' > $HOOKS/pre-commit" % RUN,
+                    "echo '%s' | tee \"$D/pre-commit\"" % RUN, "echo '%s' > a; cp a ~/x" % RUN):
+            self.assertTrue(self.waits(cmd), cmd)
+        self.assertFalse(self.waits("echo '%s' > pre-commit" % RUN))  # control: a plain relative target
+
+    def test_data_pieces_that_set_a_variable_a_later_piece_runs_wait(self):
+        for cmd in (": ${c:=pnpm nx build}; $c web", "echo ${t:=pnpm nx build} >/dev/null; $t web", "printf -v c 'pnpm nx build'; $c"):
+            self.assertTrue(self.waits(cmd), cmd)
+        self.assertTrue(self.waits('echo "${t:=pnpm nx build}" >/dev/null; $t web'))  # quoted: only the keep-raw rule sees it
+        for cmd in ("echo \"${HOME:-x} nx cache\"", "printf '%s' 'nx cache'"):  # control: no assignment
+            self.assertFalse(self.waits(cmd), cmd)
+
+    def test_ansi_c_quote_or_parameter_expansion_before_a_hash_goes_raw(self):
+        for cmd in ("echo ${x:- #}; %s" % RUN, "echo $'a\\' #'; %s" % RUN):
+            self.assertTrue(self.waits(cmd), cmd)
+        self.assertFalse(self.waits("echo a #b; %s" % RUN))  # control: a real comment
+
+    def test_escaped_backslash_before_closing_quote_leaves_the_redirect_real(self):
+        cmd = 'echo "all:\\tbuild\\\\" > Makefile; echo ' + RUN
+        self.assertTrue(self.waits(cmd), cmd)
+        self.assertFalse(self.waits('echo "say \\"hi\\"" > notes.md; echo done nx'))  # control: an escaped quote stays quoted
+
+    def test_hooks_path_set_in_the_same_call_waits(self):
+        cmd = "git config core.hooksPath .githooks && printf '%s' > .githooks/pre-commit && git commit -m x" % RUN
+        self.assertTrue(self.waits(cmd))
+        self.assertTrue(self.waits("printf '%s' > .githooks/pre-commit && git -c core.hooksPath=.githooks commit -m x" % RUN))
+        self.assertFalse(self.waits("printf '%s' > .githooks/pre-commit && git -c user.name=x commit -m x" % RUN))  # control
+
+    def test_written_file_reached_through_its_folder_waits(self):
+        for cmd in ("echo '%s' > scripts/x.sh && find scripts -type f -exec {} \\;" % RUN, "echo '%s' > d/t && run-parts d" % RUN,
+                    "echo '%s' > d/t && make -C d" % RUN):
+            self.assertTrue(self.waits(cmd), cmd)
+        self.assertFalse(self.waits("echo '%s' > d/t && git add d" % RUN))  # control: a data piece names the folder
+
+    def test_abbreviated_option_executors_wait(self):
+        for cmd in ("git fetch --upl='%s' origin" % RUN, "git push --rec='%s' origin" % RUN, "git push --ex='%s' origin" % RUN,
+                    "sort --compr='%s' f" % RUN):
+            self.assertTrue(self.waits(cmd), cmd)
+        for cmd in ("git log --grep='%s'" % RUN, "git commit --edit -m '%s'" % RUN, "sort --reverse '%s'" % RUN):  # control
+            self.assertFalse(self.waits(cmd), cmd)
+
+    def test_gh_extension_or_alias_is_not_data(self):
+        for cmd in ("gh extension exec %s" % RUN, "gh nx build web", "gh myalias %s" % RUN):
+            self.assertTrue(self.waits(cmd), cmd)
+        self.assertFalse(self.waits("gh pr comment 1 --body '%s'" % RUN))  # control: a built-in command group
+
+    # --- an option that names a program to run ----------------------------------------------------------------------
+    def test_option_value_executors_on_listed_programs_wait(self):
+        for cmd in ("rg --pre '%s' foo" % RUN, "rg --pre='%s' foo" % RUN, "rg --hostname-bin='%s' foo" % RUN, "git fetch --upload-pack='%s' origin" % RUN,
+                    "git push --receive-pack='%s' origin" % RUN, "git push --exec='%s' origin" % RUN,
+                    "git -c core.pager='%s' log" % RUN, "git -c core.sshCommand='%s' fetch" % RUN,
+                    "gh alias set b --shell '%s'" % RUN, "gh alias set b '!%s'" % RUN, "gh alias set -s b '%s'" % RUN,
+                    "sort --compress-program='%s' f" % RUN):
+            self.assertTrue(self.waits(cmd), cmd)
+        for cmd in ("rg '%s' docs/" % RUN, "git fetch origin '%s'" % RUN, "git push origin '%s'" % RUN,
+                    "git log --grep='%s'" % RUN, "gh alias set b 'pr list' --clobber", "gh alias list",
+                    "sort -u '%s'" % RUN):  # control: the same programs with the text as plain data
+            self.assertFalse(self.waits(cmd), cmd)
+
+    # --- keep raw -------------------------------------------------------------------------------------------------
+    def test_process_substitution_in_data_piece_waits(self):
+        for cmd in ("diff <(pnpm nx show projects) expected.txt", "jq . <(pnpm nx show project web --json)",
+                    "echo go | tee >(xargs pnpm nx build)", "cat =(pnpm nx show projects)",
+                    "echo go | tee >(pnpm nx build web)"):
+            self.assertTrue(self.waits(cmd), cmd)
+        self.assertFalse(self.waits("diff a b"))  # control
+
+    def test_comment_apostrophes_do_not_glue_pieces(self):
+        self.assertTrue(self.waits("echo start # don't skip\npnpm nx build web # it's slow"))
+        self.assertTrue(self.waits("echo start # dont skip\npnpm nx build web # its slow"))  # control
+        # a raw fallback keeps the ORIGINAL text, comment and all
+        raw = "echo '%s' | bash # run it" % RUN
+        self.assertEqual(self.kept(raw), nx_wait.pieces(raw))
+        self.assertIn("# run it", self.kept(raw)[-1])
+
+    def test_continuation_before_quoted_terminator(self):
+        cmd = doc("cat > /tmp/a <<'EOF'", "path\\", end="EOF") + "\n" + RUN + "\n" + doc("cat > /tmp/b <<'EOF'", "x")
+        self.assertTrue(self.waits(cmd))
+        self.assertTrue(self.waits(cmd.replace("path\\", "path")))  # control
+
+    def test_continuation_joins_words_so_a_split_nx_still_waits(self):
+        self.assertTrue(self.waits("pnpm \\\nnx build web"))
+        self.assertTrue(self.waits("pnpm n\\\nx build web"))  # the shell joins n and x into nx
+        self.assertFalse(self.waits("pnpm n\\\ny build web"))  # control
+        self.assertFalse(self.waits("echo \\\nhello"))
+
+    def test_assignment_substitution_and_rebase_exec_wait(self):
+        for cmd in ("NXBIN=./node_modules/.bin/nx; $NXBIN build web", 'echo "n: $(pnpm nx show projects | wc -l)"',
+                    "git rebase -x 'pnpm nx test web' main"):
+            self.assertTrue(self.waits(cmd), cmd)
+            self.assertTrue(self.waits(RUN))
+        self.assertFalse(self.waits("git rebase main"))
+
+    def test_keep_raw_rule_on_a_data_piece(self):
+        # each sits on a data-list piece, so only the keep-raw rule stops the drop
+        for cmd in ("echo don't run nx build", "echo $'a\\'b nx build'", "echo %spnpm nx show projects%s" % (BT, BT),
+                    "cat <<'EOF'\nfix nx cache"):
+            self.assertTrue(self.waits(cmd), cmd)
+        self.assertFalse(self.waits("echo it is fine"))  # control
+
+    def test_still_waits(self):
+        for cmd in ("nx build", "npx nx affected", "pnpm nx build", "pnpm exec nx test", "pnpm -F web exec nx build",
+                    "npm run nx -- affected", "yarn workspace web nx build", "./node_modules/.bin/nx build",
+                    "node node_modules/nx/bin/nx.js affected", "cross-env CI=1 nx build", "dotenv -e .env -- pnpm nx build",
+                    "corepack pnpm nx build", "find apps -exec nx build {} +", "watch -n 30 nx build",
+                    "git bisect run pnpm nx test", "$PM nx build", "FOO=1 nx build", "cd x && nx build",
+                    "(pnpm nx build web)", "for p in a b; do pnpm nx build $p; done", "if pnpm nx test; then echo ok; fi",
+                    "while ! nx test; do sleep 1; done", "! nx build", "pnpm \\\nnx build", "bash -lc 'pnpm nx build'",
+                    "docker exec c nx build", "ssh host nx build"):
+            self.assertTrue(self.waits(cmd), cmd)
+        self.assertFalse(self.waits("git status && ls"))  # control
+
+    def test_executor_rule_first_cases(self):
+        for cmd in (doc("cat > /tmp/g.sh <<'EOF'", RUN) + "\nbash /tmp/g.sh", "cat <<'EOF' | bash\n%s\nEOF" % RUN,
+                    "echo 'pnpm nx build' | bash", "cat > /tmp/r.md <<EOF\nprojects: $(pnpm nx show projects)\nEOF"):
+            self.assertTrue(self.waits(cmd), cmd)
+        self.assertFalse(self.waits(doc("cat > /tmp/r.md <<'EOF'", "projects: $(pnpm nx show projects)")))  # control: quoted
+
+    def test_script_file_limit_is_unchanged(self):
+        for cmd in ("cat x | bash", "bash x.sh", "source x.sh"):
+            self.assertFalse(self.waits(cmd), cmd)
+
+    def test_redirect_operators_leave_no_stray_piece(self):
+        self.assertFalse(self.waits("cat f 2>&1 | grep x &> /dev/null |& wc"))
+        self.assertTrue(self.waits("pnpm nx build web 2>&1 | grep x"))
+
+    def test_dev_server_excludes_still_apply(self):
+        self.assertFalse(self.waits("pnpm nx serve web"))
+        self.assertTrue(self.waits("pnpm nx serve web & pnpm nx build"))
+
+    # --- the extra match, applied before the drop ---------------------------------------------------------------
+    def test_extra_match_sees_commits_but_not_heredoc_bodies(self):
+        self.on(nx_wait_extra_match="^git (commit|push)")
+        self.assertTrue(self.waits('git commit -m "fix nx cache"'))
+        self.assertTrue(self.waits('git commit -m "$(cat <<\'EOF\'\nfix\nEOF\n)"'))
+        self.assertFalse(self.waits(doc("cat > f <<'EOF'", "git commit -m x")))
+        self.assertTrue(self.waits("git commit -m x"))  # control: the same line as a command
+        self.assertFalse(self.waits("orch-nx-lane run -- git commit -m x"))  # lane-wrapped does not start waiting
+        self.assertFalse(self.waits("FOO=1 git commit -m x"))  # pinned: `^git` does not match after an assignment
+
+    # --- the exception fallback -----------------------------------------------------------------------------------
+    def inprocess(self, command, scan=None):
+        import importlib.util
+        import contextlib
+        import io
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location("nx_wait_copy", os.path.join(self.root, "hooks", "nx_wait.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+        env = {"CLAUDE_PLUGIN_OPTION_NX_WAIT_ENABLED": "true", "STUB_LOG": self.log, "REAL_LANE": REAL_LANE, "STUB_WAIT": "held",
+               "CLAUDE_CONFIG_DIR": os.path.join(self.tmp, "cfg")}
+        with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", io.StringIO(payload)), \
+                contextlib.redirect_stderr(io.StringIO()):
+            if scan:
+                mod.scan = scan
+            return mod.main()
+
+    def test_prepass_exception_falls_back_to_raw(self):
+        def boom(_command):
+            raise RuntimeError("scanner bug")
+        data = doc("cat > f <<'EOF'", RUN)
+        self.assertEqual(self.inprocess(data), 0)  # control: unpatched, the data heredoc passes
+        self.assertEqual(self.inprocess(data, scan=boom), 2)  # patched: today's path, which waits on the body line
+        self.assertEqual(self.inprocess(RUN, scan=boom), 2)
+        self.assertEqual(self.inprocess("git status", scan=boom), 0)
+
+
+class RefusalText(HookCase):
+    def test_misread_sentence_before_the_run_advice(self):
+        self.on()
+        self.env["STUB_WAIT"] = "held"
+        err = self.run_hook(RUN).stderr
+        self.assertTrue(err.startswith("nx wait hook: the Nx lane stayed busy for"))
+        sentence = "the hook misread it: put the text in a file with the Write tool, or move the line that names Nx out of this call."
+        self.assertIn(sentence, err)
+        self.assertLess(err.index("4242 node"), err.index(sentence))
+        self.assertLess(err.index(sentence), err.index("orch-nx-lane run --"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,44 @@
+name: Bug report
+description: Something a hook, skill or command did that it should not have, or did not do.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please leave out personal or private content: real names, home paths, private repository names, tokens.
+        Paste only the lines that matter.
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      description: The version from `claude plugin list`, for each plugin involved (`orchestrator`, `orchestrator-nx`, `orchestrator-paradev`, `orchestrator-superpowers`).
+    validations:
+      required: true
+  - type: input
+    id: claude-code-version
+    attributes:
+      label: Claude Code version
+      description: The output of `claude --version`.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: macOS or Linux, and the version.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you ran or did, in order, starting from a fresh session if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: What the hook or skill did
+      description: What happened, including any warning text or error, and what you expected instead. Name the hook, skill or command.
+    validations:
+      required: true

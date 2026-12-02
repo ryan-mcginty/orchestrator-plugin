@@ -1,0 +1,13 @@
+⏺ The slice is built. Path below.
+     
+  @@CONTINUATION_HEAD@@
+  @@CONTINUATION_TAIL@@
+ 
+✻ Worked for 2m 24s · done 6:39 AM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⎇ feat/example-branch · 191k/1M (19%) · Model X
+  questions: 2 across 2
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

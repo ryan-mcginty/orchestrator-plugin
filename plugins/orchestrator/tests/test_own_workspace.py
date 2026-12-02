@@ -1,0 +1,1552 @@
+"""Tests for orch-own-workspace (the orchestrator-paradev plugin's read of the session's own workspace).
+
+`superset` is a stub on PATH that logs every call and serves `workspaces list`, `panes list`, `terminals list` and
+`terminals read` from JSON files (a read sequence per terminal: each read serves the next screen and the last one
+repeats). `orch-inbox` is the real core command. Nothing here touches a real workspace, config or records folder.
+
+Screen fixtures (`fixtures/screens/`): `running.txt`, `bare-shell.txt` and `panes-populated.json` are sanitised
+captures of a real workspace (the pane ids, terminal ids and titles are invented). `finished-with-shell.txt`
+is the review's real idle capture of a session with a background shell (footer and `✻` line verbatim).
+`finished.txt` and `finished-prompt-text.txt` are rebuilt from a recorded observation of a
+finished turn. No capture of the finished screen of the session that wrote this exists (a recorded gap: a session that runs a
+background task cannot read its own idle screen), so the `finished*.txt` fixtures come only from those two sources.
+The `*-real.txt` fixtures are sanitised too: invented names and wording at the original line widths, and their clock
+times shifted by one constant offset. Every other screen is an edit of `finished.txt` (or of `running.txt`: `running-spinner-only.txt` has its
+footer text removed). Each carries the placeholder `@@CONTINUATION@@`, which the test replaces.
+"""
+import calendar
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CORE = os.path.dirname(HERE)
+CORE_BIN = os.path.join(CORE, "bin")
+PARADEV = os.path.join(os.path.dirname(CORE), "orchestrator-paradev")
+OWN_WS = os.environ.get("ORCH_OWN_WORKSPACE_UNDER_TEST") or os.path.join(PARADEV, "bin", "orch-own-workspace")
+SCREENS = os.path.join(HERE, "fixtures", "screens")
+
+WS = "11111111-aaaa-4aaa-8aaa-000000000001"
+OWN = "bbbbbbbb-0000-4000-8000-000000000001"
+PREV = "bbbbbbbb-0000-4000-8000-000000000002"
+ME = "bbbbbbbb-0000-4000-8000-000000000003"
+OTHER = "bbbbbbbb-0000-4000-8000-000000000004"
+PANE_OWN, PANE_PREV, PANE_PREV2 = "pane-own", "pane-prev", "pane-prev-2"
+# The done time on a `✻` line is local wall-clock time, so the suite pins a zone that needs no zone database (POSIX
+# form) and writes the address's `since:` itself (no CLI sets it). The default `since` is 06:38:30 local, which
+# fits the `done 6:39 AM` of the finished*.txt fixtures; finished-24h.txt (`18:39`) takes its own.
+TZ_DEFAULT = "XXX10"
+TZ_DST = "EST5EDT,M3.2.0,M11.1.0"
+SINCE = "2026-11-28T16:38:30Z"
+SINCE_EPOCH = calendar.timegm(time.strptime(SINCE, "%Y-%m-%dT%H:%M:%SZ"))
+SESS = "aaaaaaaa-5555-4555-8555-000000000001"
+OTHER_SESS = "aaaaaaaa-5555-4555-8555-000000000002"
+SURVEY_SINCE = "2026-11-28T23:35:30Z"  # 13:35:30 local: the survey fixture's `done 1:35 PM`
+
+STUB = textwrap.dedent(r'''
+    #!/usr/bin/env python3
+    import json, os, sys
+    d = os.environ["STUB_DIR"]
+    args = sys.argv[1:]
+    with open(os.path.join(d, "calls.log"), "a") as fh:
+        fh.write(json.dumps(args) + "\n")
+    def serve(name):
+        with open(os.path.join(d, name)) as fh:
+            sys.stdout.write(fh.read())
+        sys.exit(0)
+    mode = os.environ.get("STUB_MODE", "")
+    if args[:2] == ["workspaces", "list"]:
+        if mode == "workspaces-fails":
+            sys.stderr.write("error: not signed in\n")
+            sys.exit(1)
+        serve("workspaces.json")
+    if args[:2] == ["panes", "list"]:
+        if "--local" in args:
+            sys.stderr.write("error: unknown option --local\n")
+            sys.exit(2)
+        serve("panes.json")
+    if args[:2] == ["terminals", "list"]:
+        serve("terminals.json")
+    if args[:2] == ["terminals", "read"]:
+        tid = args[args.index("--terminal") + 1]
+        with open(os.path.join(d, "reads.json")) as fh:
+            reads = json.load(fh)
+        if tid not in reads:
+            sys.stderr.write("error: no such terminal\n")
+            sys.exit(1)
+        counter = os.path.join(d, "count-" + tid)
+        n = int(open(counter).read()) if os.path.exists(counter) else 0
+        open(counter, "w").write(str(n + 1))
+        if mode == "read-fails-second" and n >= 1:
+            sys.stderr.write("error: terminal read timed out\n")
+            sys.exit(1)
+        if mode == "flip-address-on-first-read" and n == 0:
+            import shutil
+            shutil.copy(os.environ["STUB_FLIP_ADDRESS"], os.environ["STUB_FLIP_TARGET"])
+        screen = reads[tid][min(n, len(reads[tid]) - 1)]
+        print(json.dumps({"terminalId": tid, "cols": 120, "rows": 32, "text": screen}))
+        sys.exit(0)
+    sys.stderr.write("stub: unexpected call %r\n" % args)
+    sys.exit(99)
+''').lstrip()
+
+FORBIDDEN = ("close", "send", "update", "create")
+
+
+def screen_text(name, path):
+    with open(os.path.join(SCREENS, name), encoding="utf-8") as fh:
+        text = fh.read().rstrip("\n")
+    half = len(path) // 2
+    return (text.replace("@@CONTINUATION_HEAD@@", path[:half]).replace("@@CONTINUATION_TAIL@@", path[half:])
+            .replace("@@CONTINUATION@@", path))
+
+
+def pane(pid, tid):
+    return {"id": pid, "kind": "terminal", "title": None, "terminalId": tid, "active": False, "terminalTitle": None,
+            "agent": None}
+
+
+def layout(tabs, sidebar=(), active=None):
+    def tab(n, panes):
+        return {"id": "tab-%d" % n, "title": None, "active": False, "activePaneId": None,
+                "layout": {"type": "pane", "paneId": panes[0][0]} if panes else None,
+                "panes": [pane(p, t) for p, t in panes]}
+    return {"activeTabId": active, "tabs": [tab(i, p) for i, p in enumerate(tabs)],
+            "sidebar": {"open": False, "fullScreen": False, "activeTabId": None,
+                        "tabs": [tab(100 + i, p) for i, p in enumerate(sidebar)]}}
+
+
+def session(tid, exited=False, title="a title"):
+    return {"terminalId": tid, "workspaceId": WS, "createdAt": 1, "exited": exited, "exitCode": 0, "attached": False,
+            "title": title, "customTitle": None}
+
+
+class OwnCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.stub = os.path.join(self.tmp, "stub")
+        os.mkdir(self.stub)
+        path = os.path.join(self.stub, "superset")
+        with open(path, "w") as fh:
+            fh.write(STUB)
+        os.chmod(path, 0o755)
+        self.dir = os.path.join(self.tmp, "records")
+        os.mkdir(self.dir)
+        self.cont = os.path.join(self.tmp, "CONTINUATION.md")
+        self.env = dict(os.environ, HOME=self.tmp, CLAUDE_CONFIG_DIR=os.path.join(self.tmp, "cfg"), STUB_DIR=self.stub,
+                        PATH=os.pathsep.join([self.stub, CORE_BIN, os.environ.get("PATH", "")]),
+                        SUPERSET_WORKSPACE_ID=WS, SUPERSET_TERMINAL_ID=OWN, TZ=TZ_DEFAULT)
+        self.env.pop("CLAUDE_CODE_SESSION_ID", None)  # the hand-over path opts in with an explicit session
+        self.write_continuation()
+        self.now = None
+
+    # --- setup helpers ---
+
+    def put(self, name, data):
+        with open(os.path.join(self.stub, name), "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+
+    def write_continuation(self, me=None):
+        text = "# Continuation\n\n## Roster\n\n"
+        if me:
+            text += "- Me: terminal `%s`, session `x [y]`\n" % me
+        text += "- seat-a = `s [r]`\n\n## Dead ends\n\n- none\n"
+        with open(self.cont, "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def world(self, prev=PREV, panes=None, sessions=None, reads=None, me=None, name="example-orchestrator",
+              tags="example", since=SINCE, state="online", handover_since="follow"):
+        self.put("workspaces.json", [{"id": WS, "name": name, "tags": tags, "worktreePath": self.tmp}])
+        self.put("panes.json", panes if panes is not None else
+                 layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)]]))
+        self.put("terminals.json", {"sessions": sessions if sessions is not None else
+                                     [session(OWN), session(PREV)]})
+        self.put("reads.json", reads or {})
+        shutil.rmtree(self.dir)
+        os.mkdir(self.dir)
+        if prev:
+            # a real hand-over: a predecessor goes reseating naming its terminal, then this token goes online over it
+            # (the one write that stamps handover_since)
+            cli = [sys.executable, os.path.join(CORE_BIN, "orch-inbox"), "address", "set", "--dir", self.dir]
+            for argv in (cli + ["--token", "x" * 32, "--epoch", "0", "--state", "online", "--name", "example-0"],
+                         cli + ["--token", "x" * 32, "--epoch", "1", "--state", "reseating", "--bound-minutes", "20",
+                                "--prev-terminal", prev],
+                         cli + ["--token", "t" * 32, "--epoch", "1", "--state", "online", "--name", "example-1"]):
+                proc = subprocess.run(argv, capture_output=True, text=True, env=self.env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+        else:
+            argv = [sys.executable, os.path.join(CORE_BIN, "orch-inbox"), "address", "set", "--dir", self.dir,
+                    "--token", "t" * 32, "--epoch", "0", "--state", "online", "--name", "example-1"]
+            self.assertEqual(subprocess.run(argv, capture_output=True, text=True, env=self.env).returncode, 0)
+        self.set_address(since=since, state=state, handover_since=handover_since)
+        try:  # the hand-over window also judges the stamp's age: pin the clock two minutes after it
+            self.now = calendar.timegm(time.strptime(since, "%Y-%m-%dT%H:%M:%SZ")) + 120
+        except (TypeError, ValueError):
+            self.now = None
+        if self.now is None:
+            self.env.pop("ORCH_OWN_WORKSPACE_NOW", None)
+        else:
+            self.env["ORCH_OWN_WORKSPACE_NOW"] = str(self.now)
+        if me is not None:
+            self.write_continuation(me)
+
+    def set_address(self, since=SINCE, state="online", handover_since="follow"):
+        """Rewrite the address file's `since:` (None removes the line), `state:` and `handover_since:` lines in place.
+        `handover_since` "follow" sets an existing line to the same stamp as `since` (a hand-over just written), None
+        removes it, a value sets it; an address with no such line (a boot that was not a hand-over) keeps none."""
+        path = os.path.join(self.dir, "ORCHESTRATOR")
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().split("\n")
+        out = []
+        for line in lines:
+            if line.startswith("since:"):
+                if since is None:
+                    continue
+                line = "since: %s" % since
+            elif line.startswith("state:"):
+                line = "state: %s" % state
+            elif line.startswith("handover_since:"):
+                value = since if handover_since == "follow" else handover_since
+                if value is None:
+                    continue
+                line = "handover_since: %s" % value
+            out.append(line)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(out))
+
+    def screen(self, name):
+        return screen_text(name, self.cont)
+
+    def calls(self):
+        path = os.path.join(self.stub, "calls.log")
+        if not os.path.exists(path):
+            return []
+        with open(path) as fh:
+            return [json.loads(l) for l in fh if l.strip()]
+
+    def run_own(self, *extra, **kw):
+        argv = [sys.executable, OWN_WS, "--dir", self.dir, "--continuation", self.cont] + list(extra)
+        env = dict(self.env, **kw.get("env", {}))
+
+        proc = subprocess.run(argv, capture_output=True, text=True, env=env, cwd=kw.get("cwd"))
+        for call in self.calls():  # the command only reads
+            self.assertNotIn(call[1] if len(call) > 1 else "", FORBIDDEN, call)
+        return proc
+
+    def out(self, proc):
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        return proc.stdout.splitlines()
+
+    def pred_lines(self, lines, tid=PREV):
+        """The lines of one predecessor block: from its `predecessor` line up to the next unindented line."""
+        for i, line in enumerate(lines):
+            if line.startswith("predecessor %s " % tid):
+                block = [line]
+                for nxt in lines[i + 1:]:
+                    if not nxt.startswith("  "):
+                        break
+                    block.append(nxt)
+                return block
+        self.fail("no predecessor block for %s in %r" % (tid, lines))
+
+    def finished_world(self, **kw):
+        self.world(reads={PREV: [self.screen("finished.txt")]}, **kw)
+
+    def assert_has_close(self, block, pane_id=PANE_PREV):
+        self.assertTrue(any(l.startswith("  close: superset panes close --workspace %s --pane %s --json" % (WS, pane_id))
+                            for l in block), block)
+
+    def assert_other(self, name, control="finished.txt"):
+        """A screen that reads `other` prints no close and a report line; its control, `finished.txt` in the same
+        layout, prints a close."""
+        self.world(reads={PREV: [self.screen(control)]})
+        self.assert_has_close(self.pred_lines(self.out(self.run_own())))
+        self.setUp_reset()
+        self.world(reads={PREV: [self.screen(name)]})
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": other"), block)
+        self.assertFalse([l for l in block if l.strip().startswith("close:")], block)
+        self.assertTrue(any(l.startswith("  report: title=") for l in block), block)
+        self.assertIn("  -> report it to your partner; never close it, never message it", block)
+
+    def setUp_reset(self):
+        for name in os.listdir(self.stub):
+            if name.startswith("count-") or name == "calls.log":
+                os.remove(os.path.join(self.stub, name))
+
+    # --- the classes ---
+
+    def test_finished_prints_pane_close(self):
+        self.finished_world()
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": finished"), block)
+        self.assertIn("  prompt row: empty", block)
+        self.assert_has_close(block)
+        self.assertTrue(block[-1].startswith("  -> run the close line yourself, then run this command again"), block)
+        self.assertIn("(address prev_terminal)", block[0])
+
+    def test_finished_prompt_text_line(self):
+        self.world(reads={PREV: [self.screen("finished-prompt-text.txt")]})
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": finished"), block)
+        self.assertIn("  prompt row: has text (a suggestion or a draft; the read cannot tell)", block)
+        self.assert_has_close(block)
+
+    def test_finished_with_shell_is_other(self):
+        self.assert_other("finished-with-shell.txt")
+
+    def test_dialog_is_other(self):
+        self.assert_other("dialog.txt")
+
+    def test_input_after_path_is_other(self):
+        self.assert_other("input-after-path.txt")
+
+    def test_wrapped_path_is_other(self):
+        self.assert_other("wrapped-path.txt")
+
+    def test_bare_shell_is_other(self):
+        self.assert_other("bare-shell.txt")
+
+    def test_path_with_suffix_is_other(self):
+        self.assert_other("path-suffix.txt")
+
+    def test_path_inside_a_longer_path_is_other(self):
+        """The continuation's path as the tail of another file's path is not the path (the left boundary)."""
+        self.assert_other_text(self.screen("finished.txt").replace("  " + self.cont, "  /elsewhere" + self.cont))
+
+    def test_relative_continuation_matches_its_absolute_path(self):
+        """A relative --continuation matches through its realpath (classify tries both), and with the left boundary
+        it no longer matches as the tail of a longer path. Control: the first run is `finished`."""
+        self.world(reads={PREV: [self.screen("finished.txt")]})
+        proc = self.run_own("--continuation", os.path.basename(self.cont), cwd=self.tmp)
+        block = self.pred_lines(self.out(proc))
+        self.assertTrue(block[0].endswith(": finished"), block)
+        self.world(reads={PREV: [self.screen("finished.txt").replace("  " + self.cont, "  /elsewhere" + self.cont)]})
+        block = self.pred_lines(self.out(self.run_own("--continuation", os.path.basename(self.cont), cwd=self.tmp)))
+        self.assertTrue(block[0].endswith(": other"), block)
+
+    def test_submitted_prompt_path_line_is_other(self):
+        text = self.screen("finished.txt").replace("  " + self.cont, "❯ " + self.cont)
+        self.assertIn("❯ " + self.cont, text)
+        self.world(reads={PREV: [text]})
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": other"), block)
+
+    def assert_other_text(self, text):
+        """The same layout as the control in assert_other, with `text` as the screen."""
+        self.world(reads={PREV: [text]})
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": other"), block)
+        self.assertFalse([l for l in block if "close:" in l], block)
+
+    def test_shell_in_the_footer_only_is_other(self):
+        text = self.screen("finished.txt").replace("(shift+tab to cycle)", "· 1 shell · ↓ to manage")
+        self.assertIn("1 shell", text)
+        self.assert_other_text(text)
+
+    def test_extra_text_on_the_done_line_is_other(self):
+        text = self.screen("finished.txt").replace("done 6:39 AM", "done 6:39 AM · 1 shell still running")
+        self.assertIn("still running", text)
+        self.assert_other_text(text)
+
+    def test_no_done_line_is_other(self):
+        text = self.screen("finished.txt").replace("✻ Worked for 2m 24s · done 6:39 AM", "")
+        self.assertNotIn("✻", text)
+        self.assert_other_text(text)
+
+    def test_not_a_prompt_row_between_the_rules_is_other(self):
+        text = self.screen("finished.txt").replace("❯\u00a0", "typed text, no prompt glyph")
+        self.assertIn("typed text", text)
+        self.assert_other_text(text)
+
+    def test_option_list_under_a_rule_is_other(self):
+        text = self.screen("finished.txt").replace("❯\u00a0\n", "❯ 1. Yes\n  2. No\n")
+        self.assertIn("2. No", text)
+        self.assert_other_text(text)
+
+    def test_wait_ignores_a_me_only_candidate(self):
+        self.world(prev=None, me=ME, sessions=[session(OWN), session(ME)], reads={ME: [self.screen("running.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
+        lines = self.out(self.run_own("--wait", "0.4", "--wait-interval", "0.05"))
+        self.assertTrue(self.pred_lines(lines, ME)[0].endswith(": running"))
+        self.assertFalse([l for l in lines if l.startswith("waiting:")], lines)
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["terminals", "read"]]), 1)
+
+    def test_esc_footer_without_a_spinner_is_running(self):
+        text = self.screen("running.txt").replace("· Nesting… (6m 45s · ↓ 25.7k tokens)", "")
+        self.assertIn("esc to interrupt", text)
+        self.assertNotIn("Nesting", text)
+        self.world(reads={PREV: [text]})
+        self.assertTrue(self.pred_lines(self.out(self.run_own()))[0].endswith(": running"))
+
+    def test_finished_24h_clock(self):
+        self.world(reads={PREV: [self.screen("finished-24h.txt")]}, since="2026-11-29T04:38:30Z")
+        self.assertTrue(self.pred_lines(self.out(self.run_own()))[0].endswith(": finished"))
+
+    def test_finished_minutes_only_duration(self):
+        self.world(reads={PREV: [self.screen("finished-minutes-only.txt")]})
+        self.assertTrue(self.pred_lines(self.out(self.run_own()))[0].endswith(": finished"))
+
+    def test_reply_quoting_esc_to_interrupt_is_finished(self):
+        text = self.screen("finished-quotes-esc.txt")
+        self.assertIn("esc to interrupt", text)
+        self.world(reads={PREV: [text]})
+        self.assertTrue(self.pred_lines(self.out(self.run_own()))[0].endswith(": finished"))
+
+    def test_path_followed_by_a_full_stop_is_the_path(self):
+        self.world(reads={PREV: [self.screen("finished.txt").replace(self.cont, self.cont + ".")]})
+        self.assertTrue(self.pred_lines(self.out(self.run_own()))[0].endswith(": finished"))
+
+    def test_running_reports(self):
+        self.world(reads={PREV: [self.screen("running.txt")]})
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": running"), block)
+        self.assertFalse([l for l in block if "close:" in l], block)
+        self.assertTrue(any(l.startswith("  report: title=a title last lines: ") for l in block), block)
+        self.assertIn("esc to interrupt", [l for l in block if l.startswith("  report")][0])
+
+    def test_spinner_only_is_running(self):
+        text = self.screen("running-spinner-only.txt")
+        self.assertNotIn("esc to interrupt", text)
+        self.world(reads={PREV: [text]})
+        self.assertTrue(self.pred_lines(self.out(self.run_own()))[0].endswith(": running"))
+
+    def test_exited_prints_close_without_read(self):
+        self.world(sessions=[session(OWN), session(PREV, exited=True)])
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": exited"), block)
+        self.assert_has_close(block)
+        self.assertFalse([c for c in self.calls() if c[:2] == ["terminals", "read"]])
+
+    def test_gone_prints_nothing_to_close(self):
+        self.world(sessions=[session(OWN)], panes=layout([[(PANE_OWN, OWN)]]))
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": gone"), block)
+        self.assertIn("  -> already gone: nothing to close", block)
+        self.assertFalse([l for l in block if "close:" in l], block)
+
+    def test_gone_with_pane_prints_pane_close(self):
+        self.world(sessions=[session(OWN)], panes=layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)]]))
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": gone"), block)
+        self.assert_has_close(block)
+
+    def test_exited_with_pane_prints_pane_close(self):
+        self.world(sessions=[session(OWN), session(PREV, exited=True)],
+                   panes=layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)]]))
+        self.assert_has_close(self.pred_lines(self.out(self.run_own())))
+
+    def test_no_pane_finished_prints_terminals_close(self):
+        self.world(reads={PREV: [self.screen("finished.txt")]}, panes=layout([[(PANE_OWN, OWN)]]))
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertIn("  close: superset terminals close --workspace %s --local --terminal %s --json" % (WS, PREV), block)
+        self.assertFalse([l for l in block if "panes close" in l], block)
+
+    def test_no_pane_exited_prints_terminals_close(self):
+        self.world(sessions=[session(OWN), session(PREV, exited=True)], panes=layout([[(PANE_OWN, OWN)]]))
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertIn("  close: superset terminals close --workspace %s --local --terminal %s --json" % (WS, PREV), block)
+
+    def test_two_panes_note(self):
+        self.world(reads={PREV: [self.screen("finished.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)], [(PANE_PREV2, PREV)]]))
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assert_has_close(block)
+        self.assertIn("  note: two panes show it; the close ends the terminal, re-run this command for the dead pane",
+                      block)
+
+    def test_candidate_is_own_terminal_yours(self):
+        self.world(prev=OWN, reads={OWN: [self.screen("finished.txt")]})
+        block = self.pred_lines(self.out(self.run_own()), OWN)
+        self.assertTrue(block[0].endswith(": yours"), block)
+        self.assertEqual(block[1], "  -> your own terminal: leave it, nothing to close")
+        self.assertFalse([l for l in block if "close:" in l], block)
+        self.assertFalse([c for c in self.calls() if c[:2] == ["terminals", "read"]])
+
+    def test_unknown_own_terminal_prints_no_close(self):
+        self.world(reads={PREV: [self.screen("finished.txt")]})
+        env = dict(self.env)
+        env.pop("SUPERSET_TERMINAL_ID")
+        argv = [sys.executable, OWN_WS, "--dir", self.dir, "--continuation", self.cont]
+        proc = subprocess.run(argv, capture_output=True, text=True, env=env)
+        lines = self.out(proc)
+        self.assertIn("own terminal: unknown", lines)
+        block = self.pred_lines(lines)
+        self.assertTrue(block[0].endswith(": finished"), block)
+        self.assertFalse([l for l in lines if "close:" in l], lines)
+        self.assertTrue(any(l.startswith("  report: ") for l in block), block)
+        # a gone and an exited candidate print none either
+        self.setUp_reset()
+        self.world(sessions=[session(PREV, exited=True)])
+        lines = self.out(subprocess.run(argv, capture_output=True, text=True, env=env))
+        self.assertFalse([l for l in lines if "close:" in l], lines)
+
+    def test_me_line_and_prev_terminal_differ_both_classified(self):
+        self.world(me=ME, sessions=[session(OWN), session(PREV), session(ME)],
+                   reads={PREV: [self.screen("finished.txt")], ME: [self.screen("running.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)], [("pane-me", ME)]]))
+        lines = self.out(self.run_own())
+        self.assertTrue(self.pred_lines(lines, PREV)[0].endswith(": finished"))
+        me = self.pred_lines(lines, ME)
+        self.assertTrue(me[0].endswith(": running"), me)
+        self.assertIn("(continuation Me line)", me[0])
+        self.assertIn("  -> report it to your partner; never close it, never message it", me)  # Me-only: no re-run line
+
+    def test_one_id_from_both_sources_prints_once(self):
+        self.world(prev=ME, me=ME, sessions=[session(OWN), session(ME)], reads={ME: [self.screen("finished.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
+        lines = self.out(self.run_own())
+        heads = [l for l in lines if l.startswith("predecessor ")]
+        self.assertEqual(len(heads), 1, lines)
+        self.assertIn("address prev_terminal", heads[0])
+        self.assertIn("continuation Me line", heads[0])
+
+    def test_me_line_wrapped_takes_terminal_uuid(self):
+        with open(os.path.join(SCREENS, "continuation-me-wrapped.md"), encoding="utf-8") as fh:
+            text = fh.read()
+        with open(self.cont, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        me = "bbbbbbbb-0000-4000-8000-000000000001"
+        self.world(prev=None, sessions=[session(OWN), session(me)], reads={me: [self.screen("running.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)]]))
+        with open(self.cont, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        lines = self.out(self.run_own(env={"SUPERSET_TERMINAL_ID": OWN}))
+        heads = [l for l in lines if l.startswith("predecessor ")]
+        self.assertEqual(len(heads), 1, lines)
+        self.assertIn(me, heads[0])
+        # the pane id, the retired predecessors and seat-a's terminal were never candidates
+        for other in ("cccccccc-0000-4000-8000-000000000009", "dddddddd-0000-4000-8000-000000000002",
+                      "eeeeeeee-0000-4000-8000-000000000003", "ffffffff-0000-4000-8000-000000000004"):
+            self.assertFalse([l for l in lines if l.startswith("predecessor ") and other in l])
+
+    def test_no_me_line_no_candidate(self):
+        self.world(prev=None)
+        lines = self.out(self.run_own())
+        self.assertFalse([l for l in lines if l.startswith("predecessor ")], lines)
+
+    # --- the wait (the predecessor is usually still inside its orch-reseat call) ---
+
+    def test_wait_turns_finished_on_second_read(self):
+        self.world(reads={PREV: [self.screen("running.txt"), self.screen("finished.txt")]})
+        proc = self.run_own("--wait", "5", "--wait-interval", "0.05")
+        lines = self.out(proc)
+        block = self.pred_lines(lines)
+        self.assertTrue(block[0].endswith(": finished"), block)
+        self.assertEqual(len([l for l in lines if l.strip().startswith("close:")]), 1, lines)
+        self.assertFalse([l for l in lines if l.endswith(": running")], lines)
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["terminals", "read"]]), 2)
+
+    def test_wait_still_running_prints_rerun_line(self):
+        self.world(reads={PREV: [self.screen("running.txt")]})
+        proc = self.run_own("--wait", "0.4", "--wait-interval", "0.05")
+        block = self.pred_lines(self.out(proc))
+        self.assertTrue(block[0].endswith(": running"), block)
+        self.assertIn("  -> expected right after a re-seat: run this command again in a minute; report it only if "
+                      "it is still running then", block)
+        self.assertFalse([l for l in block if "close:" in l], block)
+        self.assertGreaterEqual(len([c for c in self.calls() if c[:2] == ["terminals", "read"]]), 2)  # it did re-read
+
+    def test_wait_read_failure_keeps_the_last_read(self):
+        """A read that fails mid-wait does not discard the workspace, name/tag and class lines: they print from the
+        last good read, with a line saying so. Control: without the failure the second read turns it finished."""
+        self.world(reads={PREV: [self.screen("running.txt"), self.screen("finished.txt")]})
+        proc = self.run_own("--wait", "5", "--wait-interval", "0.05", env={"STUB_MODE": "read-fails-second"})
+        lines = self.out(proc)
+        self.assertTrue([l for l in lines if l.startswith("waiting: re-read failed")], lines)
+        self.assertTrue(any(l.startswith("workspace:") for l in lines), lines)
+        self.assertTrue(self.pred_lines(lines)[0].endswith(": running"), lines)
+        self.assertTrue(self.pred_lines(self.out(self.run_own("--wait", "5", "--wait-interval", "0.05")))[0]
+                        .endswith(": finished"))
+
+    def test_no_wait_by_default_reads_once(self):
+        self.world(reads={PREV: [self.screen("running.txt"), self.screen("finished.txt")]})
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": running"), block)
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["terminals", "read"]]), 1)
+
+    def test_wait_prints_progress_line(self):
+        self.world(reads={PREV: [self.screen("running.txt"), self.screen("finished.txt")]})
+        lines = self.out(self.run_own("--wait", "5", "--wait-interval", "0.05"))
+        waits = [l for l in lines if l.startswith("waiting:")]
+        self.assertEqual(len(waits), 1, lines)
+        self.assertRegex(waits[0], r"^waiting: predecessor %s running, \d+s left$" % PREV)
+        self.assertLess(lines.index(waits[0]), [i for i, l in enumerate(lines) if l.startswith("workspace:")][0])
+        # control: a screen that is not running prints no progress line
+        self.setUp_reset()
+        self.world(reads={PREV: [self.screen("finished.txt")]})
+        self.assertFalse([l for l in self.out(self.run_own("--wait", "5", "--wait-interval", "0.05"))
+                          if l.startswith("waiting:")])
+
+    # --- the workspace, panes, names ---
+
+    def test_own_terminal_pane_count_lines(self):
+        cases = [
+            ("zero", layout([[(PANE_PREV, PREV)]]), 0),
+            ("one", layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)]]), 1),
+            ("two", layout([[(PANE_OWN, OWN)], [("pane-own-2", OWN)]]), 2),
+            ("sidebar counted", layout([[(PANE_OWN, OWN)]], sidebar=[[("pane-own-side", OWN)]]), 2),
+        ]
+        for label, panes, count in cases:
+            with self.subTest(label):
+                self.setUp_reset()
+                self.world(panes=panes, prev=None)
+                lines = self.out(self.run_own())
+                head = [l for l in lines if l.startswith("own terminal:")][0]
+                self.assertEqual(head, "own terminal: %s ($SUPERSET_TERMINAL_ID) shown in %d pane(s)" % (OWN, count))
+                after = lines[lines.index(head) + 1]
+                if count == 0:
+                    self.assertTrue(after.startswith("  show it: superset panes new-tab --workspace %s --terminal %s "
+                                                     "--json, then superset panes focus --workspace %s --pane "
+                                                     "<paneId from its output> --json (check again before running "
+                                                     "it" % (WS, OWN, WS)),
+                                    after)
+                elif count == 1:
+                    self.assertFalse(after.startswith("  show it:") or after.startswith("  note:"), after)
+                else:
+                    self.assertEqual(after, "  note: 2 panes show your terminal; closing any one ends your session; "
+                                            "leave them")
+
+    def test_no_paradev_line_pairs_new_tab_with_focus_flag(self):
+        """`--focus` on `new-tab` is not accepted by every CLI version: the portable form is `new-tab`, then `panes
+        focus --pane`. Guard: no non-test line under the paradev plugin names both. (Control: the guard's own scan
+        finds `new-tab` lines, so a zero is not an empty scan.)"""
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "orchestrator-paradev")
+        seen_new_tab, both = 0, []
+        for base, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if d != "tests"]
+            for name in files:
+                path = os.path.join(base, name)
+                try:
+                    lines = open(path, encoding="utf-8").read().split("\n")
+                except (UnicodeDecodeError, OSError):
+                    continue
+                for n, line in enumerate(lines, 1):
+                    if "new-tab" in line:
+                        seen_new_tab += 1
+                        if "--focus" in line:
+                            both.append("%s:%d" % (path, n))
+        self.assertGreater(seen_new_tab, 0)
+        self.assertEqual(both, [])
+
+    def test_own_pane_in_a_background_tab_prints_a_focus_line(self):
+        """Shown, but its tab is not the active one: the reader types into the wrong tab, so print the focus command.
+        Controls: the active tab prints nothing; no active tab recorded (null) prints nothing; two panes keep only the
+        note; a pane in the sidebar prints nothing (the sidebar has its own active tab)."""
+        focus = "  focus it: superset panes focus --workspace %s --pane %s --json" % (WS, PANE_OWN)
+        cases = [
+            ("background", layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)]], active="tab-1"), True),
+            ("active", layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)]], active="tab-0"), False),
+            ("unrecorded", layout([[(PANE_PREV, PREV)], [(PANE_OWN, OWN)]], active=None), False),
+            ("stale active id", layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)]], active="tab-gone"), False),
+            ("sidebar", layout([[(PANE_PREV, PREV)]], sidebar=[[(PANE_OWN, OWN)]], active="tab-0"), False),
+            ("two panes", layout([[(PANE_OWN, OWN)], [("pane-own-2", OWN)]], active="tab-5"), False),
+        ]
+        for label, panes, want in cases:
+            with self.subTest(label):
+                self.setUp_reset()
+                self.world(panes=panes, prev=None)
+                lines = self.out(self.run_own())
+                self.assertEqual(focus in lines, want, lines)
+                if want:
+                    head = [l for l in lines if l.startswith("own terminal:")][0]
+                    self.assertEqual(lines[lines.index(head) + 1], focus)
+
+    def test_populated_panes_fixture_mapping(self):
+        with open(os.path.join(SCREENS, "panes-populated.json"), encoding="utf-8") as fh:
+            panes = json.load(fh)
+        own = "aa000002-1111-4222-8333-bb0000000002"  # tab 1's terminal
+        split_terminal = "aa000007-1111-4222-8333-bb0000000007"  # the second pane of the split
+        sidebar_terminal = "aa00000a-1111-4222-8333-bb000000000a"  # a sidebar tab
+        self.world(panes=panes, prev=split_terminal, reads={split_terminal: [self.screen("finished.txt")]},
+                   sessions=[session(own), session(split_terminal), session(sidebar_terminal)])
+        lines = self.out(self.run_own(env={"SUPERSET_TERMINAL_ID": own}))
+        self.assertIn("own terminal: %s ($SUPERSET_TERMINAL_ID) shown in 1 pane(s)" % own, lines)
+        block = self.pred_lines(lines, split_terminal)
+        self.assertIn("  close: superset panes close --workspace %s --pane pane-aa000005-1111-4222-8333-bb0000000005 "
+                      "--json" % WS, block)
+        # the sidebar terminal is another terminal in the workspace: reported, never closed
+        self.assertTrue([l for l in lines if l.startswith("other terminal %s " % sidebar_terminal)], lines)
+
+    def test_other_terminal_and_dead_pane_reported(self):
+        dead = "bbbbbbbb-0000-4000-8000-0000000000dd"
+        self.world(sessions=[session(OWN), session(PREV), session(OTHER, title="owner shell"),
+                             session(dead, exited=True)],
+                   reads={PREV: [self.screen("finished.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)], [("pane-dead", dead)]]))
+        lines = self.out(self.run_own())
+        self.assertIn("other terminal %s title=owner shell exited=false: presumed the owner's; report it, never "
+                      "close it" % OTHER, lines)
+        self.assertIn("dead pane pane-dead -> %s: report it" % dead, lines)
+        self.assertFalse([l for l in lines if l.startswith("other terminal %s" % PREV)])
+
+    def test_name_tag_fix_line(self):
+        self.world(name="wrong-name", prev=None)
+        lines = self.out(self.run_own("--domain", "example"))
+        self.assertIn("name/tag: fix: superset workspaces update %s --local --name example-orchestrator --tag example "
+                      "(replaces the tag set), then run orch-workspace-mark" % WS, lines)
+        self.setUp_reset()
+        self.world(name="example-orchestrator", tags="other", prev=None)
+        self.assertTrue([l for l in self.out(self.run_own("--domain", "example")) if "name/tag: fix:" in l])
+
+    def test_name_with_mark_prefix_ok(self):
+        self.world(name="? example-orchestrator", tags="a, example", prev=None)
+        self.assertIn("name/tag: ok", self.out(self.run_own("--domain", "example")))
+        self.world(prev=None)
+        self.assertIn("name/tag: not checked", self.out(self.run_own()))
+
+    # --- chrome after the hand-over turn and the done-time window ---
+    #
+    # SYNTHETIC unless stated: finished-update-notice.txt and finished-recap-notices.txt are the shapes of two real
+    # exit-0 re-seat captures (sanitised: placeholder path, invented recap prose of the same shape, footer copied from
+    # finished.txt). finished-recap-wrapped-real.txt is the shape of one real wrapped recap (sanitised: invented prose,
+    # real layout: wrap indent 2, first line 154 wide, rule 157 wide). The flush and aligned finished-recap-wrapped-*.txt
+    # fixtures are SYNTHETIC: those two indents are unvalidated; a mismatch with a real wrap stays `other`.
+
+    NOTICE_UD = "✔ Update installed · /restart to apply"
+    # The harness's other wording (a user's report: `Update installed · Restart to update`). Whether a glyph precedes
+    # it is not known, so both are accepted. Every fixture and screen built from it is SYNTHETIC: no capture.
+    NOTICE_UD_NEW = "Update installed · Restart to update"
+    NOTICE_UD_VARIANTS = ("✔ Update installed · /restart to apply", "Update installed · /restart to apply",
+                          "✔ Update installed · Restart to update", "Update installed · Restart to update")
+    NOTICE_TASK = "new task? /clear to save 152.1k tokens"
+    RECAP = "※ recap: The slice is built and its gates are green; a fresh session now holds this effort."
+
+    def right(self, text, width=120):
+        return " " * (width - len(text)) + text
+
+    def region_screen(self, region, fin="✻ Worked for 2m 24s · done 6:39 AM", footer=None):
+        """finished.txt with `region` (a list of lines) between the path line and the first rule; `fin` replaces the
+        `✻` line, which is the first line of the region unless the caller put it elsewhere (fin=None drops it)."""
+        base = self.screen("finished.txt").split("\n")
+        i = base.index("✻ Worked for 2m 24s · done 6:39 AM")
+        lines = base[:i] + ([fin] if fin is not None else []) + list(region) + base[i + 1:]
+        text = "\n".join(lines)
+        return text if footer is None else text.replace("(shift+tab to cycle)", footer)
+
+    def assert_class(self, text, want, **world):
+        env = world.pop("env", None)
+        self.world(reads={PREV: [text]}, **world)
+        proc = self.run_own(env=env) if env else self.run_own()
+        block = self.pred_lines(self.out(proc))
+        self.assertTrue(block[0].endswith(": " + want), block)
+        if want == "finished":
+            self.assert_has_close(block)
+        else:
+            self.assertFalse([l for l in block if l.strip().startswith("close:")], block)
+        return block
+
+    def test_update_notice_after_done_line_is_finished(self):
+        """Capture 1's shape: `✻ ... done`, then the update notice alone, then the rule."""
+        self.assert_class(self.screen("finished-update-notice.txt"), "finished")
+
+    def test_capture_1_values_with_since_in_the_same_minute(self):
+        """Capture 1's times: done 10:03 PM (1m 44s), address since 08:03:46Z = 22:03:46 local. A done time
+        truncated to the minute reads 46 s BEFORE since unless the comparison is by whole minutes."""
+        text = self.screen("finished-update-notice.txt").replace("Worked for 2m 24s · done 6:39 AM",
+                                                                  "Cogitated for 1m 44s · done 10:03 PM")
+        self.assertIn("done 10:03 PM", text)
+        self.assert_class(text, "finished", since="2026-11-29T08:03:46Z")
+        self.assert_class(text, "finished", since="2026-11-29T08:03:59Z")
+
+    def test_recap_with_combined_notices_and_suggestion_is_finished(self):
+        """Capture 3's shape: recap, one line holding both notices, and a harness suggestion in the prompt row."""
+        block = self.assert_class(self.screen("finished-recap-notices.txt"), "finished")
+        self.assertIn("  prompt row: has text (a suggestion or a draft; the read cannot tell)", block)
+
+    def test_wrapped_recap_flush_with_the_recap_line_is_finished(self):
+        self.assert_class(self.screen("finished-recap-wrapped-flush.txt"), "finished")
+
+    def test_real_wrapped_recap_capture_is_finished(self):
+        """A real capture (sanitised) of a re-seated orchestrator's finished screen at the boot moment: a wrapped
+        recap, the update notice, an empty prompt. `✻ ... done 3:43 PM`; the successor came online at 3:43:14 PM local."""
+        text = self.screen("finished-recap-wrapped-real.txt")
+        self.assertIn("done 3:43 PM", text)
+        since = "2026-12-01T01:43:14Z"
+        epoch = calendar.timegm(time.strptime(since, "%Y-%m-%dT%H:%M:%SZ"))
+        self.assert_class(text, "finished", since=since, env={"ORCH_OWN_WORKSPACE_NOW": str(epoch + 60)})
+
+    def test_real_wrapped_recap_at_indent_4_stays_other(self):
+        """Negative control for the real capture: the same screen with the wrap row at indent 4 is `other`, so the
+        accepted indents are exactly flush, 2 and the text column."""
+        text = self.screen("finished-recap-wrapped-real.txt").replace("\n  fresh orchestrator", "\n    fresh orchestrator")
+        self.assertIn("\n    fresh orchestrator", text)
+        since = "2026-12-01T01:43:14Z"
+        epoch = calendar.timegm(time.strptime(since, "%Y-%m-%dT%H:%M:%SZ"))
+        block = self.assert_class(text, "other", since=since, env={"ORCH_OWN_WORKSPACE_NOW": str(epoch + 60)})
+        self.assertIn("  reason: recap block breaks a wrap rule", block)
+
+    def test_wrapped_recap_aligned_to_the_text_is_finished(self):
+        self.assert_class(self.screen("finished-recap-wrapped-aligned.txt"), "finished")
+
+    def test_each_notice_alone_and_the_token_count_without_a_decimal(self):
+        for notice in (self.NOTICE_TASK, "new task? /clear to save 90k tokens", self.NOTICE_UD,
+                       "new task? /clear to save 9.5k tokens · " + self.NOTICE_UD,
+                       self.NOTICE_UD + " · new task? /clear to save 9.5k tokens"):
+            self.setUp_reset()
+            self.assert_class(self.region_screen([self.right(notice)]), "finished")
+
+    def test_unknown_notice_text_stays_other(self):
+        """Allowlist only: effort-level, usage-limit and context-warning notices are known gaps, not invented."""
+        for notice in ("✔ Something else", "new task? /clear to save 152.1k tokens · ✔ Something else",
+                       "/restart to apply", "✔ Update installed", "new task? /clear to save 15 tokens",
+                       "new task? /clear to save 1.5M tokens"):
+            self.setUp_reset()
+            self.assert_class(self.region_screen([self.right(notice)]), "other")
+
+    def test_synthetic_restart_to_update_fixtures_are_finished(self):
+        """SYNTHETIC fixtures (a user's reported wording, no capture): the notice alone, and joined with the task
+        notice."""
+        for name in ("finished-update-notice-restart-to-update-synthetic.txt",
+                     "finished-recap-notices-restart-to-update-synthetic.txt"):
+            with self.subTest(name):
+                self.setUp_reset()
+                self.assertIn("Restart to update", self.screen(name))
+                self.assert_class(self.screen(name), "finished")
+
+    def test_update_notice_glyph_and_wording_variants_are_finished(self):
+        """The 2 wordings x with and without the glyph, alone and joined with the task notice in either order."""
+        for notice in self.NOTICE_UD_VARIANTS:
+            for line in (notice, self.NOTICE_TASK + " · " + notice, notice + " · " + self.NOTICE_TASK):
+                with self.subTest(line):
+                    self.setUp_reset()
+                    self.assert_class(self.region_screen([self.right(line)]), "finished")
+
+    def test_restart_word_is_accepted_in_either_case_only_after_a_capital_update_installed(self):
+        for notice in ("Update installed · restart to update", "✔ Update installed · Restart to apply",
+                       "Update installed · /Restart to apply"):
+            with self.subTest(notice):
+                self.setUp_reset()
+                self.assert_class(self.region_screen([self.right(notice)]), "finished")
+        for notice in ("update installed · Restart to update", "✔ update installed · /restart to apply",
+                       "UPDATE INSTALLED · Restart to update"):
+            with self.subTest(notice):
+                self.setUp_reset()
+                self.assert_class(self.region_screen([self.right(notice)]), "other")
+
+    def test_update_notice_shapes_that_stay_other(self):
+        """Not the stable parts: trailing words, a missing tail, a missing word, free text after it, a bad separator."""
+        for notice in ("Update installed · Restart to update now", "Update installed · Restart to",
+                       "Update installed · Restart", "Update installed · Restart to update.",
+                       "Update installed - Restart to update", "Update installed · Restart to update soon please",
+                       "Update installed · Restart to update " + "· " + "Update installed · Restart to update"):
+            with self.subTest(notice):
+                self.setUp_reset()
+                self.assert_class(self.region_screen([self.right(notice)]), "other")
+
+    def test_new_wording_as_a_submitted_input_line_stays_other(self):
+        """A typed line above the rule is not a notice: `❯ <text>` between the `✻` line and the rule reads `other`."""
+        self.assert_class(self.region_screen(["", "❯ " + self.NOTICE_UD_NEW]), "other")
+
+    def test_new_wording_in_the_prompt_row_stays_finished_with_has_text(self):
+        """Control (the has-text path is unchanged): prompt-row text is a harness suggestion or a draft."""
+        text = self.screen("finished-update-notice-restart-to-update-synthetic.txt").replace(
+            "❯\xa0\n", "❯ " + self.NOTICE_UD_NEW + "\n", 1)
+        self.assertIn("❯ " + self.NOTICE_UD_NEW, text)
+        block = self.assert_class(text, "finished")
+        self.assertIn("  prompt row: has text (a suggestion or a draft; the read cannot tell)", block)
+
+    def test_old_and_new_wording_on_one_line_stay_other(self):
+        """A known gap (awaiting a capture): both wordings joined on one line are not accepted, either order."""
+        for line in (self.NOTICE_UD + " · " + self.NOTICE_UD_NEW, self.NOTICE_UD_NEW + " · " + self.NOTICE_UD):
+            with self.subTest(line):
+                self.setUp_reset()
+                self.assert_class(self.region_screen([self.right(line)]), "other")
+
+    def test_new_wording_with_no_leading_whitespace_stays_other(self):
+        self.assert_class(self.region_screen([self.NOTICE_UD_NEW]), "other")
+
+    def test_notice_with_no_leading_whitespace_stays_other(self):
+        self.assert_class(self.region_screen([self.NOTICE_UD]), "other")
+
+    def test_two_notice_lines_stay_other(self):
+        self.assert_class(self.region_screen([self.right(self.NOTICE_UD), self.right(self.NOTICE_TASK)]), "other")
+
+    def test_a_repeated_notice_entry_stays_other(self):
+        self.assert_class(self.region_screen([self.right(self.NOTICE_UD + " · " + self.NOTICE_UD)]), "other")
+
+    def test_two_done_lines_stay_other(self):
+        self.assert_class(self.region_screen(["", "✻ Worked for 1m 3s · done 6:39 AM"]), "other")
+
+    def test_reply_line_after_the_recap_is_a_new_turn_and_stays_other(self):
+        self.assert_class(self.region_screen(["", self.RECAP, "⏺ A new turn after the hand-over."]), "other")
+
+    def test_free_text_after_the_notice_stays_other(self):
+        self.assert_class(self.region_screen([self.right(self.NOTICE_UD), "", "  some text"]), "other")
+
+    def test_free_text_then_a_prompt_glyph_line_before_the_rule_stays_other(self):
+        """The guard that the notice is the last non-blank line before the rule: without it, free text followed by a
+        line starting with the prompt glyph would sit where the prompt row is expected."""
+        text = self.region_screen(["", "  some text", "❯ typed"]).replace("❯ typed\n\n─", "❯ typed\n─")
+        self.assertIn("❯ typed\n─", text)
+        self.assert_class(text, "other")
+
+    def test_free_text_between_recap_and_notice_stays_other(self):
+        self.assert_class(self.region_screen(["", self.RECAP, "", "  some text", self.right(self.NOTICE_UD)]), "other")
+
+    def test_recap_before_the_done_line_stays_other(self):
+        text = self.screen("finished.txt").replace(
+            "✻ Worked for 2m 24s · done 6:39 AM", self.RECAP + "\n✻ Worked for 2m 24s · done 6:39 AM")
+        self.assert_class(text, "other")
+
+    def test_notice_above_the_recap_stays_other(self):
+        self.assert_class(self.region_screen([self.right(self.NOTICE_UD), self.RECAP]), "other")
+
+    def test_two_recap_blocks_stay_other(self):
+        """A duplicated recap is a past Claude Code bug; staying `other` is deliberate, do not 'fix' it."""
+        self.assert_class(self.region_screen(["", self.RECAP, "", self.RECAP]), "other")
+
+    def test_a_recap_that_quotes_the_path_stays_other(self):
+        """KNOWN GAP: the path line becomes the recap line, so the `✻` line is above it."""
+        recap = "※ recap: handed over; the continuation is at %s and a fresh session holds it." % self.cont
+        self.assert_class(self.region_screen(["", recap, self.right(self.NOTICE_UD)]), "other")
+
+    def test_indented_text_after_a_blank_following_the_recap_stays_other(self):
+        self.assert_class(self.region_screen(["", self.RECAP, "", "         more recap text"]), "other")
+
+    def wrapped(self, second, first=None):
+        first = first or ("※ recap: " + "word " * 21).rstrip()
+        return self.region_screen(["", first, second, self.right(self.NOTICE_UD)])
+
+    def test_wrap_line_that_would_have_fitted_stays_other(self):
+        """(e) the word-wrap proof: previous line + a space + the next word must exceed the width (120)."""
+        self.assert_class(self.wrapped("tail"), "other")
+        long_first = "※ recap: " + "word " * 21 + "x" * 5  # 119 wide: the next word `tail` cannot fit
+        self.assertEqual(len(long_first), 119)
+        self.setUp_reset()
+        self.assert_class(self.wrapped("tail", long_first), "finished")
+
+    def test_wrap_line_with_another_indent_stays_other(self):
+        """(b) the indent is the recap line's own, or the column its text starts at; nothing else."""
+        long_first = "※ recap: " + "word " * 21 + "x" * 5
+        for indent in (1, 4, 8, 10):
+            self.setUp_reset()
+            self.assert_class(self.wrapped(" " * indent + "tail", long_first), "other")
+        for indent in (0, 9):
+            self.setUp_reset()
+            self.assert_class(self.wrapped(" " * indent + "tail", long_first), "finished")
+
+    def test_wrap_line_starting_with_a_structure_glyph_stays_other(self):
+        """(c) a wrap line cannot start with ❯ ⏺ ✻ ⎿ ※ (a spinner-looking line makes the screen `running`)."""
+        long_first = "※ recap: " + "word " * 21 + "x" * 5
+        for lead in ("❯ x", "⏺ x", "✻ x", "⎿ x", "※ x"):
+            self.setUp_reset()
+            self.assert_class(self.wrapped(lead, long_first), "other")
+
+    def test_wrap_line_directly_after_a_blank_is_not_a_wrap_line(self):
+        """(a) no blank between the recap line and its wrap lines."""
+        long_first = "※ recap: " + "word " * 21 + "x" * 5
+        text = self.region_screen(["", long_first, "", "tail", self.right(self.NOTICE_UD)])
+        self.assert_class(text, "other")
+
+    def test_recap_block_over_the_length_cap_stays_other(self):
+        """(d) at most 400 characters plus 40 slack of recap text."""
+        def block(words):
+            first = "※ recap: " + ("w" * 9 + " ") * 11
+            lines, total = [first.rstrip()], len(first)
+            while total < words:
+                lines.append(("w" * 9 + " ") * 11)
+                total += 110
+            return lines
+        ok = block(300)
+        self.assert_class(self.region_screen(["", *self.wrap_proof(ok), self.right(self.NOTICE_UD)]), "finished")
+        self.setUp_reset()
+        over = block(520)
+        self.assert_class(self.region_screen(["", *self.wrap_proof(over), self.right(self.NOTICE_UD)]), "other")
+
+    def test_recap_cap_edges(self):
+        """The cap is 440 characters of recap text (400 plus 40 slack): 440 reads `finished`, 441 `other`."""
+        def region(total):
+            first = ("※ recap: " + "w" * 99 + "x" * 11)[:119]  # 119 wide, so a next word of 3+ characters cannot fit
+            lines, size = [first], len(first)
+            while size + 1 < total:
+                room = total - size - 1
+                line = ("w" * min(room, 118) + "x" * 0)
+                lines.append(line)
+                size += 1 + len(line)
+            return lines
+        for total, want in ((440, "finished"), (441, "other")):
+            lines = region(total)
+            text = " ".join(l.strip() for l in lines)
+            self.assertEqual(len(text), total)
+            self.setUp_reset()
+            self.assert_class(self.region_screen(["", *lines, self.right(self.NOTICE_UD)]), want)
+
+    def wrap_proof(self, lines):
+        """Lines of 9-character words that each satisfy (e): 11 words fill 109 columns and a 12th does not fit in 120
+        only when the line is long enough; pad the line with an extra word-ish tail to reach the width."""
+        out = []
+        for i, line in enumerate(lines):
+            line = line.rstrip()
+            out.append(line + "x" * max(0, 119 - len(line)))
+        return out
+
+    def test_running_screen_with_valid_chrome_stays_running(self):
+        text = self.region_screen(["", self.RECAP, self.right(self.NOTICE_UD), "✶ Nesting… (6m 45s · ↓ 25.7k tokens)"],
+                                  footer="· esc to interrupt")
+        self.assertIn("esc to interrupt", text)
+        self.assert_class(text, "running")
+
+    def test_screen_inside_the_region_that_looks_like_work_but_is_not_a_spinner_stays_other(self):
+        """A spinner-less 'working' line in the region is unknown text: `other`, not `finished` and not `running`."""
+        self.assert_class(self.region_screen(["", self.RECAP, "  Working on it (no time)", self.right(self.NOTICE_UD)]),
+                          "other")
+
+    def test_other_report_keeps_the_lines_above_the_rule_verbatim(self):
+        """So the next real capture of a new notice can be added from a report: leading whitespace included."""
+        notice = self.right("✔ Something else")
+        block = self.assert_class(self.region_screen([notice]), "other")
+        self.assertIn("    |" + notice, block)
+
+    # the done-time window: the `✻` line's `done` time is local wall-clock, compared by whole minutes to the address's
+    # `since` (the successor's online stamp): done 0..5 whole minutes after since, and the turn began before since.
+
+    def done_screen(self, line):
+        return self.region_screen([], fin=line)
+
+    def test_done_time_window_edges(self):
+        """since 06:38:30 local: whole-minute difference 0..5 is in, 6 and -1 are out."""
+        for done, want in (("6:38 AM", "finished"), ("6:39 AM", "finished"), ("6:43 AM", "finished"),
+                           ("6:44 AM", "other"), ("6:37 AM", "other"), ("6:30 AM", "other")):
+            self.setUp_reset()
+            block = self.assert_class(self.done_screen("✻ Worked for 5m 40s · done " + done), want)
+            if want == "other":
+                self.assertTrue(any("done-time outside the hand-over window" in l for l in block), block)
+
+    def test_other_names_the_done_time_and_since_it_compared(self):
+        block = self.assert_class(self.done_screen("✻ Worked for 5m 40s · done 6:50 AM"), "other")
+        text = "\n".join(block)
+        self.assertIn("done 6:50 AM", text)
+        self.assertIn("06:38:30", text)
+
+    def test_turn_that_began_after_since_is_other(self):
+        """The owner asks the old session after the hand-over; it answers and ends with the path again. Its done time
+        is inside the 5-minute window, but the turn (20 s) began after since."""
+        block = self.assert_class(self.done_screen("✻ Worked for 20s · done 6:40 AM"), "other")
+        self.assertTrue(any("begun after" in l for l in block), block)
+        self.setUp_reset()
+        self.assert_class(self.done_screen("✻ Worked for 3m · done 6:40 AM"), "finished")
+
+    def test_later_turn_scenario_question_answer_path(self):
+        text = self.screen("finished.txt").replace(
+            "⏺ The slice is built", "❯ did the re-seat fail?\n\n⏺ No. The slice is built").replace(
+            "Worked for 2m 24s · done 6:39 AM", "Worked for 12s · done 6:41 AM")
+        self.assert_class(text, "other")
+
+    def test_12_and_24_hour_forms_and_the_noon_midnight_edges(self):
+        # since 06:38:30 local
+        for done, dur in (("6:39 AM", "2m"), ("06:39", "2m")):
+            self.setUp_reset()
+            self.assert_class(self.done_screen("✻ Worked for %s · done %s" % (dur, done)), "finished")
+        # 12 AM is 00:xx, 12 PM is 12:xx: since 00:02:30 local (10:02:30Z) / 12:02:30 local (22:02:30Z)
+        for since, done, want in (("2026-11-28T10:02:30Z", "12:03 AM", "finished"),
+                                  ("2026-11-28T10:02:30Z", "0:03", "finished"),
+                                  ("2026-11-28T10:02:30Z", "12:03 PM", "other"),
+                                  ("2026-11-28T22:02:30Z", "12:03 PM", "finished"),
+                                  ("2026-11-28T22:02:30Z", "12:03", "finished"),
+                                  ("2026-11-28T22:02:30Z", "0:03", "other")):
+            self.setUp_reset()
+            self.assert_class(self.done_screen("✻ Worked for 4m · done " + done), want, since=since)
+
+    def test_invalid_clock_forms_are_other(self):
+        for done in ("13:05 PM", "0:15 AM", "24:10", "6:75 AM", "7:75"):
+            self.setUp_reset()
+            block = self.assert_class(self.done_screen("✻ Worked for 2m 24s · done " + done), "other")
+            self.assertTrue(any("clock time" in l for l in block), block)
+
+    def test_midnight_crossing(self):
+        """since 23:58:30 local on the 28th (09:58:30Z on the 29th); done 12:01 AM on the 29th, the turn lasted 4 min."""
+        self.assert_class(self.done_screen("✻ Worked for 4m · done 12:01 AM"), "finished", since="2026-11-29T09:58:30Z")
+
+    def test_done_time_twelve_hours_away_is_other(self):
+        """The line has no date: the clock time is placed on the date nearest since, so 12 hours away is far outside
+        the window. (A turn a whole day later reads like the same minute; the start test closes that in practice: only
+        a turn that ran a day passes.)"""
+        self.assert_class(self.done_screen("✻ Worked for 4m · done 6:39 PM"), "other")
+
+    def test_a_turn_a_day_later_at_the_same_clock_minute_is_other(self):
+        """Copilot's case: the line has no date, so `done 6:39 AM` a day after the hand-over reads as the hand-over
+        day. A short turn ending then passes the clock and start tests; the stamp's age is what rules it out."""
+        text = self.done_screen("✻ Worked for 2m 24s · done 6:39 AM")
+        self.assert_class(text, "finished")  # control: two minutes after the stamp
+        self.setUp_reset()
+        block = self.assert_class(text, "other", env={"ORCH_OWN_WORKSPACE_NOW": str(SINCE_EPOCH + 86400)})
+        self.assertTrue(any("too old to tie a turn" in l for l in block), block)
+
+    def test_the_stamp_age_edge_is_twelve_hours(self):
+        text = self.done_screen("✻ Worked for 2m 24s · done 6:39 AM")
+        self.assert_class(text, "finished", env={"ORCH_OWN_WORKSPACE_NOW": str(SINCE_EPOCH + 12 * 3600)})
+        self.setUp_reset()
+        self.assert_class(text, "other", env={"ORCH_OWN_WORKSPACE_NOW": str(SINCE_EPOCH + 12 * 3600 + 1)})
+
+    def test_no_done_part_is_other(self):
+        block = self.assert_class(self.done_screen("✻ Worked for 2m 24s"), "other")
+        self.assertTrue(any("no done time" in l for l in block), block)
+
+    def test_no_since_on_the_address_is_other(self):
+        block = self.assert_class(self.screen("finished.txt"), "other", since=None)
+        self.assertTrue(any("no hand-over time" in l for l in block), block)
+
+    def test_unparseable_since_is_other(self):
+        self.assert_class(self.screen("finished.txt"), "other", since="yesterday")
+
+    def test_address_state_not_online_is_other(self):
+        block = self.assert_class(self.screen("finished.txt"), "other", state="reseating")
+        self.assertTrue(any("reseating" in l for l in block), block)
+
+    def test_running_is_checked_before_the_since_gate(self):
+        """A running predecessor is `running` whatever the address says (the --wait loop depends on it)."""
+        self.assert_class(self.screen("running.txt"), "running", since=None)
+
+    def test_me_line_candidate_takes_the_same_window(self):
+        self.world(prev=None, me=ME, sessions=[session(OWN), session(ME)],
+                   reads={ME: [self.done_screen("✻ Worked for 5m 40s · done 6:50 AM")]},
+                   panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
+        self.assertTrue(self.pred_lines(self.out(self.run_own()), ME)[0].endswith(": other"))
+        self.world(prev=None, me=ME, sessions=[session(OWN), session(ME)], reads={ME: [self.screen("finished.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
+        self.assertTrue(self.pred_lines(self.out(self.run_own()), ME)[0].endswith(": finished"))
+
+    def test_autumn_repeated_hour_is_other(self):
+        """2026-11-01 02:00 EDT falls back to 01:00 EST. since 01:30 EDT (05:30Z); a turn that ended at 1:32 could be
+        either pass of the hour: the offset changes around since, so the answer is `other`."""
+        self.assert_class(self.done_screen("✻ Worked for 4m · done 1:32 AM"), "other", since="2026-11-01T05:30:00Z",
+                          env={"TZ": TZ_DST})
+
+    def test_spring_gap_is_other(self):
+        """2026-03-08 02:00 EST jumps to 03:00 EDT. since 01:59:30 EST (06:59:30Z)."""
+        self.assert_class(self.done_screen("✻ Worked for 4m · done 3:00 AM"), "other", since="2026-03-08T06:59:30Z",
+                          env={"TZ": TZ_DST})
+
+    def test_dst_zone_without_a_transition_nearby_still_matches(self):
+        """Control for the two DST tests: the same zone in midsummer reads `finished`."""
+        self.assert_class(self.done_screen("✻ Worked for 4m · done 1:32 AM"), "finished", since="2026-07-01T05:30:00Z",
+                          env={"TZ": TZ_DST})
+
+    def test_exit_codes(self):
+        self.world()
+        proc = subprocess.run([sys.executable, OWN_WS, "--dir", self.dir, "--continuation", ""], capture_output=True,
+                              text=True, env=self.env)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        proc = subprocess.run([sys.executable, OWN_WS, "--dir", os.path.join(self.tmp, "nope"), "--continuation",
+                               self.cont], capture_output=True, text=True, env=self.env)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        proc = self.run_own(env={"STUB_MODE": "workspaces-fails"})
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn("superset workspaces list failed", proc.stderr)
+
+    def test_never_closes_or_sends(self):
+        """Every run through `run_own` already checks the stub log; this runs the most active scenario and states it."""
+        self.world(sessions=[session(OWN), session(PREV), session(OTHER)], reads={PREV: [self.screen("finished.txt")]})
+        self.out(self.run_own("--domain", "example"))
+        calls = self.calls()
+        self.assertTrue(calls)
+        for call in calls:
+            self.assertIn(call[1], ("list", "read"), call)
+            self.assertFalse(set(call) & set(FORBIDDEN), call)
+        # control: the printed close line names a command that WOULD be a forbidden call, and it was not run
+        self.assertFalse([c for c in calls if c[:2] in (["panes", "close"], ["terminals", "close"])])
+
+    # --- the feedback survey in the strict path, and the hand-over path ---
+
+    def hand_world(self, session=SESS, screens_by_tid=None, **kw):
+        """A world whose address names `session` (the successor's session id). `reads` default: PREV on the UNKNOWN
+        screen, which the strict path reads `other`, so only the hand-over path can close it."""
+        reads = kw.pop("reads", None)
+        self.world(reads=reads if reads is not None else {PREV: [self.unknown_screen()]}, **kw)
+        if session is not None:
+            with open(os.path.join(self.dir, "ORCHESTRATOR"), "a", encoding="utf-8") as fh:
+                fh.write("\nsession: %s" % session)
+
+    def unknown_screen(self, base="finished.txt", extra="⏺ A harness line this classifier has never seen"):
+        """`base` with one unknown line directly above the first rule: the strict path reads it `other`."""
+        lines = self.screen(base).split("\n")
+        first_rule = [i for i, l in enumerate(lines) if l.startswith("──────────")][0]
+        return "\n".join(lines[:first_rule] + [extra, ""] + lines[first_rule:])
+
+    def hand(self, *extra, **kw):
+        env = {"CLAUDE_CODE_SESSION_ID": SESS}
+        env.update(kw.pop("env", {}))
+        return self.run_own("--read-gap", "0", *extra, env=env, **kw)
+
+    HAND = "  by: hand-over (prev_terminal, address online for this session)"
+
+    def assert_hand_closes(self, lines, tid=PREV, pane=PANE_PREV):
+        block = self.pred_lines(lines, tid)
+        self.assertTrue(block[0].endswith(": finished"), block)
+        self.assertIn(self.HAND, block)
+        self.assert_has_close(block, pane)
+        return block
+
+    def assert_hand_refuses(self, lines, note, tid=PREV):
+        block = self.pred_lines(lines, tid)
+        self.assertFalse(block[0].endswith(": finished"), block)
+        self.assertFalse([l for l in block if l.strip().startswith("close:")], block)
+        self.assertTrue([l for l in block if l.startswith("  hand-over:") and note in l], (note, block))
+        return block
+
+    # the survey, strict path
+
+    def survey_world(self, text, **kw):
+        self.world(reads={PREV: [text]}, since=SURVEY_SINCE, **kw)
+
+    def test_survey_real_is_finished_by_screen(self):
+        self.survey_world(self.screen("finished-survey-real.txt"))
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": finished"), block)
+        self.assertIn("  by: screen", block)
+        self.assertIn("  prompt row: empty", block)
+        self.assert_has_close(block)
+
+    def test_survey_directly_after_a_recap_is_finished_by_screen(self):
+        """SYNTHETIC (no capture): the survey follows the recap with no blank line between; the recap block ends at it."""
+        text = self.screen("finished.txt").replace(
+            "✻ Worked for 2m 24s · done 6:39 AM\n",
+            "✻ Worked for 2m 24s · done 6:39 AM\n\n※ recap: the slice is built.\n"
+            "⏺ How is Claude doing this session? (optional)\n  1: Bad    2: Fine   3: Good   0: Dismiss\n")
+        self.assertIn("recap: the slice is built.\n⏺ How is", text)
+        self.world(reads={PREV: [text]})
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": finished"), block)
+        self.assertIn("  by: screen", block)
+
+    def test_survey_as_a_submitted_input_line_is_other(self):
+        text = self.screen("finished-survey-real.txt").replace("⏺ How is Claude doing", "❯ How is Claude doing")
+        self.assertIn("❯ How is Claude doing", text)
+        self.survey_world(text)
+        self.assertTrue(self.pred_lines(self.out(self.run_own()))[0].endswith(": other"))
+
+    def test_survey_with_a_free_text_line_between_is_other(self):
+        text = self.screen("finished-survey-real.txt").replace("(optional)\n", "(optional)\n  thanks, but I will answer later\n")
+        self.survey_world(text)
+        self.assertTrue(self.pred_lines(self.out(self.run_own()))[0].endswith(": other"))
+
+    def test_survey_lines_after_the_rule_are_other(self):
+        lines = self.screen("finished-survey-real.txt").split("\n")
+        q = [i for i, l in enumerate(lines) if "How is Claude doing" in l][0]
+        moved = lines[:q] + lines[q + 3:]  # drop the question, the options line and the blank after
+        first_rule = [i for i, l in enumerate(moved) if l.startswith("──────────")][0]
+        moved = moved[:first_rule + 1] + lines[q:q + 2] + moved[first_rule + 1:]
+        self.survey_world("\n".join(moved))
+        self.assertTrue(self.pred_lines(self.out(self.run_own()))[0].endswith(": other"))
+
+    def test_survey_lines_split_by_a_blank_are_other(self):
+        text = self.screen("finished-survey-real.txt").replace("(optional)\n", "(optional)\n\n")
+        self.survey_world(text)
+        self.assertTrue(self.pred_lines(self.out(self.run_own()))[0].endswith(": other"))
+
+    def test_survey_options_line_alone_is_other(self):
+        text = self.screen("finished-survey-real.txt").replace("⏺ How is Claude doing this session? (optional)\n", "")
+        self.survey_world(text)
+        self.assertTrue(self.pred_lines(self.out(self.run_own()))[0].endswith(": other"))
+
+    def test_survey_question_alone_is_other(self):
+        lines = [l for l in self.screen("finished-survey-real.txt").split("\n") if "1: Bad" not in l]
+        self.survey_world("\n".join(lines))
+        self.assertTrue(self.pred_lines(self.out(self.run_own()))[0].endswith(": other"))
+
+    def test_survey_options_line_that_is_prose_is_other(self):
+        text = self.screen("finished-survey-real.txt").replace("1: Bad    2: Fine   3: Good   0: Dismiss", "1: Bad")
+        self.survey_world(text)
+        self.assertTrue(self.pred_lines(self.out(self.run_own()))[0].endswith(": other"))
+
+    # the hand-over path
+
+    def test_handover_closes_a_screen_with_an_unknown_line(self):
+        self.hand_world()
+        block = self.assert_hand_closes(self.out(self.hand()))
+        self.assertTrue(block[0].endswith(": finished"), block)  # the class line itself is unchanged
+        self.assertEqual(block[0], "predecessor %s (address prev_terminal): finished" % PREV)
+
+    def test_handover_closes_the_real_survey_capture_plus_an_unknown_line(self):
+        """The real feedback-survey capture with one more unknown line: no matcher can know it, the hand-over path closes it."""
+        text = self.unknown_screen("finished-survey-real.txt")
+        self.hand_world(reads={PREV: [text]}, since=SURVEY_SINCE)
+        self.assert_hand_closes(self.out(self.hand()))
+
+    def test_handover_ignores_everything_above_the_input_box(self):
+        lines = self.screen("finished.txt").split("\n")
+        first_rule = [i for i, l in enumerate(lines) if l.startswith("──────────")][0]
+        self.hand_world(reads={PREV: ["some text that is nothing like a finished turn\n" + "\n".join(lines[first_rule:])]})
+        self.assert_hand_closes(self.out(self.hand()))
+
+    def test_strict_path_prints_by_screen_and_a_survey_closable_by_both_says_screen(self):
+        self.hand_world(reads={PREV: [self.screen("finished.txt")]})
+        block = self.pred_lines(self.out(self.hand()))
+        self.assertIn("  by: screen", block)
+        self.assertNotIn(self.HAND, block)
+
+    def test_handover_prompt_row_still_prints(self):
+        self.hand_world(reads={PREV: [self.unknown_screen("finished-prompt-text.txt")]})
+        block = self.assert_hand_closes(self.out(self.hand()))
+        self.assertIn("  prompt row: has text (a suggestion or a draft; the read cannot tell)", block)
+
+    # the states that must NOT read closable
+
+    def test_handover_off_without_a_session_id(self):
+        self.hand_world()
+        lines = self.out(self.run_own("--read-gap", "0"))  # no CLAUDE_CODE_SESSION_ID in the env
+        self.assert_hand_refuses(lines, "id is unknown")
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["terminals", "read"]]), 1)  # read once, no second
+
+    def test_handover_off_when_the_address_has_no_session(self):
+        self.hand_world(session=None)
+        self.assert_hand_refuses(self.out(self.hand()), "names no session")
+
+    def test_handover_off_when_the_address_names_another_session(self):
+        self.hand_world(session=OTHER_SESS)
+        self.assert_hand_refuses(self.out(self.hand()), "another session")
+
+    def test_handover_off_while_the_address_is_reseating(self):
+        self.hand_world(state="reseating")
+        self.assert_hand_refuses(self.out(self.hand()), "reseating")
+
+    def test_handover_off_for_a_later_boot_over_online(self):
+        """reseating (prev named) -> online B -> online C: C's address has no prev_terminal, so path 2 is off for it."""
+        self.hand_world(session=None)
+        cli = [sys.executable, os.path.join(CORE_BIN, "orch-inbox"), "address", "set", "--dir", self.dir]
+        for argv in (cli + ["--token", "t" * 32, "--epoch", "2", "--state", "reseating", "--bound-minutes", "20",
+                            "--prev-terminal", PREV],
+                     cli + ["--token", "b" * 32, "--epoch", "2", "--state", "online", "--name", "b", "--session", OTHER_SESS],
+                     cli + ["--token", "c" * 32, "--epoch", "3", "--state", "online", "--name", "c", "--session", SESS]):
+            proc = subprocess.run(argv, capture_output=True, text=True, env=self.env)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.set_address(since=SINCE)
+        self.write_continuation(PREV)  # the Me line still names it: the strict path's candidate, never path 2's
+        block = self.assert_hand_refuses(self.out(self.hand()), "prev_terminal")
+        self.assertIn("(continuation Me line)", block[0])
+
+    def test_handover_needs_the_address_prev_terminal_not_the_me_line(self):
+        self.hand_world(prev=None, me=PREV)
+        block = self.assert_hand_refuses(self.out(self.hand()), "prev_terminal")
+        self.assertIn("(continuation Me line)", block[0])
+
+    def test_handover_prev_and_me_line_naming_different_terminals(self):
+        sess = [session(OWN), session(PREV), session(ME)]
+        self.hand_world(sessions=sess, me=ME, panes=layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)], [("pane-me", ME)]]),
+                        reads={PREV: [self.unknown_screen()], ME: [self.unknown_screen()]})
+        lines = self.out(self.hand())
+        self.assert_hand_closes(lines)
+        self.assert_hand_refuses(lines, "prev_terminal", tid=ME)
+
+    def test_handover_never_for_the_own_terminal(self):
+        self.hand_world(prev=OWN)
+        block = self.pred_lines(self.out(self.hand()), OWN)
+        self.assertTrue(block[0].endswith(": yours"), block)
+        self.assertFalse([l for l in block if "close:" in l], block)
+
+    def test_handover_a_gone_or_exited_candidate_keeps_its_class(self):
+        self.hand_world(sessions=[session(OWN)], panes=layout([[(PANE_OWN, OWN)]]))
+        block = self.pred_lines(self.out(self.hand()))
+        self.assertTrue(block[0].endswith(": gone"), block)
+        self.assertFalse([l for l in block if l.startswith("  by:")], block)
+        self.hand_world(sessions=[session(OWN), session(PREV, exited=True)])
+        block = self.pred_lines(self.out(self.hand()))
+        self.assertTrue(block[0].endswith(": exited"), block)
+
+    def test_handover_does_not_close_a_dialog_or_a_prompt(self):
+        for name in ("dialog.txt", "prompt-permission-real.txt", "prompt-form-real.txt"):
+            with self.subTest(screen=name):
+                self.hand_world(reads={PREV: [self.screen(name)]})
+                self.setUp_reset()
+                self.assert_hand_refuses(self.out(self.hand()), "input box")
+                self.assertEqual(len([c for c in self.calls() if c[:2] == ["terminals", "read"]]), 1, name)
+
+    def test_handover_prompt_row_without_a_rule_above_it_is_not_the_input_box(self):
+        text = self.unknown_screen()
+        lines = text.split("\n")
+        rules = [i for i, l in enumerate(lines) if l.startswith("──────────")]
+        lines[rules[0]] = "  (no rule here)"
+        self.hand_world(reads={PREV: ["\n".join(lines)]})
+        self.assert_hand_refuses(self.out(self.hand()), "input box")
+
+    def test_handover_shared_tail_strict_path_needs_the_last_input_box(self):
+        """A second input box after a finished turn's own moves the tail: `other` (the strict path and the
+        hand-over path share one tail definition; the strict structure must end at that box)."""
+        rule = [l for l in self.screen("finished.txt").split("\n") if l.startswith("──────────")][0]
+        self.hand_world(reads={PREV: [self.screen("finished.txt") + "\n" + rule + "\n❯ \n" + rule + "\n  more"]}, session=None)
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": other"), block)
+
+    def test_handover_does_not_close_a_bare_shell_or_a_shell_footer(self):
+        for name in ("bare-shell.txt", "finished-with-shell.txt"):
+            with self.subTest(screen=name):
+                self.hand_world(reads={PREV: [self.screen(name)]})
+                self.assert_hand_refuses(self.out(self.hand()), "input box")
+
+    def test_handover_does_not_close_a_running_screen(self):
+        for name in ("running.txt", "running-spinner-only.txt"):
+            with self.subTest(screen=name):
+                self.hand_world(reads={PREV: [self.screen(name)]})
+                block = self.pred_lines(self.out(self.hand()))
+                self.assertTrue(block[0].endswith(": running"), block)
+                self.assertFalse([l for l in block if "close:" in l], block)
+
+    def test_handover_widened_spinner_multi_word_and_timerless(self):
+        """A spinner the strict `is_running` misses (several words; no timer) with no footer hint still reads running."""
+        for line in ("✻ Writing the continuation… (45s · ↑ 2.1k tokens)", "✻ Thinking…", "✢ Compacting conversation… (12s)"):
+            with self.subTest(spinner=line):
+                self.hand_world(reads={PREV: [self.unknown_screen(extra=line)]})
+                self.setUp_reset()
+                block = self.pred_lines(self.out(self.hand()))
+                self.assertTrue(block[0].endswith(": running"), block)
+                self.assertFalse([l for l in block if "close:" in l], block)
+                self.assertEqual(len([c for c in self.calls() if c[:2] == ["terminals", "read"]]), 1, line)
+
+    def test_handover_text_changing_between_two_reads_is_running(self):
+        a, b = self.unknown_screen(extra="⏺ tokens: 1.1k"), self.unknown_screen(extra="⏺ tokens: 1.2k")
+        self.hand_world(reads={PREV: [a, b]})
+        block = self.pred_lines(self.out(self.hand()))
+        self.assertTrue(block[0].endswith(": running"), block)
+        self.assertFalse([l for l in block if "close:" in l], block)
+        self.hand_world(reads={PREV: [a, a]})  # control: the same text twice is stable
+        self.setUp_reset()
+        self.assert_hand_closes(self.out(self.hand()))
+
+    def test_handover_second_read_failing_keeps_the_run_and_closes_nothing(self):
+        self.hand_world()
+        proc = self.hand(env={"STUB_MODE": "read-fails-second"})
+        block = self.assert_hand_refuses(self.out(proc), "second read failed")
+        self.assertTrue(block[0].endswith(": other"), block)
+
+    def test_handover_reads_twice(self):
+        self.hand_world()
+        self.out(self.hand())
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["terminals", "read"]]), 2)
+
+    def test_handover_footer_change_alone_is_stable(self):
+        """Only the text above the last rule is compared: a refreshing status line in the footer is not a change."""
+        a = self.unknown_screen()
+        b = a.replace("questions: 2 across 2", "questions: 3 across 2")
+        self.assertNotEqual(a, b)
+        self.hand_world(reads={PREV: [a, b]})
+        self.assert_hand_closes(self.out(self.hand()))
+
+    def test_handover_wait_turns_running_into_closable_on_the_second_read(self):
+        self.hand_world(reads={PREV: [self.screen("running.txt"), self.unknown_screen(), self.unknown_screen()]})
+        lines = self.out(self.hand("--wait", "5", "--wait-interval", "0.05"))
+        self.assert_hand_closes(lines)
+
+    def test_handover_footer_longer_than_five_lines_is_not_idle(self):
+        text = self.unknown_screen() + "\n  line a\n  line b\n  line c"
+        self.hand_world(reads={PREV: [text]})
+        self.assert_hand_refuses(self.out(self.hand()), "input box")
+        self.hand_world(reads={PREV: [self.unknown_screen() + "\n  line a\n  line b"]})  # control: 5 lines is idle
+        self.setUp_reset()
+        self.assert_hand_closes(self.out(self.hand()))
+
+    def test_handover_footer_words_of_a_selection_are_not_idle(self):
+        for word in ("Esc to cancel · Tab to amend", "Enter to select · ↑/↓ to navigate"):
+            with self.subTest(word=word):
+                self.hand_world(reads={PREV: [self.unknown_screen() + "\n  " + word]})
+                self.assert_hand_refuses(self.out(self.hand()), "input box")
+
+    def test_handover_numbered_prompt_row_is_not_idle(self):
+        text = self.unknown_screen().replace("❯ ", "❯ 1. Yes")
+        self.assertIn("❯ 1. Yes", text)
+        self.hand_world(reads={PREV: [text]})
+        self.assert_hand_refuses(self.out(self.hand()), "input box")
+
+    def test_handover_age_bound(self):
+        """Path 2 holds while now - since is under 60 minutes; a later run falls back to the strict path."""
+        since = calendar.timegm(time.strptime(SINCE, "%Y-%m-%dT%H:%M:%SZ"))
+        self.hand_world()
+        self.assert_hand_closes(self.out(self.hand(env={"ORCH_OWN_WORKSPACE_NOW": str(since + 3599)})))
+        self.assert_hand_refuses(self.out(self.hand(env={"ORCH_OWN_WORKSPACE_NOW": str(since + 3600)})), "60 minutes")
+
+    def test_handover_age_is_the_hand_overs_not_the_last_writes(self):
+        """The successor's own later writes move `since`; the hour counts from `handover_since`.
+        A predecessor reopened by its user 2 h after the hand-over gets no close line however fresh `since` is."""
+        base = SINCE_EPOCH
+        stamp = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+        self.hand_world(since=stamp(base + 7000), handover_since=stamp(base))  # the holder wrote again 117 min later
+        now = base + 7200  # 2 h after the hand-over, 3 min after the last write
+        block = self.assert_hand_refuses(self.out(self.hand(env={"ORCH_OWN_WORKSPACE_NOW": str(now)})), "60 minutes")
+        self.assertIn("the hand-over was 120 minutes ago", "\n".join(block))
+        # the converse: an old `since` does not end a fresh hand-over (the bound is handover_since's alone)
+        self.hand_world(since=stamp(base - 3 * 3600), handover_since=stamp(base))
+        self.assert_hand_closes(self.out(self.hand(env={"ORCH_OWN_WORKSPACE_NOW": str(base + 120)})))
+
+    def test_handover_age_boundary_is_judged_on_handover_since(self):
+        base = SINCE_EPOCH
+        stamp = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+        self.hand_world(since=stamp(base + 3000), handover_since=stamp(base))
+        self.assert_hand_closes(self.out(self.hand(env={"ORCH_OWN_WORKSPACE_NOW": str(base + 3599)})))
+        self.assert_hand_refuses(self.out(self.hand(env={"ORCH_OWN_WORKSPACE_NOW": str(base + 3600)})), "60 minutes")
+
+    # A right-aligned `Now using usage credits` line between the `✻ ... done` line and the rule (REAL capture)
+
+    def test_usage_credits_real_is_closable_by_hand_over(self):
+        """The line is not a spinner (`is_running_wide` reads it idle) and the box is idle: the hand-over path closes."""
+        text = self.screen("finished-usage-credits-real.txt")
+        self.assertRegex(text, r"\n {100,}Now using usage credits\n─")
+        self.hand_world(reads={PREV: [text]})
+        block = self.assert_hand_closes(self.out(self.hand()))
+        self.assertTrue(block[0].endswith(": finished"), block)  # not `running`
+
+    def test_usage_credits_line_beside_a_real_spinner_still_reads_running(self):
+        """Control: the same screen with one spinner-shaped line is `running`, so the test above is not vacuous."""
+        text = self.screen("finished-usage-credits-real.txt").replace(
+            "✻ Crunched for 17m 39s · done 4:07 PM", "✻ Crunching… (17m 39s)")
+        self.hand_world(reads={PREV: [text]})
+        block = self.pred_lines(self.out(self.hand()), PREV)
+        self.assertTrue(block[0].endswith(": running"), block)
+        self.assertFalse([l for l in block if l.strip().startswith("close:")], block)
+
+    def test_usage_credits_real_on_the_strict_screen_path_is_other_a_recorded_gap(self):
+        """KNOWN GAP, recorded and not widened here: the strict path does not accept the line, so a
+        predecessor reachable only by it (no hand-over) reads `other` and goes to the partner."""
+        self.world(reads={PREV: [self.screen("finished-usage-credits-real.txt")]})
+        self.assertTrue(self.pred_lines(self.out(self.run_own()))[0].endswith(": other"))
+
+    def test_handover_off_for_an_address_with_no_handover_since(self):
+        """An address file written before the field: prev_terminal alone is not a recorded hand-over, so path 2 is off
+        and the strict path decides (an unknown line keeps it `other`; the recognised form still closes by screen)."""
+        self.hand_world(handover_since=None)
+        self.assertNotIn("handover_since", open(os.path.join(self.dir, "ORCHESTRATOR"), encoding="utf-8").read())
+        block = self.assert_hand_refuses(self.out(self.hand()), "no handover_since")
+        self.assertTrue(block[0].endswith(": other"), block)
+        self.hand_world(handover_since=None, reads={PREV: [self.screen("finished.txt")]})
+        block = self.pred_lines(self.out(self.hand()))
+        self.assertTrue(block[0].endswith(": finished"), block)
+        self.assertIn("  by: screen", block)
+        self.assertNotIn(self.HAND, block)
+
+    def test_handover_off_for_an_unreadable_handover_since(self):
+        self.hand_world(handover_since="yesterday")
+        self.assert_hand_refuses(self.out(self.hand()), "unreadable")
+
+    def test_handover_off_without_a_readable_since(self):
+        self.hand_world(since=None)
+        self.assert_hand_refuses(self.out(self.hand()), "hand-over time")
+
+    def test_handover_reads_the_address_again_after_the_wait(self):
+        """A session that takes the address during the wait ends path 2 (judged on the fresh read)."""
+        self.hand_world(reads={PREV: [self.screen("running.txt"), self.unknown_screen(), self.unknown_screen()]})
+        flipped = os.path.join(self.tmp, "flipped")
+        shutil.copy(os.path.join(self.dir, "ORCHESTRATOR"), flipped)
+        with open(flipped, encoding="utf-8") as fh:
+            text = fh.read().replace("session: %s" % SESS, "session: %s" % OTHER_SESS)
+        with open(flipped, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        lines = self.out(self.hand("--wait", "5", "--wait-interval", "0.05",
+                                   env={"STUB_MODE": "flip-address-on-first-read", "STUB_FLIP_ADDRESS": flipped,
+                                        "STUB_FLIP_TARGET": os.path.join(self.dir, "ORCHESTRATOR")}))
+        self.assert_hand_refuses(lines, "another session")
+
+    def test_session_flag_overrides_the_env_and_both_print_when_they_differ(self):
+        self.hand_world()
+        lines = self.out(self.run_own("--read-gap", "0", "--session", SESS, env={"CLAUDE_CODE_SESSION_ID": OTHER_SESS}))
+        self.assert_hand_closes(lines)
+        self.assertTrue([l for l in lines if l.startswith("session:") and SESS in l and OTHER_SESS in l], lines)
+
+
+if __name__ == "__main__":
+    unittest.main()

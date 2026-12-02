@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""orch-workspace-mark: put a `? ` in front of this orchestrator's own sidebar row while it has open questions.
+
+  orch-workspace-mark --dir <records> --token <t> [--workspace <id>]
+
+In order, stopping at the first failure (nothing is renamed on any failure):
+  1. The gate: `orch-inbox address get --dir <records> --token <t>` says `holder: yes` at `state: online` (a reseating session leaves its row to its successor). Only the orchestrator of
+     those records may mark a row, so a seat, or an orchestrator standing in a seat's worktree, cannot.
+  2. Counts the open questions: `orch-questions list --dir <records> --count` (the footer's own scan).
+  3. Finds the row: --workspace, else $SUPERSET_WORKSPACE_ID (either must be an entry of `superset workspaces list
+     --local --json`); only when neither is set, the one entry whose `worktreePath` is the current directory.
+  4. Open and the name does not start with `? `: renames it to `? <name>`. None open and it does: strips exactly
+     that leading `? `. Otherwise leaves it. The tag set is never passed, so it is never replaced.
+  5. Reads the update's JSON back and fails unless the returned `name` is the one it set.
+
+Prints `marked: <name>`, `unmarked: <name>` or `unchanged: <name>`.
+Exit codes: 0 done; 1 failed (nothing renamed, or the rename was not confirmed); 2 bad input; 3 the gate refused.
+"""
+import argparse
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+
+from paradevws import EXIT_BAD, EXIT_FAILED, EXIT_REFUSED, Stop, entries, find, run  # noqa: E402
+
+PREFIX = "? "
+
+
+def holds(records, token):
+    proc = run(["orch-inbox", "address", "get", "--dir", records, "--token", token])
+    if proc.returncode != 0:
+        raise Stop(EXIT_REFUSED, "cannot read the address: %s" % (proc.stderr.strip() or proc.returncode))
+    fields = {}
+    for line in proc.stdout.splitlines():  # the last `holder:` line is the real one; an extra key may print earlier
+        key, sep, value = line.partition(": ")
+        if sep:
+            fields[key.strip()] = value.strip()
+    return fields.get("holder") == "yes" and fields.get("state") == "online"
+
+
+def open_count(records):
+    proc = run(["orch-questions", "list", "--dir", records, "--count"])
+    try:
+        if proc.returncode != 0:
+            raise ValueError(proc.stderr.strip() or proc.returncode)
+        return int(proc.stdout.strip())
+    except ValueError as exc:
+        raise Stop(EXIT_FAILED, "cannot count the open questions: %s" % exc)
+
+
+def rename(entry, name):
+    proc = run(["superset", "workspaces", "update", str(entry.get("id")), "--local", "--name", name, "--json"])
+    if proc.returncode != 0:
+        raise Stop(EXIT_FAILED, "the rename failed, so the name was not changed: %s"
+                   % (proc.stderr.strip() or proc.returncode))
+    try:
+        back = json.loads(proc.stdout)
+    except ValueError:
+        back = None
+    if not isinstance(back, dict) or back.get("name") != name:
+        raise Stop(EXIT_FAILED, "the update did not confirm the name %r" % name)
+
+
+def mark(args):
+    records = os.path.abspath(args.dir)
+    if not args.token:
+        raise Stop(EXIT_BAD, "--token must be non-empty")
+    if not holds(records, args.token):
+        raise Stop(EXIT_REFUSED, "--token does not hold the address in %s; only that orchestrator marks its row"
+                   % records)
+    count = open_count(records)
+    entry = find(entries(), args.workspace)
+    name = entry.get("name")
+    if not isinstance(name, str):
+        raise Stop(EXIT_FAILED, "the workspace has no name")
+    if count > 0 and not name.startswith(PREFIX):
+        rename(entry, PREFIX + name)
+        print("marked: %s" % (PREFIX + name))
+    elif count == 0 and name.startswith(PREFIX):
+        if not name[len(PREFIX):]:
+            raise Stop(EXIT_FAILED, "the name is only the prefix; not renaming it to an empty name")
+        rename(entry, name[len(PREFIX):])
+        print("unmarked: %s" % name[len(PREFIX):])
+    else:
+        print("unchanged: %s" % name)
+    return 0
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="orch-workspace-mark", description=__doc__.split("\n")[0])
+    p.add_argument("--dir", required=True, help="the records dir")
+    p.add_argument("--token", required=True, help="your token (it must hold the address)")
+    p.add_argument("--workspace", help="this orchestrator's workspace id (default: $SUPERSET_WORKSPACE_ID)")
+    args = p.parse_args(argv)
+    try:
+        return mark(args)
+    except Stop as stop:
+        sys.stderr.write("orch-workspace-mark: %s\n" % stop)
+        return stop.code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

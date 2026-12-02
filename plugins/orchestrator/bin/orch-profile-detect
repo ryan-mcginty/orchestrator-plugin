@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""orch-profile-detect [--cwd <repo>] [--remote <name>] [--json]
+orch-profile-detect --personal-path [--cwd <repo>] [--remote <name>]
+orch-profile-detect --effective [--cwd <repo>] [--remote <name>]
+
+Read-only. Prints the facts a repo, its forge and this machine state about the repo's orchestrator profile, one
+`key = value (source; kind)` line each, or a JSON list with `--json`. Every fact carries where it came from; a value no
+source positively stated is `unknown`, with the reason in its source. It always exits 0 on a failed call (a missing
+`gh`, a timeout, an absent key), and 2 on bad usage.
+
+  --personal-path   print the per-repo personal profile's path on one line and `exists` or `absent` on the next, or
+                    `ambiguous <name> <name>` when the remote cannot be chosen (the two ways to settle it go to stderr).
+                    Every reader of the personal file uses this; nothing restates the path rule.
+  --effective       print the effective profile (the shared profile with the global policy and the personal file
+                    applied by the precedence rules) and one `warning:` line per ignored or reported line. The skills
+                    cite this and do not re-derive the merge.
+  --remote NAME     use this remote instead of choosing one.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+
+from orchlib import profiledetect, repoid  # noqa: E402
+
+SETTLE = ("settle it once for every later run and seat: `gh repo set-default` (choose the remote the team's PRs go to), or, "
+          "for a forge that is not GitHub or a machine without `gh`, `git config remote.<name>.gh-resolved base`")
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="orch-profile-detect", description="Detect a repo's profile facts.")
+    parser.add_argument("--cwd", default=None)
+    parser.add_argument("--remote", default=None)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--json", action="store_true")
+    modes.add_argument("--personal-path", action="store_true")
+    modes.add_argument("--effective", action="store_true")
+    args = parser.parse_args(argv)
+    cwd = args.cwd or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
+    if args.personal_path:
+        key = repoid.repo_key(cwd, args.remote)
+        if "ambiguous" in key:
+            print("ambiguous %s" % " ".join(key["ambiguous"]))
+            sys.stderr.write("orch-profile-detect: the remote is ambiguous (%s); %s\n" % (", ".join(key["ambiguous"]), SETTLE))
+            return 0
+        path = repoid.personal_profile_path(os.environ, cwd, args.remote)
+        print(path)
+        print("exists" if os.path.isfile(path) else "absent")
+        return 0
+    if args.effective:
+        view, warnings = profiledetect.effective_view(cwd, remote=args.remote)
+        for line in view + warnings:
+            print(line)
+        return 0
+    facts = profiledetect.detect(cwd, remote=args.remote)
+    if args.json:
+        print(json.dumps(facts, indent=2, sort_keys=True))
+    else:
+        for fact in facts:
+            print(profiledetect.format_fact(fact))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,12 @@
+{
+  "name": "example-repo",
+  "full_name": "example-org/example-repo",
+  "default_branch": "main",
+  "permissions": {
+    "admin": false,
+    "maintain": false,
+    "push": false,
+    "triage": false,
+    "pull": true
+  }
+}

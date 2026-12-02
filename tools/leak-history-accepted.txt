@@ -1,0 +1,5 @@
+# Accepted --history hits already on main: reviewed, not leaks, and main cannot be rewritten.
+# One line per hit, tab-separated: <12-char sha> <message or path> <generic pattern> <reason>.
+# A hit is dropped only when sha, location and pattern all match. Private-pattern hits are never listed here.
+# This file is excluded from the scan by path.
+1c077131a921	message	(^|[ (\[])#[0-9]{1,6}\b	squash body names this repo's own earlier PR

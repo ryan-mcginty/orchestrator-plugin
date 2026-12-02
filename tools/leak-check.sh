@@ -1,0 +1,284 @@
+#!/bin/sh
+# leak-check.sh [--history | --message <file>] [--canary <file>] | --help
+#
+# Scans the repo for owner-identifying content. Exit 0 clean, 1 with one
+# `where:pattern` line per hit, 2 when the check itself cannot be trusted
+# (unreadable or empty pattern file, invalid regex, dead filter).
+#
+# Patterns: tools/leak-patterns.txt (case-sensitive) plus $LEAK_PATTERNS_PRIVATE
+# (case-insensitive), minus tools/leak-allowlist.txt. Both pattern files, the
+# allowlist and tools/leak-history-accepted.txt are excluded by path, in the tree
+# scan and in the history scan.
+#
+# --history   also scans every commit message and diff (git log --all -p).
+#             Author and committer emails are not checked. A generic hit listed
+#             in tools/leak-history-accepted.txt is dropped.
+# --message F scans only file F, as one commit message (a PR title and body), for
+#             use before a PR is handed off: squash merge writes them into main.
+# --canary F  the private pattern set must match at least one line of F, or the
+#             check fails loudly (a filter that matches nothing proves nothing).
+set -u
+
+usage() {
+    cat << 'EOF'
+Usage: leak-check.sh [--history | --message <file>] [--canary <file>]
+       leak-check.sh --help
+
+Scans the tracked and untracked (not ignored) files for owner-identifying content.
+
+  --history      also scan every commit message and diff (git log --all -p);
+                 author and committer emails are not checked;
+                 a generic hit already on main and listed in
+                 tools/leak-history-accepted.txt is dropped (see that file)
+  --message FILE scan only FILE, as one commit message (line 1 the title, then the
+                 body): generic and private
+                 patterns, the allowlist, and the subject rule (one trailing
+                 " (#N)" on the first line is dropped). Run it on a PR's title and
+                 body before the PR is handed off, since squash merge writes both
+                 into main. Not combinable with --history; an empty file exits 2
+  --canary FILE  fail unless the private patterns match at least one line of FILE
+  -h, --help     print this help and exit 0 without scanning
+
+Patterns: tools/leak-patterns.txt (case-sensitive), plus the file named by
+$LEAK_PATTERNS_PRIVATE (case-insensitive), minus tools/leak-allowlist.txt.
+
+tools/leak-history-accepted.txt: one tab-separated line per accepted hit,
+"<12-char sha><TAB><message or path><TAB><generic pattern><TAB><reason>". A hit is
+dropped only when sha, location and pattern all match; location and reason are scanned. Private-pattern hits are
+never dropped. The pattern must be a line of tools/leak-patterns.txt.
+
+Exit: 0 clean; 1 hits, one "where:pattern" line each; 2 the check cannot be
+trusted (an unreadable or empty pattern file or message file, an invalid regex or
+accepted-hits line, a dead filter).
+EOF
+}
+
+HISTORY=0
+CANARY=""
+MESSAGE=""
+MESSAGE_SET=0
+while [ $# -gt 0 ]; do
+    case $1 in
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        --history) HISTORY=1 ;;
+        --message)
+            [ $# -ge 2 ] || {
+                echo "leak-check: --message needs a file argument" >&2
+                exit 2
+            }
+            shift
+            case $1 in
+                '' | -*)
+                    echo "leak-check: --message needs a file argument, got: '$1'" >&2
+                    exit 2
+                    ;;
+            esac
+            MESSAGE=$1
+            MESSAGE_SET=1
+            ;;
+        --canary)
+            [ $# -ge 2 ] || {
+                echo "leak-check: --canary needs a file argument" >&2
+                exit 2
+            }
+            shift
+            CANARY=$1
+            ;;
+        *)
+            echo "leak-check: unknown argument: $1" >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
+    echo "leak-check: not inside a git repository" >&2
+    exit 2
+}
+# A relative LEAK_PATTERNS_PRIVATE is relative to the caller, so resolve it before the cd.
+case ${LEAK_PATTERNS_PRIVATE:-} in
+    '' | /*) ;;
+    *) LEAK_PATTERNS_PRIVATE=$(pwd -P)/$LEAK_PATTERNS_PRIVATE ;;
+esac
+# Likewise a relative --message file.
+if [ "$MESSAGE_SET" -eq 1 ]; then
+    [ "$HISTORY" -eq 0 ] || {
+        echo "leak-check: --message cannot be combined with --history" >&2
+        exit 2
+    }
+    case $MESSAGE in
+        /*) ;;
+        *) MESSAGE=$(pwd -P)/$MESSAGE ;;
+    esac
+fi
+cd "$ROOT" || exit 2
+
+GENERIC=tools/leak-patterns.txt
+ALLOW=tools/leak-allowlist.txt
+ACCEPTED=tools/leak-history-accepted.txt
+PRIVATE=${LEAK_PATTERNS_PRIVATE:-}
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/leak-check.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+fail_guard() {
+    echo "leak-check: $*" >&2
+    exit 2
+}
+
+# strip <file> -> patterns, one per line, without comments and blanks
+strip() { grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$1" || true; }
+
+[ -r "$GENERIC" ] || fail_guard "missing $GENERIC"
+strip "$GENERIC" > "$WORK/generic"
+[ -s "$WORK/generic" ] || fail_guard "$GENERIC holds no patterns"
+: > "$WORK/allow"
+[ -r "$ALLOW" ] && strip "$ALLOW" > "$WORK/allow"
+
+# Accepted history hits: "sha<TAB>location<TAB>pattern<TAB>reason" -> "sha:location:pattern" keys.
+: > "$WORK/accepted"
+if [ -r "$ACCEPTED" ]; then
+    strip "$ACCEPTED" > "$WORK/accepted-lines"
+    while IFS= read -r line; do
+        printf '%s\n' "$line" | awk -F'\t' '
+            NF != 4 || length($1) != 12 || $1 ~ /[^0-9a-f]/ || $2 == "" || $3 == "" || $4 == "" { exit 1 }'
+        [ $? -eq 0 ] || fail_guard "malformed line in $ACCEPTED (want sha12, location, pattern, reason, tab-separated): $line"
+    done < "$WORK/accepted-lines"
+    awk -F'\t' '{ print $1 ":" $2 ":" $3 }' "$WORK/accepted-lines" > "$WORK/accepted"
+    # The pattern field must be a generic pattern, so a private pattern is never written down or exempted here.
+    awk -F'\t' '{ print $3 }' "$WORK/accepted-lines" | while IFS= read -r p; do
+        grep -q -x -F -e "$p" "$WORK/generic" || fail_guard "accepted pattern is not a line of $GENERIC: $p"
+    done
+    [ $? -eq 0 ] || exit 2
+fi
+
+: > "$WORK/private"
+if [ -n "$PRIVATE" ]; then
+    [ -r "$PRIVATE" ] || fail_guard "LEAK_PATTERNS_PRIVATE is set but unreadable: $PRIVATE"
+    strip "$PRIVATE" > "$WORK/private"
+    [ -s "$WORK/private" ] || fail_guard "LEAK_PATTERNS_PRIVATE holds no patterns: $PRIVATE"
+fi
+
+# Every pattern must be a valid ERE in this grep (exit 2 means a regex error).
+for set in generic private allow; do
+    while IFS= read -r p; do
+        printf '' | grep -E -e "$p" > /dev/null 2>&1
+        [ $? -le 1 ] || fail_guard "invalid pattern in $set set: $p"
+    done < "$WORK/$set"
+done
+
+# Canary for the generic set, built at runtime: each shape must hit, so a grep
+# flavour that silently drops a construct (\b, intervals) cannot report clean.
+{
+    printf '%s\n' "/Use""rs/someone/x"
+    printf '%s\n' "/ho""me/someone/x"
+    printf '%s\n' "someone""@example.""org"
+    printf '%s\n' '$'"12.50"
+    printf '%s\n' "ABC""-123"
+    printf '%s\n' "see #""77"
+} > "$WORK/canary-generic"
+n=$(grep -c -E -f "$WORK/generic" "$WORK/canary-generic")
+[ "$n" -eq 6 ] || fail_guard "generic patterns matched $n of 6 canary lines: this grep cannot run them"
+
+if [ -n "$CANARY" ]; then
+    [ -r "$CANARY" ] || fail_guard "canary file unreadable: $CANARY"
+    [ -s "$WORK/private" ] || fail_guard "--canary needs LEAK_PATTERNS_PRIVATE"
+    grep -q -i -E -f "$WORK/private" "$CANARY" ||
+        fail_guard "dead filter: the private patterns match no line of $CANARY"
+fi
+
+# Paths never scanned.
+EXCL="$GENERIC
+$ALLOW
+$ACCEPTED"
+if [ -n "$PRIVATE" ]; then
+    PDIR=$(cd "$(dirname "$PRIVATE")" && pwd -P)
+    RROOT=$(pwd -P)
+    PREL=${PDIR#"$RROOT"}
+    case $PDIR in
+        "$RROOT"|"$RROOT"/*) EXCL="$EXCL
+${PREL#/}${PREL:+/}$(basename "$PRIVATE")" ;;
+    esac
+fi
+is_excluded() { printf '%s\n' "$EXCL" | grep -q -x -F -e "$1"; }
+
+# --- build the corpus: parallel files of "where" and "text" lines -------------
+: > "$WORK/where"
+: > "$WORK/text"
+emit() { # emit <where> reads stdin
+    awk -v w="$1" -v wf="$WORK/where" -v tf="$WORK/text" '{ print w >> wf; print $0 >> tf }'
+}
+
+if [ "$MESSAGE_SET" -eq 1 ]; then
+    # One commit message: the first line is the subject, so one trailing " (#N)" is dropped from it, as in history.
+    [ -r "$MESSAGE" ] || fail_guard "message file unreadable: $MESSAGE"
+    [ -s "$MESSAGE" ] || fail_guard "message file is empty: $MESSAGE"
+    # A PR body edited on the web is often CRLF; a trailing CR would defeat the subject rule, so strip it.
+    awk -v wf="$WORK/where" -v tf="$WORK/text" '
+        { sub(/\r$/, "") }
+        NR == 1 { sub(/ [(]#[0-9]+[)]$/, "") }
+        { print "message" >> wf; print $0 >> tf }' "$MESSAGE"
+else
+    # NUL-separated, so a non-ASCII path is not quoted and skipped. The path itself is scanned too.
+    git ls-files -z -c -o --exclude-standard | tr '\0' '\n' > "$WORK/files"
+    while IFS= read -r f; do
+        [ -f "$f" ] || continue
+        is_excluded "$f" && continue
+        printf '%s\n' "$f" | emit "$f"
+        grep -I -q '' "$f" 2> /dev/null || continue
+        emit "$f" < "$f"
+    done < "$WORK/files"
+    # The accepted file is excluded by path, but its free-text fields are not trusted: scan location and reason.
+    [ -s "$WORK/accepted-lines" ] && awk -F'\t' '{ print $2; print $4 }' "$WORK/accepted-lines" | emit "$ACCEPTED"
+fi
+
+if [ "$HISTORY" -eq 1 ]; then
+    git log --all -p --format='@@COMMIT %H%n%B' 2> /dev/null |
+        EXCL="$EXCL" awk -v wf="$WORK/where" -v tf="$WORK/text" '
+            BEGIN { n = split(ENVIRON["EXCL"], a, "\n"); for (i = 1; i <= n; i++) ex[a[i]] = 1 }
+            # GitHub squash-merges append " (#N)" to the subject (the first message line). That is this repo'"'"'s own
+            # PR number, not a leak, so exactly one trailing one is dropped from the subject; nothing else is.
+            /^@@COMMIT / { sha = substr($2, 1, 12); where = sha ":message"; skip = 0; subj = 1; next }
+            subj { subj = 0; if (where ~ /:message$/) sub(/ [(]#[0-9]+[)]$/, "") }
+            /^diff --git / {
+                i = index($0, " b/"); path = substr($0, i + 3)
+                where = sha ":" path; skip = (path in ex); next
+            }
+            !skip { print where >> wf; print $0 >> tf }'
+fi
+
+# --- scan ---------------------------------------------------------------------
+scan_set() { # scan_set <patternfile> <case flag or empty>
+    [ -s "$1" ] || return 0
+    while IFS= read -r p; do
+        # -o -n: "lineno:matched text"; the allowlist drops matches in full.
+        grep -o -n $2 -E -e "$p" "$WORK/text" 2> /dev/null | while IFS= read -r hit; do
+            ln=${hit%%:*}
+            txt=${hit#*:}
+            if [ -s "$WORK/allow" ] && printf '%s\n' "$txt" | grep -q -x -E -f "$WORK/allow"; then
+                continue
+            fi
+            printf '%s:%s\n' "$(sed -n "${ln}p" "$WORK/where")" "$p"
+        done
+    done < "$1"
+}
+# Accepted history hits drop from the generic hits only: a private hit is a real leak and is never exempted.
+scan_set "$WORK/generic" "" > "$WORK/hits-generic"
+if [ -s "$WORK/accepted" ]; then
+    grep -v -x -F -f "$WORK/accepted" "$WORK/hits-generic" > "$WORK/hits"
+    [ $? -le 1 ] || fail_guard "cannot filter hits with $ACCEPTED"
+else
+    cp "$WORK/hits-generic" "$WORK/hits"
+fi
+scan_set "$WORK/private" "-i" >> "$WORK/hits"
+
+if [ -s "$WORK/hits" ]; then
+    sort -u "$WORK/hits"
+    exit 1
+fi
+exit 0

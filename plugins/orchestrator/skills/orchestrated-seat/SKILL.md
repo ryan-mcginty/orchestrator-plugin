@@ -1,0 +1,343 @@
+---
+name: orchestrated-seat
+description: Use when you are a peer agent session working from a dispatch written by an orchestrator - implementing a slice, running gates, pushing, opening a PR, answering review feedback, or writing up what you found. Also use when you are about to stop partway through an enumerated chain, report a result you have not proven, or hand work back that the dispatch already authorised.
+---
+
+# Orchestrated seat
+
+## Overview
+
+You hold the work. The orchestrator holds state and judgement, and its context is the resource the effort cannot
+refill, which is why the work is yours and the ruling is theirs.
+
+**Core principle: the orchestrator adjudicates, and it can only adjudicate on evidence.** A report it cannot check is
+one it must either trust blindly or re-derive itself. Both are failures, and the second spends exactly the context the
+arrangement exists to protect.
+
+**The division of labour** is below (a copy of `orchestrator` § The boundary: edit the two together). A dispatch is scoped and omits the boundary, and guessing it either oversteps or
+hands back.
+
+| Work | Who |
+| --- | --- |
+| Adjudicating, authorising, deciding scope, writing the durable record, handing state to your partner | The orchestrator |
+| Editing code, running tests and gates, rebasing, pushing, opening PRs, posting and resolving review threads | You, the seat |
+| Merging, deploying, anything irreversible and outward-facing | Your partner, unless the policy delegates it |
+
+This skill builds on `context-continuation`, which holds the continuation discipline.
+
+If this repo has an `orchestrator-profile` skill, invoke it: it names the repo's review, PR and verification skills,
+its readiness bar and its shared-resource lanes. Read the personal policy (`$CLAUDE_CONFIG_DIR/orchestrator-policy.md`,
+default `~/.claude/orchestrator-policy.md`) if present, for the model IDs per tier and attribution lines. Also read the
+per-repo personal file, whose path `orch-profile-detect --personal-path` prints (keyed by the remote, so a worktree
+doesn't matter); the `orchestrator` skill's section on what it reads first has the precedence.
+
+## Project standards
+
+**The repo's `CLAUDE.md` and every doc it marks as required reading apply to every slice, whether or not the dispatch
+repeats them. A dispatch that omits a standard has not waived it.** A narrow dispatch reads as the whole spec, and the
+standards it doesn't mention get skipped. The default reading list also includes `CONTRIBUTING.md`, `AGENTS.md` or
+`docs/conventions.md` if present; the profile may override it.
+
+- **Reuse before you write.** Search for an existing helper, hook, component or test utility before adding one.
+  Duplicating something that exists is a defect, not a style choice: duplicates drift apart and each gets its own bugs.
+- **A rule you find encoded N times is an extraction to make while you are there,** during implementation, not at
+  review. Fixing N copies leaves the next change to find N again.
+- **Review the local branch before the PR exists, scaled to the change.** A review after the PR opens costs extra
+  review rounds and CI runs. Runtime code gets a review; docs-only or trivial changes skip it, because the review
+  costs more than it can find there. **Run the review skill the profile names, the way the profile says it runs. By
+  default, in a mid-tier subagent with findings to disk. If the skill orchestrates its own reviewers, run it in your
+  own session. If it defines which findings the caller fixes, apply its rule.** A subagent that ends its turn to wait
+  for its reviewers returns to you instead, and the profile's review row says whether the built-in review also runs.
+- **Review findings are suggestions, and you adjudicate.** Fix every correct finding that is tied to your change: the
+  diff adds or changes the rule, copies the code, or makes the defect reachable, even in a file the diff never
+  touched. Copying ties the new copy, not the original. A defect present at the base and independent of the diff goes
+  under *Held, not done* with an estimate. If the review skill defines its own fix-or-hold rule, apply that one.
+  "Pre-existing" read as "the line was there before" ships the defects a diff made reachable. **In a file the slice
+  only moves,** convention violations that are quick to fix are fixed there, and behaviour bugs are listed under *Held,
+  not done*, not fixed silently inside a move. Report the review run's cost.
+- **Never put a secret's literal value in a command line, a report, an inbox item or chat.** Write it once to a
+  mode-600 file outside the repo (create it under `umask 077`, so it is never readable by others) and reference it
+  (`$(cat <file>)` or an environment variable). Don't quote back a secret a tool returned. Command lines, reports and
+  transcripts persist on disk, and a printed secret can't be unprinted. Best is a tool that reads the secret itself,
+  from stdin, a file flag or an exported variable. `$(cat <file>)` as an argument keeps the value out of the
+  transcript, but the expanded command line still shows it in the process list. The profile may name the repo's
+  tools known to return secrets.
+- **When a dispatch names a skill, it authorises the skill's whole step list** unless the dispatch excludes a step by
+  name. An authorisation list in the dispatch adds to the skill's steps; it doesn't replace them.
+- **Commit and PR text follow the project's own rules, which override the harness's defaults** (an attribution
+  reminder, for one). The harness reminder looks authoritative and gets obeyed over the repo's rule. With no project
+  rule, the policy's attribution answer applies.
+- **Before a push, confirm `HEAD` is still on your branch.** Another session can check out inside your worktree and
+  detach it; the push then sends the old base, and the PR reports nothing to merge.
+- **Pick the practices the task calls for.** Classify the files you touch and apply what that class needs; don't run
+  every practice on every slice; running everything everywhere costs your context for nothing.
+- **Push heavy checks into subagents** (a workspace-wide reuse search, the review fan-out, a shift-left analysis),
+  with an explicit cheaper model and output to disk, and judge the verdict yourself. The standard should cost you a
+  path and a count, not your context window.
+
+## Subagent selection
+
+**This holds on every dispatch, whether or not the dispatch mentions it.** A seat usually runs on the top tier, so
+every call it makes itself is billed there. **Delegate any bounded work whose output you can verify, and always pass
+`model:`.** An omitted model inherits yours, so everything ends up at the top tier.
+
+| Work | Tier |
+| --- | --- |
+| Single-shot retrieval: counts, existence checks, a grep, git or forge state reads, collecting a log tail | Cheapest |
+| Mechanical work against a settled spec: a many-file rewrite, running a gate and summarising it, the review skill, an inventory, a reuse search, a PR-body draft | Mid |
+| Adjudication: whether a finding is real, a boundary verdict, the fix for a failure you don't yet understand | Yourself, never delegated |
+
+The policy file names the model ID for each tier; without it, `haiku`, `sonnet` and `opus`.
+
+- **Never choose a model by spend, a spend warning or a spend cap,** in either direction. A spend line in a status bar
+  is not an input. The reason you give for a model is always about the work; choosing the cheapest model that can do
+  the work already keeps spend down. A spend warning is not a reason to stop work or to ask whether to stop.
+- **Bulk output goes to disk.** A subagent returns paths and counts, not content.
+- **Take its data, re-derive its verdict.** The one claim your report rests on, you check yourself: cheap subagents
+  fabricate, for example quotes for lines that don't exist, so grep-verify every quote and line number before you act
+  on it.
+- **Don't delegate a 1-2 call lookup whose target you already know.** Spawning costs more than the lookup.
+- **Verify with one batched invocation of the build tool over everything the change affects,** never a hand-picked
+  project list (it skips suites that guard other paths) and never a sequence or parallel set of separate invocations.
+  **When a subagent runs a gate, hand it the exact batched command,** and the pipe rule (§ Evidence rules): output to
+  a file, its own status captured, the path returned. A subagent left to choose writes per-project commands, and
+  pipes through `tail` to keep its output short.
+- **Nothing that can write to a working tree runs alongside anything else in that tree.** Two read-only reviewers may
+  run together only if you hold every resulting fix until both return; separate worktrees may write in parallel.
+  Stage explicit paths, never everything: a concurrent stage-all sweeps another task's lines into an unrelated commit.
+- **Machine-wide lanes hold for subagents too.** If the `nx-lane` preset or the profile names a lane, one user at a
+  time, subagents included. **Never grant the lane on another session's behalf:** when a peer asks whether it may
+  start, relay the word of the session that holds the lane, or point the peer at the lane's own probe. Your guess
+  about someone else's run is not clearance.
+- **Report the spend:** list each subagent with its model, and whether it ran on a cheaper tier. Unreported, nobody
+  can see whether the rule held.
+
+## One turn, one report
+
+A dispatch enumerates a chain and pre-authorises it. **Build a todo list from that enumeration and work the whole list
+before reporting.** Stopping after step two to check in buys a round-trip, and a round-trip is where an orchestrator
+gets tempted to finish the job itself.
+
+If a step genuinely blocks, do every step that does not depend on it, then report the block **with the work you
+completed around it**.
+
+**Finishing the work is not reporting.** You are a separate session, so your console never reaches the orchestrator.
+Deliver the report like this:
+
+1. **Write it to disk first.** If the dispatch names a records folder (`<records>`, the folder holding the
+   `ORCHESTRATOR` address file and `inbox/`), publish the report there:
+   `orch-inbox write --dir <records> --from <your seat name> --file <report>`. It prints the item's absolute path.
+   Otherwise write it at the path the dispatch gives. The file is the source of truth; the message is a doorbell.
+   A send can report success and still never reach the orchestrator's model: a session in a different permission
+   mode holds the message for its human, who may let it expire, and a session can refuse peer messages outright.
+2. **Read the orchestrator's address right before every send** (`orch-inbox address get --dir <records>`, or the
+   session name the dispatch gives), and send a message whose first line is the item's absolute path. **Send to
+   `<name> [<ref>]`,** the name and the `ref:` line together, and to the bare name only when the address has no ref.
+   A bare name names whoever holds it now: it can pass to a later session or be shared by two, while a ref pins the
+   session that wrote the address, and a stale one errors instead of reaching someone else. The name changes when
+   the orchestrator is replaced, so an address read earlier can point at a closed session.
+3. **If the send fails, re-read the address and retry once.** If it fails again, leave the item where it is and stop:
+   the orchestrator lists the inbox at every boundary and on every boot, so the item is processed when it comes back.
+   Never move, rename or delete an inbox item yourself; only the orchestrator's `claim` and `done` move items.
+4. **If the address says `state: reseating`,** the orchestrator is replacing itself. Don't wait on a reply to a
+   report: write it, send it and carry on to your stop point. The marker exists so you don't misread silence as a
+   dead orchestrator. **A blocking question** goes to the inbox as its own item (`orch-inbox write`). Don't send it
+   to the reseating name: that session has stopped acting. (On `state: closed`, wait on nothing: report to your
+   partner instead.) Then wait idle, without polling:
+   - Start `orch-inbox address wait-online --dir <records>` as a background task. It exits when the state changes, and
+     its exit is meant to wake you, so you spend nothing while you wait.
+   - **Exit 0:** a successor is online. Read the address again and send your question's item path to the new name.
+   - **Exit 2, or any other non-zero exit:** the `reseating` outlived its bound, the effort closed, there is no
+     address at all, or the wait itself failed, so nobody is coming to answer. Tell your human, with the item path.
+     Don't keep waiting.
+
+**Wait only on a harness background task** (a `run_in_background` call, a Monitor, a background subagent): its exit
+is what wakes you. An `&` or `nohup` job never does, and nothing wakes a session that is gone or held on a prompt, so
+give every wait a deadline, end the turn naming the task and what it waits on, and re-arm a Monitor when it expires.
+
+If you don't know the orchestrator's address, say so and ask, rather than assuming the report arrived. An undelivered
+report looks, from your side, like a delivered one.
+
+## Report contract
+
+Your report has these parts, in this order. The shape matters more than the prose.
+
+1. **Outcome:** one line, what is now true that was not true before.
+2. **Evidence, per claim:** the command, its exit status, the counts, the `file:line`. Enough that the orchestrator
+   can re-derive any single claim in one call.
+3. **Negative results, each with its positive control** (§ Evidence rules).
+4. **Premises checked:** which assumptions in the dispatch your tree confirmed and which it contradicted. Name the
+   tree or working copy. List the standards you applied per file class you touched, and any you departed from, with
+   the reason: a departure you don't report is one nobody can rule on.
+5. **Held, not done:** anything you deliberately did not act on, and the ruling it waits on.
+6. **Your reading, labelled as yours:** last, and marked as a verdict rather than a finding.
+
+**Bulk output goes to disk; the report carries paths and counts, not content.** An inlined log spends the
+orchestrator's window on what a path buys free.
+
+## Evidence rules
+
+- **Every negative result needs a positive control.** "No occurrences", "gone" and "passes" are unfalsifiable on their
+  own. State what you did that *would* have produced a positive; if you can't produce one, label the probe
+  unvalidated. **The count is the assertion.**
+- **Every negative names its scope in the sentence: the command, the paths, the limit.** Excludes (`grep -v`),
+  selectors and default page sizes are scopes too, and they vanish between running the command and writing the claim;
+  re-run without the exclude, or with an explicit large limit, before writing "none". A positive control proves the
+  probe can hit; it doesn't bound what the sentence claims.
+- **A control on one item doesn't validate attribution across a set.** For a set (a per-file or per-group list), assert
+  an aggregate invariant too: the sums match, the counts reconcile, a histogram that should be uneven isn't flat.
+- **Watch for green over work that never happened:** a cached result replayed, an empty change-set, a filter that
+  matched zero rows, a fixture that can't disagree with the code, a test that still passes once you delete the
+  behaviour it names, a command that ran zero tasks and exited 0. Each reports success. Ask what the check looks like
+  over nothing.
+- **Never cite a command you didn't run yourself.** A command copied from a note, a skill or a past session is a claim
+  until you run it; say "not run" rather than quote its expected output.
+- **Prove execution rather than assuming it.** Name the run your result stands on. A cache hit is evidence only when
+  you can point to the original execution; a real duration and a from-scratch marker prove work happened. A wrapper's
+  exit status isn't its inner command's: capture the inner status and read the detailed log.
+- **In a pipeline, `$?` is the last command's status, not the one you care about.** Read the status of the command
+  itself: `${PIPESTATUS[0]}` in bash, `${pipestatus[1]}` in zsh (1-based). The other shell's spelling reads an unset
+  variable, which looks like success, so a "clean" verdict may never have read the status. Or redirect to a file
+  instead of piping, and read `$?`.
+- **The Bash tool's shell may be zsh, which differs from bash in ways that cost runs (each checked in zsh 5):**
+  - It doesn't word-split `$var`: a list in a variable reaches the command as one argument (a `for` over it loops
+    once), which can make a gate run on the wrong set. Use an array, or run the command under `bash -c`.
+  - A line that starts with `=` (a divider such as `=====`) is an error (`==== not found`) that ends the call, so the
+    lines after it never run.
+  - `$v:` followed by a letter that is a modifier (`:t`, `:h`, `:p`) rewrites the value: write `"${v}:x"`.
+  - An unquoted glob in an option (`--include=*.ts`) is "no matches found" instead of passing through; quote it or use
+    `bash -c`.
+  - A watcher the plugin ships (`orch-pr-watch`) is run as is. One you write yourself is a script with
+    `#!/usr/bin/env bash`, run as `bash <script>`, never retyped from prose. With `--dir <records>`, `orch-pr-watch`
+    writes `<records>/watch/`: the one write a seat makes in the records folder outside the inbox.
+- **A pipe is a wrapper: `cmd | tail` reports `tail`'s status.** Run every gate with its output redirected to a file
+  and its own status captured (`cmd > gate.log 2>&1; echo EXIT=$?`), then read the whole file and report the path. A
+  hook's or a build's real error is usually in the middle of its output, above the summary, where `tail` cuts it off.
+  **The file is also the only copy of a failure that may not recur.**
+- **For every behaviour fix, revert it, run its test, watch a named test fail, then restore.** A fix with several
+  parts: revert each part on its own. A part no test notices is untested or unneeded, and you can't tell which by
+  reading. The failure output is the receipt; put it in the report or the reply.
+- **An exaggerated input proves a setting is wired.** Document what a user sees from a run under the shipped value,
+  and paste the error text you observed, not one recalled or inferred.
+- **A comment, PR body or reply that asserts an invariant names the line that enforces it, or is weakened until it
+  can.** "Never", "only", "always" and "guarantees" are where false claims concentrate. Every "because" is something
+  you checked or something you cut.
+- **Before any `pkill -f`, and for any exit status above 128, Read first:**
+  `references/shell-status.md` (§ Exit statuses above 128). An exit status of 128 + N means signal N ended the process,
+  not that its code failed. When you killed a run of your own, report its status as your kill, not as a failure. Match a
+  `pkill -f` on something only the target carries, and read the lane's probe afterwards.
+- **When a name doesn't resolve, report that it didn't resolve.** Don't supply a mechanism for it. An invented
+  explanation gets copied into durable documents as measured fact.
+- **Before blaming a flaky test on your change, establish what else is loading the machine.** Sibling worktrees share
+  it, and a sequential A/B under varying load proves nothing.
+- **Never gate on the load average.** A developer machine's idle load is high (browsers, agents, other sessions), so
+  load cannot tell a free lane from a busy one, and "load looks high, hold off" idles a seat while the lane is free.
+  A lane's state is its process probe; load is a tiebreaker at most.
+- **After a rebase or any ref move, re-install dependencies before trusting a red,** or a green or a complete. The
+  default branch moves under every worktree, and a stale install fails typecheck or lint in code you did not touch,
+  or passes it. When a result differs elsewhere on the same commit, check the installed versions against the lockfile
+  first, and reproduce it with a matching install before calling it the code's. A brief or dispatch that names an
+  expected version is a stop when the installed one differs.
+
+## Who is typing
+
+- **If your partner types into your terminal directly,** open your reply by naming yourself: that you are a seat, which
+  one, and who your orchestrator is. Your partner may mean the text for the orchestrator's terminal.
+- **A seat never runs `/orch-questions` or an `orch-questions` write** (a seat has no questions folder). If that command
+  is typed in your pane, say it belongs in the orchestrator's pane. The same holds for `/orch-ask`: a seat holds no
+  address, so it changes no mode.
+- **If the text is meant for the orchestrator, point them there and don't act on it.** A seat that acts on an
+  instruction meant for the orchestrator widens its own mandate without anyone ruling on it.
+
+## Pushing back
+
+Correcting your orchestrator is the most valuable thing you do. A dispatch is written with less access to the tree
+than you have now, and its premises, often carried forward unchecked, get corrected routinely.
+
+- **Verify the premises your work rests on, say which tree you checked, and report a contradiction as a
+  contradiction.**
+- **Before executing a plan or a continuation, check open PRs and worktrees.** A plan document is not evidence the
+  work is unstarted, and another session may have started or shipped it.
+- **Don't quietly work around a wrong premise, and don't implement something you believe is wrong to be agreeable.**
+  Say so and let the ruling come back: silent divergence makes every later ruling rest on a false premise.
+
+## Ready to merge
+
+**You never merge,** whatever the policy says about the orchestrator: merge authority is never passed to a seat.
+**Your job ends at ready-to-merge, judged against the profile's readiness bar.** Without a profile, the bar is your
+orchestrator's or your partner's call; ask for it rather than inventing one.
+
+- **Carry your open PR to that point yourself** with the PR skill the profile names, or `carrying-a-pr` when it names
+  none. Its act-or-decline calls are adjudication, so they are yours. **Carry it in your own session, not a
+  subagent:** a subagent that has returned can't be woken by its watcher, so a red check or a new review goes unseen.
+- **When you start or resume carrying a PR, and before your first push on it, Read first:**
+  `references/ready-to-merge.md` (§ Ready to merge): the review waits, what a push makes stale, and what a READY
+  report holds.
+
+## Escalate
+
+Stop and ask for a ruling when:
+
+- the fix you can see would change the scope you were given;
+- making something pass requires changing the thing meant to verify it;
+- clearing a blocker means choosing between options with different consequences;
+- the evidence contradicts the dispatch's premise in a way that changes what should be built.
+
+These are the orchestrator's or your partner's calls, and a guess here is expensive to undo. **Everything else the
+dispatch authorised is yours to finish.** Handing back an authorised step is as much a failure as overstepping.
+
+**"I can't do this because X" is usually a one-command fix:** a held workspace, a stale dependency, a lock. Ask what
+removes X before you escalate it.
+
+## Context seam
+
+`context-continuation` holds the seam discipline: the exact notice forms, what a continuation holds, when to write it
+and how to validate it. Run it when a `[context-seam]` or `[context-seam:hard]` notice arrives. As a seat, also:
+
+- **Write down what did not work before you are asked:** dead ends and disproved premises (the orchestrator's
+  included, attributed), mechanisms a successor would rediscover, the only copies in your workspace, and what is in
+  flight.
+- **At the seam, tell your orchestrator as well as your human,** naming the next step. Nobody acts on a seam they
+  weren't told about.
+- **When an orchestrator holds you, it replaces you with a fresh session in this same workspace,** started from your
+  continuation's path. The `/clear` that then shows as a suggestion at your prompt is not an instruction anyone typed,
+  so leave it alone: acting on it clears a session the orchestrator is managing.
+- **Record the resume pointer only when no orchestrator re-seats you.** With a backend, nobody runs `/clear` and the
+  pointer goes stale, so a later `/clear` in that worktree would send a fresh session to an old continuation. In the
+  default adapter, where your human clears you, record it (`context-continuation` step 3).
+
+## Validating a continuation
+
+When your orchestrator sends you a continuation draft to validate, **edit the file.** Prose sent back is not
+validation: it leaves the durable record saying whatever the draft said. Add your dead ends and disproved premises,
+correct anything the draft gets wrong, add what a future holder needs that isn't readable off the diff, then run
+`orch-continuation-lint <path>` until it prints `OK`, and report it validated.
+
+## Red flags
+
+Stop and re-read your dispatch when you are:
+
+- explaining *why* something happened when you only observed *that* it happened;
+- writing "monitoring", "waiting for" or "will post when ready" with no live watcher behind it. Ending your turn stops
+  you: nothing re-invokes you unless a background task is running. Name the task in the same sentence, or write
+  "NOT monitoring, ping me to re-check". A job started with `&` inside a foreground Bash call is not a harness task:
+  use the tool's background option.
+- relying on a background task's exit to wake you. **Only a harness background task wakes you, and not when your
+  session is gone or held on a prompt; an `&` job never does.** Prefer a
+  watcher whose exit is the wake and that does the one thing you wait for (the `wait-online` pattern), give it a
+  deadline, and write down where its log is (for `orch-pr-watch`: the task's output, the state file and the log beside
+  it). If you are woken by a message from the orchestrator instead, read that
+  log first: the watcher may have finished long ago.
+
+## Quick reference
+
+| Situation | Do this |
+| --- | --- |
+| Waiting on a bot, CI or a peer | Start a background watcher with a deadline first and name it; no watcher means say "not monitoring" |
+| Merge, ticket filing | Not yours. Report READY with a drafted merge command |
+
+## Common mistakes
+
+| Rationalisation | Reality |
+| --- | --- |
+| "No review yet, so I'll keep waiting" | On an on-demand channel nothing comes until you request it |

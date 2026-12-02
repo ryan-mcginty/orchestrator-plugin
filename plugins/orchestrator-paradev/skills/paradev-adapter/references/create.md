@@ -1,0 +1,72 @@
+# Create a seat's workspace and make its session visible
+
+The rules of this operation; reached from `paradev-adapter` § Operations, which names every file an operation needs. The `--json` and `--local` rules and the close (§ Close through the pane) are in `SKILL.md`.
+
+## Create a seat's workspace
+
+1. **Name and tag your own workspace first,** at the start of an effort and whenever you find it untagged mid-effort.
+   It is the one in `superset workspaces list --local --json` whose `id` is `$SUPERSET_WORKSPACE_ID` (your session
+   has it set), else whose `worktreePath` equals your working directory.
+   If it isn't named `<domain>-orchestrator` (with or without a leading `? `, which is the mark's, in `references/mark.md`) and tagged
+   `<domain>` (the effort's kebab-case domain from your continuation), fix both:
+   `superset workspaces update <id> --local --name <domain>-orchestrator --tag <domain>`
+   (`--tag` replaces the workspace's whole tag set). **After any name or tag fix, run the mark** (`references/mark.md` § Mark open
+   questions on your row); never type the `? ` prefix yourself, and a fix that drops the prefix is put back by the mark.
+   Your partner reads the pool from the sidebar, and renaming doesn't change your message address.
+2. **Before the first create in a project, read its workspace config** (`.paradev/config.toml`, or an older
+   `config.json`): know what its setup runs on every create and what its run command does. Setup runs on every
+   create, so a create in a project nobody read runs commands nobody chose.
+3. **Look before you create.** `superset workspaces list --local --tag <domain> --json`. A workspace for this slice
+   that is already there is the one to use: don't make a second. Then check the unfiltered list's `branch` fields: a
+   workspace under any tag that holds your branch is one a create reuses (observed; whether anything else also
+   triggers reuse isn't probed, so step 5's check stays the authority).
+4. `superset workspaces create --local --project <project id> --name <domain>-<slice> --branch <branch>
+   --skip-branch-prefix --tag <domain> --agent <preset> --model <full model id> --prompt "Read <dispatch path> and
+   follow it." --json`. A new branch starts from `--base-branch` (default: the project's default branch). The model is
+   the one the core's seat-model rule chose for the next stretch. `--skip-branch-prefix` makes `--branch` be used
+   exactly as given, not namespaced under the project's branch prefix. Without it the branch can come out with a prefix,
+   and the dispatch, the roster and the PR all name the branch you gave. **Assert the new workspace's base:** a create
+   has cut from an old default branch before. Run `git -C <new worktree> fetch origin`, then check that
+   `git -C <new worktree> merge-base --is-ancestor origin/<base> HEAD` holds (`<base>` is the `--base-branch` you
+   passed, else the default branch), and record the base SHA (`git -C <new worktree> rev-parse HEAD`) in the roster
+   and the dispatch. If it fails, tell your partner; don't reset a seat's tree yourself.
+5. Read the result before anything else. **`alreadyExists: true` means the create reused the existing workspace that
+   holds that branch, and still started your agent in it with your prompt.** Observed: the result carries the
+   existing workspace's id and name (your `--name` is dropped) and a new `agents[0].sessionId`, and that session runs
+   your prompt in the existing worktree. List its terminals at once (`superset terminals list --workspace <id>
+   --local --json`). If that workspace isn't this slice's on your roster, close the terminal your create started
+   (`agents[0].sessionId`; no pane shows it yet, so `terminals close`, § Close through the pane in `SKILL.md`), check that tree's
+   `git status --porcelain`, and tell your partner. **One that isn't on your roster isn't yours,** whatever its name: don't dispatch into it, add it or close
+   anything else in it. To give a seat a branch already in progress, create a new branch based on it (`--branch
+   <new> --base-branch <existing>`, still with `--skip-branch-prefix`). If it is this slice's workspace and the roster
+   shows its seat still live, the create started a second session beside that seat: close the new one
+   (`agents[0].sessionId`) the same way and record nothing. Otherwise keep `workspace.id` and `agents[0].sessionId`
+   (the seat's terminal id) for step 6, which gates the roster.
+6. Once step 5 leaves the new session standing, read it back as `references/reseat.md` § *Re-seat a seat* step 3 does (`terminals wait` for
+   the banner, then read the screen, with `--workspace <workspace.id> --local --terminal
+   <agents[0].sessionId>`): the banner names the model you passed. Record the seat on the roster only once it
+   matches. If it doesn't, close the new session as in step 5 and tell your partner. **Then check that the prompt
+   landed:** read the screen (`terminals read`): a seat that is working shows a running turn and a token count. If it
+   shows neither a few minutes after the banner, the prompt didn't land. Send it once, and only then, with
+   `superset terminals send --workspace <id> --local --terminal <tid> --text "Read <dispatch path> and follow it."
+   --wait --until working --json` (flags checked against `superset terminals send -h`), and read
+   the screen back.
+7. The seat's session name is not in the create result's JSON. It is `<worktree folder name>-<2 random hex chars>`,
+   unique among live sessions, so don't predict it. The seat learns its own name from the first line of
+   `ListAgents` (`This session is <name> [<ref>]`). Record `<name> [<ref>]` from its first message, or from
+   `ListAgents` yourself.
+
+A session started this way runs in whatever permission mode your partner's defaults give it. **The plugin never sets
+a permission mode,** and neither do you. Messages between sessions of different permission-mode classes are held
+for a human and can expire unseen, which is one reason the inbox, not the message, is the report.
+
+## Make a session visible
+
+A session launched from the CLI runs in a terminal that no pane shows (`attached: false`). To show it:
+
+1. `superset panes list --workspace <id> --json` first. **If a pane already shows the terminal, focus that pane with `superset panes focus --workspace <id> --pane <paneId>` and stop.** `agents
+   create` can open a tab itself, and `attached` is no guide: it read `false` for a terminal with two panes showing
+   it. A second `new-tab` makes a second pane on one terminal, and closing either ends it (§ *Close through the pane* in `SKILL.md`).
+2. `superset terminals list --workspace <id> --local --json` and pick the terminal by `terminalId`.
+3. `superset panes new-tab --workspace <id> --terminal <terminalId> --json`, then `superset panes focus --workspace <id> --pane <paneId> --json`, with `paneId` from the `new-tab` output (if it carries none, `panes list` and take the pane whose `terminalId` is the terminal, as in step 1). The new tab opens behind the active one, so focus it;
+   the `--focus` flag on that command is not accepted by every CLI version.

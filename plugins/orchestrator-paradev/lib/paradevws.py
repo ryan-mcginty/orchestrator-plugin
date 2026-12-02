@@ -1,0 +1,61 @@
+"""Shared by the orchestrator-paradev commands: run a command, list the workspaces, find one.
+
+Moved out of `bin/orch-workspace-mark` so `orch-own-workspace` reads the same way. `Stop` carries the exit code.
+"""
+import json
+import os
+import subprocess
+
+EXIT_FAILED = 1
+EXIT_BAD = 2
+EXIT_REFUSED = 3
+
+
+class Stop(Exception):
+    def __init__(self, code, message):
+        Exception.__init__(self, message)
+        self.code = code
+
+
+def run(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except OSError as exc:
+        raise Stop(EXIT_FAILED, "could not run %s: %s" % (cmd[0], exc))
+    except subprocess.TimeoutExpired:
+        raise Stop(EXIT_FAILED, "%s timed out" % cmd[0])
+
+
+def entries():
+    proc = run(["superset", "workspaces", "list", "--local", "--json"])
+    if proc.returncode != 0:
+        raise Stop(EXIT_FAILED, "superset workspaces list failed: %s" % (proc.stderr.strip() or proc.returncode))
+    try:
+        listing = json.loads(proc.stdout)
+    except ValueError:
+        raise Stop(EXIT_FAILED, "superset workspaces list printed no JSON")
+    if not isinstance(listing, list):
+        raise Stop(EXIT_FAILED, "superset workspaces list printed JSON that is not a list")
+    return [e for e in listing if isinstance(e, dict)]
+
+
+def same_dir(path, here):
+    try:
+        return os.path.samefile(path, here)
+    except OSError:
+        return False
+
+
+def find(listing, workspace):
+    wanted = workspace or os.environ.get("SUPERSET_WORKSPACE_ID")
+    if wanted:
+        found = [e for e in listing if e.get("id") == wanted]
+        if not found:
+            raise Stop(EXIT_FAILED, "workspace %s is not in `superset workspaces list --local`" % wanted)
+        return found[0]
+    here = os.getcwd()
+    found = [e for e in listing if e.get("worktreePath") and same_dir(e["worktreePath"], here)]
+    if len(found) != 1:
+        raise Stop(EXIT_FAILED, "%d workspaces match the current directory (set SUPERSET_WORKSPACE_ID or pass "
+                                "--workspace)" % len(found))
+    return found[0]

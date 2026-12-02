@@ -1,0 +1,73 @@
+# Effort lifecycle: closing out an effort and renaming its domain
+
+Rare steps; reached from `orchestrator` § One workspace per slice, which holds the per-slice rules.
+
+## Closing out the effort
+
+When the effort's last slice has merged, or your partner closes the effort. **The order is the rule:** everything
+that needs your partner, the inbox or the questions happens while the address is `online`, because `closed` refuses
+your own claims and question commands too. Then `closed`. Then the archives, and nothing after your own.
+
+While `online`, in this order:
+
+1. **Branches.** Delete, on the remote and locally, every effort branch whose head equals a merged PR's head: compare
+   the heads, because a squash merge makes `git branch -d` refuse a merged branch. Git refuses to delete a branch a
+   worktree has checked out (`git worktree list`), and an archive keeps the branch: record each such branch with its
+   workspace and delete it locally after that workspace's archive (step 11). Report any other effort branch; never
+   delete it.
+2. **The roster is empty,** every seat closed out by the slice rules (`orchestrator` § One workspace per slice),
+   except seats your partner names to keep. Name each kept seat in the final report and say its watcher is now your
+   partner's to read: no orchestrator will.
+3. **Durable records re-read:** close any state that decays (project memory, hand-over notes that read as live).
+4. **Every parked item** ruled, filed, or put to your partner now.
+5. **Your own workspace's only copies.** The slice conditions "the PR has merged" and "`git status --porcelain` is
+   empty" do not fit it: plans, continuations and evidence are usually ignored files, which plain porcelain never
+   shows. List them with `git status --porcelain --ignored` (untracked included); your partner rules keep, copy out or
+   discard per group; check each copy by count and checksum. A records folder inside the worktree is the first only
+   copy. Copy it out and keep it readable at its recorded path until no seat can write to it: archive its worktree
+   last, never while a kept or late seat can still write (an archive deletes the `closed` address, and a late
+   `orch-inbox write` then recreates the path where nobody reads it).
+6. **Ask who runs your own workspace's archive** (your partner, by default, or you as your literal last call),
+   through `orch-questions how` like any decision.
+7. **Questions:** withdraw every open one (`orch-questions withdraw <id> --dir <records> --token <yours> --reason
+   "effort closed"`), act on every answered or orphan-withdrawn one (`orch-questions acted`), then run your
+   backend's mark step if it has one.
+8. **Inbox:** `orch-inbox list` prints nothing, and every item you claimed is `done`.
+9. **Final report,** written to the records folder and sent to your partner: what each step found, the kept seats, and
+   that a session on an older plugin reads a closed address as unreadable until it restarts (every other orchestrator on
+   this machine restarts, or expects that). It ends with the exact commands for your own workspace (your own branch's
+   local delete among them, when step 1 recorded it) and the end-state check your backend gives (`paradev-adapter`'s
+   `references/archive.md` (§ Closing out the effort)). No session records the end-state result: your partner's own
+   look, after the commands, is the check.
+
+Then:
+
+10. `orch-inbox address set --dir <records> --token <yours> --epoch <current> --state closed`. It is refused while an
+    item is pending, any claimed item is not done, or an answered question is not acted on: process it and retry.
+    From here a seat's `orch-inbox write` is refused with "report to your partner instead".
+11. **The archives:** each remaining domain workspace by your backend's step, then the local delete of the branch
+    step 1 recorded for it; then your own, last, by whoever step 6 named. Nothing follows your own archive: it ends
+    the session that runs it.
+
+**A session that boots onto a `closed` address mid-close-out** (`orch-boot` exit 3, "this effort was closed") stays
+off the address: it finishes the remaining archive steps without going online. Reopening (`orch-boot --reopen`) is
+your partner's word only.
+
+**A domain whose orchestrator is already gone** still reads `online`. On your partner's word, a new session boots onto
+it with `orch-boot` (a new token; read its WARNING lines out), runs the steps above that still apply, and sets
+`closed`. Never touch another pool's records folder without its own partner's word.
+
+## Renaming the domain
+
+A domain may change mid-effort; your partner's word, or a slug that no longer reads true.
+
+- **The records folder keeps the absolute path it was created at.** Never re-derive it from the domain: your
+  continuation records the path, and every `--dir` uses it. Seats change nothing: their dispatch holds the path.
+- **The continuation's Roster names the current domain and "was `<old>`".** The current one is what every
+  `--domain` and every new workspace name takes.
+- **Rename and retag every live roster workspace and your own in the same step,** by your backend's create rules (a
+  tag option may replace a workspace's whole tag set). Then read back: a list by the new tag shows every live roster
+  workspace and your own, and a list by the old tag shows none. On any miss, stop before any look-before-create: a
+  workspace left on the old tag gets a duplicate made beside it.
+- **Tell your partner** that the footer and `orch-questions list --all` keep showing the folder's name, which is the
+  old domain.

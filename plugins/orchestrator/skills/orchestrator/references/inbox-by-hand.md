@@ -1,0 +1,23 @@
+# The inbox by hand
+
+For an install without `orch-boot` on `PATH`, and the address file's own lines; reached from
+`orchestrator` § The inbox and the address file, which holds the rules (the token, the epoch, claim before acting).
+
+## Booting by hand
+
+In order: `orch-inbox token`; `orch-inbox address get` (the epoch is 0 with no address file or a `legacy: true`
+file); `orch-inbox address set --token <new> --epoch <that epoch> --state online --name <name> --ref <ref> --session
+"$CLAUDE_CODE_SESSION_ID"` (leave `--session` off when the variable is unset); `orch-inbox list`; `orch-questions list
+--dir <records>`; `orch-questions how`. Pass `--dir <records>` to each `orch-inbox` command except `token`. A `set`
+refused because the effort was closed is not the moved-epoch case: stop and tell your partner; `--reopen` is their
+call only.
+
+## The address file's lines
+
+The address file is line-oriented: your bare session name on line 1, `state: online`, `reseating` or `closed` on line 2,
+then `ref`, `token`, `epoch`, `since`, `bound_minutes`, `prev_terminal`, `session` and `handover_since` lines. A seat needs the name, the
+state and the ref: it sends to `<name> [<ref>]`, because a bare name can pass to a later session or be shared by two.
+`orch-inbox address get` never prints the token, so a seat that runs `get` never sees it. To ask whether a token holds
+the address, run `orch-inbox address get --token <yours>`: it adds one line, `holder: yes` or `holder: no`. The epoch
+counts holders: each new token that goes online increments it, so a predecessor's token stops working the moment you
+are online.

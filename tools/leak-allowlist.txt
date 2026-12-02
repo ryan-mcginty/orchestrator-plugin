@@ -1,0 +1,9 @@
+# Allowlist: ERE, each line must match a hit's matched text in full. Absorbs false positives.
+# This file is excluded from the scan by path.
+UTF-8
+UTF-16
+ISO-8859
+SHA-1
+SHA-256
+SHA-512
+HTTP-2

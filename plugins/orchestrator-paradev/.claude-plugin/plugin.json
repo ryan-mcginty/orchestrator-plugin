@@ -1,0 +1,19 @@
+{
+  "name": "orchestrator-paradev",
+  "description": "Preset for the orchestrator plugin: a Superset/Paradev workspace adapter and orchestrator self-re-seat.",
+  "author": {
+    "name": "Ryan McGinty"
+  },
+  "dependencies": [
+    "orchestrator"
+  ],
+  "userConfig": {
+    "reseat_bound_minutes": {
+      "type": "number",
+      "title": "Re-seat bound (minutes)",
+      "description": "How long the orchestrator's address may stand at reseating before seats stop waiting and tell their human.",
+      "default": 20,
+      "min": 1
+    }
+  }
+}

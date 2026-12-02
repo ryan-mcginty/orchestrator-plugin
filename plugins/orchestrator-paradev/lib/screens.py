@@ -1,0 +1,286 @@
+"""Classify the text of `superset terminals read` for a predecessor's terminal. Fail-safe: anything unmatched is
+`other`, which is only ever reported, never closed.
+
+The read is the visible screen only (no scrollback). `finished` is a strict structure seen on real captures:
+
+    <the continuation path, alone on its line>
+    <blank lines>
+    ONE `✻ <word> for <duration> · done <time>` line and nothing else on it
+    <blank lines>
+    [ONE recap block: `※ recap: <text>` and its word-wrap lines, if any]   <- Claude Code draws it once idle
+    <blank lines>
+    [ONE feedback-survey block: `⏺ How is Claude doing this session?[ (optional)]` and, on the next line, its
+     `<digit>: <Word>` options]                                            <- Claude Code's survey, one capture
+    <blank lines>
+    [ONE notice line, the last non-blank line before the rule]             <- right-aligned harness notices
+    <rule line>
+    ❯<prompt text, possibly empty>
+    <rule line>
+    <footer lines, none naming a shell, a task or `to manage`>
+
+Between the path and the rule, in that order only, nothing else is accepted. A notice line is one or both of
+`new task? /clear to save <n>k tokens` and `[✔ ]Update installed · [/]restart to <word>` (the harness's wording varies
+by version: `/restart to apply`, `Restart to update`; the second form is SYNTHETIC from a reported wording, no capture),
+joined by ` · `, with leading whitespace; no other notice is invented (effort-level, usage-limit, context-warning and
+cache-expired notices are known gaps: they read `other` until a real capture adds them; so does the old and the new
+update wording on one line, awaiting a capture). A recap's wrap lines (a) follow with no blank between,
+(b) are indented as the recap line is, two columns in (the one real capture), or aligned to where its text starts, (c) do not start with `❯ ⏺ ✻ ⎿ ※` or look
+like a spinner, (d) keep the block's text within 400 characters plus 40 slack, and (e) are word-wrap proven: the
+previous line plus a space plus the next line's first word would exceed the terminal width (the rule line's length).
+The survey block is accepted in exactly that slot (after the `✻` line or the recap, before the notice, its two lines
+adjacent) and matched by its stable parts; its real capture is `finished-survey-real.txt`. The same two lines
+anywhere else (after the rule, as a `❯` input line, apart, one of them alone, with a line between) read `other`.
+One real wrapped recap has been captured (indent 2, `finished-recap-wrapped-real.txt`); the flush and aligned forms and (e) beyond that one capture are unvalidated, and a mismatch reads `other`.
+
+What the screen proves: the LAST turn ended with the path. It does not prove no turn followed the hand-over, so
+`finished` also needs the hand-over window: the `done <time>` (local wall-clock, minute resolution) lies 0 to 5 whole
+minutes after the minute of `since` (the address's online stamp, epoch seconds), the turn, which lasted the
+`for <duration>`, began before `since`, and `since` is at most 12 hours old (the line has no date, so a turn a day later
+at the same clock minute would otherwise match). No `done` part, an invalid time, no `since`, or a UTC offset that changes within
+an hour of `since` (daylight-saving change): `other`.
+
+A second, independent path closes a predecessor that DECLARED itself (`idle_tail`, `is_running_wide`; the caller,
+`orch-own-workspace`, holds the address conditions): everything above the input box is ignored and only the tail is
+judged: the last rule, a `❯` row right above it, a rule above that, and a short footer (at most FOOTER_MAX lines)
+that names no shell, task or selection. Whether the screen is idle is then proven by reading it twice.
+
+`running` is checked first: `esc to interrupt` in the footer (the lines after the last rule line, or the last 3
+lines when there is no rule), or a spinner line (`<glyph> <word>… (<time>`) among the last 15 lines.
+"""
+import os
+import re
+import time
+
+RULE_CHARS = set("─  ")
+FINISHED_LINE = re.compile(r"^\s*✻ \S+ for (?P<dur>\d+[hms](?: \d+[hms]){0,2})"
+                           r"(?: · done (?P<time>(?P<h>\d{1,2}):(?P<m>\d{2})(?: ?(?P<ap>[AP]M))?))?\s*$")
+DURATION_PART = re.compile(r"(\d+)([hms])")
+RECAP_LINE = re.compile(r"^(\s*)※ recap: \S")
+RECAP_PREFIX = "※ recap: "
+NOTICE_TASK = r"new task\? /clear to save \d+(?:\.\d+)?k tokens"
+# Matched by its stable parts, since the harness words it differently by version: an optional `✔ `, `Update installed`
+# as drawn, ` · `, `/restart` or `Restart` (the `r` in either case), ` to ` and one word.
+NOTICE_UPDATE = r"(?:✔ )?Update installed · /?[Rr]estart to [a-z]+"
+NOTICE_LINE = re.compile(r"^\s+(?:%s(?: · %s)?|%s(?: · %s)?)\s*$" % (NOTICE_TASK, NOTICE_UPDATE, NOTICE_UPDATE,
+                                                                   NOTICE_TASK))
+STRUCTURE_GLYPHS = "❯⏺✻⎿※"
+RECAP_CAP = 440
+WINDOW_MINUTES = 5
+MAX_STAMP_AGE = 12 * 3600
+# The hand-over path (which ignores the screen's text) holds only this long after the address's `handover_since` (the hand-over's own
+# time, not `since`): the boot check runs within minutes of it, so a later run falls back to the strict path and its five-minute window.
+HANDOVER_MAX_AGE = 60 * 60
+SPINNER = re.compile(r"^\s*[^\w\s] \S+… \(\d+[hms]\b")
+# The hand-over path judges liveness from the screen alone, so it uses a wider test: any spinner-shaped line (a glyph,
+# a label of several words, an ellipsis), with or without a timer, in the last 15 lines.
+SPINNER_WIDE = re.compile(r"^\s*[^\w\s] .{1,80}…")
+FOOTER_BUSY = re.compile(r"\bshells?\b|\btasks?\b|to manage", re.IGNORECASE)
+# A selection or a dialog's footer: not the idle input box's.
+FOOTER_SELECTION = re.compile(r"esc to cancel|enter to select|to navigate", re.IGNORECASE)
+FOOTER_MAX = 5  # every real idle capture has three non-blank lines after the last rule
+PROMPT_NUMBERED = re.compile(r"^❯\s*\d+\.")
+SURVEY_QUESTION = re.compile(r"^\s*⏺ How is Claude doing this session\?(?: \(optional\))?\s*$")
+SURVEY_OPTIONS = re.compile(r"^\s+\d: \S+(?:\s+\d: \S+){1,5}\s*$")
+# After the path: the end of the line, a space or a closing bracket or quote, or a sentence mark that itself ends the
+# line or is followed by a space (so `<path>.pre-52` is another file's name, and `<path>.` is the path).
+AFTER_PATH = r"(?:$|[\s)\]}`'\"]|[.,;:](?:$|\s))"
+# Before the path: not a character of a longer path (`/other/<path>` is another file).
+PATH_BEFORE = r"(?<![\w./~-])"
+
+
+def is_blank(line):
+    return line.replace(" ", " ").strip() == ""
+
+
+def is_rule(line):
+    return line.count("─") >= 10 and set(line) <= RULE_CHARS
+
+
+def lines_of(text):
+    lines = text.split("\n")
+    while lines and is_blank(lines[-1]):
+        lines.pop()
+    return lines
+
+
+def last_rule(lines):
+    for i in range(len(lines) - 1, -1, -1):
+        if is_rule(lines[i]):
+            return i
+    return None
+
+
+def is_running(lines):
+    rule = last_rule(lines)
+    footer = lines[rule + 1:] if rule is not None else lines[-3:]
+    if any("esc to interrupt" in line for line in footer):
+        return True
+    return any(SPINNER.match(line) for line in lines[-15:])
+
+
+def is_running_wide(lines):
+    """`is_running`, plus any spinner-shaped line in the last 15 lines (the hand-over path's liveness test)."""
+    return is_running(lines) or any(SPINNER_WIDE.match(line) for line in lines[-15:])
+
+
+def idle_tail(lines):
+    """(top rule index, prompt row text, None) when the screen ends idle at Claude Code's input box, else (None, None,
+    why). The ONE definition of that tail, shared by the strict path and the hand-over path: `r` is the last rule line,
+    `lines[r-1]` starts with `❯` (not a numbered choice), `lines[r-2]` is a rule, and the lines after `r` are a short
+    footer (at most FOOTER_MAX non-blank lines) that names no shell, task or selection. Everything above is not
+    judged here."""
+    r = last_rule(lines)
+    if r is None or r < 2:
+        return None, None, "no input box (two rules around a `❯` row) at the end of the screen"
+    prompt = lines[r - 1]
+    if not prompt.startswith("❯") or not is_rule(lines[r - 2]):
+        return None, None, "no input box (two rules around a `❯` row) at the end of the screen"
+    if PROMPT_NUMBERED.match(prompt):
+        return None, None, "the `❯` row is a numbered choice, not the input box"
+    footer = [line for line in lines[r + 1:] if not is_blank(line)]
+    if len(footer) > FOOTER_MAX:
+        return None, None, "more than %d lines after the input box" % FOOTER_MAX
+    if any(FOOTER_BUSY.search(line) for line in footer):
+        return None, None, "the footer names a shell or a task"
+    if any(FOOTER_SELECTION.search(line) for line in footer):
+        return None, None, "the footer is a selection's, not the input box's"
+    return r - 2, prompt[1:], None
+
+
+def path_line(lines, paths):
+    """The index of the last line holding one of `paths` whole (followed by the end of the line, a space or closing
+    punctuation), or None."""
+    found = None
+    for path in paths:
+        pattern = re.compile(PATH_BEFORE + re.escape(path) + AFTER_PATH)
+        for i, line in enumerate(lines):
+            if pattern.search(line) and (found is None or i > found):
+                found = i
+    return found
+
+
+def seconds_of(duration):
+    unit = {"h": 3600, "m": 60, "s": 1}
+    return sum(int(n) * unit[u] for n, u in DURATION_PART.findall(duration))
+
+
+def local_clock(epoch):
+    return time.strftime("%H:%M:%S", time.localtime(epoch))
+
+
+def window_reason(done, duration, since, now):
+    """None when the `✻` line's `done` time (a FINISHED_LINE match) ties the last turn to the hand-over, else the
+    reason it does not. Pure: `since` and `now` are epoch seconds; the zone is the process's (`time.localtime`). The
+    line carries no date, so the clock time is placed on the date nearest `since`: a turn that ended a day later at the
+    same clock minute reads as in the window. A stamp older than MAX_STAMP_AGE is therefore too old to tie any turn to
+    the hand-over, and the closing happens soon after the hand-over in every flow that offers one."""
+    if now - since > MAX_STAMP_AGE:
+        return "the address's online stamp (%s local) is more than %d hours old: too old to tie a turn to it" % (
+            local_clock(since), MAX_STAMP_AGE // 3600)
+    if done.group("time") is None:
+        return "no done time on the finished line"
+    hour, minute, ap = int(done.group("h")), int(done.group("m")), done.group("ap")
+    if minute > 59 or (ap and not 1 <= hour <= 12) or (not ap and hour > 23):
+        return "done time %s is not a valid clock time" % done.group("time")
+    if ap:
+        hour = hour % 12 + (12 if ap == "PM" else 0)
+    if time.localtime(since - 3600).tm_gmtoff != time.localtime(since + 3600).tm_gmtoff:
+        return "the UTC offset changes within an hour of since %s (daylight-saving change)" % local_clock(since)
+    day = time.localtime(since)
+    nearest = None
+    for shift in (-1, 0, 1):
+        stamp = time.mktime((day.tm_year, day.tm_mon, day.tm_mday + shift, hour, minute, 0, 0, 0, -1))
+        if nearest is None or abs(stamp - since) < abs(nearest - since):
+            nearest = stamp
+    gap = int((nearest - (since - since % 60)) // 60)
+    where = "done %s, address since %s local" % (done.group("time"), local_clock(since))
+    if not 0 <= gap <= WINDOW_MINUTES:
+        return "done-time outside the hand-over window (%s; %d whole minutes after since, window 0 to %d)" % (
+            where, gap, WINDOW_MINUTES)
+    if nearest + 60 - seconds_of(duration) > since:
+        return ("the last turn may have begun after the hand-over (%s; it lasted %s; the done time has minute "
+                "resolution, so a turn this short that ended in the stamp's minute reads this way)" % (where, duration))
+    return None
+
+
+def first_word(line):
+    parts = line.split()
+    return parts[0] if parts else ""
+
+
+def recap_block_end(lines, i, end, width):
+    """The index just past the recap block that starts at lines[i] (a RECAP_LINE), or None when a wrap line breaks a
+    rule (a)-(e). A line that is not a wrap line ends the block; the caller judges it."""
+    lead = len(RECAP_LINE.match(lines[i]).group(1))
+    text = lines[i].strip()
+    j = i + 1
+    while j < end:
+        line = lines[j]
+        if is_blank(line) or NOTICE_LINE.match(line) or SURVEY_QUESTION.match(line):
+            break
+        stripped = line.lstrip()
+        indent = len(line) - len(stripped)
+        if (indent not in (lead, lead + 2, lead + len(RECAP_PREFIX)) or stripped[0] in STRUCTURE_GLYPHS
+                or SPINNER.match(line)
+                or len(lines[j - 1].rstrip()) + 1 + len(first_word(line)) <= width):
+            return None
+        text += " " + stripped.rstrip()
+        j += 1
+    if len(text) > RECAP_CAP:
+        return None
+    return j
+
+
+def classify(text, continuation, since, no_since="no hand-over time on the address", now=None):
+    """(class, prompt_row, reason) for a screen that is neither the own terminal nor gone nor exited. class is
+    `running`, `finished` or `other`; prompt_row is `empty` or `has text` for `finished`, else None; reason says why
+    an `other` is one (None otherwise). `since` is the address's online stamp in epoch seconds, or None (with
+    `no_since` as the reason): `finished` needs it. `now` is epoch seconds, default the clock."""
+    lines = lines_of(text)
+    if is_running(lines):
+        return "running", None, None
+    paths = [continuation]
+    real = os.path.realpath(continuation)
+    if real != continuation:
+        paths.append(real)
+    p = path_line(lines, paths)
+    if p is None or lines[p].lstrip().startswith("❯"):
+        return "other", None, "no continuation path line"
+    end = p + 1
+    while end < len(lines) and not is_rule(lines[end]):
+        end += 1
+    if end >= len(lines):
+        return "other", None, "no rule line after the path"
+    width = len(lines[end])
+    i = p + 1
+    while i < end and is_blank(lines[i]):
+        i += 1
+    done = FINISHED_LINE.match(lines[i]) if i < end else None
+    if done is None:
+        return "other", None, "no `✻ ... for` line directly after the path"
+    i += 1
+    while i < end and is_blank(lines[i]):
+        i += 1
+    if i < end and RECAP_LINE.match(lines[i]):
+        i = recap_block_end(lines, i, end, width)
+        if i is None:
+            return "other", None, "recap block breaks a wrap rule"
+        while i < end and is_blank(lines[i]):
+            i += 1
+    if i + 1 < end and SURVEY_QUESTION.match(lines[i]) and SURVEY_OPTIONS.match(lines[i + 1]):
+        i += 2
+        while i < end and is_blank(lines[i]):
+            i += 1
+    if i < end and NOTICE_LINE.match(lines[i]):
+        i += 1
+        while i < end and is_blank(lines[i]):
+            i += 1
+    if i != end:
+        return "other", None, "unrecognised line above the rule: %r" % lines[i].rstrip()
+    top, prompt, why = idle_tail(lines)
+    if top != i:  # the shared tail check must find the same input box the structure ended at
+        return "other", None, why or "no prompt row between two rules"
+    reason = no_since if since is None else window_reason(done, done.group("dur"), since, time.time() if now is None else now)
+    if reason is not None:
+        return "other", None, reason
+    return "finished", "empty" if is_blank(prompt) else "has text", None

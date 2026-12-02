@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""orch-boot: an orchestrator's inbox boot in one call, with what to do beside each result.
+
+  orch-boot --dir <records> --name <name> [--ref <ref>] [--session <id>] --live-seats <n> [--reopen]
+
+Mints a token, reads the epoch, goes online (`--name`, `--ref` and `--session` are passed in: a command cannot read
+`ListAgents`), then lists the inbox and the questions and prints the `orch-questions how` lines, after a `->` note
+when the footer is not seen or the mode is unreadable. `--session` defaults to $CLAUDE_CODE_SESSION_ID. Everything
+goes to stdout, one item per line; the token is printed once, in line 1, and only after `online` is written. A `->`
+line under a row says what to do with it. On a closed address it stops (exit 3) and goes online only with
+`--reopen`, which is the partner's call.
+
+Exit codes: 0 done; 1 a step after `online` failed (the line `stopped at <step>: ...` names the by-hand command);
+2 bad input, nothing written; 3 the epoch moved: someone else went online, so stop and never retry with a guessed epoch;
+or the effort is closed, so stop and tell your partner (not the moved-epoch case).
+"""
+import argparse
+import binascii
+import os
+import re
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+
+from orchlib import address, bootrows, inbox, questions  # noqa: E402
+
+EXIT_STEP = 1
+EXIT_BAD = 2
+EXIT_REFUSED = 3
+
+NO_SESSION = "session: none: the footer shows only the cross-orchestrator count and no mode row; tell your partner once"
+PENDING_NEXT = "  -> claim it, act, then done"
+RECONCILE_NEXT = ("  -> an earlier holder claimed it: check whether its action happened, then claim and mark done, "
+                  "or act and mark done")
+QUESTION_NEXT = ("  -> an answer your predecessor never acted on, or a question your partner withdrew: check for its "
+                 "effect, act, then orch-questions acted <id> --dir %s --token <token>")
+# The `how` notes a boot prints, just before the `how` lines: the ones a partner must hear once per session.
+BOOT_NOTES = ("footer-not-seen", "mode-unknown")
+
+
+def stem(name):
+    """A session name without its last `-<hex>` suffix."""
+    return re.sub(r"-[0-9a-fA-F]+$", "", name or "")
+
+
+def nonneg_int(text):
+    value = int(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be zero or more")
+    return value
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="orch-boot", description="An orchestrator's inbox boot in one call.")
+    p.add_argument("--dir", required=True, help="the records dir")
+    p.add_argument("--name", required=True, help="this session's name (ListAgents line 1)")
+    p.add_argument("--ref", help="this session's ref, without brackets (ListAgents line 1); leave off with no ListAgents")
+    p.add_argument("--session", help="the Claude Code session id (default $CLAUDE_CODE_SESSION_ID)")
+    p.add_argument("--live-seats", type=nonneg_int, required=True,
+                   help="every roster seat not retired (for `orch-questions how`)")
+    p.add_argument("--reopen", action="store_true",
+                   help="go online over a closed address: only on your partner's word")
+    return p
+
+
+def validate(args):
+    """The folder check; `address.set_state` rejects an empty or multi-line name and a ref or session with spaces
+    (BadInput, nothing written), which `orch-boot` reports as exit 2."""
+    records = os.path.abspath(args.dir)
+    if not os.path.isdir(records):
+        raise address.BadInput("--dir is not a directory: %s" % args.dir)
+    return records
+
+
+def previous_lines(before, name):
+    if before is None:
+        return ["previous: none (no address file)"]
+    who = before["name"] + (" [%s]" % before["ref"] if before.get("ref") else "")
+    line = "previous: %s%s state=%s since=%s" % (
+        who, " session=%s" % before["session"] if before.get("session") else "", before["state"] or "unknown",
+        before.get("since") or "?")
+    out = [line]
+    if before["state"] == "online":
+        out.append("WARNING the address was online: if this is not a restart or a cleared session of that "
+                   "orchestrator, tell your partner now, two orchestrators may be acting")
+        if stem(before["name"]) != stem(name):
+            out.append("WARNING the previous holder's name has a different stem (%s vs %s): this may be the wrong "
+                       "records folder; tell your partner before acting" % (stem(before["name"]), stem(name)))
+    return out
+
+
+def main(argv):
+    args = parser().parse_args(argv)
+    try:
+        records = validate(args)
+    except address.BadInput as exc:
+        sys.stderr.write("orch-boot: %s\n" % exc)
+        return EXIT_BAD
+    session = args.session or os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+    try:
+        before = address.read(records)
+    except (address.BadInput, OSError) as exc:
+        sys.stderr.write("orch-boot: cannot read the address: %s\n" % exc)
+        return EXIT_BAD
+    was = 0 if before is None or before["legacy"] else before["epoch"]
+    token = binascii.hexlify(os.urandom(16)).decode("ascii")
+    try:
+        new = address.set_state(records, token=token, expected_epoch=was, state="online", name=args.name,
+                                ref=args.ref, session=session, reopen=args.reopen)
+    except address.Refused as exc:
+        if exc.cause == "closed":
+            print("this effort was closed at %s; stop and tell your partner; reopening is their call: `--reopen`"
+                  % (getattr(exc, "since", None) or "?"))
+            return EXIT_REFUSED
+        print("refused: %s; someone else went online. Re-read with orch-inbox address get and stop; never retry "
+              "with a guessed epoch" % exc)
+        return EXIT_REFUSED
+    except (address.BadInput, OSError) as exc:
+        sys.stderr.write("orch-boot: %s\n" % exc)
+        return EXIT_BAD
+    print("token: %s" % token)
+    print("epoch: %d (was %d)" % (new["epoch"], was))
+    print("online: %s%s" % (args.name, " [%s]" % args.ref if args.ref else ""))
+    print("session: %s" % session if session else NO_SESSION)
+    for line in previous_lines(before, args.name):
+        print(line)
+    sys.stdout.flush()
+
+    def stopped(step, exc, byhand):
+        print("stopped at %s: %s; you are online at epoch %d; run %s yourself" % (step, exc, new["epoch"], byhand))
+        return EXIT_STEP
+
+    try:
+        items = inbox.list_items(records)
+    except (address.BadInput, OSError) as exc:
+        return stopped("inbox", exc, "orch-inbox list --dir %s" % args.dir)
+    print("inbox: %d item(s)" % len(items))
+    for kind, path, epoch in items:
+        print(bootrows.inbox_row(kind, path, epoch))
+        print(RECONCILE_NEXT if kind == "reconcile" else PENDING_NEXT)
+    try:
+        rows = bootrows.question_rows(records, time.time())
+    except (address.BadInput, OSError) as exc:
+        return stopped("questions", exc, "orch-questions list --dir %s" % args.dir)
+    counts = {"open": 0, "answered": 0, "orphan-withdrawn": 0}
+    for kind, _ in rows:
+        counts["open" if kind in ("open", "unreadable") else kind] += 1
+    print("questions: %d open, %d answered, %d orphan-withdrawn" % (
+        counts["open"], counts["answered"], counts["orphan-withdrawn"]))
+    for kind, lines in rows:
+        for line in lines:
+            print(line)
+        if kind in ("answered", "orphan-withdrawn"):
+            print(QUESTION_NEXT % args.dir)
+    try:
+        how = questions.how(records, False, args.live_seats)
+    except (address.BadInput, OSError) as exc:
+        return stopped("how", exc, "orch-questions how --dir %s --live-seats %d" % (args.dir, args.live_seats))
+    for kind, text in questions.how_notes(how):
+        if kind in BOOT_NOTES:
+            print(text)
+    for i, line in enumerate(how):
+        print(("how (now; re-run orch-questions how before asking): %s" % line) if i == 0 else line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

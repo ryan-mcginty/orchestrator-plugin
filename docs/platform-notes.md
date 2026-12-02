@@ -1,0 +1,309 @@
+# Platform notes
+
+What the current Claude Code docs say and what was probed on a real install. Everything here was read or run on
+Claude Code 2.1.322 (macOS) in an isolated config dir. Re-probe after a major Claude Code upgrade.
+
+Docs read (all under `https://code.claude.com/docs/en/`): `plugins-reference` (plugin manifest), `plugins/marketplace-reference`,
+`plugins/loading`, `plugins/dependencies`, `hooks`.
+
+## Manifest and marketplace schemas
+
+- `plugin.json`: only `name` is required. Unknown top-level keys are stripped (a warning under `validate`); an unknown
+  key inside a `userConfig` option is an error and the plugin does not load.
+- `userConfig` option: `type` (`string|number|boolean|directory|file`), `title` and `description` are required.
+  `default`, `min`, `max`, `required`, `sensitive`, `options`, `multiple` are optional.
+- `marketplace.json` (at `.claude-plugin/marketplace.json`): `name`, `owner.name` and `plugins[]` are required; each entry
+  needs `name` and `source` (a `./`-prefixed relative path resolves from the marketplace root). Marketplace and plugin
+  names allow letters, digits, `.`, `_`, `-`.
+- `hooks/hooks.json` wraps the event map in a top-level `"hooks"` key; a file without that wrapper fails to load.
+- Plugin `name` may not start with `claude-`, `anthropic-` or `cc-plugin-` (validate errors).
+
+## dependencies
+
+`"dependencies": ["orchestrator"]` is supported (string, `name@marketplace`, or `{name, marketplace, version}`).
+Probed: installing a preset from a local-path marketplace printed `(+ 1 dependency: orchestrator)` and
+`claude plugin list` then showed both enabled. Uninstalling the preset reports the auto-installed core as no longer
+needed (`claude plugin prune` removes it). So presets declare the dependency and need no runtime fallback.
+
+## bin/ on the Bash PATH
+
+Docs: files in a plugin's `bin/` are on the Bash tool's `PATH` while the plugin is enabled. Probed: a throwaway plugin's
+`bin/probe-bin` ran as a bare command from a headless session and its stdout came back in the `PostToolUse`
+`tool_response`. The `CLAUDE_PLUGIN_*` variables are **not** in the Bash tool's environment (docs), so a skill that
+needs a plugin path writes `${CLAUDE_PLUGIN_ROOT}` in its Markdown body, which Claude Code substitutes on load.
+
+## In-place vs cached loading
+
+- A relative-path plugin in a marketplace added from a **local path** loads in place (`claude plugin list` shows
+  `Read from: <source dir>`), `CLAUDE_PLUGIN_ROOT` is the source dir, and edits take effect at the next session start.
+- A marketplace added from git copies each plugin to `plugins/cache/<marketplace>/<plugin>/<version>/`. Files outside the
+  plugin dir are not copied, so nothing may reach above its own plugin root. The cached path was
+  not probed here; acceptance (git-based install) covers it.
+- `${CLAUDE_PLUGIN_DATA}` is `<config dir>/plugins/data/<id>/` with `<id>` = plugin id with every non-alphanumeric,
+  non-`_`, non-`-` character replaced by `-` (probed: `seam-probe-probe-mp` for `seam-probe@probe-mp`). It survives updates.
+
+## Version
+
+With no `version` in the manifest or the entry, the version is the source commit SHA shortened to 12 characters
+(probed: `claude plugin list` showed a 12-hex version equal to the repo's head). New commits therefore reach users.
+
+**`claude plugin validate --strict` fails on that.** Missing `version` is a warning ("No version specified"), and
+`--strict` turns warnings into failures. Probed with a control: the same core plugin passes `--strict` (exit 0) once
+`version` is added to a temp copy, and fails (exit 1) without it; with `version` absent the only warning left is the
+version one. Non-strict `validate` exits 0 on all four plugins and the marketplace. The plan's "strict, no errors"
+gate and "plugins carry no version" cannot both hold; this repo keeps no version (updates reach users by SHA). The
+validate gate is therefore: non-strict `claude plugin validate` exits 0 on every target, plus a strict run whose only
+failure is the "No version specified" warning (asserted, so any new strict failure shows up). `--strict` is not a
+pass/fail gate. `validate` also prints informational "plugin directory" notes (README, LICENSE, icon); those do not
+change the exit status.
+
+## userConfig delivery
+
+Probed with a throwaway plugin (exec-form `SessionStart` and `PostToolUse` hooks dumping their environment), one
+`number` option (default 250000), one `boolean` (default true), one `string` (no default), headless `-p` runs:
+
+| State | `CLAUDE_PLUGIN_OPTION_*` seen by the hook |
+| --- | --- |
+| freshly installed, nothing set | **none exported at all**, defaults included |
+| number set to 300000, boolean to false, string to hello | `..._SEAM_NUM=300000`, `..._SEAM_ON=false`, `..._SEAM_STR=hello` |
+| boolean set back to true | `..._SEAM_ON=true` (other values kept) |
+| all three set to `""` via `--values-stdin` | string becomes `""`; the number and boolean **keep** their last value (an empty string does not unset them) |
+
+Consequences: a plain enable or shell install exports nothing, so the hook must read the defaults from the plugin's own
+`plugin.json`; configured values arrive as the strings `"300000"`, `"true"`, `"false"` (parse them, treat anything else
+as unset). Values are stored typed (number, boolean) under `pluginConfigs.<id>.options` in the user `settings.json`.
+`claude plugin install` also prints "N userConfig options not yet set" even when defaults exist. Variable names are
+`CLAUDE_PLUGIN_OPTION_<KEY uppercased>`. `${user_config.KEY}` substitutes in exec-form `args` but is rejected in
+shell-form commands. Other env the hook did receive: `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA`, `CLAUDE_CONFIG_DIR`.
+
+## Hook stdin (probed)
+
+- `SessionStart`: `cwd, hook_event_name, session_id, source, transcript_path`. **No `model`** in headless runs.
+- `PostToolUse`: `cwd, duration_ms, effort, hook_event_name, permission_mode, prompt_id, session_id, tool_input, tool_name,
+  tool_response, tool_use_id, transcript_path` (plus `agent_id` inside a subagent, per the docs).
+- Docs: the `SessionStart` matcher values are `startup`, `resume`, `clear`, `compact`, `fork`; only `SessionStart` can
+  receive `model`, and "Claude Code doesn't always include it". `additionalContext` goes in
+  `hookSpecificOutput`; strings over 10,000 characters are saved to a file and truncated to a preview.
+
+## 200k guard
+
+**Gap, documented; no guard shipped.** No reliable window signal was found:
+
+- `SessionStart` stdin carries no `model` in headless runs.
+- Transcript assistant entries record `message.model` as a bare id (`claude-sonnet-5-5`), and so does the usage block
+  (no window field).
+- A run started with `--model 'claude-sonnet-5-5[1m]'` produced the same bare id in the transcript, the same request
+  betas and the same `modelUsage` key as one started without the suffix, so even the user's window choice is not
+  recoverable from what a hook can read.
+
+Not probed: an interactive `SessionStart` (the isolated dir was still at first-run onboarding, so no hook fired). If an
+interactive `model` field turns out to carry a window suffix, a per-session hint written by a `SessionStart` hook could
+add the guard later. Until then, the continuation skill tells a session on a 200k-window model to lower its soft tier
+with `/plugin configure`. The README tells 200k-window users to lower `seam_soft` and `seam_hard`. The interactive
+`SessionStart` `model` probe is recorded as an observation and does not block v1.
+
+## Isolated runs and auth
+
+- `CLAUDE_CONFIG_DIR` points a run at a separate config dir (no user skills, hooks or memory). Log in there once,
+  by hand.
+- **A copy of a logged-in config dir is not logged in.** Probed: a headless run against a copy printed "Not logged in",
+  while the original dir worked. On macOS the credential is a keychain item named per config dir path, so tests run
+  against the persistent dir itself and must remove what they install (uninstall plugins, remove marketplaces).
+- Never fall back to an API key or change billing: run with `ANTHROPIC_API_KEY` unset (`env -u ANTHROPIC_API_KEY`) and
+  stop and report if the isolated dir is not logged in.
+- `claude -p` reads stdin; pass `</dev/null` to avoid a 3-second wait.
+
+## Real-harness check of the seam hook
+
+Installed the core from a local-path marketplace into the isolated config, set `seam_soft` low with
+`claude plugin configure --values-stdin`, and ran a headless session that makes one Bash call with
+`--output-format stream-json --verbose --include-hook-events`. The `PostToolUse:Bash` `hook_response` carried the
+`[context-seam]` text with the configured threshold. With `seam_warn_enabled` set to `false` the same run produced a
+hook response with no seam text (positive and negative from the same install). `stream-json` without
+`--include-hook-events` does not show hook output, so a run that omits it proves nothing.
+
+## Linux runs
+
+The `python:3.9-slim` image has no `git`, and the leak-check tests build temporary git repositories, so the container
+command installs `git` as well as `procps`:
+`apt-get install -y -qq procps git`. Mount the repo read-only and run Python with `-B` so no `.pyc` files are written.
+
+## Resume pointer and the data dir
+
+`CLAUDE_PLUGIN_DATA` is exported to hooks but not to commands the Bash tool runs, so `orch-resume-pointer` cannot rely
+on it. It takes `--data-dir` (a skill writes `"${CLAUDE_PLUGIN_DATA}"` in its Markdown, which Claude Code substitutes
+on load), then the environment variable, then derives the directory from a cached install layout
+(`plugins/cache/<marketplace>/<plugin>/<version>/` maps to `plugins/data/<plugin>-<marketplace>`). A plugin loaded in
+place has no such layout, so without a flag the command exits 2 and says so. Not probed in a real session: an
+interactive `/clear` (acceptance covers it); the hook's behaviour is unit-tested against the documented `SessionStart`
+payload (`source`, `cwd`).
+
+## Sessions and the Superset CLI (probed)
+
+Probed with scratch workspaces and sessions (Claude Code 2.1.327, superset CLI 2.0.5):
+
+- A session's name is `<worktree folder name>-<2 random hex chars>`, unique among live sessions; it is not a sequence,
+  and no CLI result returns it. A session learns its own name and ref from the first line of `ListAgents`
+  (`This session is <name> [<ref>]`). A ref survives `/rename` and resume.
+- A bare name names whoever holds it now: after its holder exits another session can take it, and `/rename` lets two
+  live sessions share one (a bare send then fails closed). `<name> [<ref>]` resolves from text and errors once that
+  session is gone, so the address file carries a `ref:` line.
+- A send to a session that holds it for its human (a different permission-mode class) or refuses peer messages still
+  reports success to the sender; any delivery notice arrives only after the sender's turn ends.
+- `agents create --json` returns `{kind, sessionId, label}`, and `sessionId` is the terminal id. A terminal launched
+  from the CLI is not shown in a pane (`attached: false`) until `panes new-tab --terminal <id>`. `new-tab --focus` is rejected by some CLI versions (reported, not probed
+  here); `panes focus --pane <id>` after the `new-tab` is the portable form.
+- The screen's banner line carries `Claude Code v<version>`; `terminals wait --match 'Claude Code v[0-9]'` exits 0 on
+  a match. It proves a Claude Code screen drew, not that the session read its prompt.
+- `panes close --pane <id>` ends the pane's terminal; `terminals close` returns `status: disposed`.
+- `workspaces create` with a `--branch` an existing workspace already holds returns `alreadyExists: true` with that
+  workspace's id and name (the new `--name` is dropped) and still starts the requested agent there: a new
+  `agents[0].sessionId` ran the new `--prompt` in the existing worktree, next to its first session. Not probed:
+  whether the reuse key is the branch alone.
+- `--model` takes the CLI's own aliases (`haiku`, `sonnet`, `opus`, ...) and a fixed list of full ids; a full id missing
+  from that list exits 1 with `Unsupported model`, prints the accepted list (`Choose one of: …`) and creates
+  nothing.
+- Not probed: whether `CLAUDE_PLUGIN_OPTION_*` reaches a plugin's `bin/` command run by the Bash tool (the docs say the
+  `CLAUDE_PLUGIN_*` variables don't), so `orch-reseat` falls back to its manifest default and takes `--bound-minutes`.
+
+## Nx wait hook (probed)
+
+Probed with a throwaway plugin (PreToolUse on Bash, `timeout: 3`) in the isolated config, Claude Code 2.1.328; the raw
+runs are not kept in this repo.
+
+- Stdin: `session_id, transcript_path, cwd, prompt_id, permission_mode, effort, hook_event_name, tool_name,
+  tool_input{command, description, run_in_background (boolean)}, tool_use_id`.
+- Exit 2 with stderr blocks the call; the model sees an error result `PreToolUse:Bash hook error: [...]: <stderr>`.
+  Exit 0 runs it. Exit 1 does **not** block: the call runs.
+- A hook that outlives its `timeout` is cancelled and the call **proceeds**. The wait must stay below the timeout.
+- The exec-form hook (`command: python3`, `args: [${CLAUDE_PLUGIN_ROOT}/hooks/...]`) is honoured: the live check's
+  hook ran and blocked through it.
+- A plugin's `bin/` is **not** on a hook's PATH (`command -v` of an enabled plugin's command found nothing). The hook
+  finds the core's `bin/` through `$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`, else the sibling directory of
+  its own plugin root.
+
+## GitHub reads (probed)
+
+What `orch-pr-watch` rests on. Probed read-only against GitHub (`gh` 2.105) on 2026-11-20 to 2026-11-23, plus one
+throwaway PR for the mergeability sequence; the raw runs are not kept in this repo. Each line says how far it was checked.
+
+- **Branch activity gives when a head arrived** (`GET repos/<o>/<r>/activity?ref=refs/heads/<branch>`): a normal push,
+  a force push and both update-branch forms (merge and rebase) each show a row whose `after` is the new head, newest
+  first; a branch creation shows too, and rows survive the branch's deletion (the oldest read was 11 days). The
+  GraphQL `pushedDate` is null. An update-branch merge is a plain push. **Not probed:** pushes by a bot, fork PRs, how
+  long rows are kept. The tool never falls back to a commit date.
+- **Checks:** `statusCheckRollup` is `null` when a repo runs no checks, so "no checks" is not
+  "failing 0". Contexts page at 100 (`hasNextPage`); a red context sorted first was observed, not relied on.
+  **Required checks were not probed:** `isRequired` is read as the schema documents it. A required check that never
+  reported is absent from the rollup, so the tool prints `required` with nothing failing; `mss=BLOCKED` with no red
+  check and no unresolved thread is the only sign.
+- **Mergeability is stale on the first read after a base push.** On one PR, across three base pushes, the first read
+  returned the old `MERGEABLE`, then `UNKNOWN` (about 5 s), then the new value (`CONFLICTING` at about 15 s, `MERGEABLE`
+  at about 13 to 18 s). `baseRefOid` did not move with the base on any read (observed, one PR, 2026-11-22), so no rule
+  may compare it with the base tip. `orch-pr-watch` trusts `MERGEABLE` only on two reads at least 15 s apart in the
+  same run (`UNKNOWN` re-reads for up to 60 s, then prints `mergeable=unknown`), and `CONFLICTING` at once. Residual: a
+  base push in the few seconds before the confirming read can still give a stale value; the next read catches it.
+- **A reply in a review thread is a review** by the replier (`state COMMENTED`, an empty body, `commit_id` the then
+  current head), so the newest review can be the author's own: the tool never shows the PR author's review as line 2.
+- A review request is a `ReviewRequestedEvent` whose reviewer is a `Bot` node for an on-demand bot; its REST login
+  carries a `[bot]` suffix the GraphQL login lacks, so logins are matched by prefix.
+- `gh api` writes a multi-line hint to stderr on some reads, and a missing PR exits 1 with a `NOT_FOUND` error on
+  stdout: stdout is parsed, and a failing call is classified from its exit code and stderr (below).
+- **A permanent `gh` failure ends the watch at once** (`orch-pr-watch --watch`; the classifier is `prwatch.gh_json`).
+  **Probed** (`gh` 2.105.0, 2026-11-24, a throwaway `GH_CONFIG_DIR`, never the logged-in config): not logged in is exit
+  4 with empty stdout and a `gh auth login` hint on stderr; an invalid token is exit 1 with stderr `gh: Bad credentials
+  (HTTP 401)` and, on stdout, a JSON object with `status "401"` (a one-element list on the slurped reviews call). **Not
+  probed, written from `gh`'s documented behaviour:** every other class: 403 and SAML forms, missing scopes,
+  `FORBIDDEN` and `INSUFFICIENT_SCOPES` GraphQL errors, REST 404 on the activity and reviews calls, and every
+  rate-limit wording. A REST 404 and a GraphQL `FORBIDDEN` are "soft": a just-opened PR can answer them for a moment, so they get one confirm read (`RETRY ... confirm ...`) even on the first read; the others end the first read at once. An unmatched failure is retried, so a missed wording costs one retry, not the watch. stdout is
+  read only as parsed JSON, never searched as text; the status is matched on a `gh: <message> (HTTP <code>)` stderr line, exit 4 on its own, and two fixed phrases anywhere in stderr.
+- **One watcher per PR is checked, not locked.** `--watch` refuses to start over a record with a live pid and a fresh
+  heartbeat, but the check and the record write are two steps: two watchers started in the same instant can both run.
+  A seat arms one watcher once, so this was left open; a second one reads as `watch=` of whichever wrote last.
+- **The merge queue was not probed** (the probe repo had none): the entry state, the two queue events and the `UNMERGEABLE`
+  trigger are unvalidated.
+
+## settings.json `env` (probed)
+
+Probed in the isolated config, Claude Code 2.1.328, with a throwaway plugin hook loaded in place (`--plugin-dir`): a
+variable in `settings.json`'s `env` block is seen by a Bash tool call and by a plugin PreToolUse hook (`CLAUDE_CONFIG_DIR`
+was the control, present in both). That is how `ORCH_NX_LANE_SLOTS` reaches `orch-nx-lane` from a Bash call and from the
+wait hook. An installed (not in-place) hook was not probed separately.
+
+## Auto-compact setting location (read from the bundle, not observed)
+
+Read from the Claude Code 2.1.330 bundle and its public settings docs; no session was run to watch compaction. `/config`'s
+Auto-compact toggle writes `autoCompactEnabled` to the user `settings.json`. The reader walks the settings sources from
+highest to lowest precedence and takes the first that sets the key. Only when none does is the global config
+(`$CLAUDE_CONFIG_DIR/.claude.json` when that variable is set, else `~/.claude.json`) read, as a legacy fallback. So the
+settings files win and a legacy value never overrides one; `config.autocompact_enabled` encodes the same order for the
+hook; it no longer reads a stray `~/.claude/.claude.json` when `CLAUDE_CONFIG_DIR` is unset. `orch-settings-merge plan set-autocompact` follows it: it prints `no change` and a `where:` line when the legacy file
+already holds the value and the user `settings.json` sets none, and writes `settings.json` otherwise. Re-read the bundle
+after a major Claude Code upgrade: the fallback is a legacy path and may be dropped.
+
+## Status line (probed)
+
+Probed in the isolated config, Claude Code 2.1.330 (macOS), with a status-line script that logged its own environment
+and the payload on every render. These are the facts the open-questions footer rests on.
+
+- **The script's PATH has no plugin `bin/`, and `CLAUDE_PLUGIN_*` is not set.** `CLAUDE_CONFIG_DIR` and
+  `CLAUDE_CODE_SESSION_ID` are set; `CLAUDE_PROJECT_DIR` is set for the script and unset in the Bash tool. The
+  working directory is the session's, so the snippet reaches the plugin through `installed_plugins.json`'s
+  `installPath` and runs `python3 -I -c`: a plain `-c` imports from the current directory, and a repo file named like
+  a standard module (`json.py`) was executed by the status line when it did.
+- **A non-zero exit, or no output, blanks the whole status line.** A second printed line is a second row. The
+  snippet therefore can never change the script's exit status, and prints nothing rather than a partial line.
+- **No render while idle** unless the setting has a `refreshInterval` (27 seconds without one). A footer stamp can be
+  old for that reason alone, so the "footer seen" window is hours, not seconds.
+- **The payload's `session_id` equals `CLAUDE_CODE_SESSION_ID` in the Bash tool** for the same session: 0 of 20
+  renders differed. `/clear` changes both together (the cleared orchestrator boots again and records the new id);
+  `--resume` keeps the id. Not probed: `--continue`, `--fork-session`, an app restart, auto-compaction.
+- **`payload.cwd` and `workspace.current_dir` follow the Bash tool's `cd`;** `workspace.project_dir` does not. The
+  footer therefore keys "here" on the session id only, never on a directory.
+- **`session_name` is null at first, then an AI title;** it equals the session's name only after a rename, so it is
+  never a key.
+- **A key binds a skill.** In the `Chat` context, `command:<plugin>:<skill>` and the bare `command:<skill>` both bound
+  for `alt+` keys (`alt+j`, `alt+k` probed); the binding runs the skill as a prompt and passes no argument, and fires
+  in the pane that has focus. A restart loaded the file (a live reload is unprobed). F-keys are unclassified: the
+  terminal tool did not deliver them. A skill with `disable-model-invocation: true` was absent from the model's skill
+  listing (self-reported, with a control).
+- **The footer's text is plain, with no escape bytes.** The host already writes every status-line row in its own grey
+  (`ESC[38;5;246m`), so an extra "dim" would only fight it, and a reset in the middle of a row would end the host's grey.
+- **A marketplace install is a commit-keyed copy** whose `installPath` changes on update; `--plugin-dir` records no
+  `installPath`, so the footer shows nothing in a `--plugin-dir` session. The snippet also reads only a `user`-scope
+  entry: a project- or local-scope install shows nothing either.
+
+## Waits and wakes (probed)
+
+Probed with scratch sessions (Claude Code 2.1.332, `claude-sonnet-5-5`, launched with `--permission-mode acceptEdits
+--dangerously-skip-permissions`). Each fact is marked observed (runs) or read (a tool description).
+
+- A harness background task woke an idle session when it finished, in every run: a `run_in_background` Bash call
+  (after 60 s, 6 min and 25 min), a Monitor (on its event, and on its expiry), a background subagent (observed, 10
+  runs). Not covered: a session that is gone, or one whose turn is open on a prompt or a form.
+- A job started with `&` or `nohup` inside a foreground Bash call never woke its session (observed, 2 runs, each with
+  a typed-message control that started a turn). Its screen reads exactly like an idle one.
+- A Monitor call returns at once and never holds a turn open; it expires at its timeout, default 5 minutes, at most
+  30 (read; the expiry wake observed at 1 minute).
+- A foreground Bash call is clamped at 600 s: a larger `timeout` is accepted silently, and at 600 s the command is
+  moved to the background, not killed (observed).
+- A foreground Bash call that begins with `sleep` is refused before it runs (observed in a seat's session); one that
+  begins `date; sleep N` was not.
+- A session waiting on its own task shows it on screen: the done line ends "· 1 shell still running" (or "1 monitor
+  still running") and the footer reads "· 1 shell · ↓ to manage" (observed).
+
+## Archiving and the sidebar (probed and read)
+
+Superset CLI 2.0.9 and Superset.app 2.0.9, Claude Code 2.1.333.
+
+- A session that runs `superset workspaces archive <its own id>` from inside its workspace is ended by it (observed, 1
+  run, the call chained after `cd /tmp`): the archive completes (the workspace leaves `workspaces list`, its folder is
+  removed), the call returns "Exit code 1" with no JSON, nothing chained after it runs, and the session's process is
+  gone. Claude Code asked for permission first ("Dangerous rmdir operation on working directory or its ancestor") for
+  the chained `rmdir` of the empty branch-prefix parent, and blocks such a prompt by itself after about two minutes.
+- An archive keeps the archived workspace's tag row and leaves an empty branch-prefix parent folder under the
+  project's worktrees folder (observed). `workspaces update <id> --local --clear-tags` works on an archived workspace
+  (observed), though `workspaces get` on it errors "not found" and `list --tag` hides it.
+- Read in the app's code, not seen: a sidebar tag folder is derived from the tags of workspaces that are not archived;
+  a folder ever collapsed, renamed or recoloured becomes a stored row, which only the app's own delete removes. The CLI
+  has no folder command.

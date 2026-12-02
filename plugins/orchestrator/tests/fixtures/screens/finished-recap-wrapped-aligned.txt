@@ -1,0 +1,16 @@
+⏺ The slice is built and its gates are green. Nothing is left to run; the report is on disk
+  at the path below.
+     
+  @@CONTINUATION@@
+ 
+✻ Worked for 2m 24s · done 6:39 AM
+
+※ recap: The slice is built and its gates are green, and the report sits at the path above; a fresh session now holds
+         this effort and picks up the next slice from the continuation.
+                                         new task? /clear to save 215.1k tokens · ✔ Update installed · /restart to apply
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⎇ feat/example-branch · 191k/1M (19%) · Model X
+  questions: 2 across 2
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

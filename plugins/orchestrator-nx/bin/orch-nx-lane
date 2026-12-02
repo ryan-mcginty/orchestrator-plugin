@@ -1,0 +1,95 @@
+#!/bin/sh
+# orch-nx-lane busy|wait|run [options] [-- <cmd...>] | names-nx (reads stdin)
+#
+# The Nx lane: orch-lane with `--match node` that counts only a node process whose argv names nx, so one Nx
+# invocation runs at a time (by default; see ORCH_NX_LANE_SLOTS) across every worktree on the machine. An argv
+# names nx when one of its words is nx, nx.js or nx@<version>, or ends in /nx or /nx.js: `node .../node_modules/.bin/nx build`, `node .../nx/bin/nx.js test`,
+# and the launchers `pnpm nx`, `pnpm exec nx`, `yarn nx`, `npm exec nx` (npx) and `pnpm dlx nx@<version>`. The Nx
+# daemon, its plugin workers, nx-mcp, other MCP servers, watchers and dev servers do not name nx, so they are not
+# lane users and the lane can clear on a machine that runs them.
+# Of the processes that name nx, the excludes drop dev servers and the Nx MCP server. They read the argv's words, not
+# a fragment of a word, and not Nx's own parse of the argv:
+#  - a dev server: `serve` or `serve-static` as the command right after nx, nx.js or nx@<version>, as the target of
+#    a `<project>:serve` word (`nx run web:serve`; not one joined to an option by `=`, such as --config=x:serve), or
+#    as the one target of -t/--targets;
+#  - the Nx MCP server: `nx mcp`.
+# So `nx build serve`, `nx run serve:build` and `nx build nx-mcp` are lane users. A dev server started with other
+# targets (`-t serve,lint`, `--target=serve`) holds the lane too: the lint is a lane user. Extra options (--exclude,
+# --exclude-word, --exclude-regex, --match-regex, --timeout) pass through.
+# `busy` prints what it matched, each with its cwd (the worktree it runs in): when that is a false holder, add
+# `--exclude <substring>` for it. `wait` names the holders on stderr when it starts waiting and again on a timeout.
+#
+#   orch-nx-lane busy [--slots <n>]
+#   orch-nx-lane wait [--timeout <s>] [--slots <n>]
+#   orch-nx-lane run [--timeout <s>] [--slots <n>] -- <cmd...>
+#   orch-nx-lane names-nx        reads text on stdin, one command per line; exit 0 when a line names nx (the match
+#                                above with the same excludes, over text instead of a process's argv), 1 when none
+#                                does. The Nx wait hook calls it, so the match is defined once, here. The hook decides
+#                                only which text to feed it (it drops data commands and heredoc bodies first); what
+#                                counts as nx stays defined here.
+#
+# Known limits:
+#  - The lane's own lock is the guarantee between lane runs: while one run holds it, the next run waits (with more slots, once every slot is taken).
+#  - Seeing processes started outside the lane (--match) is best-effort, read from `ps`. If the process check
+#    fails, the lane reads as busy.
+#  - Only a node process whose argv names nx counts. What nx starts (a test runner, a compiler, a dev server) is not
+#    matched on its own: the nx process is alive for the whole run, so the run is seen. A worker that outlives its nx
+#    process (nx was killed and the worker was not) is not seen.
+#  - A long-lived node process whose argv names nx and is not excluded holds the lane: `nx watch`, `nx graph`
+#    serving its page, a tool given a word nx or a path ending in /nx, and a dev server the excludes do not read as
+#    one (a target with another name, `nx dev web`, or an option before serve, `nx --verbose serve web`). Exclude it.
+#  - The excludes read words, so a few builds started outside the lane are hidden: a word nx before serve or mcp
+#    anywhere (`nx test nx serve`), a `<x>:serve` word after a space (`--configuration a:serve`), and a second -t
+#    after the first (`-t serve -t lint`).
+#  - A node process that renames its title (process.title) is not seen.
+#  - A lock directory shared across users (uids) is not supported: keep ORCH_LANE_DIR per user, as the default is.
+#  - The lane tracks the command's pid, not its process tree. A grandchild of a killed command can outlive the lock,
+#    so a second run can overlap it.
+#
+# Environment: ORCH_NX_LANE_SLOTS, how many Nx jobs the lane holds at once on this machine: a whole number from 1 to 64,
+# default 1 (unset or empty). Anything else is a usage error (exit 2). Set it in settings.json `env` (it reaches Bash
+# calls and hooks), for example `"env": {"ORCH_NX_LANE_SLOTS": "2"}`, then restart the sessions. One job is a launcher
+# and the nx child it starts together (`pnpm nx build` is one job, not two). More slots run more builds at once and
+# need more memory; the default 1 keeps one heavy run at a time. `names-nx` ignores it. An explicit --slots on the
+# command line overrides the variable for that call only (the wait hook does not pass one).
+#
+# Calls the core's `orch-lane` by bare name (the core's bin/ is on PATH while the core plugin is enabled).
+set -u
+SUB=${1:-}
+case $SUB in
+    busy | wait | run | names-nx) shift ;;
+    *) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+esac
+# The match and the excludes, as extended regexes over the argv that ps prints (its words joined by spaces). S is a
+# space or a tab, W any other character, E the end of a word, NX a word nx, nx.js or nx@<version> (a version has no
+# `/`, so a pnpm store path such as .pnpm/nx@21.4.1/... is not one).
+T=$(printf '\t')
+S="[ $T]"
+W="[^ $T]"
+E="($S|\$)"
+NX="(^|$S|/)nx(@[^ $T/]*|[.]js)?"
+SRV="serve(-static)?"
+EX1="$NX$S+$SRV$E"
+EX2="(^|$S)[^ $T:=-][^ $T:=]*:$SRV(:$W*)?$E"
+EX3="$S(-t|--targets?)$S+$SRV($S+-|$S*\$)"
+EX4="$NX$S+mcp$E"
+if [ "$SUB" = names-nx ]; then
+    LC_ALL=C NX_POS="$NX$E" NX_EX1=$EX1 NX_EX2=$EX2 NX_EX3=$EX3 NX_EX4=$EX4 awk '
+        BEGIN { pos = ENVIRON["NX_POS"]; for (i = 1; i <= 4; i++) ex[i] = ENVIRON["NX_EX" i] }
+        { if ($0 ~ pos) { drop = 0; for (i = 1; i <= 4; i++) if ($0 ~ ex[i]) drop = 1; if (!drop) found = 1 } }
+        END { exit found ? 0 : 1 }'
+    exit $?
+fi
+command -v orch-lane >/dev/null 2>&1 || { echo "orch-nx-lane: orch-lane not found on PATH; enable the orchestrator plugin" >&2; exit 2; }
+# ORCH_NX_LANE_SLOTS: unset or empty is 1; otherwise a whole number from 1 to 64 (leading zeros read as decimal).
+SLOTS=${ORCH_NX_LANE_SLOTS:-1}
+case $SLOTS in
+    *[!0-9]*) echo "orch-nx-lane: ORCH_NX_LANE_SLOTS needs a whole number from 1 to 64, got '$SLOTS'" >&2; exit 2 ;;
+esac
+while [ ${#SLOTS} -gt 1 ] && [ "${SLOTS#0}" != "$SLOTS" ]; do SLOTS=${SLOTS#0}; done
+{ [ ${#SLOTS} -le 2 ] && [ "$SLOTS" -ge 1 ] && [ "$SLOTS" -le 64 ]; } ||
+    { echo "orch-nx-lane: ORCH_NX_LANE_SLOTS needs a whole number from 1 to 64, got '$ORCH_NX_LANE_SLOTS'" >&2; exit 2; }
+set -- "$SUB" $([ "$SUB" = run ] && echo nx) --match node --slots "$SLOTS" \
+    --match-regex "$NX$E" \
+    --exclude-regex "$EX1" --exclude-regex "$EX2" --exclude-regex "$EX3" --exclude-regex "$EX4" "$@"
+exec orch-lane "$@"

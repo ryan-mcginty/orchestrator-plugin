@@ -1,0 +1,494 @@
+"""Tests for the context-seam hook and the orchlib helpers it uses."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PLUGIN = os.path.dirname(HERE)
+HOOK = os.path.join(PLUGIN, "hooks", "context_seam.py")
+FIXTURES = os.path.join(HERE, "fixtures", "transcripts")
+sys.path.insert(0, os.path.join(PLUGIN, "lib"))
+
+from orchlib import config, handhook  # noqa: E402
+
+with open(os.path.join(PLUGIN, ".claude-plugin", "plugin.json"), encoding="utf-8") as _fh:
+    _CFG = json.load(_fh)["userConfig"]
+MANIFEST_SOFT = _CFG["seam_soft"]["default"]
+MANIFEST_HARD = _CFG["seam_hard"]["default"]
+
+SOFT_PREFIX = "[context-seam]"
+HARD_PREFIX = "[context-seam:hard]"
+CONFIG_PREFIX = "[context-seam:config]"
+SEAM_HOOK_CMD = "python3 /somewhere/context-seam-warn.py"
+
+
+def assistant(tokens, split=(0.1, 0.2, 0.7)):
+    a = int(tokens * split[0])
+    b = int(tokens * split[1])
+    return {
+        "type": "assistant",
+        "message": {
+            "role": "assistant",
+            "usage": {
+                "input_tokens": a,
+                "cache_creation_input_tokens": b,
+                "cache_read_input_tokens": tokens - a - b,
+            },
+        },
+    }
+
+
+class HookCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.cfg_dir = os.path.join(self.tmp, "cfg")
+        self.data = os.path.join(self.tmp, "data")
+        self.proj = os.path.join(self.tmp, "proj")
+        self.tmpdir = os.path.join(self.tmp, "tmpdir")
+        for d in (self.cfg_dir, self.proj, self.tmpdir):
+            os.makedirs(d)
+        self.session = "sess-1"
+        self.env_extra = {}
+
+    # -- helpers --------------------------------------------------------------
+    def transcript(self, tokens, name="t.jsonl", extra_lines=()):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            for line in extra_lines:
+                fh.write(json.dumps(line) + "\n")
+            fh.write(json.dumps(assistant(tokens)) + "\n")
+        return path
+
+    def env(self, **overrides):
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": self.tmp,
+            "TMPDIR": self.tmpdir,
+            "CLAUDE_CONFIG_DIR": self.cfg_dir,
+            "CLAUDE_PLUGIN_ROOT": PLUGIN,
+            "CLAUDE_PLUGIN_DATA": self.data,
+            "CLAUDE_PROJECT_DIR": self.proj,
+        }
+        env.update(self.env_extra)
+        env.update(overrides)
+        return {k: v for k, v in env.items() if v is not None}
+
+    def configure(self, soft=None, hard=None, enabled=None):
+        if soft is not None:
+            self.env_extra[config.SOFT_VAR] = str(soft)
+        if hard is not None:
+            self.env_extra[config.HARD_VAR] = str(hard)
+        if enabled is not None:
+            self.env_extra[config.ENABLED_VAR] = "true" if enabled else "false"
+
+    def run_hook(self, payload=None, raw=None, **env_overrides):
+        stdin = raw if raw is not None else json.dumps(payload)
+        proc = subprocess.run(
+            [sys.executable, HOOK], input=stdin, capture_output=True, text=True, env=self.env(**env_overrides), timeout=30
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc.stdout
+
+    def payload(self, path, **extra):
+        data = {
+            "session_id": self.session,
+            "transcript_path": path,
+            "hook_event_name": "PostToolUse",
+            "cwd": self.proj,
+        }
+        data.update(extra)
+        return data
+
+    def fire(self, tokens, **extra):
+        return self.run_hook(self.payload(self.transcript(tokens), **extra))
+
+    def context(self, out):
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"]
+
+    def write_json(self, path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+
+    def hook_settings(self, command=SEAM_HOOK_CMD):
+        return {"hooks": {"PostToolUse": [{"hooks": [{"type": "command", "command": command}]}]}}
+
+
+class SoftHardTests(HookCase):
+    def test_soft_fires_once_per_tier(self):
+        self.configure(soft=100000, hard=300000)
+        first = self.fire(100000)
+        self.assertTrue(self.context(first).startswith(SOFT_PREFIX))
+        self.assertEqual(self.fire(100500), "")  # same 20k tier: quiet
+        again = self.fire(120000)  # next tier: reminded
+        self.assertTrue(self.context(again).startswith(SOFT_PREFIX))
+        self.assertEqual(self.fire(99999), "")  # below soft: quiet
+
+    def test_trailing_zero_usage_synthetic_and_sidechain_entries_are_skipped(self):
+        self.configure(soft=100000, hard=300000)
+        zero = assistant(0)
+        synth = assistant(5)
+        synth["message"]["model"] = "<synthetic>"
+        side = dict(assistant(10), isSidechain=True)
+        path = os.path.join(self.tmp, "mixed.jsonl")
+        with open(path, "w", encoding="utf-8") as fh:
+            for e in (assistant(150000), zero, synth, side):
+                fh.write(json.dumps(e) + "\n")
+        out = self.run_hook(self.payload(path))
+        self.assertTrue(self.context(out).startswith(SOFT_PREFIX))
+        # control: the same trailing entries with no 150k entry before them stay silent
+        path2 = os.path.join(self.tmp, "only-noise.jsonl")
+        with open(path2, "w", encoding="utf-8") as fh:
+            for e in (zero, synth, side):
+                fh.write(json.dumps(e) + "\n")
+        self.assertEqual(self.run_hook(self.payload(path2, session_id="other")), "")
+
+    def test_session_id_cannot_escape_the_state_dir(self):
+        self.configure(soft=100000, hard=300000)
+        out = self.run_hook(self.payload(self.transcript(100000), session_id="../../escaped"))
+        self.assertTrue(self.context(out).startswith(SOFT_PREFIX))  # control: the hook still fires and claims a marker
+        state = os.path.join(self.data, "seam")
+        self.assertEqual(len(os.listdir(state)), 1)
+        self.assertIn("escaped", os.listdir(state)[0])
+        outside = [
+            os.path.join(d, n) for d, _, names in os.walk(self.tmp) for n in names
+            if "escaped" in n and not d.startswith(state)
+        ]
+        self.assertEqual(outside, [])  # nothing named after the id exists outside the state dir
+
+    def test_hard_below_soft_still_fires(self):
+        self.configure(soft=260000, hard=150000)
+        out = self.fire(180000)
+        self.assertTrue(self.context(out).startswith(HARD_PREFIX))
+
+    def test_hard_fires_with_path_last_instruction(self):
+        self.configure(soft=100000, hard=300000)
+        out = json.loads(self.fire(300000))
+        msg = out["hookSpecificOutput"]["additionalContext"]
+        self.assertTrue(msg.startswith(HARD_PREFIX), msg)
+        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "PostToolUse")
+        self.assertIn("systemMessage", out)
+        tail = msg.rstrip()[-160:]
+        self.assertIn("last line", tail)
+        self.assertIn("ABSOLUTE PATH", tail)
+
+    def test_soft_tells_orchestrators_to_follow_reseat_before_asking_for_clear(self):
+        self.configure(soft=100000, hard=300000)
+        out = json.loads(self.fire(100000))
+        msg = out["hookSpecificOutput"]["additionalContext"]
+        sentence = ("Orchestrators only (a seat never does this): if your policy grants self re-seat and a backend "
+                    "preset that launches sessions is installed, follow orchestrator-reseat instead of asking for /clear, "
+                    "and decide that before you write anything to your address file. Otherwise, and for every seat:")
+        self.assertIn(sentence, msg)
+        self.assertLess(msg.index("(1) write or refresh"), msg.index(sentence))
+        self.assertLess(msg.index(sentence), msg.index("(2) tell your human"))
+        self.assertIn("unless this is an orchestrator that re-seats itself; then let it.", out["systemMessage"])
+
+    def test_hard_names_the_reseat_row_before_the_path_last_sentence(self):
+        self.configure(soft=100000, hard=300000)
+        out = json.loads(self.fire(300000))
+        msg = out["hookSpecificOutput"]["additionalContext"]
+        clause = "an orchestrator authorised to re-seat itself follows orchestrator-reseat's hard-stop row"
+        self.assertIn(clause, msg)
+        self.assertLess(msg.index(clause), msg.index("print its ABSOLUTE PATH"))
+        self.assertIn("unless this is an orchestrator that re-seats itself; then let it.", out["systemMessage"])
+        # control: the soft message carries no hard-stop clause
+        soft = json.loads(self.fire(100000, session_id="other"))["hookSpecificOutput"]["additionalContext"]
+        self.assertNotIn("hard-stop row", soft)
+
+    def test_hard_default_continuation_is_outside_the_worktree(self):
+        self.configure(soft=100000, hard=300000)
+        msg = self.context(self.fire(300000))
+        self.assertIn(os.path.join(self.data, "continuations") + os.sep, msg)
+        self.assertNotIn("artifacts", msg)
+        self.assertIn("never commit", msg)
+
+    def test_default_location_tells_a_slash_branch_how_to_become_a_filename(self):
+        self.configure(soft=100000, hard=300000)
+        msg = self.context(self.fire(300000))
+        self.assertIn("feat/foo", msg)
+        self.assertIn("repo-feat-foo.md", msg)
+        self.assertIn("mkdir -p", msg)
+
+    def test_hard_default_without_data_dir_names_no_path(self):
+        self.configure(soft=100000, hard=300000)
+        msg = self.context(self.run_hook(self.payload(self.transcript(300000)), CLAUDE_PLUGIN_DATA=None))
+        self.assertIn("outside the worktree", msg)
+        self.assertNotIn("artifacts", msg)
+
+    def test_both_tiers_name_the_skill(self):
+        self.configure(soft=100000, hard=300000)
+        self.assertIn("context-continuation skill", self.context(self.fire(150000)))
+        self.assertIn("context-continuation skill", self.context(self.fire(300000)))
+
+    def test_soft_waits_for_the_next_boundary(self):
+        self.configure(soft=100000, hard=300000)
+        msg = self.context(self.fire(150000))
+        self.assertIn("next natural boundary", msg)
+        self.assertNotIn("Do this now", msg)
+        self.assertIn("orchestrator", msg)
+
+    def test_hard_marker_independent_of_soft_in_same_tier(self):
+        self.configure(soft=100000, hard=110000)  # hard not a multiple of the tier size
+        self.assertTrue(self.context(self.fire(100000)).startswith(SOFT_PREFIX))
+        self.assertTrue(self.context(self.fire(110000)).startswith(HARD_PREFIX))
+
+    def test_disabled_switch_prints_nothing(self):
+        self.configure(soft=1000, hard=2000, enabled=False)
+        self.assertEqual(self.fire(5000), "")
+        self.assertFalse(os.path.exists(os.path.join(self.data, "seam")))
+
+    def test_unset_options_fall_back_to_manifest_defaults(self):
+        for key in (config.SOFT_VAR, config.HARD_VAR, config.ENABLED_VAR):
+            self.assertNotIn(key, self.env())
+        self.assertEqual(self.fire(MANIFEST_SOFT - 1), "")
+        soft_out = self.fire(MANIFEST_SOFT)
+        self.assertTrue(self.context(soft_out).startswith(SOFT_PREFIX))
+        self.assertIn("{:,}".format(MANIFEST_SOFT), self.context(soft_out))
+        hard_out = self.fire(MANIFEST_HARD)
+        self.assertTrue(self.context(hard_out).startswith(HARD_PREFIX))
+
+    def test_configured_values_override_manifest(self):
+        self.configure(soft=50000, hard=90000)
+        self.assertTrue(self.context(self.fire(50000)).startswith(SOFT_PREFIX))
+        # control: a session below the configured soft tier is quiet
+        self.assertEqual(self.fire(49999, session_id="other"), "")
+
+    def test_garbage_option_values_fall_back(self):
+        self.env_extra[config.SOFT_VAR] = "lots"
+        self.env_extra[config.HARD_VAR] = ""
+        self.env_extra[config.ENABLED_VAR] = "maybe"
+        self.assertEqual(self.fire(MANIFEST_SOFT - 1), "")
+        self.assertTrue(self.context(self.fire(MANIFEST_SOFT)).startswith(SOFT_PREFIX))
+
+    def test_unreadable_manifest_prints_config_line_once(self):
+        empty_root = os.path.join(self.tmp, "emptyroot")
+        os.makedirs(empty_root)
+        out = self.run_hook(self.payload(self.transcript(MANIFEST_SOFT)), CLAUDE_PLUGIN_ROOT=empty_root)
+        self.assertTrue(self.context(out).startswith(CONFIG_PREFIX), out)
+        again = self.run_hook(self.payload(self.transcript(MANIFEST_SOFT)), CLAUDE_PLUGIN_ROOT=empty_root)
+        self.assertEqual(again, "")
+        # control: options supplied by env make the manifest unnecessary, so no config line appears
+        self.configure(soft=1000, hard=2000)
+        other = self.run_hook(
+            self.payload(self.transcript(1000), session_id="s2"), CLAUDE_PLUGIN_ROOT=empty_root
+        )
+        self.assertTrue(self.context(other).startswith(SOFT_PREFIX))
+
+    def test_subagent_payload_suppressed_and_tier_left_intact(self):
+        self.configure(soft=100000, hard=300000)
+        path = self.transcript(100000)
+        self.assertEqual(self.run_hook(self.payload(path, agent_id="agent-7", agent_type="Explore")), "")
+        # the tier was not consumed, so the parent's own next call still gets it
+        self.assertTrue(self.context(self.run_hook(self.payload(path))).startswith(SOFT_PREFIX))
+
+    def test_agent_type_alone_does_not_suppress(self):
+        self.configure(soft=100000, hard=300000)
+        out = self.run_hook(self.payload(self.transcript(100000), agent_type="my-seat"))
+        self.assertTrue(self.context(out).startswith(SOFT_PREFIX))
+
+    def test_state_in_plugin_data(self):
+        self.configure(soft=100000, hard=300000)
+        self.fire(100000)
+        markers = os.listdir(os.path.join(self.data, "seam"))
+        self.assertEqual(len(markers), 1)
+        self.assertFalse(os.path.exists(os.path.join(self.tmpdir, "claude-context-seam")))
+
+
+class HandHookTests(HookCase):
+    def seed(self, where):
+        paths = {
+            "user": os.path.join(self.cfg_dir, "settings.json"),
+            "project": os.path.join(self.proj, ".claude", "settings.json"),
+            "local": os.path.join(self.proj, ".claude", "settings.local.json"),
+        }
+        self.write_json(paths[where], self.hook_settings())
+
+    def test_defers_to_hand_installed_hook(self):
+        self.configure(soft=100000, hard=300000)
+        for where in ("user", "project", "local"):
+            with self.subTest(where=where):
+                self.setUp()
+                self.configure(soft=100000, hard=300000)
+                self.seed(where)
+                first = self.fire(150000)
+                self.assertTrue(self.context(first).startswith(CONFIG_PREFIX), first)
+                self.assertNotIn(SOFT_PREFIX, first)
+                self.assertEqual(first.count(CONFIG_PREFIX), 1)
+                self.assertEqual(self.fire(180000), "")  # once per session, and no seam warning
+        # control: nothing seeded -> the normal warning
+        self.setUp()
+        self.configure(soft=100000, hard=300000)
+        self.assertTrue(self.context(self.fire(150000)).startswith(SOFT_PREFIX))
+
+    def test_defers_to_renamed_script_found_by_content(self):
+        script = os.path.join(self.tmp, "mytool.py")
+        with open(script, "w", encoding="utf-8") as fh:
+            fh.write("print('[context-seam] hi')\n")
+        self.write_json(os.path.join(self.cfg_dir, "settings.json"), self.hook_settings("python3 " + script))
+        self.configure(soft=100000, hard=300000)
+        self.assertTrue(self.context(self.fire(150000)).startswith(CONFIG_PREFIX))
+
+    def test_unrelated_hook_does_not_defer(self):
+        self.write_json(os.path.join(self.cfg_dir, "settings.json"), self.hook_settings("echo hello"))
+        self.configure(soft=100000, hard=300000)
+        self.assertTrue(self.context(self.fire(150000)).startswith(SOFT_PREFIX))
+
+
+class AutoCompactTests(HookCase):
+    def soft_text(self):
+        self.configure(soft=100000, hard=300000)
+        return self.context(self.fire(100000))
+
+    def write_user(self, value):
+        self.write_json(os.path.join(self.cfg_dir, "settings.json"), {"autoCompactEnabled": value})
+
+    def test_autocompact_resolution(self):
+        env = {"CLAUDE_CONFIG_DIR": self.cfg_dir}
+        managed = os.path.join(self.tmp, "managed.json")
+        legacy = os.path.join(self.tmp, "legacy.json")
+        call = lambda e=env: config.autocompact_enabled(e, cwd=self.proj, managed_path=managed, legacy_path=legacy)  # noqa: E731
+        self.assertIsNone(call())  # nothing says anything
+        self.write_json(legacy, {"autoCompactEnabled": False})
+        self.assertFalse(call())  # legacy key last
+        self.write_user(True)
+        self.assertTrue(call())  # user settings beat legacy
+        self.write_json(os.path.join(self.proj, ".claude", "settings.json"), {"autoCompactEnabled": False})
+        self.assertFalse(call())  # project beats user
+        self.write_json(os.path.join(self.proj, ".claude", "settings.local.json"), {"autoCompactEnabled": True})
+        self.assertTrue(call())  # project-local beats project
+        self.write_json(managed, {"autoCompactEnabled": False})
+        self.assertFalse(call())  # managed beats project-local
+        self.write_json(managed, {"autoCompactEnabled": True})
+        self.assertTrue(call())
+        self.assertFalse(call(dict(env, DISABLE_AUTO_COMPACT="1")))  # env first
+        self.assertFalse(call(dict(env, DISABLE_COMPACT="1")))
+        self.assertTrue(call(dict(env, DISABLE_AUTO_COMPACT="0")))
+
+    def test_explicit_config_dir_never_reads_the_home_file(self):
+        self.write_json(os.path.join(self.tmp, ".claude.json"), {"autoCompactEnabled": False})
+        env = {"CLAUDE_CONFIG_DIR": self.cfg_dir, "HOME": self.tmp}
+        self.assertIsNone(config.autocompact_enabled(env, cwd=self.proj, managed_path=os.devnull))
+        # control: with no CLAUDE_CONFIG_DIR the home file is the legacy source
+        saved = os.environ.get("HOME")
+        os.environ["HOME"] = self.tmp
+        try:
+            self.assertFalse(config.autocompact_enabled({}, cwd=self.proj, managed_path=os.devnull))
+        finally:
+            if saved is None:
+                del os.environ["HOME"]
+            else:
+                os.environ["HOME"] = saved
+
+    def test_global_config_path_is_the_config_dir_file_when_set_else_the_home_file(self):
+        home = os.path.join(self.tmp, "home")
+        self.assertEqual(config.global_config_path({"CLAUDE_CONFIG_DIR": self.cfg_dir}),
+                         os.path.join(self.cfg_dir, ".claude.json"))
+        with mock.patch.dict(os.environ, {"HOME": home}):
+            self.assertEqual(config.global_config_path({}), os.path.join(home, ".claude.json"))
+            # a stray ~/.claude/.claude.json beside the settings never takes the home file's place
+            self.write_json(os.path.join(home, ".claude", ".claude.json"), {"autoCompactEnabled": True})
+            self.write_json(os.path.join(home, ".claude.json"), {"autoCompactEnabled": False})
+            self.assertFalse(config.autocompact_enabled({}, cwd=self.proj, managed_path=os.devnull))
+            # control: the same stray file is the one read when the config dir is set to that folder
+            self.assertTrue(config.autocompact_enabled({"CLAUDE_CONFIG_DIR": os.path.join(home, ".claude")},
+                                                       cwd=self.proj, managed_path=os.devnull))
+
+    def test_text_claims_off_only_when_resolved_off(self):
+        self.write_json(os.path.join(self.cfg_dir, ".claude.json"), {"autoCompactEnabled": False})
+        self.assertIn("Auto-compact is off", self.soft_text())
+
+    def test_text_when_on(self):
+        self.setUp()
+        self.write_user(True)
+        text = self.soft_text()
+        self.assertNotIn("Auto-compact is off", text)
+        self.assertIn("Auto-compact is on", text)
+
+    def test_text_when_unknown_makes_no_claim(self):
+        text = self.soft_text()
+        self.assertNotIn("Auto-compact is off", text)
+        self.assertNotIn("Auto-compact is on", text)
+
+    def test_env_disable_wins_in_the_hook(self):
+        self.write_user(True)
+        self.env_extra["DISABLE_AUTO_COMPACT"] = "1"
+        self.assertIn("Auto-compact is off", self.soft_text())
+
+
+class MalformedInputTests(HookCase):
+    def test_hook_malformed_inputs(self):
+        self.configure(soft=10, hard=20)  # tiny thresholds: any real usage would warn
+        fx = lambda n: os.path.join(FIXTURES, n)  # noqa: E731
+        cases = {
+            "empty stdin": dict(raw=""),
+            "not json": dict(raw="{nope"),
+            "json list": dict(raw="[1,2]"),
+            "no transcript_path": dict(payload={"session_id": "s"}),
+            "missing file": dict(payload=self.payload(os.path.join(self.tmp, "absent.jsonl"))),
+            "directory as transcript": dict(payload=self.payload(self.tmp)),
+            "truncated last line only": dict(payload=self.payload(fx("truncated_only.jsonl"))),
+            "no assistant entry": dict(payload=self.payload(fx("no_assistant.jsonl"))),
+            "missing usage keys": dict(payload=self.payload(fx("missing_usage.jsonl"))),
+            "empty file": dict(payload=self.payload(self._empty())),
+        }
+        for name, kwargs in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.run_hook(**kwargs), "")
+
+    def _empty(self):
+        path = os.path.join(self.tmp, "empty.jsonl")
+        open(path, "w").close()
+        return path
+
+    def test_control_valid_fixture_does_warn(self):
+        self.configure(soft=10, hard=20000)
+        out = self.run_hook(self.payload(os.path.join(FIXTURES, "small.jsonl")))
+        self.assertTrue(self.context(out).startswith(SOFT_PREFIX))  # 35 tokens >= 10: the quiet cases above are real
+
+    def test_truncated_tail_falls_back_to_last_complete_entry(self):
+        self.configure(soft=10, hard=20000)
+        out = self.run_hook(self.payload(os.path.join(FIXTURES, "small_then_truncated.jsonl")))
+        self.assertIn("~35 input tokens", self.context(out))
+
+
+class HandHookFindTests(unittest.TestCase):
+    def test_find_variants(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        script = os.path.join(tmp, "renamed.py")
+        with open(script, "w", encoding="utf-8") as fh:
+            fh.write("# SEAM_HARD_THRESHOLD\n")
+        plain = os.path.join(tmp, "plain.py")
+        with open(plain, "w", encoding="utf-8") as fh:
+            fh.write("print('hi')\n")
+        shapes = {
+            "tilde": "python3 ~/.claude/hooks/context-seam-warn.py",
+            "absolute": "/usr/bin/python3 /opt/hooks/context_seam.py",
+            "env prefix": "SEAM_THRESHOLD=1 python3 /opt/hooks/x-seam-warn.py",
+            "renamed by content": "python3 " + script,
+        }
+        for name, command in shapes.items():
+            path = os.path.join(tmp, name.replace(" ", "_") + ".json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"hooks": {"PostToolUse": [{"hooks": [{"type": "command", "command": command}]}]}}, fh)
+            with self.subTest(name):
+                self.assertEqual(len(handhook.find([path])), 1)
+        other = os.path.join(tmp, "other.json")
+        with open(other, "w", encoding="utf-8") as fh:
+            json.dump({"hooks": {"PostToolUse": [{"hooks": [{"type": "command", "command": "python3 " + plain}]}]}}, fh)
+        self.assertEqual(handhook.find([other]), [])
+        broken = os.path.join(tmp, "broken.json")
+        with open(broken, "w", encoding="utf-8") as fh:
+            fh.write("{not json")
+        self.assertEqual(handhook.find([broken, os.path.join(tmp, "missing.json")]), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,163 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "state": "MERGED",
+    "mergedAt": "2026-11-20T22:58:08Z",
+    "mergeable": "UNKNOWN",
+    "mergeStateStatus": "UNKNOWN",
+    "reviewDecision": null,
+    "headRefOid": "c4c51c95e0d7fee1a9dff20d5ba5d24d0e7e69cb",
+    "headRefName": "feat/profile-detect",
+    "headRepository": {
+     "nameWithOwner": "example-org/example-repo"
+    },
+    "author": {
+     "login": "example-user",
+     "__typename": "User"
+    },
+    "baseRefName": "main",
+    "baseRefOid": "cf307b095576ae978eda3ee7a5f9fbe183fc5cea",
+    "baseRef": {
+     "target": {
+      "oid": "9b754011195c7ce89c0020796cf451cc2c1a7892"
+     }
+    },
+    "mergeQueueEntry": null,
+    "commits": {
+     "totalCount": 12,
+     "nodes": [
+      {
+       "commit": {
+        "oid": "e260ea9f545fe8e53b699f0754f8f563ae80d9b2"
+       }
+      },
+      {
+       "commit": {
+        "oid": "f393ce379066900ee6082aa697076ca5299aebb0"
+       }
+      },
+      {
+       "commit": {
+        "oid": "8ad83a8f360233888af65c39fe2e4f4e4ef21f1c"
+       }
+      },
+      {
+       "commit": {
+        "oid": "2eb37bb9d381f29dc5b374918f52394ad9d1e6d0"
+       }
+      },
+      {
+       "commit": {
+        "oid": "f6d545aa78cd35e51650f0ec3ee854c15de084ab"
+       }
+      },
+      {
+       "commit": {
+        "oid": "fa03b07b983b70a30fe53efb25958384a5b90bff"
+       }
+      },
+      {
+       "commit": {
+        "oid": "b9361b8f8f0cef79cda9ae22f38712c9bb0c22a9"
+       }
+      },
+      {
+       "commit": {
+        "oid": "2a9681b36e89ecc30d4b3b9459fa83c2ba7ee711"
+       }
+      },
+      {
+       "commit": {
+        "oid": "d22b30a72c1da4ea455956d98787f0069bfdbe4a"
+       }
+      },
+      {
+       "commit": {
+        "oid": "35212225b908ee665d26f949e13706e4006f5b70"
+       }
+      },
+      {
+       "commit": {
+        "oid": "3a67e47a0b7710ee5dc54739ef6a8108d9a9945b"
+       }
+      },
+      {
+       "commit": {
+        "oid": "c4c51c95e0d7fee1a9dff20d5ba5d24d0e7e69cb"
+       }
+      }
+     ]
+    },
+    "head": {
+     "nodes": [
+      {
+       "commit": {
+        "oid": "c4c51c95e0d7fee1a9dff20d5ba5d24d0e7e69cb",
+        "statusCheckRollup": null
+       }
+      }
+     ]
+    },
+    "reviewThreads": {
+     "pageInfo": {
+      "hasNextPage": false,
+      "endCursor": null
+     },
+     "nodes": []
+    },
+    "comments": {
+     "nodes": [
+      {
+       "databaseId": 7000000001,
+       "body": "Review channel note (body trimmed).",
+       "author": {
+        "__typename": "User",
+        "login": "example-user"
+       }
+      },
+      {
+       "databaseId": 7000000001,
+       "body": "Review channel note (body trimmed).",
+       "author": {
+        "__typename": "User",
+        "login": "example-user"
+       }
+      },
+      {
+       "databaseId": 7000000001,
+       "body": "Review channel note (body trimmed).",
+       "author": {
+        "__typename": "User",
+        "login": "example-user"
+       }
+      }
+     ]
+    },
+    "rr": {
+     "nodes": [
+      {
+       "__typename": "ReviewRequestedEvent",
+       "createdAt": "2026-11-20T21:54:40Z",
+       "requestedReviewer": {
+        "__typename": "Bot",
+        "login": "copilot-pull-request-reviewer"
+       }
+      },
+      {
+       "__typename": "ReviewRequestedEvent",
+       "createdAt": "2026-11-20T22:38:55Z",
+       "requestedReviewer": {
+        "__typename": "Bot",
+        "login": "copilot-pull-request-reviewer"
+       }
+      }
+     ]
+    },
+    "mq": {
+     "nodes": []
+    }
+   }
+  }
+ }
+}

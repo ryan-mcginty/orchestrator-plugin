@@ -1,0 +1,284 @@
+"""Tests for orch-skill-diff: names by default, text on request, the new side resolved from the install record."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PLUGIN = os.path.dirname(HERE)
+CLI = os.path.join(PLUGIN, "bin", "orch-skill-diff")
+sys.path.insert(0, os.path.join(PLUGIN, "lib"))
+
+from orchlib import skilldiff  # noqa: E402
+
+BASE = "---\nname: x\n---\n\n# Title\n\n## Alpha\n\nalpha line one\nalpha line two\n\n## Beta\n\nbeta line one\n\n## Gamma\n\ngamma line one\n"
+
+
+def put(root, rel, text):
+    path = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.cache = os.path.join(self.tmp, "cache", "mkt", "plug")
+        self.old = os.path.join(self.cache, "aaa111")
+        self.new = os.path.join(self.cache, "bbb222")
+        self.config = os.path.join(self.tmp, "config")
+        os.makedirs(os.path.join(self.config, "plugins"))
+        for root in (self.old, self.new):
+            put(root, "skills/one/SKILL.md", BASE)
+
+    def run_cli(self, *args, config=None):
+        env = dict(os.environ)
+        env["CLAUDE_CONFIG_DIR"] = config or self.config
+        return subprocess.run([sys.executable, CLI] + list(args), capture_output=True, text=True, timeout=30, env=env)
+
+    def install(self, path):
+        with open(os.path.join(self.config, "plugins", "installed_plugins.json"), "w", encoding="utf-8") as fh:
+            json.dump({"version": 2, "plugins": {"plug@mkt": [{"scope": "user", "installPath": path}]}}, fh)
+
+
+class DefaultOutputTests(Case):
+    def test_identical_folders_print_unchanged(self):
+        proc = self.run_cli(self.old, self.new)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("unchanged: skills/one/SKILL.md", proc.stdout)
+        self.assertNotIn("changed §", proc.stdout)
+
+    def test_default_prints_no_section_text(self):
+        put(self.new, "skills/one/SKILL.md", BASE.replace("beta line one", "beta line CHANGED"))
+        proc = self.run_cli(self.old, self.new)
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("changed: skills/one/SKILL.md", proc.stdout)
+        self.assertIn("  changed § Beta (+1 -1)", proc.stdout)
+        self.assertIn("(3 unchanged sections)", proc.stdout)  # (preamble), Alpha and Gamma
+        self.assertNotIn("beta line", proc.stdout)  # no text by default
+        # control: the same change printed with --section does show its text
+        self.assertIn("beta line CHANGED", self.run_cli(self.old, self.new, "--section", "one:Beta").stdout)
+
+    def test_section_selector_prints_only_that_section(self):
+        put(self.new, "skills/one/SKILL.md", BASE.replace("beta line one", "beta NEW").replace("gamma line one", "gamma NEW"))
+        out = self.run_cli(self.old, self.new, "--section", "one:Beta").stdout
+        self.assertIn("beta NEW", out)
+        self.assertNotIn("gamma", out)
+        self.assertNotIn("Gamma", out)
+        self.assertNotIn("alpha", out)
+
+    def test_selector_is_case_insensitive_and_repeatable(self):
+        put(self.new, "skills/one/SKILL.md", BASE.replace("beta line one", "beta NEW").replace("gamma line one", "gamma NEW"))
+        out = self.run_cli(self.old, self.new, "--section", "one:beta", "--section", "one:Gamma").stdout
+        self.assertIn("beta NEW", out)
+        self.assertIn("gamma NEW", out)
+
+    def test_skill_selector_prints_that_skills_changed_sections(self):
+        put(self.old, "skills/two/SKILL.md", BASE)
+        put(self.new, "skills/two/SKILL.md", BASE.replace("beta line one", "two beta NEW"))
+        put(self.new, "skills/one/SKILL.md", BASE.replace("beta line one", "one beta NEW"))
+        out = self.run_cli(self.old, self.new, "--skill", "two").stdout
+        self.assertIn("two beta NEW", out)
+        self.assertNotIn("one beta NEW", out)
+
+    def test_all_prints_every_changed_section(self):
+        put(self.new, "skills/one/SKILL.md", BASE.replace("beta line one", "beta NEW").replace("gamma line one", "gamma NEW"))
+        out = self.run_cli(self.old, self.new, "--all").stdout
+        self.assertIn("beta NEW", out)
+        self.assertIn("gamma NEW", out)
+
+    def test_context_is_one_line(self):
+        put(self.old, "skills/one/SKILL.md", "## S\n" + "\n".join("l%d" % i for i in range(20)) + "\n")
+        put(self.new, "skills/one/SKILL.md", "## S\n" + "\n".join(("X" if i == 10 else "l%d" % i) for i in range(20)) + "\n")
+        out = self.run_cli(self.old, self.new, "--all").stdout
+        self.assertIn("l9", out)
+        self.assertIn("l11", out)
+        self.assertNotIn("l8", out)
+        self.assertNotIn("l12", out)
+
+    def test_added_section_names_bytes_and_text_is_printable(self):
+        put(self.new, "skills/one/SKILL.md", BASE + "\n## Delta\n\ndelta brand new text\n")
+        default = self.run_cli(self.old, self.new).stdout
+        self.assertRegex(default, r"added § Delta \(\d+ bytes\)")
+        self.assertNotIn("delta brand new", default)
+        self.assertIn("delta brand new text", self.run_cli(self.old, self.new, "--section", "one:Delta").stdout)
+
+    def test_removed_section_named(self):
+        put(self.new, "skills/one/SKILL.md", BASE.replace("## Gamma\n\ngamma line one\n", ""))
+        out = self.run_cli(self.old, self.new).stdout
+        self.assertIn("removed § Gamma", out)
+        self.assertIn("gamma line one", self.run_cli(self.old, self.new, "--section", "one:Gamma").stdout)
+
+    def test_renamed_heading_is_paired(self):
+        long_body = "\n".join("shared rule line number %d about the thing" % i for i in range(12))
+        put(self.old, "skills/one/SKILL.md", "## Old name\n\n%s\n" % long_body)
+        put(self.new, "skills/one/SKILL.md", "## New name\n\n%s\nand one more line\n" % long_body)
+        out = self.run_cli(self.old, self.new).stdout
+        self.assertIn("renamed § Old name → New name (+1 -0)", out)
+        self.assertNotIn("removed §", out)
+        self.assertNotIn("added §", out)
+        # control: an unrelated body is not paired
+        put(self.new, "skills/one/SKILL.md", "## New name\n\nsomething completely different\n")
+        out = self.run_cli(self.old, self.new).stdout
+        self.assertIn("removed § Old name", out)
+        self.assertIn("added § New name", out)
+
+    def test_preamble_change_is_reported(self):
+        put(self.new, "skills/one/SKILL.md", BASE.replace("name: x", "name: y"))
+        self.assertIn("changed § (preamble)", self.run_cli(self.old, self.new).stdout)
+
+    def test_file_on_one_side_only(self):
+        put(self.new, "skills/fresh/SKILL.md", "## A\n\ntext\n")
+        put(self.old, "skills/gone/SKILL.md", "## A\n\ntext\n")
+        out = self.run_cli(self.old, self.new).stdout
+        self.assertRegex(out, r"added file: skills/fresh/SKILL.md \(\d+ bytes\)")
+        self.assertIn("removed file: skills/gone/SKILL.md", out)
+        self.assertNotIn("text\n", out.replace("changed", ""))  # no body printed for a file on one side
+
+    def test_text_options_print_an_added_file_and_name_a_removed_one(self):
+        put(self.new, "skills/fresh/SKILL.md", "## Brand\n\nfresh skill text\n")
+        put(self.old, "skills/gone/SKILL.md", "## Old\n\nold text\n")
+        for args in (("--all",), ("--skill", "fresh")):
+            proc = self.run_cli(self.old, self.new, *args)
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+            self.assertIn("added file: skills/fresh/SKILL.md", proc.stdout)
+            self.assertIn("fresh skill text", proc.stdout)
+        proc = self.run_cli(self.old, self.new, "--skill", "gone")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("removed file: skills/gone/SKILL.md", proc.stdout)
+        # control: a skill that changed on neither side still matches nothing
+        self.assertEqual(self.run_cli(self.old, self.new, "--skill", "one").returncode, 1)
+
+    def test_a_skills_base_directory_line_is_accepted_for_a_folder(self):
+        put(self.new, "skills/one/SKILL.md", BASE.replace("beta line one", "beta NEW"))
+        via_base = self.run_cli(os.path.join(self.old, "skills", "one"), os.path.join(self.new, "skills", "one"))
+        direct = self.run_cli(self.old, self.new)
+        self.assertEqual(via_base.returncode, 0, via_base.stdout)
+        self.assertEqual(via_base.stdout.replace("/skills/one", ""), direct.stdout)
+        self.assertIn("changed § Beta", via_base.stdout)
+        self.install(self.new)
+        self.assertIn("changed § Beta", self.run_cli("--from", os.path.join(self.old, "skills", "one")).stdout)
+
+    def test_other_md_under_a_skill_is_compared(self):
+        put(self.old, "skills/one/references/x.md", "## R\n\nref old\n")
+        put(self.new, "skills/one/references/x.md", "## R\n\nref new\n")
+        out = self.run_cli(self.old, self.new).stdout
+        self.assertIn("changed: skills/one/references/x.md", out)
+        self.assertIn("ref new", self.run_cli(self.old, self.new, "--section", "one/references/x.md:R").stdout)
+
+    def test_fenced_heading_not_a_section(self):
+        fence = chr(96) * 3
+        text = "## A\n\n%s\n## not a heading\n%s\n" % (fence, fence)
+        sections = skilldiff.split_sections(text)
+        self.assertEqual([h for h, _ in sections], ["(preamble)", "A"])
+        unfenced = skilldiff.split_sections("## A\n\n## not a heading\n")
+        self.assertEqual([h for h, _ in unfenced], ["(preamble)", "A", "not a heading"])
+
+    def test_duplicate_headings_get_distinct_keys(self):
+        self.assertEqual([h for h, _ in skilldiff.split_sections("## A\nx\n## A\ny\n")], ["(preamble)", "A", "A (2)"])
+
+    def test_outside_skills_changes_counted(self):
+        put(self.old, "bin/tool", "1")
+        put(self.new, "bin/tool", "2")
+        put(self.new, "lib/a.py", "x")
+        put(self.new, "lib/b.py", "x")
+        put(self.old, "hooks/h.py", "same")
+        put(self.new, "hooks/h.py", "same")
+        put(self.new, "lib/__pycache__/c.pyc", "junk")
+        put(self.new, "lib/__pycache__/notes.txt", "junk")  # the folder is skipped, not just the extension
+        out = self.run_cli(self.old, self.new).stdout
+        self.assertIn("also changed outside skills/: 1 bin, 2 lib, 0 hooks", out)
+
+
+class ExitCodeTests(Case):
+    def test_unmatched_selector_exits_1(self):
+        put(self.new, "skills/one/SKILL.md", BASE.replace("beta line one", "beta NEW"))
+        proc = self.run_cli(self.old, self.new, "--section", "one:Nope")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("no changed section matches: one:Nope", proc.stdout)
+        self.assertEqual(self.run_cli(self.old, self.new, "--section", "one:Beta").returncode, 0)
+
+    def test_missing_folder_exits_1(self):
+        self.assertEqual(self.run_cli(self.old, os.path.join(self.cache, "nope")).returncode, 1)
+        os.makedirs(os.path.join(self.cache, "empty"))
+        self.assertEqual(self.run_cli(self.old, os.path.join(self.cache, "empty")).returncode, 1)
+        self.assertEqual(self.run_cli(self.old, self.new).returncode, 0)
+
+    def test_same_folder_twice_exits_1(self):
+        proc = self.run_cli(self.old, self.old)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("same folder", proc.stdout)
+
+    def test_usage_errors_exit_2(self):
+        self.assertEqual(self.run_cli(self.old).returncode, 2)
+        self.assertEqual(self.run_cli("--from", self.old, self.new).returncode, 2)
+        self.assertEqual(self.run_cli(self.old, self.new, "--section", "nocolon").returncode, 2)
+
+
+class FromTests(Case):
+    def test_from_uses_installed_plugins_install_path(self):
+        put(self.new, "skills/one/SKILL.md", BASE.replace("beta line one", "beta NEW"))
+        third = os.path.join(self.cache, "ccc333")
+        put(third, "skills/one/SKILL.md", BASE)
+        # the install record, not the folder order or the modification time, names the new side
+        os.utime(third, (4102444800, 4102444800))
+        self.install(self.new)
+        proc = self.run_cli("--from", self.old)
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("changed § Beta", proc.stdout)
+
+    def test_from_falls_back_to_the_unorphaned_sibling(self):
+        put(self.new, "skills/one/SKILL.md", BASE.replace("beta line one", "beta NEW"))
+        for orphan in (self.old,):
+            put(orphan, ".orphaned_at", "1")
+        proc = self.run_cli("--from", self.old)  # no installed_plugins.json at all
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("changed § Beta", proc.stdout)
+
+    def test_from_with_two_candidates_exits_1(self):
+        put(self.cache + "/ccc333", "skills/one/SKILL.md", BASE)  # a second sibling without .orphaned_at
+        put(self.old, ".orphaned_at", "1")
+        proc = self.run_cli("--from", self.old)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("2 sibling", proc.stdout)
+
+    def test_from_with_two_install_records_beside_old_exits_1(self):
+        third = os.path.join(self.cache, "ccc333")
+        put(third, "skills/one/SKILL.md", BASE)
+        with open(os.path.join(self.config, "plugins", "installed_plugins.json"), "w", encoding="utf-8") as fh:
+            json.dump({"plugins": {"plug@mkt": [{"installPath": self.new}, {"installPath": third}]}}, fh)
+        proc = self.run_cli("--from", self.old)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("2 install paths", proc.stdout)
+
+    def test_from_ignores_a_record_still_on_the_old_folder(self):
+        put(self.new, "skills/one/SKILL.md", BASE.replace("beta line one", "beta NEW"))
+        with open(os.path.join(self.config, "plugins", "installed_plugins.json"), "w", encoding="utf-8") as fh:
+            json.dump({"plugins": {"plug@mkt": [{"scope": "user", "installPath": self.new},
+                                                 {"scope": "project", "installPath": self.old}]}}, fh)
+        proc = self.run_cli("--from", self.old)
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("changed § Beta", proc.stdout)
+
+    def test_from_resolving_to_old_exits_1(self):
+        self.install(self.old)
+        proc = self.run_cli("--from", self.old)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("already the installed version", proc.stdout)
+
+    def test_install_record_for_another_plugin_is_ignored(self):
+        other = os.path.join(self.tmp, "cache", "mkt", "other", "zzz")
+        put(other, "skills/one/SKILL.md", BASE)
+        self.install(other)
+        put(self.old, ".orphaned_at", "1")
+        proc = self.run_cli("--from", self.old)  # falls back to the one unorphaned sibling, self.new
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

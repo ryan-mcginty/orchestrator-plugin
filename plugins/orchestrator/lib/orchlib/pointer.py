@@ -1,0 +1,124 @@
+"""The resume pointer: a one-shot note, keyed by project directory, saying which continuation to read next.
+
+`orch-resume-pointer set` writes it before a human /clear; the SessionStart(clear) hook reads it, injects
+"Read <path> and continue from it", and deletes it. Pointers live under <plugin data dir>/pointers and expire
+after 24 hours.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+
+MAX_AGE_SECONDS = 24 * 3600
+
+
+def key(cwd):
+    """sha256 of the project's real path, so a symlinked or relative cwd maps to the same pointer."""
+    return hashlib.sha256(os.path.realpath(cwd).encode("utf-8")).hexdigest()
+
+
+def pointer_dir(data_dir):
+    return os.path.join(data_dir, "pointers")
+
+
+def pointer_path(data_dir, cwd):
+    return os.path.join(pointer_dir(data_dir), key(cwd) + ".json")
+
+
+def find(data_dir, cwd):
+    """Path of the pointer for cwd or its nearest ancestor that has one, else the cwd's own (absent) path.
+
+    A seat sets the pointer from its project root, but the session may start in a subdirectory.
+    """
+    here = os.path.realpath(cwd)
+    while True:
+        path = pointer_path(data_dir, here)
+        if os.path.exists(path):
+            return path
+        parent = os.path.dirname(here)
+        if parent == here:
+            return pointer_path(data_dir, cwd)
+        here = parent
+
+
+def derive_data_dir(script_path, env):
+    """The plugin data dir implied by a cached install layout, or None.
+
+    A copied plugin lives at <config>/plugins/cache/<marketplace>/<plugin>/<version>/..., and its data dir is
+    <config>/plugins/data/<plugin>-<marketplace> (non-alphanumerics other than _ and - become -). An in-place plugin
+    gives no such layout.
+    """
+    parts = os.path.realpath(script_path).split(os.sep)
+    for i in range(len(parts) - 4):
+        if parts[i] == "plugins" and parts[i + 1] == "cache" and i + 4 < len(parts):
+            marketplace, plugin = parts[i + 2], parts[i + 3]
+            ident = re.sub(r"[^A-Za-z0-9_-]", "-", "%s@%s" % (plugin, marketplace))
+            return os.sep.join(parts[:i] + ["plugins", "data", ident])
+    return None
+
+
+def data_dir_for(explicit, env, script):
+    """The plugin data dir: `explicit` (a --data-dir flag), else $CLAUDE_PLUGIN_DATA, else the one implied by a cached
+    install layout, else None. The one order, shared by every command that keeps state there."""
+    return explicit or env.get("CLAUDE_PLUGIN_DATA") or derive_data_dir(script, env) or None
+
+
+def write(data_dir, cwd, target, now=None):
+    os.makedirs(pointer_dir(data_dir), exist_ok=True)
+    path = pointer_path(data_dir, cwd)
+    record = {"path": target, "cwd": os.path.realpath(cwd), "created": time.time() if now is None else now}
+    tmp = path + ".tmp.%d" % os.getpid()
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(record, fh)
+    os.replace(tmp, path)
+    return path
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            record = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or not isinstance(record.get("path"), str):
+        return None
+    return record
+
+
+def remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def sweep_stale(data_dir, now=None):
+    """Drop every pointer older than the limit (or unreadable); return how many were removed."""
+    now = time.time() if now is None else now
+    directory = pointer_dir(data_dir)
+    removed = 0
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return 0
+    for name in names:
+        path = os.path.join(directory, name)
+        if ".json.tmp." in name:  # left by a write killed before its rename
+            try:
+                if now - os.path.getmtime(path) > MAX_AGE_SECONDS:
+                    remove(path)
+                    removed += 1
+            except OSError:
+                pass
+            continue
+        if not name.endswith(".json"):
+            continue
+        record = read(path)
+        created = record.get("created") if record else None
+        if not isinstance(created, (int, float)) or now - created > MAX_AGE_SECONDS:
+            remove(path)
+            removed += 1
+    return removed

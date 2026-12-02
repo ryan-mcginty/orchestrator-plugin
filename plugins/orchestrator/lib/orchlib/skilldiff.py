@@ -1,0 +1,203 @@
+"""Compare the skills of two plugin version folders section by section.
+
+A skill file is split on `## ` headings outside a fence. Text before the first heading is the section `(preamble)`.
+Sections are matched by heading text. A removed and an added section in one file whose bodies are close
+(`difflib.SequenceMatcher` ratio of at least RENAME_RATIO) are one `renamed` section. Sections that only changed
+position, with equal bodies, are not reported. Every `*.md` under `skills/` is compared, keyed by its path under
+`skills/` (`<skill>/SKILL.md`, `<skill>/references/x.md`).
+"""
+from __future__ import annotations
+
+import difflib
+import json
+import os
+
+RENAME_RATIO = 0.6
+PREAMBLE = "(preamble)"
+OUTSIDE = ("bin", "lib", "hooks")
+
+
+class ResolveError(Exception):
+    """The new version folder cannot be named."""
+
+
+class Section(object):
+    def __init__(self, kind, heading, new_heading=None, plus=0, minus=0, size=0, diff=()):
+        self.kind = kind  # changed, added, removed, renamed
+        self.heading = heading
+        self.new_heading = new_heading
+        self.plus = plus
+        self.minus = minus
+        self.size = size
+        self.diff = list(diff)
+
+
+class FileResult(object):
+    def __init__(self, path, status, size=0, sections=(), unchanged=0, text=""):
+        self.path = path  # relative to the version folder, e.g. skills/orchestrator/SKILL.md
+        self.status = status  # unchanged, changed, added, removed
+        self.size = size
+        self.sections = list(sections)
+        self.unchanged = unchanged
+        self.text = text  # an added file's whole text
+
+    @property
+    def key(self):
+        """The skill name for a SKILL.md, else the path under the skill's folder's parent (`<skill>/references/x.md`)."""
+        rel = self.path[len("skills/"):]
+        return rel[:-len("/SKILL.md")] if rel.endswith("/SKILL.md") else rel
+
+
+def split_sections(text):
+    """[(heading, body)] in order: `(preamble)` first, then each `## ` heading outside a fence. A repeated heading gets
+    ` (2)`, ` (3)`, so every key is unique."""
+    out = []
+    heading, lines, fenced, seen = PREAMBLE, [], False, {}
+    for line in text.split("\n"):
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        elif line.startswith("## ") and not fenced:
+            out.append((heading, "\n".join(lines)))
+            heading, lines = line[3:].strip(), []
+            seen[heading] = seen.get(heading, 0) + 1
+            if seen[heading] > 1:
+                heading = "%s (%d)" % (heading, seen[heading])
+            continue
+        lines.append(line)
+    out.append((heading, "\n".join(lines)))
+    return out
+
+
+def _udiff(old, new):
+    lines = list(difflib.unified_diff(old.split("\n"), new.split("\n"), "", "", n=1, lineterm=""))[2:]
+    plus = sum(1 for l in lines if l.startswith("+"))
+    minus = sum(1 for l in lines if l.startswith("-"))
+    return plus, minus, lines
+
+
+def compare_text(old, new):
+    """(sections, unchanged_count) for two texts of one file."""
+    a, b = dict(split_sections(old)), dict(split_sections(new))
+    results, unchanged = [], 0
+    for heading, body in split_sections(new):
+        if heading in a:
+            if a[heading] == body:
+                unchanged += 1
+            else:
+                plus, minus, diff = _udiff(a[heading], body)
+                results.append(Section("changed", heading, plus=plus, minus=minus, diff=diff))
+        else:
+            results.append(Section("added", heading, size=len(body.encode("utf-8")),
+                                   diff=["+" + l for l in body.split("\n")], plus=len(body.split("\n"))))
+    removed = [(h, a[h]) for h, _ in split_sections(old) if h not in b]
+    pairs = []
+    for ri, (rh, rb) in enumerate(removed):
+        for si, sec in enumerate(results):
+            if sec.kind != "added":
+                continue
+            new_body = b[sec.heading]
+            matcher = difflib.SequenceMatcher(None, rb, new_body)
+            if matcher.real_quick_ratio() >= RENAME_RATIO and matcher.quick_ratio() >= RENAME_RATIO:
+                ratio = matcher.ratio()
+                if ratio >= RENAME_RATIO:
+                    pairs.append((ratio, ri, si))
+    used_r, used_s = set(), set()
+    for ratio, ri, si in sorted(pairs, reverse=True):
+        if ri in used_r or si in used_s:
+            continue
+        used_r.add(ri)
+        used_s.add(si)
+        rh, rb = removed[ri]
+        sec = results[si]
+        plus, minus, diff = _udiff(rb, b[sec.heading])
+        results[si] = Section("renamed", rh, new_heading=sec.heading, plus=plus, minus=minus, diff=diff)
+    for ri, (rh, rb) in enumerate(removed):
+        if ri not in used_r:
+            lines = rb.split("\n")
+            results.append(Section("removed", rh, minus=len(lines), diff=["-" + l for l in lines]))
+    return results, unchanged
+
+
+def _md_files(root):
+    base = os.path.join(root, "skills")
+    found = {}
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames.sort()
+        for name in sorted(filenames):
+            if name.endswith(".md"):
+                full = os.path.join(dirpath, name)
+                with open(full, "rb") as fh:
+                    found["skills/" + os.path.relpath(full, base).replace(os.sep, "/")] = fh.read().decode("utf-8", "replace")
+    return found
+
+
+def compare(old_root, new_root):
+    """A FileResult per `*.md` under `skills/` on either side, sorted by path."""
+    old, new = _md_files(old_root), _md_files(new_root)
+    results = []
+    for path in sorted(set(old) | set(new)):
+        if path not in old:
+            results.append(FileResult(path, "added", size=len(new[path].encode("utf-8")), text=new[path]))
+        elif path not in new:
+            results.append(FileResult(path, "removed"))
+        elif old[path] == new[path]:
+            results.append(FileResult(path, "unchanged"))
+        else:
+            sections, unchanged = compare_text(old[path], new[path])
+            results.append(FileResult(path, "changed", sections=sections, unchanged=unchanged))
+    return results
+
+
+def outside_counts(old_root, new_root):
+    """{folder: number of files that differ, were added or were removed} for bin, lib and hooks."""
+    counts = {}
+    for name in OUTSIDE:
+        def tree(root):
+            files = {}
+            for dirpath, dirnames, filenames in os.walk(os.path.join(root, name)):
+                dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+                for f in filenames:
+                    if not f.endswith(".pyc"):
+                        full = os.path.join(dirpath, f)
+                        with open(full, "rb") as fh:
+                            files[os.path.relpath(full, root)] = fh.read()
+            return files
+        a, b = tree(old_root), tree(new_root)
+        counts[name] = sum(1 for k in set(a) | set(b) if a.get(k) != b.get(k))
+    return counts
+
+
+def resolve_new(old, config_dir):
+    """The version folder that replaced `old`: the `installPath` in installed_plugins.json that sits in the same plugin
+    folder, else the one sibling folder without `.orphaned_at`. Never guessed from modification times (the cache
+    writes into superseded folders). Raises ResolveError with the reason."""
+    old = os.path.realpath(old)
+    plugin_dir = os.path.dirname(old)
+    found = set()
+    try:
+        with open(os.path.join(config_dir, "plugins", "installed_plugins.json"), encoding="utf-8") as fh:
+            data = json.load(fh)
+        for entries in (data.get("plugins") or {}).values():
+            for entry in entries if isinstance(entries, list) else [entries]:
+                path = entry.get("installPath") if isinstance(entry, dict) else None
+                if path and os.path.realpath(os.path.dirname(path)) == plugin_dir and os.path.isdir(path):
+                    found.add(os.path.realpath(path))
+    except (OSError, ValueError, AttributeError):
+        found = set()
+    if len(found - {old}) >= 1:
+        found.discard(old)  # an entry still on the old folder (another scope) is not the new version
+    if len(found) > 1:
+        raise ResolveError("installed_plugins.json names %d install paths beside %s: %s; pass both folders"
+                           % (len(found), old, ", ".join(sorted(os.path.basename(f) for f in found))))
+    if not found:
+        siblings = [os.path.realpath(os.path.join(plugin_dir, d)) for d in sorted(os.listdir(plugin_dir))
+                    if os.path.isdir(os.path.join(plugin_dir, d))
+                    and not os.path.exists(os.path.join(plugin_dir, d, ".orphaned_at"))]
+        if len(siblings) != 1:
+            raise ResolveError("no install record names the new version beside %s and %d sibling folders lack "
+                               ".orphaned_at; pass both folders" % (old, len(siblings)))
+        found = set(siblings)
+    new = found.pop()
+    if new == old:
+        raise ResolveError("%s is already the installed version; nothing newer to compare with" % old)
+    return new

@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+
+# Local Claude Code settings and session state can carry secrets; never commit them.
+.claude/
+# Brainstorming artifacts are local working material.
+.superpowers/
+# Implementation plans are not published.
+docs/superpowers/plans/

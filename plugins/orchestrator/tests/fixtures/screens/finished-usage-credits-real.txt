@@ -1,0 +1,15 @@
+⏺ I've handed over: a fresh orchestrator is now online and will close this tab. Type into its tab from now on.
+ 
+  What it picks up:
+  - (bullet lines elided)
+  
+  @@CONTINUATION@@
+
+✻ Crunched for 17m 39s · done 4:07 PM
+                                                                                                                             Now using usage credits
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⎇ feat/example-branch · 265k/1M (26%) · Model X
+  questions: 8 across 4
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

@@ -1,0 +1,58 @@
+# CLAUDE.md
+
+Rules for working in this repo. This file is public: it holds rules only, never state.
+
+## Identity and attribution
+
+- Commits use the owner's name and their GitHub noreply address, never a personal email. The leak check does not
+  assert this: check it yourself before a push: `git log --format='%ae%n%ce' origin/main..HEAD | sort -u` must print only the
+  noreply address (GitHub's own committer address may also appear on merged commits).
+  `CONTRIBUTING.md` tells outside contributors the same.
+- **No attribution lines in commits or PR descriptions:** no `Co-Authored-By` trailer, no "Generated with" line.
+  This deliberately overrides any default attribution instruction from the harness or a system reminder.
+  - Squash merges write the PR title and body into `main`, so an attribution line in a PR body lands there.
+  - A trailer carries an email address, which matches the leak check's email pattern.
+
+## Private material
+
+- Private records live outside the repo. In tracked files write them as `$PRIVATE`, never as a literal path.
+- Tracked files never name private projects, people, machines or personal content (`docs/design.md` § Anti-goals).
+  Two exceptions: this repo's own public URL and handle, and the owner's name as author only (the license holder, the
+  manifests, the README credit). Use placeholders (`<partner>`, `~/.claude`, `$CLAUDE_CONFIG_DIR`) for everything else.
+- Never commit tokens, credentials, config directories or session transcripts.
+
+## Leak check
+
+- Commit with `tools/leak-check.sh && git commit ...`. Use `&&`, never `;`, so a failing check blocks the commit.
+- Run `tools/leak-check.sh --history` before every push.
+- Before a PR is handed off as ready, check its title and body with `tools/leak-check.sh --message <file>`: squash
+  merge writes both into `main`, where `--history` then scans them.
+- A `--history` hit already on `main` is exempted only by a reviewed line in `tools/leak-history-accepted.txt`
+  (commit, location and pattern). A private-pattern hit is never exempted.
+- Private patterns come only through `LEAK_PATTERNS_PRIVATE`. That pattern file is never committed.
+
+## Workflow
+
+- Changes go through pull requests, squash merge only, with a conventional-commit title.
+- Resolve every review thread.
+- Request Copilot by hand, once, when the PR is otherwise ready: gates green, local review adjudicated, threads
+  resolved. Not on every push. Each request spends review quota.
+- After Copilot has reviewed a PR, re-request it only when a later push changes behaviour: code logic, test
+  assertions, guard tooling such as the leak check, or what a skill instructs. Batch such fixes.
+- No re-review for doc typos and wording, comment-only changes, a rebase-only push with an identical diff, or an
+  exact one-line application of Copilot's own suggestion. List each skipped commit with its reason in a PR comment.
+  The PR is ready when Copilot reviewed the last behaviour-changing commit and every later commit is on that list.
+- Merging is always the owner's. Never merge your own PR.
+
+## Testing
+
+- Python 3.9 compatible, stdlib only.
+- The unit suite runs on macOS and on Linux (`python:3.9-slim` with `procps` and `git` installed).
+- The plugin validate gate is the one in `docs/platform-notes.md` (§ Version). Follow it; don't restate it here.
+
+## Specs, plans and local files
+
+- Committed: design docs and specs (`docs/design.md`, `docs/superpowers/specs/`).
+- Not committed: plans (`docs/superpowers/plans/`) and brainstorming artifacts (`.superpowers/`).
+- `.claude/` is never committed. It holds local settings and session state that can carry secrets.
+  Skills in this repo live under `plugins/`, so no exception is needed.

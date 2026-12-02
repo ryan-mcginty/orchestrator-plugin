@@ -1,0 +1,127 @@
+"""Builders and a `run` seam for the orch-pr-watch tests. Shapes follow the real responses captured on 2026-11-20 and
+2026-11-23 (tests/fixtures/prwatch/), with owner/repo/logins/oids anonymised. Required-check, merge-queue and fork
+shapes are SYNTHETIC and unvalidated (this repo has none)."""
+import copy
+import json
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import fakegh  # noqa: E402
+
+FIX = os.path.join(HERE, "fixtures", "prwatch")
+REPO = "example-org/example-repo"
+HEAD = "a" * 40
+OLD = "b" * 40
+BASE = "c" * 40
+
+
+def load(name):
+    with open(os.path.join(FIX, name)) as fh:
+        return json.load(fh)
+
+
+def envelope(pr):
+    return {"data": {"repository": {"pullRequest": pr}}}
+
+
+def check_run(name="build", status="COMPLETED", conclusion="SUCCESS", required=False):
+    return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion, "isRequired": required}
+
+
+def status_ctx(name="ci/x", state="SUCCESS", required=False):
+    return {"__typename": "StatusContext", "context": name, "state": state, "isRequired": required}
+
+
+def rollup(contexts, has_next=False, cursor=None, total=None):
+    return {"state": "PENDING", "contexts": {"totalCount": len(contexts) if total is None else total,
+                                             "pageInfo": {"hasNextPage": has_next, "endCursor": cursor},
+                                             "nodes": contexts}}
+
+
+def comment(cid, body="hello", typename="User", login="example-user", author=True):
+    return {"databaseId": cid, "body": body,
+            "author": {"__typename": typename, "login": login} if author else None}
+
+
+def core(**kw):
+    """A core response. Overrides: any PR key by name, plus contexts=[...] (None: no rollup), threads=[bool resolved],
+    comments=[...], requests=[(login, iso, typename)], commits=[oids], queue=[("added"|"removed", iso)]."""
+    ctxs = kw.pop("contexts", None)
+    threads = kw.pop("threads", [])
+    comments = kw.pop("comments", [])
+    requests = kw.pop("requests", [])
+    commits = kw.pop("commits", [HEAD])
+    queue = kw.pop("queue", [])
+    head = kw.get("headRefOid", HEAD)
+    pr = {"state": "OPEN", "mergedAt": None, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+          "reviewDecision": None, "headRefOid": head, "headRefName": "feat/example", "headRepository":
+          {"nameWithOwner": REPO}, "author": {"login": "example-user", "__typename": "User"},
+          "baseRefName": "main", "baseRefOid": BASE, "baseRef": {"target": {"oid": BASE}}, "mergeQueueEntry": None}
+    pr.update(kw)
+    pr["commits"] = {"totalCount": len(commits), "nodes": [{"commit": {"oid": o}} for o in commits]}
+    pr["head"] = {"nodes": [{"commit": {"oid": head, "statusCheckRollup": None if ctxs is None else rollup(ctxs)}}]}
+    pr["reviewThreads"] = {"pageInfo": {"hasNextPage": False, "endCursor": None},
+                           "nodes": [{"isResolved": r} for r in threads]}
+    pr["comments"] = {"nodes": comments}
+    pr["rr"] = {"nodes": [{"__typename": "ReviewRequestedEvent", "createdAt": at,
+                           "requestedReviewer": ({"__typename": t, "login": login} if t != "Team" else
+                                                 {"__typename": "Team", "name": login})}
+                          for (login, at, *t) in [(r[0], r[1], r[2] if len(r) > 2 else "Bot") for r in requests]]}
+    names = {"added": "AddedToMergeQueueEvent", "removed": "RemovedFromMergeQueueEvent"}
+    pr["mq"] = {"nodes": [{"__typename": names[k], "createdAt": at} for k, at in queue[-1:]]}
+    return envelope(pr)
+
+
+def contexts_page(contexts, oid=HEAD, has_next=False, cursor=None):
+    return {"data": {"repository": {"object": {"statusCheckRollup": rollup(contexts, has_next, cursor)}}}}
+
+
+def threads_page(resolved, has_next=False, cursor=None, head=HEAD):
+    return envelope({"headRefOid": head, "reviewThreads": {"pageInfo": {"hasNextPage": has_next, "endCursor": cursor},
+                                                           "nodes": [{"isResolved": r} for r in resolved]}})
+
+
+def review(rid, login="copilot-pull-request-reviewer[bot]", state="COMMENTED", commit=HEAD, at="2026-11-23T10:00:00Z",
+           body="x" * 100, utype="Bot"):
+    return {"id": rid, "user": None if login is None else {"login": login, "type": utype}, "state": state,
+            "commit_id": commit, "submitted_at": at, "body": body}
+
+
+def activity_row(after, ts, typ="push", before=OLD, ref="refs/heads/feat/example"):
+    return {"id": 1, "ref": ref, "before": before, "after": after, "timestamp": ts, "activity_type": typ,
+            "actor": {"login": "example-user"}}
+
+
+def default_script():
+    return {"core": [core()], "activity": [[activity_row(HEAD, "2026-11-23T09:00:00Z")]], "reviews": [[[]]]}
+
+
+class Handler:
+    """A `run` seam: records every call, answers from the script (fakegh semantics)."""
+
+    def __init__(self, script=None):
+        self.script = copy.deepcopy(script if script is not None else default_script())
+        self.calls = []
+        self.counts = {}
+
+    def kinds(self):
+        return [k for k, _ in self.calls]
+
+    def __call__(self, argv, **kw):
+        kind = fakegh.classify(argv)
+        self.calls.append((kind, list(argv)))
+        i = self.counts.get(kind, 0)
+        self.counts[kind] = i + 1
+        rc, out, err = fakegh.respond(self.script, kind, i)
+        return subprocess.CompletedProcess(argv, rc, out, err)
+
+
+class Sleeper:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, s):
+        self.calls.append(s)

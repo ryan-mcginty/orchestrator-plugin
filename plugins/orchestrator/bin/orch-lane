@@ -1,0 +1,538 @@
+#!/bin/sh
+# orch-lane busy|wait|run [<lane>] [--match <name>] [--match-regex <ERE>]... [--exclude <argv-substring>]...
+#           [--exclude-word <text>]... [--exclude-regex <ERE>]... [--slots <n>] [--timeout <s>] [-- <cmd...>]
+#
+# A lane is a machine-wide resource that one user may hold at a time (a build tool and its daemon, a fixed port).
+#
+#   busy   exit 0 and print each matching process (pid, argv) when the lane is busy; exit 1 when it is free. Each one
+#          is followed by a line `    cwd <dir>`, its working directory (the worktree it runs in), when that can be
+#          read: /proc/<pid>/cwd, else lsof.
+#   wait   poll until no process matches. Exit 0 when free, 124 on --timeout. When the lane is busy it names the
+#          holders on stderr, as busy does, once when it starts waiting and again if it times out.
+#   If the process check itself fails (ps or awk), the lane reads as busy, never free, and a note goes to stderr.
+#   run    orch-lane run <lane> [--match <name>] [--timeout <s>] -- <cmd...>
+#          takes the lane's lock (a dead holder's lock is recovered), waits until no process matches, runs <cmd>,
+#          releases the lock, and exits with the command's status (124 if it timed out before starting, 2 on usage
+#          errors, 1 if the default lock directory is refused: see Environment).
+#
+# --timeout <s>      whole seconds, at most 9 digits; the deadline covers the lock wait and the process wait together,
+#                     and a poll never sleeps past it. Anything else is a usage error (exit 2).
+# --match <name>      a process matches when its executable's basename equals <name> (read from its argv, or from
+#                     ps's command name, so a path with a space in it still matches).
+# --match-regex <e>   such a process counts only when its full argv matches the extended regular expression <e> (awk
+#                     syntax, read as bytes); repeated, any one is enough. Needs --match. An invalid one is a usage
+#                     error.
+# --exclude <s>       ignore any matching process whose full argv contains <s>. Repeatable.
+# --exclude-word <s>  the same, but <s> must stand as whole words: each end meets a space, a tab, a `:` or the end
+#                     of the argv. Any other character joins it to a word ("serve" hides `nx serve web` and
+#                     `nx run web:serve`, not `nx build serve-utils` or a path like /code/serve/...). Repeatable.
+# --exclude-regex <e> the same, for any argv the extended regular expression <e> matches (awk syntax, read as bytes).
+#                     An invalid one is a usage error. Repeatable.
+# --slots <n>         how many jobs the lane holds at once: a whole number from 1 to 64, default 1 (anything else is a
+#                     usage error). The lane reads busy at <n> JOBS, and a job is a matched process with no matched
+#                     ancestor, so a launcher and the child it starts are one job. If the ancestry can't be read the
+#                     lane reads busier, never freer. `run` takes any free one of <n> slot locks (see below). With
+#                     <n> above 1, `busy` also prints `slots: <jobs> of <n> in use` after the holders, busy or free.
+# It never matches itself, any of its ancestors (the parent shell, and so on), or grep, ugrep and rg. When `busy`
+# names a holder that is not really the lane's user, add an --exclude for it rather than waiting on it.
+#
+# Known limits:
+#  - The lane's own lock is the guarantee between lane runs: while one run holds it, the next run waits.
+#  - Seeing processes started outside the lane (--match) is best-effort, read from `ps`.
+#  - A node process that renames its title (process.title) is not seen.
+#  - A lock directory shared across users (uids) is not supported: keep ORCH_LANE_DIR per user, as the default is.
+#  - The lane tracks the command's pid, not its process tree. A grandchild of a killed command can outlive the lock,
+#    so a second run can overlap it.
+#
+# The lock is <lane>.lock in the lock directory: a directory holding one entry, owner.<pid>.<nonce>, for the run that
+# holds it. A run builds it privately and puts it in place with one rename, so it never exists without its owner.
+# Anything else at that path (a file, a symlink, a directory with other entries) is never removed: runs wait for it to
+# go, and say so. An empty directory there has no owner and is taken: the rename replaces it.
+# A run killed with SIGKILL leaves its private build (.stage.<pid>.<stamp><nonce>) behind; a later run removes it once
+# that pid is not a live orch-lane run.
+# A command run with stdin closed reads an empty stdin (/dev/null).
+#
+# Environment: ORCH_LANE_DIR (lock directory, used as given), ORCH_LANE_POLL (seconds, a positive number, default 2).
+# Without ORCH_LANE_DIR the lock directory is /tmp/orch-lanes-<uid>, created private (0700), and used only when it is
+# a real directory of the caller's own: a symlink, a file or another user's directory there is refused (exit 1), and
+# an own one that others can write is made unwritable by them first.
+# Test seams: ORCH_LANE_TEST_PROC, when set, stands in for /proc when reading a holder's cwd. The lock seams are inert
+# unless ORCH_LANE_TEST_SEAM_DIR is set: at the points acquire, recover, held and spawned (the command has started,
+# and the run has not yet waited on it), a run touches <dir>/<point>.<pid>, and waits there until <dir>/<point>.go
+# exists when ORCH_LANE_TEST_SEAMS names the point.
+set -u
+
+usage() {
+    sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2
+    exit 2
+}
+
+SUB=${1:-}
+[ -n "$SUB" ] || usage
+shift
+case $SUB in busy | wait | run) ;; *) usage ;; esac
+
+LANE_NAME=""
+MATCH=""
+TIMEOUT=""
+HAVE_TIMEOUT=""
+HAVE_POSITIVE=""
+EXCLUDES=""
+WORDS=""
+REGEXES=""
+POSITIVES=""
+SLOTS=1
+NL='
+'
+while [ $# -gt 0 ]; do
+    case $1 in
+        --match) [ $# -ge 2 ] || usage; MATCH=$2; shift ;;
+        --exclude) [ $# -ge 2 ] || usage; EXCLUDES="$EXCLUDES$2$NL"; shift ;;
+        --exclude-word) [ $# -ge 2 ] || usage; WORDS="$WORDS$2$NL"; shift ;;
+        --exclude-regex | --match-regex) [ $# -ge 2 ] || usage
+            # checked now: an invalid one would fail every check, and a failed check reads as busy
+            LANE_RE=$2 LC_ALL=C awk 'BEGIN { if ("" ~ ENVIRON["LANE_RE"]) n = 1 }' >/dev/null 2>&1 ||
+                { echo "orch-lane: $1 is not a valid regular expression: $2" >&2; exit 2; }
+            if [ "$1" = --match-regex ]; then POSITIVES="$POSITIVES$2$NL"; HAVE_POSITIVE=1; else REGEXES="$REGEXES$2$NL"; fi
+            shift ;;
+        --timeout) [ $# -ge 2 ] || usage; TIMEOUT=$2; HAVE_TIMEOUT=1; shift ;;
+        --slots) [ $# -ge 2 ] || { echo "orch-lane: --slots needs a whole number from 1 to 64" >&2; usage; }; SLOTS=$2; shift ;;
+        --) shift; break ;;
+        -*) echo "orch-lane: unknown option: $1" >&2; usage ;;
+        *) if [ -z "$LANE_NAME" ]; then LANE_NAME=$1; else echo "orch-lane: unexpected argument: $1" >&2; usage; fi ;;
+    esac
+    shift
+done
+
+# --match-regex narrows --match; alone it would match nothing, and a lane that can never be busy is no lane
+if [ -n "${HAVE_POSITIVE:-}" ] && [ -z "$MATCH" ]; then echo "orch-lane: --match-regex needs --match" >&2; exit 2; fi
+
+LOCK_ROOT=${ORCH_LANE_DIR:-/tmp/orch-lanes-$(id -u)}
+POLL=${ORCH_LANE_POLL:-2}
+
+# A timeout is whole seconds (at most 9 digits); a poll interval is a positive number. Anything else is a usage error,
+# never a silent "free" or a wait with no deadline.
+if [ -n "$HAVE_TIMEOUT" ]; then
+    case $TIMEOUT in
+        '' | *[!0-9]*) echo "orch-lane: --timeout needs whole seconds, got '$TIMEOUT'" >&2; exit 2 ;;
+    esac
+    # decimal seconds: shell arithmetic reads a leading 0 as octal (08 is an error, 010 is 8). The zeros go first, so
+    # the cap counts significant digits.
+    while [ ${#TIMEOUT} -gt 1 ] && [ "${TIMEOUT#0}" != "$TIMEOUT" ]; do TIMEOUT=${TIMEOUT#0}; done
+    [ ${#TIMEOUT} -le 9 ] || { echo "orch-lane: --timeout is too large: $TIMEOUT" >&2; exit 2; }
+fi
+# --slots is a whole number from 1 to 64. The zeros go first: shell arithmetic reads a leading 0 as octal.
+case $SLOTS in
+    '' | *[!0-9]*) echo "orch-lane: --slots needs a whole number from 1 to 64, got '$SLOTS'" >&2; exit 2 ;;
+esac
+while [ ${#SLOTS} -gt 1 ] && [ "${SLOTS#0}" != "$SLOTS" ]; do SLOTS=${SLOTS#0}; done
+{ [ ${#SLOTS} -le 2 ] && [ "$SLOTS" -ge 1 ] && [ "$SLOTS" -le 64 ]; } ||
+    { echo "orch-lane: --slots needs a whole number from 1 to 64, got '$SLOTS'" >&2; exit 2; }
+case $POLL in
+    *[!0-9.]* | *.*.* | . | '') echo "orch-lane: ORCH_LANE_POLL needs a positive number, got '$POLL'" >&2; exit 2 ;;
+esac
+awk -v p="$POLL" 'BEGIN { exit !(p + 0 > 0) }' || { echo "orch-lane: ORCH_LANE_POLL needs a positive number, got '$POLL'" >&2; exit 2; }
+
+if [ "$SUB" = run ]; then
+    [ -n "$LANE_NAME" ] || { echo "orch-lane: run needs a lane name" >&2; usage; }
+    [ $# -gt 0 ] || { echo "orch-lane: run needs a command after --" >&2; usage; }
+    case $LANE_NAME in */* | .*) echo "orch-lane: bad lane name: $LANE_NAME" >&2; exit 2 ;; esac
+fi
+
+# A test-only pause point (see the header). Inert unless ORCH_LANE_TEST_SEAM_DIR is set.
+seam() {
+    [ -n "${ORCH_LANE_TEST_SEAM_DIR:-}" ] || return 0
+    true > "$ORCH_LANE_TEST_SEAM_DIR/$1.$$"  # `true`, not `:`: a failed redirection on a special builtin ends the script
+    case " ${ORCH_LANE_TEST_SEAMS:-} " in *" $1 "*) ;; *) return 0 ;; esac
+    while [ ! -e "$ORCH_LANE_TEST_SEAM_DIR/$1.go" ]; do sleep 0.05; done
+}
+
+now() { date +%s; }
+DEADLINE=""
+[ -n "$TIMEOUT" ] && DEADLINE=$(($(now) + TIMEOUT))
+timed_out() { [ -n "$DEADLINE" ] && [ "$(now)" -ge "$DEADLINE" ]; }
+# Sleep for the poll interval, but never past the deadline.
+nap() {
+    if [ -n "$DEADLINE" ]; then
+        left=$((DEADLINE - $(now)))
+        [ "$left" -gt 0 ] || return 0
+        sleep "$(awk -v p="$POLL" -v r="$left" 'BEGIN { print (p < r) ? p : r }')"
+    else
+        sleep "$POLL"
+    fi
+}
+
+# ---- process matching ------------------------------------------------------------------------------------------
+
+# Print "<pid> <argv>" for each process that matches; return 0 if the lane is busy (any match at --slots 1, else at
+# least --slots JOBS), 1 if it is not, and anything else when the check itself failed (callers read that as busy).
+# A job is a match with no matched ancestor (walked through unmatched ones too); an ancestry that can't be read counts
+# the match as a job of its own. With --slots above 1 a last line `#jobs <n>` follows the matches; callers strip it. A `ps` snapshot of the command names and
+# one of the argvs are filtered in awk: this process, its ancestors (the parent shell, and so on) and its own
+# descendants (the subshells that run this very probe) are never matches, and neither are grep, ugrep and rg.
+# -ww: an exported COLUMNS would otherwise cut the argv short, even into a pipe (procps).
+# The executable is argv's first word, or the command name, which keeps a path with a space whole (macOS: the full
+# path; Linux: the name, cut to 15 characters).
+# LC_ALL=C: awk reads bytes, so an argv that is not valid UTF-8 cannot abort it (the macOS awk does under a UTF-8
+# locale). mawk reads bytes anyway.
+matches() {
+    [ -n "$MATCH" ] || return 1
+    { ps -ww -A -o pid=,comm= || echo "--orch-lane-ps-failed--"; echo "--orch-lane-argv--"
+        ps -ww -A -o pid=,ppid=,args= || echo "--orch-lane-ps-failed--"; } |
+        LC_ALL=C LANE_MATCH=$MATCH LANE_EXCLUDES=$EXCLUDES LANE_WORDS=$WORDS LANE_REGEXES=$REGEXES \
+        LANE_POSITIVES=$POSITIVES LANE_HAVE_POSITIVE=${HAVE_POSITIVE:-} LANE_SELF=$$ LANE_SLOTS=$SLOTS awk '
+        function base(s) { sub(/.*\//, "", s); return s }
+        # a word edge: the end of the argv, a space, a tab or a `:`. Compared as strings, never by regex: substr can cut
+        # a multibyte character, and a regex match on the piece aborts the macOS awk.
+        function edge(c) { return c == "" || c == " " || c == "\t" || c == ":" }
+        # true when w occurs in s with a word edge right before and right after it
+        function has_word(s, w,    at, i) {
+            at = 0
+            while ((i = index(substr(s, at + 1), w)) > 0) {
+                at += i
+                if (edge(at > 1 ? substr(s, at - 1, 1) : "") && edge(substr(s, at + length(w), 1))) return 1
+            }
+            return 0
+        }
+        $0 == "--orch-lane-ps-failed--" { failed = 1; next }
+        $0 == "--orch-lane-argv--" { argvs = 1; next }
+        !argvs { line = $0; sub(/^ *[0-9]+ +/, "", line); comm[$1] = base(line); next }
+        {
+            pid = $1; line = $0
+            sub(/^ *[0-9]+ +[0-9]+ +/, "", line)
+            par[pid] = $2; argv[pid] = line; ids[++n] = pid
+        }
+        END {
+            # a ps that failed, or listed nothing (it always lists at least itself): the check failed
+            if (failed || n == 0) exit 3
+            self = ENVIRON["LANE_SELF"]; match_name = ENVIRON["LANE_MATCH"]
+            nex = split(ENVIRON["LANE_EXCLUDES"], ex, "\n")
+            nwd = split(ENVIRON["LANE_WORDS"], wd, "\n")
+            nre = split(ENVIRON["LANE_REGEXES"], re, "\n")
+            # each --match-regex ends with a newline, so the last field is not one; an empty one matches every argv
+            npo = split(ENVIRON["LANE_POSITIVES"], po, "\n") - 1; need = ENVIRON["LANE_HAVE_POSITIVE"] != ""
+            for (p = self; p != "" && p + 0 > 1; p = par[p]) skip[p] = 1
+            desc[self] = 1
+            do {
+                grew = 0
+                for (i = 1; i <= n; i++) { id = ids[i]; if (!(id in desc) && (par[id] in desc)) { desc[id] = 1; grew = 1 } }
+            } while (grew)
+            found = 0
+            for (i = 1; i <= n; i++) {
+                id = ids[i]
+                if ((id in skip) || (id in desc)) continue
+                exe = argv[id]; sub(/ .*/, "", exe); exe = base(exe)
+                cn = (id in comm) ? comm[id] : exe
+                if (exe ~ /^(grep|ugrep|rg|egrep|fgrep)$/ || cn ~ /^(grep|ugrep|rg|egrep|fgrep)$/) continue
+                if (exe != match_name && cn != match_name && !(length(cn) == 15 && cn == substr(match_name, 1, 15))) continue
+                if (need) {
+                    hit = 0
+                    for (k = 1; k <= npo; k++) if (argv[id] ~ po[k]) hit = 1
+                    if (!hit) continue
+                }
+                drop = 0
+                for (k = 1; k <= nex; k++) if (ex[k] != "" && index(argv[id], ex[k]) > 0) drop = 1
+                for (k = 1; k <= nwd; k++) if (wd[k] != "" && has_word(argv[id], wd[k])) drop = 1
+                for (k = 1; k <= nre; k++) if (re[k] != "" && argv[id] ~ re[k]) drop = 1
+                if (drop) continue
+                print id, argv[id]; found = 1; hit_ids[++nh] = id; is_hit[id] = 1
+            }
+            slots = ENVIRON["LANE_SLOTS"] + 0
+            if (slots == 1) exit found ? 0 : 1
+            jobs = 0
+            for (i = 1; i <= nh; i++) {
+                job = 1
+                p = par[hit_ids[i]]
+                for (steps = 0; p != "" && p + 0 > 1 && steps <= n; steps++) {
+                    if (p in is_hit) { job = 0; break }
+                    if (!(p in par)) break
+                    p = par[p]
+                }
+                jobs += job
+            }
+            print "#jobs " jobs
+            exit (jobs >= slots) ? 0 : 1
+        }'
+}
+
+# The working directory of pid $1 (the worktree it runs in), when it can be read: /proc/<pid>/cwd (Linux, own uid),
+# else lsof (macOS; often absent on Linux). Prints nothing when neither can say.
+holder_cwd() {
+    hd=$(readlink "${ORCH_LANE_TEST_PROC:-/proc}/$1/cwd" 2>/dev/null)
+    if [ -z "$hd" ] && command -v lsof >/dev/null 2>&1; then
+        hd=$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)
+    fi
+    [ -z "$hd" ] || printf '    cwd %s\n' "$hd"
+}
+
+# Print the holders matches printed ("<pid> <argv>" lines on stdin), each followed by its cwd line.
+with_cwd() {
+    while IFS= read -r hl; do
+        printf '%s\n' "$hl"
+        holder_cwd "${hl%% *}"
+    done
+}
+
+# Say once that the process check failed; the lane then reads as busy.
+CHECK_SAID=""
+check_failed() {
+    [ -n "$CHECK_SAID" ] && return 0
+    echo "orch-lane: the process check failed (exit $1); the lane reads as busy until it works (run \`orch-lane busy\` with the same options to see the error)" >&2
+    CHECK_SAID=1
+}
+
+# Name the holders on stderr: once when the wait starts, and again on a timeout.
+wait_free() {
+    WAIT_SAID=""
+    while :; do
+        held=$(matches 2>/dev/null)
+        rc=$?
+        held=$(printf '%s\n' "$held" | sed '/^#jobs /d')
+        case $rc in
+            1) return 0 ;;
+            0) if [ -z "$WAIT_SAID" ]; then
+                   echo "orch-lane: waiting for the lane; held by:" >&2
+                   printf '%s\n' "$held" | with_cwd >&2
+                   WAIT_SAID=1
+               fi ;;
+            *) check_failed "$rc" ;;
+        esac
+        if timed_out; then
+            if [ "$rc" = 0 ]; then
+                echo "orch-lane: timed out; the lane is still held by:" >&2
+                printf '%s\n' "$held" | with_cwd >&2
+            fi
+            return 124
+        fi
+        nap
+    done
+}
+
+# ---- locking ---------------------------------------------------------------------------------------------------
+
+pid_alive() {
+    case $1 in '' | *[!0-9]*) return 1 ;; esac
+    kill -0 "$1" 2>/dev/null || return 1
+    # a reused pid that is not an orch-lane run does not hold the lane (-ww: see matches)
+    ps -ww -p "$1" -o args= 2>/dev/null | grep -q "orch-lane"
+}
+
+# True when pid $1 is this process or one of its ancestors: a command run under the lane that calls the lane again
+# (a git hook, say) must not wait on the lock its own caller holds.
+is_ancestor() {
+    pid=$$
+    while [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null; do
+        [ "$pid" = "$1" ] && return 0
+        pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+    done
+    return 1
+}
+
+# The lock protocol, in short:
+#  - <lane>.lock only comes into being by a rename that brings its one owner entry with it, and nothing writes into
+#    it after that;
+#  - entries are removed only by their own unique names (a run's own, or ones judged dead), and the lock itself only
+#    by rmdir, which fails while any entry is inside.
+# So while its holder lives a lock is never empty, never removed and never taken, whatever runs in between.
+LOCKDIR=""
+OWNER=""
+STAGE=""
+FOREIGN_SAID=""
+
+release() {
+    # rm without -f: only a run whose own entry was still there goes on to remove the (now empty) lock
+    if [ -n "$LOCKDIR" ] && [ -n "$OWNER" ] && rm "${LOCKDIR:?}/${OWNER:?}" 2>/dev/null; then
+        rmdir "$LOCKDIR" 2>/dev/null
+    fi
+    LOCKDIR=""
+    if [ -n "$STAGE" ]; then rm -rf "${STAGE:?}"; fi
+    STAGE=""
+}
+
+# Judge the lock at $1: 0 held by a live run (its pid in HOLDER), 1 every holder is dead (their entries in DEAD), 2
+# not a lock this script made, 3 gone.
+judge() {
+    HOLDER=""
+    DEAD=""
+    if [ -L "$1" ] || { [ -e "$1" ] && [ ! -d "$1" ]; }; then return 2; fi
+    [ -d "$1" ] || return 3
+    entries=$(ls -A "$1" 2>/dev/null) || return 3
+    case $entries in *[!A-Za-z0-9.$NL]*) return 2 ;; esac
+    for e in $entries; do
+        case $e in
+            owner.*) p=${e#owner.}; p=${p%%.*} ;;
+            pid) p=$(cat "$1/pid" 2>/dev/null) ;;  # a lock from an older orch-lane
+            *) return 2 ;;
+        esac
+        if pid_alive "$p"; then HOLDER=$p; return 0; fi
+        DEAD="$DEAD $e"
+    done
+    return 1
+}
+
+# Remove a lock whose holders are all dead: each dead entry by its own name, then the lock with rmdir. Returns 0 only
+# when the rmdir removed it, so a caller retries at once only when there is a free lock to take. A verdict that has
+# gone stale cannot hurt: a dead run's entry name never comes back, and rmdir fails on a live run's lock.
+recover() {
+    seam recover
+    for e in $DEAD; do rm -f "${1:?}/${e:?}"; done
+    rmdir "$1" 2>/dev/null
+}
+
+# The default lock root sits in the shared /tmp, so another user can make that path before this one does. Their
+# directory (or a symlink to one) would let them hold the lane, or rename a live lock away so a second run starts
+# beside the first. So a run uses the default only when it is a real directory this user owns, created private, and
+# made unwritable by others if it is not. An explicit ORCH_LANE_DIR is the caller's choice and is used as given.
+lock_root() {
+    if [ -n "${ORCH_LANE_DIR:-}" ]; then
+        mkdir -p "$LOCK_ROOT"
+        return
+    fi
+    [ -e "$LOCK_ROOT" ] || [ -L "$LOCK_ROOT" ] || mkdir -m 700 "$LOCK_ROOT" 2>/dev/null
+    if [ -L "$LOCK_ROOT" ] || [ ! -d "$LOCK_ROOT" ] || [ ! -O "$LOCK_ROOT" ]; then
+        echo "orch-lane: $LOCK_ROOT is not a directory of yours (it is a symlink, a file, or another user's), so it can't hold your locks; remove it, or set ORCH_LANE_DIR" >&2
+        return 1
+    fi
+    case $(ls -ld "$LOCK_ROOT") in
+        ?????w* | ????????w*) chmod go-w "$LOCK_ROOT" || return 1 ;;
+    esac
+}
+
+# A run killed with SIGKILL never removes its build: remove each one whose pid is not a live orch-lane run. A live
+# run's build is never touched (its pid is alive), and nothing that isn't named .stage.<pid>.<rest> is.
+sweep_stages() {
+    for s in "$LOCK_ROOT"/.stage.*; do
+        p=${s##*/.stage.}
+        case $p in [0-9]*.*) p=${p%%.*} ;; *) continue ;; esac
+        case $p in *[!0-9]*) continue ;; esac
+        { [ -d "$s" ] && [ ! -L "$s" ]; } || continue
+        pid_alive "$p" || rm -rf "${s:?}"
+    done
+}
+
+# Slot k's lock directory: slot 0 keeps <lane>.lock (so an older orch-lane and this one exclude each other at
+# --slots 1), slot k above it is <lane>.slot<k>.lock. Every slot runs the protocol above on its own.
+slot_dir() {
+    if [ "$1" = 0 ]; then printf '%s\n' "$LOCK_ROOT/$LANE_NAME.lock"; else printf '%s\n' "$LOCK_ROOT/$LANE_NAME.slot$1.lock"; fi
+}
+
+take_lock() {
+    lock_root || return 1
+    sweep_stages
+    nonce=$(od -An -N8 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
+    token="$$.$(now)$nonce"
+    OWNER="owner.$token"
+    STAGE="$LOCK_ROOT/.stage.$token"
+    # A slot held by one of our own ancestors means we are already inside the lane: take no other slot, even a free one
+    k=0
+    while [ "$k" -lt "$SLOTS" ]; do
+        judge "$(slot_dir "$k")"
+        if [ $? = 0 ] && is_ancestor "$HOLDER"; then
+            LOCKDIR=""
+            release
+            return 0
+        fi
+        k=$((k + 1))
+    done
+    while :; do
+        # One round tries slot 0, 1, ... in order; a slot that is held or foreign moves on to the next, and a round that
+        # takes none waits one poll.
+        k=0
+        restart=""
+        while [ "$k" -lt "$SLOTS" ]; do
+            dir=$(slot_dir "$k")
+            sn=${dir##*/}
+            LOCKDIR=$dir  # release removes only our own entry, so it is safe to call before the lock is ours
+            # Build the lock privately, with its owner inside, then put it in place with one rename. mv onto a directory
+            # operand renames to <operand>/<name> and never descends further, and the rename fails while a lock is there.
+            if [ -e "$STAGE/$sn/$OWNER" ] ||
+                { mkdir -p "$STAGE/$sn" && true > "$STAGE/$sn/$OWNER"; } 2>/dev/null; then
+                seam acquire
+                if mv -f "$STAGE/$sn" "$LOCK_ROOT/" 2>/dev/null && [ -e "$dir/$OWNER" ]; then
+                    rm -rf "${STAGE:?}"  # the builds of the slots we did not take
+                    STAGE=""
+                    return 0
+                fi
+            fi
+            judge "$dir"
+            case $? in
+                0) seam held ;;  # held by a live run (not our ancestor: the check above): try the next slot
+                1)  # recovery removed the lock: take it now, whatever the deadline (--timeout 0 means "do not wait",
+                    # and there is nothing left to wait for)
+                    if recover "$dir"; then continue; fi
+                    # nothing was removed (another run got there first, or the lock cannot be removed): honour the
+                    # deadline and do not busy-wait
+                    if timed_out; then return 124; fi
+                    sleep 0.1
+                    restart=1
+                    break ;;
+                2)  if [ -z "$FOREIGN_SAID" ]; then
+                        echo "orch-lane: $dir is not a lock orch-lane made; waiting for it to go (remove it if nothing uses it)" >&2
+                        FOREIGN_SAID=1
+                    fi ;;
+                *)  # gone between the rename and the look, or the lock cannot be built: never retry without the
+                    # deadline
+                    if timed_out; then return 124; fi
+                    sleep 0.1
+                    restart=1
+                    break ;;
+            esac
+            k=$((k + 1))
+        done
+        [ -z "$restart" ] || continue
+        if timed_out; then return 124; fi
+        nap
+    done
+}
+
+# Stop the command run under the lane (pid $1, empty before it starts) and wait for it, then exit with status $2.
+stop_command() {
+    if [ -n "$1" ]; then
+        kill "$1" 2>/dev/null
+        wait "$1" 2>/dev/null
+    fi
+    exit "$2"
+}
+
+# ---- commands --------------------------------------------------------------------------------------------------
+
+case $SUB in
+    busy)
+        held=$(matches)
+        rc=$?
+        [ "$rc" -le 1 ] || { check_failed "$rc"; exit 0; }
+        if [ "$SLOTS" -gt 1 ]; then
+            jobs=$(printf '%s\n' "$held" | sed -n 's/^#jobs //p')
+            held=$(printf '%s\n' "$held" | sed '/^#jobs /d')
+            [ -z "$held" ] || printf '%s\n' "$held" | with_cwd
+            echo "slots: ${jobs:-0} of $SLOTS in use"
+        else
+            [ "$rc" = 1 ] || printf '%s\n' "$held" | with_cwd
+        fi
+        exit "$rc"
+        ;;
+    wait)
+        wait_free
+        exit $?
+        ;;
+    run)
+        trap 'release' EXIT
+        # A signal stops the command before the lock is released. These traps are in place before the command starts,
+        # and they name it by $!, which the shell sets as it starts it, so no signal can release the lock while the
+        # command runs on. Nothing earlier runs in the background, so $! is unset (set +u) until then. A background
+        # job starts with SIGINT ignored, so an interrupt is passed on as TERM.
+        trap 'set +u; stop_command "$!" 130' INT
+        trap 'set +u; stop_command "$!" 143' TERM HUP
+        take_lock || exit $?
+        wait_free || exit $?
+        # stdin reaches the command through fd 3 (a background job's stdin is /dev/null otherwise). A closed stdin
+        # can't be copied, and a failed redirection on `exec` ends the script, so the copy is tried in a subshell first
+        # (with its stderr closed, which opens nothing that could land on fd 0). Without one the command reads
+        # /dev/null.
+        if (exec 3<&0) 2>&-; then exec 3<&0; else exec 3</dev/null; fi
+        "$@" <&3 3<&- &
+        seam spawned
+        wait "$!"
+        exit $?
+        ;;
+esac

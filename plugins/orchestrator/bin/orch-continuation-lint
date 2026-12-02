@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""orch-continuation-lint <path> [--kind seat|orchestrator]
+orch-continuation-lint --print-template [--kind seat|orchestrator]
+orch-continuation-lint <path> --limit HEADING=BYTES [--limit ...]
+orch-continuation-lint --archive <path> [--by <writer>]
+
+Check a continuation file: every required heading for its kind is present and has a body, and every absolute path it
+cites exists. Exit 0 and print OK, or exit 1 and print one problem per line. --print-template prints the headings to
+start from. The kind defaults to seat; an orchestrator's continuation adds a roster and its standing authorisations.
+
+A State or Next step body over its size limit (defaults 8192 and 3072 bytes; --limit overrides one for this run) prints
+a WARN line after OK or after the problems. A WARN never changes the exit code: orch-reseat refuses a hand-over on any
+non-zero exit, and a size problem must not do that.
+
+--archive appends the State and Next step bodies to `<continuation name without .md>-history.md` beside the file, under
+a dated heading naming --by, and never modifies the continuation: run it before rewriting those sections as what is
+true now. A run with no change since the last snapshot appends nothing. The history file is read on demand, not at boot.
+"""
+import argparse
+import datetime
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+
+from orchlib import continuation  # noqa: E402
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="orch-continuation-lint")
+    parser.add_argument("path", nargs="?")
+    parser.add_argument("--kind", choices=continuation.KINDS, default=None)
+    parser.add_argument("--print-template", action="store_true")
+    parser.add_argument("--limit", action="append", default=[], metavar="HEADING=BYTES")
+    parser.add_argument("--archive", action="store_true")
+    parser.add_argument("--by", default=None)
+    args = parser.parse_args(argv)
+    if args.by is not None and not args.archive:
+        parser.error("--by goes with --archive")
+    if args.by is not None and (not args.by.strip() or "\n" in args.by or "\r" in args.by):
+        parser.error("--by takes one non-empty line")
+    if args.archive and (args.limit or args.kind is not None):
+        parser.error("--archive takes only a path and --by")
+    if args.kind is None:
+        args.kind = "seat"
+    limits = dict(continuation.SECTION_LIMITS)
+    for item in args.limit:
+        heading, _, value = item.partition("=")
+        if heading not in continuation.SECTION_LIMITS or not (value.isascii() and value.isdigit()) or int(value) < 1:
+            parser.error("--limit takes HEADING=BYTES with HEADING one of %s and BYTES a positive integer, got %r"
+                         % (", ".join(continuation.SECTION_LIMITS), item))
+        limits[heading] = int(value)
+    if args.print_template:
+        print(continuation.template(args.kind))
+        return 0
+    if not args.path:
+        parser.print_usage(sys.stderr)
+        return 2
+    if os.path.isdir(args.path):
+        print("FAIL %s\nnot a file: %s" % (args.path, args.path))
+        return 1
+    if not os.path.exists(args.path):
+        print("FAIL %s\nno such file: %s" % (args.path, args.path))
+        return 1
+    if args.archive:
+        try:
+            hist, status, state_bytes, next_bytes = continuation.snapshot(
+                args.path, args.by, datetime.datetime.now(datetime.timezone.utc))
+        except continuation.SnapshotError as err:
+            print("FAIL %s\n%s" % (args.path, err))
+            return 1
+        if status == "unchanged":
+            print("unchanged since the last snapshot: %s" % os.path.abspath(hist))
+            return 0
+        hist = os.path.abspath(hist)  # a successor reads the line from another directory
+        print("archived State (%d bytes) and Next step (%d bytes) to %s" % (state_bytes, next_bytes, hist))
+        print("keep in State: Past stretches: %s (read on demand, not at boot)" % hist)
+        return 0
+    try:
+        with open(args.path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError as err:
+        print("FAIL %s\ncannot read: %s" % (args.path, err.strerror or err))
+        return 1
+    problems = continuation.lint(text, args.kind)
+    code = 1 if problems else 0  # decided before any sizing: nothing below can change it
+    if problems:
+        print("FAIL %s (--kind %s)" % (args.path, args.kind))
+        for problem in problems:
+            print(problem)
+    else:
+        print("OK %s (--kind %s)" % (args.path, args.kind))
+    try:
+        for warning in continuation.size_warnings(text, limits):
+            print(warning)
+    except Exception as err:  # noqa: BLE001 - a sizing failure is a warning, never a refused hand-over
+        print("WARN could not size sections: %s" % err)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

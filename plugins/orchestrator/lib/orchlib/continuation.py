@@ -1,0 +1,225 @@
+"""The continuation template and its lint.
+
+The required headings are defined here once. `orch-continuation-lint --print-template` prints them, the skills tell a
+session to start from that output, and the lint checks a written continuation against the same list.
+"""
+from __future__ import annotations
+
+import datetime
+import hashlib
+import os
+import re
+
+# Bytes. Only these two sections rot into a diary; the others have no limit (the skill text says to write them short).
+SECTION_LIMITS = {"State": 8192, "Next step": 3072}
+
+# (heading, what goes under it). Order is the template's order.
+SEAT_SECTIONS = [
+    ("State", "What is true now, each identifier re-derivable and stamped (branch, head SHA, PR, paths) with when it was last read. Say what moves on its own. Past stretches are in this file's name plus `-history.md` beside it: read on demand, not at boot."),
+    ("Next step", "The stop point, the next step, and the model TIER the next stretch needs, with the reason (about the work). Not an ID."),
+    ("Done and proven", "What is finished, with the evidence for each item. Do not redo."),
+    ("Blocked", "What is blocked, on what, and who owns the unblock. Write None if nothing is."),
+    ("Rulings settled", "Each ruling with its reason. Do not reopen."),
+    ("Dead ends", "Dead ends and disproved premises, your own and anyone else's, attributed."),
+    ("Traps", "Each trap keyed to the trigger that should make someone read it; mechanisms a successor would rediscover."),
+    ("Canonical sources", "Absolute paths to the sources to read, noting which are stale or read on demand only."),
+    ("Only copies", "What in the workspace was the only copy, where it was copied, and how the copy was verified."),
+    ("In flight", "Anything running or pending that a successor would have to re-derive. Write None if nothing is."),
+    ("Carried to the partner", "What waits on your partner, and what is deliberately left unfiled. (Orchestrator only: name the questions on disk with the command `orch-questions list --dir <records>`, not copies; a seat has no questions folder.)"),
+]
+ORCHESTRATOR_SECTIONS = SEAT_SECTIONS + [
+    ("Roster", "First line: your own terminal id and session name (set on every boot). Then the domain, and each seat you own: name, workspace or worktree, session or terminal id, current slice."),
+    ("Standing authorisations", "Each standing authorisation in force, with its scope and where it was given."),
+]
+KINDS = ("seat", "orchestrator")
+
+_SPLIT = re.compile(r"[\s`()\[\]\"',\u2014]+")
+_CODE_SPAN = re.compile(r"`([^`\n]+)`")
+_TRAIL = ".,;:!?"
+_LINE_SUFFIX = re.compile(r"(?::\d+)+(?:-\d+)?$")
+_PLACEHOLDER = set("<>$*{}")
+
+
+def sections(kind):
+    if kind == "seat":
+        return SEAT_SECTIONS
+    if kind == "orchestrator":
+        return ORCHESTRATOR_SECTIONS
+    raise ValueError("unknown kind: %s" % kind)
+
+
+def required_headings(kind):
+    return [h for h, _ in sections(kind)]
+
+
+def template(kind):
+    out = ["# Continuation: <what this is>", "", "<one line: who wrote this, when, and at which boundary>", "",
+           "<!-- An output that does not exist yet (a report, a file a later step writes): cite it as `<dir>/name`, "
+           "not an absolute path. The lint checks every absolute path and skips placeholders. Never create a placeholder file or directory to satisfy the lint: it makes a pending output look written. -->", ""]
+    for heading, hint in sections(kind):
+        out += ["## %s" % heading, "", "<!-- %s -->" % hint, ""]
+    return "\n".join(out)
+
+
+def absolute_paths(text):
+    """Absolute filesystem paths cited in the text, in order, deduplicated.
+
+    A path has at least two components, so a slash command (`/clear`) is not one. Placeholders (`<worktree>/x`,
+    `$VAR/x`, `${VAR}/x`), home-relative and relative paths and URLs are skipped. A trailing `:line`, `:line:col` or
+    `:a-b` citation and trailing punctuation are trimmed. A path in backticks is taken whole, so it may contain spaces.
+    """
+    found = []
+    tokens = []
+    for span in _CODE_SPAN.findall(text):
+        if span.startswith("/"):
+            tokens.append(span.strip())
+    tokens += _SPLIT.split(_CODE_SPAN.sub(" ", text))
+    for token in tokens:
+        if not token.startswith("/") or token.startswith("//") or _PLACEHOLDER & set(token):
+            continue
+        token = token.rstrip(_TRAIL)
+        token = _LINE_SUFFIX.sub("", token).rstrip(_TRAIL)
+        token = token.rstrip("/") if len(token) > 1 else token
+        if token.count("/") < 2 or token in found:
+            continue
+        found.append(token)
+    return found
+
+
+def _strip_comments(text):
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    return re.sub(r"<!--.*\Z", "", text, flags=re.S)  # an unterminated hint is still a hint
+
+
+def section_bodies(text):
+    """Every `## ` heading outside a fence, in order, as (heading, body).
+
+    The body is the lines up to the next such heading, joined by `\\n`. The text is split on `\\n` only, so a body is
+    the bytes on disk (`splitlines()` would also split on form feed and U+2028).
+    """
+    lines = text.split("\n")
+    heads = []
+    fenced = False
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        elif line.startswith("## ") and not fenced:
+            heads.append((i, line[3:].strip()))
+    out = []
+    for n, (start, heading) in enumerate(heads):
+        end = heads[n + 1][0] if n + 1 < len(heads) else len(lines)
+        out.append((heading, "\n".join(lines[start + 1:end])))
+    return out
+
+
+def matching_sections(bodies, heading):
+    """The (heading, body) pairs `heading` names: equal, or `heading + " "` as a prefix, case-insensitive."""
+    want = heading.lower()
+    return [(h, b) for h, b in bodies if h.lower() == want or h.lower().startswith(want + " ")]
+
+
+def size_warnings(text, limits=SECTION_LIMITS):
+    """One `WARN` line per limited heading whose matching sections sum past its limit (UTF-8 bytes of the raw bodies,
+    comments included: they cost tokens too)."""
+    bodies = section_bodies(text)
+    out = []
+    for heading, limit in limits.items():
+        size = sum(len(b.encode("utf-8")) for _, b in matching_sections(bodies, heading))
+        if size > limit:
+            out.append("WARN section %s is %d bytes, over its %d limit: snapshot it (--archive) and rewrite it as what "
+                       "is true now, at your next boundary" % (heading, size, limit))
+    return out
+
+
+def history_path(path):
+    """`<filename without .md>-history.md` beside the continuation (a name without `.md` gets `-history.md` appended)."""
+    base = path[:-3] if path.endswith(".md") else path
+    return base + "-history.md"
+
+
+class SnapshotError(Exception):
+    """A snapshot that cannot be taken; nothing was written."""
+
+
+_SNAPSHOT_KEYS = ("State", "Next step")
+
+
+def snapshot(path, by, now):
+    """Append the continuation's State and Next step to its history file. Returns (history_file, status, state_bytes,
+    next_bytes); status is "archived" or "unchanged". The continuation is only read.
+
+    The block starts with a blank line and a `## Snapshot <UTC> by <by>` heading, then every matching State section and
+    every matching Next step section as `### <its own heading text>` plus its body verbatim, and ends with its LAST
+    line `<!-- sha256:<hex> -->` (the hash is over those headings and bodies, each pair joined by SOH and the pairs by NUL). The block goes out in one write plus
+    fsync, so a cut-short append has no trailer. "Unchanged" means the last snapshot heading outside a fence runs to
+    a trailer equal to the new one. The history file is refused if its first line starts `# Continuation`.
+    """
+    try:
+        with open(path, "rb") as fh:
+            text = fh.read().decode("utf-8")
+    except UnicodeDecodeError as err:
+        raise SnapshotError("not valid UTF-8: %s" % err)
+    except OSError as err:
+        raise SnapshotError("cannot read: %s" % (err.strerror or err))
+    bodies = section_bodies(text)
+    chosen = []
+    for key in _SNAPSHOT_KEYS:
+        hit = matching_sections(bodies, key)
+        if not hit:
+            raise SnapshotError("missing heading: %s" % key)
+        chosen.append(hit)
+    flat = [pair for hit in chosen for pair in hit]
+    digest = hashlib.sha256("\0".join("%s\1%s" % (h, b) for h, b in flat).encode("utf-8")).hexdigest()
+    trailer = "<!-- sha256:%s -->" % digest
+    sizes = [sum(len(b.encode("utf-8")) for _, b in hit) for hit in chosen]
+    hist = history_path(path)
+    existing = None
+    if os.path.exists(hist):
+        try:
+            with open(hist, "rb") as fh:
+                # replace: a crash that tore the last append inside a multibyte character must not wedge every later run
+                existing = fh.read().decode("utf-8", "replace")
+        except OSError as err:
+            raise SnapshotError("cannot read the history file %s: %s" % (hist, err))
+        if existing.startswith("# Continuation"):
+            raise SnapshotError("%s looks like a continuation, not a history file; not appending. Move it aside (rename it), "
+                                "then run --archive again: it starts a new history file" % hist)
+        last = [b for h, b in section_bodies(existing) if h.startswith("Snapshot ")]
+        if last and last[-1].rstrip().split("\n")[-1] == trailer:
+            return hist, "unchanged", sizes[0], sizes[1]
+    stamp = now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    block = "\n## Snapshot %s by %s\n\n" % (stamp, by or "unknown")
+    for heading, body in flat:
+        block += "### %s\n%s\n" % (heading, body)
+    block += trailer + "\n"
+    if existing is None:
+        block = "# History: %s\n%s" % (os.path.basename(path), block)
+    elif not existing.endswith("\n"):
+        block = "\n" + block
+    try:
+        with open(hist, "ab") as fh:
+            fh.write(block.encode("utf-8"))
+            fh.flush()
+            os.fsync(fh.fileno())
+    except OSError as err:
+        raise SnapshotError("cannot write the history file %s: %s" % (hist, err.strerror or err))
+    return hist, "archived", sizes[0], sizes[1]
+
+
+def lint(text, kind="seat", exists=os.path.exists):
+    """Problems with a continuation, as lines; an empty list means it passes."""
+    if not text.strip():
+        return ["empty file"]
+    problems = []
+    bodies = section_bodies(text)
+    for heading in required_headings(kind):
+        hit = matching_sections(bodies, heading)
+        if not hit:
+            problems.append("missing heading: %s" % heading)
+            continue
+        if any(not _strip_comments(b).strip() for _, b in hit):
+            problems.append("empty section: %s" % heading)
+    for path in absolute_paths(_strip_comments(text)):
+        if not exists(path):
+            problems.append("missing path: %s" % path)
+    return problems

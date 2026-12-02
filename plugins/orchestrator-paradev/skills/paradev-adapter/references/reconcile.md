@@ -1,0 +1,73 @@
+# Reconcile after a restart
+
+The rules of this operation; reached from `paradev-adapter` § Operations, which names every file an operation needs. The `--json` and `--local` rules and the close (§ Close through the pane) are in `SKILL.md`.
+
+## Reconcile after a restart
+
+Run this when the app or Paradev was restarted or updated (core's boot step names the trigger), and after any re-seat
+that left a second tab. A restart can resume a retired seat's session in the live seat's worktree, leave a retired
+seat's idle shell tab, or leave a roster terminal dead. Paradev records **no creator** for a terminal (`terminals
+list` gives id, createdAt, title, customTitle, attached, exited; a pane's `agent` field was null for owner-opened and
+orchestrator-opened tabs alike), so nothing on the screen says whose a terminal is. **Off the records means the
+owner's.**
+
+**A restored session keeps its old context** (it may be well past its seam): never dispatch into it. Re-seat it as a
+fresh session (`references/reseat.md` § *Re-seat a seat*, under the same authorisation as any re-seat).
+
+For each workspace on your roster, re-run it until a pass changes nothing:
+
+1. `superset panes list --workspace <id> --json` and `superset terminals list --workspace <id> --local --json`.
+2. Sort every terminal into one of three:
+   - **The roster terminal** of that workspace's live seat: keep it. Check `exited: false`.
+   - **A terminal whose id you recorded as a retired seat's** (a roster or seat record, not a guess from its title):
+     read its screen (`terminals read`). If it runs a retired session, or is that seat's idle shell, close it through
+     its pane (§ *Close through the pane* in `SKILL.md`). Never send to it first.
+   - **Any other terminal:** presumed the owner's. Leave it, and report its id, title and what its screen shows. A
+     bare shell, an idle prompt and "not the roster terminal" are not reasons to close it. **A restart can resume a
+     retired seat's session in a new terminal whose id you never recorded.** If its screen shows a retired seat's
+     session, it is still not yours to close: tell your partner it is a second session in that worktree, and close it
+     only on their word (it may be an owner's `claude --resume`). Never send to it.
+3. **A roster terminal that looks dead** (`exited: true`, or gone from the list): before any `agents create`, read each
+   unrecorded terminal in that workspace. If one shows the live seat's own session (it resumed in a new terminal),
+   confirm it is the seat's and not the owner's `claude --resume` of that session (Paradev records no creator): its
+   session name, from the first line of its own `ListAgents`, matches the roster's, or your partner says so. Only
+   then adopt it into the roster instead of creating a second session; if you can't tell, hold and ask your partner
+   before any create or send. When none shows the seat's session, create a fresh
+   session in the same workspace from the seat's continuation or dispatch (`references/reseat.md` § *Re-seat a seat* steps 2-3), then close
+   the dead pane. Read the seat's work back from the worktree, not from the dead session.
+4. Update the roster with the new session names and terminal ids, then re-list as in § *Close through the pane* in `SKILL.md`
+   step 3. The pass is idempotent: it closes nothing that a second run would have to close, and a resumed session
+   present or absent gives the same result.
+
+### Your own workspace
+
+The reconcile covers the workspace you run in as well as your seats'. A restart or a re-seat started by a human can
+leave your predecessor's terminal beside yours. Your roster's first line is your own terminal id and session name
+(`orchestrator` § *Seat ownership*), set on every boot, so you can tell yours from the rest.
+
+`orch-own-workspace` (`paradev-adapter` § Boot: your own workspace) does the reads and the classification of steps 1-3
+for you: it prints the close command where these rules allow one and never runs it, and every rule below still holds.
+Where its class and step 3's list differ, its class decides: it reads a session that exited to a bare shell as `other`
+(reported, not closed) until a real capture of one exists.
+
+1. Do it after your own boot is done (token, `online`, `list`), never before. `panes list` and `terminals list` for
+   your workspace; leave your own terminal alone.
+2. **A predecessor's terminal is positively identified only by being recorded** (your continuation's roster, or the
+   address file's `prev_terminal`), **or by its last turn printing the continuation path you were started from.**
+   Nothing else on the screen says whose a terminal is. Never a terminal on your live roster. Check a recorded id
+   against `terminals list` first; a roster line that says the id was unknown identifies nothing. The address's
+   `prev_terminal` is the stronger record: it is written by the predecessor's own re-seat and cleared on a later boot
+   over a non-reseating address, so it names a hand-over to the session that read it, not an old one.
+3. **Close it through its pane, with no question,** only when it is positively identified AND its screen (`terminals
+   read`) shows one of: an exited session, a bare shell, that predecessor's finished turn ending with the
+   continuation path you were started from (a feedback survey after the turn's `✻` line is accepted), **or, when
+   the address's `prev_terminal` names it, the address is `online` for your own session id with a `handover_since` under an hour old and the
+   screen is idle at the input box** (not running, a short footer, no dialog or selection, unchanged across two
+   reads: the hand-over path, whatever else the screen shows above the box). Say each close in one line. Anything
+   else (a running turn, a dialog, an unidentifiable terminal, a Me-line-only terminal whose screen is not the strict
+   form) is reported with its id, title and screen, not closed. A resumed predecessor that is idle at its prompt
+   within the hour is closed by the hand-over path: accepted, since its transcript survives.
+4. **Never message a predecessor.** `ListAgents` can show an exited one as `idle`. With no address file, nothing
+   fences a live predecessor: report it, and rewrite every live dispatch's report-to to your own address before you
+   send anything.
+5. Restarting in the **same** pane leaves no predecessor terminal behind; there is nothing to close.

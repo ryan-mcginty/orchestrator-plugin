@@ -1,0 +1,96 @@
+{
+  "activeTabId": "tab-aa000000-1111-4222-8333-bb0000000000",
+  "tabs": [
+    {
+      "id": "tab-aa000000-1111-4222-8333-bb0000000000",
+      "title": null,
+      "active": true,
+      "activePaneId": "pane-aa000001-1111-4222-8333-bb0000000001",
+      "layout": {
+        "type": "pane",
+        "paneId": "pane-aa000001-1111-4222-8333-bb0000000001"
+      },
+      "panes": [
+        {
+          "id": "pane-aa000001-1111-4222-8333-bb0000000001",
+          "kind": "terminal",
+          "title": null,
+          "terminalId": "aa000002-1111-4222-8333-bb0000000002",
+          "active": true,
+          "terminalTitle": "Example dispatch",
+          "agent": {
+            "id": "claude",
+            "state": "working"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tab-aa000003-1111-4222-8333-bb0000000003",
+      "title": null,
+      "active": false,
+      "activePaneId": "pane-aa000004-1111-4222-8333-bb0000000004",
+      "layout": {
+        "type": "split",
+        "direction": "row",
+        "ratio": 0.5,
+        "first": {
+          "type": "pane",
+          "paneId": "pane-aa000004-1111-4222-8333-bb0000000004"
+        },
+        "second": {
+          "type": "pane",
+          "paneId": "pane-aa000005-1111-4222-8333-bb0000000005"
+        }
+      },
+      "panes": [
+        {
+          "id": "pane-aa000004-1111-4222-8333-bb0000000004",
+          "kind": "terminal",
+          "title": null,
+          "terminalId": "aa000006-1111-4222-8333-bb0000000006",
+          "active": true,
+          "terminalTitle": null,
+          "agent": null
+        },
+        {
+          "id": "pane-aa000005-1111-4222-8333-bb0000000005",
+          "kind": "terminal",
+          "title": null,
+          "terminalId": "aa000007-1111-4222-8333-bb0000000007",
+          "active": false,
+          "terminalTitle": null,
+          "agent": null
+        }
+      ]
+    }
+  ],
+  "sidebar": {
+    "open": false,
+    "fullScreen": false,
+    "activeTabId": "tab-aa000008-1111-4222-8333-bb0000000008",
+    "tabs": [
+      {
+        "id": "tab-aa000008-1111-4222-8333-bb0000000008",
+        "title": null,
+        "active": true,
+        "activePaneId": "pane-aa000009-1111-4222-8333-bb0000000009",
+        "layout": {
+          "type": "pane",
+          "paneId": "pane-aa000009-1111-4222-8333-bb0000000009"
+        },
+        "panes": [
+          {
+            "id": "pane-aa000009-1111-4222-8333-bb0000000009",
+            "kind": "terminal",
+            "title": null,
+            "terminalId": "aa00000a-1111-4222-8333-bb000000000a",
+            "active": true,
+            "terminalTitle": null,
+            "agent": null
+          }
+        ]
+      }
+    ]
+  }
+}

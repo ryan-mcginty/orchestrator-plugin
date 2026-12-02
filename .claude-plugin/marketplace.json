@@ -1,0 +1,29 @@
+{
+  "name": "orchestrator-marketplace",
+  "description": "A core orchestrator plugin and add-on presets for long-running Claude Code work.",
+  "owner": {
+    "name": "Ryan McGinty"
+  },
+  "plugins": [
+    {
+      "name": "orchestrator",
+      "source": "./plugins/orchestrator",
+      "description": "Context hygiene for long sessions (a context-seam warning and the continuation discipline) and generic orchestrator and seat skills for coordinating peer agent sessions."
+    },
+    {
+      "name": "orchestrator-nx",
+      "source": "./plugins/orchestrator-nx",
+      "description": "Preset for the orchestrator plugin: a build-tool lane helper preconfigured for Nx, so parallel runs across worktrees take turns."
+    },
+    {
+      "name": "orchestrator-paradev",
+      "source": "./plugins/orchestrator-paradev",
+      "description": "Preset for the orchestrator plugin: a Superset/Paradev workspace adapter and orchestrator self-re-seat."
+    },
+    {
+      "name": "orchestrator-superpowers",
+      "source": "./plugins/orchestrator-superpowers",
+      "description": "Preset for the orchestrator plugin: a role-to-skill map for users of the superpowers plugin."
+    }
+  ]
+}

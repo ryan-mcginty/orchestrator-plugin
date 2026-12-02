@@ -1,0 +1,13 @@
+⏺ Running ./run-gates.sh --all… · 7s
+  ⎿  $ ./run-gates.sh --all
+     (ctrl+b to run in background)
+
+· Nesting… (6m 45s · ↓ 25.7k tokens)
+  ⎿  Tip: Use /help to list the commands
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⎇ feat/example-branch* · 171k/1M (17%) · Model X
+  questions: 2 across 2
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

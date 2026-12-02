@@ -1,0 +1,149 @@
+---
+name: orchestrator-reseat
+description: Use when you are an orchestrator session thinking about replacing yourself with a fresh session without a human /clear - at a context-seam notice, when your context is filling, when a hand-over read-back failed or is slow, when a seat needs you mid-hand-over, or after orch-reseat exited and you still have headroom.
+---
+
+# Orchestrator self-re-seat
+
+## Overview
+
+`orch-reseat` replaces you with a fresh session of yourself, in your own workspace, started from your continuation.
+The successor goes online with a new token, closes your terminal and processes the inbox. Nobody has to `/clear` you.
+
+**Core principle: once you write `reseating`, you are no longer the orchestrator.** Two sessions that both act on the
+inbox, the seats or the address is the failure this skill exists to prevent, and every rule below follows from it.
+
+**REQUIRED BACKGROUND:** `orchestrator` § *The inbox and the address file* (tokens, epochs, `claim`/`done`), and
+`paradev-adapter` when you run a workspace operation beyond the two boot commands. This skill does not restate them.
+
+## Is self-re-seat authorised?
+
+**Only if your partner's policy grants it as a standing authorisation.** Read it from the personal policy file or the
+*Standing authorisations* section of your continuation, as `orchestrator` § *What this skill reads first* says. The plugin
+shipping `orch-reseat`, a README describing it, the pressure of a filling window and seats waiting on you are not
+authorisation. Without the authorisation, take the human path (the `orchestrator` skill's
+`references/default-adapter.md` (§ Default adapter): set `reseating`, write the continuation, tell your partner it is
+safe to clear) and wait. The `reseating` bound there is how long until your partner can clear you, so a seat doesn't
+escalate to them before they could act. Reports wait safely on disk in the meantime: while the address reads
+`reseating`, a seat's report is on disk in the inbox; a doorbell it sends reaches your old session and is not acted on,
+and a blocking question is not sent until a successor is online. Nothing is lost: the successor's boot lists them.
+
+## The gate
+
+`orch-reseat` fires only when all of these hold, and it checks them itself before it writes anything:
+
+1. The address holds **your** token and `state: online`.
+2. **Nothing of yours is running:** no background task, no `Monitor`, no subagent. You declare it with
+   `--no-background-tasks`; the command can't see your tasks, so the declaration has to be true.
+3. Your continuation lints clean (`orch-continuation-lint --kind orchestrator`), written after your last `done`. `WARN`
+   lines do not count: `OK` with `WARN` lines is clean.
+
+**You may not make the gate hold by force.** A task that looks hung is still running. Stopping it, killing it or
+declaring it absent so that you can fire hides a state your successor needs. A hung task means: **hold, and tell your
+partner**, with what it was doing and since when. While you hold, start nothing new. If the task ends on its own
+while you still have room, the gate holds and you fire then.
+
+## When to fire
+
+| Situation | Do this |
+| --- | --- |
+| Soft tier, authorised | Re-seat at your next boundary, once the gate holds |
+| HARD STOP tier, authorised | Write the continuation, then re-seat at the **first** moment the gate holds, even mid-stage. Don't finish the stage first: a claimed-but-not-done item resurfaces for your successor as `reconcile`, which is what that state is for |
+| HARD STOP tier, the gate can't hold (a task still running) | **Never fire.** Tell your partner why, and print your continuation's absolute path as the **last line** of your reply |
+| A plugin update installed (the status line shows an "Update installed" notice; its wording varies by harness version) | A trigger to judge at a boundary, not to fire on at once: judge it (the `orchestrator` skill's `references/plugin-update.md` (§ A plugin update is a re-seat trigger)). When it touches your next stretch, re-seat then, once the gate holds |
+| Not authorised | The human path; never `orch-reseat` |
+
+Run it with `--dry-run` first when you are unsure of the arguments: it prints every command and runs none. A real
+run takes up to the three timeouts together (about 9.5 minutes at the defaults, 570 s: launch 120 + banner 120 + 30 +
+online 300); give the shell call a 600000 ms timeout. The command refuses a sum over 570 s (exit 2, `--dry-run`
+included), so keep any override's total under that. The gate's and the poll's own calls ride on top (up to 100 s when
+every one hangs), so a very slow run can still outlive the shell call: see the background row below.
+
+```
+orch-reseat --dir <records> --workspace <your workspace id> --agent <preset> --model <full model id> \
+  --prompt-file <continuation> --token <yours> --no-background-tasks
+```
+
+Pass the model as a full id, so the successor runs on the model the next stretch needs, never on whatever default the
+launcher has.
+
+## After `reseating`: you only read back
+
+`orch-reseat` writes `reseating` (with the bound and your terminal id), launches the successor, and waits until both
+the successor's screen shows the Claude Code banner **and** the address file shows a new epoch at `state: online`.
+That read-back is your last act. From the moment `reseating` is written:
+
+- **Act on nothing.** No `claim`, no `done`, no dispatch, no reply to a seat, no `address set`. Your claims are
+  refused anyway; a reply or a dispatch isn't, which is exactly why you mustn't send one.
+- **Never reclaim `online`,** not even to back out of a launch that seems to have failed. A successor you can't see
+  may be booting, and two `online` holders is the split-brain.
+- **Never launch a second successor** and never close the successor's terminal.
+- **Don't close your own terminal.** The successor closes it through its pane, after it is online.
+
+| `orch-reseat` exit | Meaning | Do this |
+| --- | --- | --- |
+| 0 | Successor online at a new epoch | End your turn. Issue nothing further, not even a `done` you forgot: the successor reconciles it. **Your reply's LAST line is your continuation's absolute path, nothing after it:** your successor closes your terminal by what it finds: that path as your finished turn's last line, or the address naming your terminal and your successor online (the hand-over path), so keep the path last either way |
+| 2 | Bad arguments (timeouts summing past 570 s included), or a command missing from `PATH`; nothing was written | You are still online. Fix what the error names, or hold |
+| 3 | The gate refused; nothing was written | You are still online. Fix what the refusal names, or hold |
+| 4 | Launched, but the read-back failed (no banner, or no new epoch in time); or the `reseating` write timed out and its outcome could not be read, or another session now holds the address (nothing was launched) | Leave `reseating` standing. Tell your partner in your own reply (not a message to a seat): the successor's terminal id (none if nothing was launched), the item paths anyone is waiting on, and that the bound runs out at `since + bound_minutes`. Print your continuation's path last. Then stop |
+| 5 | The launch command failed, or hung past `--launch-timeout` (default 120 s) | As for 4: leave `reseating`, tell your partner, stop |
+| none: the shell call reports it is still running in the background | The call outlived its limit | Do nothing else. Treat its eventual exit by this table, and never start a second `orch-reseat` |
+
+**A seat asking you a question during the hand-over gets no answer from you,** however easy it is. Its question is
+an inbox item; the successor answers it. If nobody comes online in time, the seat's `wait-online` exits 2 at the bound
+and the seat escalates to your partner itself.
+
+## The successor's boot
+
+The successor is a fresh session reading your continuation. It boots in this order (online before the close), and
+needs no `paradev-adapter` text for it:
+
+1. `orch-boot --dir <records> --name <name> --ref <ref> --live-seats <n>`, the name and ref from the first line of
+   `ListAgents` (`This session is <name> [<ref>]`). It mints the token, goes online and reads the inbox and the
+   questions; process what it prints as `orchestrator` § *The inbox and the address file* says (`reconcile` rows
+   included; `answered` and `orphan-withdrawn` question rows are acted on like `reconcile` items). Exit 3: re-read and
+   stop.
+2. `orch-own-workspace --dir <records> --continuation <your continuation's path> --domain <domain> --wait 240`, with
+   the Bash call's timeout above the wait (300000 ms). It reads your own workspace and classifies your predecessor's
+   terminal. Act on each `->` and `close:` line: it prints the close command, never runs it, and the close is done
+   only when a run prints no `close:` and no `running` line. Report every `report:`, `other terminal` and `dead pane`
+   line to your partner. Never message a predecessor. A `finished` close has two independent paths, and its `by:` line says which. By
+   `screen`: the predecessor's last turn began before your online stamp and ended within five minutes after it, while
+   the stamp is under 12 hours old, with the continuation path on its screen (a feedback survey line pair after the
+   `✻` line is accepted). By `hand-over`: the address's `prev_terminal` names the predecessor (the Me line alone does
+   not), the address is `online` for your session id (`$CLAUDE_CODE_SESSION_ID`, or `--session`) and its `handover_since` (the
+   time your token went online over the reseating) is under an hour ago,
+   and its screen is not running and ends idle at the input box on two reads a few seconds apart; the text above the
+   box is ignored. An exit 4 or 5 predecessor is closed this way once you are online, which is what it was waiting
+   for; a model-change re-seat by hand or a hand-written hand-over, with no `prev_terminal`, still needs the screen
+   path. What neither path closes reads `other` (its `reason:` and `hand-over:` lines say why) and goes to your
+   partner to close. Accepted risk: an owner who resumes the predecessor and leaves it idle at the prompt within the
+   hour of the hand-over (`handover_since`, which no later write moves) has it closed. An address
+   with a `prev_terminal` and no `handover_since` (written before the field) gets the screen path only.
+3. `orch-workspace-mark --dir <records> --token <yours>`, after applying any name or tag fix it printed.
+
+## The bound
+
+`reseat_bound_minutes` (this plugin's `userConfig`) is how long a `reseating` may stand before seats stop waiting.
+`orch-reseat` writes it to the address file. If your partner set a value other than the default, pass it as
+`--bound-minutes`: a configured option may not reach the command. Past it, each waiting seat's `orch-inbox address wait-online` exits 2 and
+the seat tells your partner. Nobody else extends it or resets it.
+
+## Red flags: you are about to break split-brain
+
+- "The question is easy, I'll just answer it" while `reseating` is written
+- "The read-back failed, so I'll set myself online again"
+- "The task is obviously hung, I'll stop it so the gate passes"
+- "I still have headroom, one `done` won't hurt" after the successor is online
+- "The plugin ships the command, so I'm allowed to use it"
+- "Let me finish this stage before I re-seat" at the HARD STOP tier
+
+## Common mistakes
+
+| Rationalisation | Reality |
+| --- | --- |
+| "Seats are waiting; my partner would want me to re-seat" | Only a standing authorisation in the policy says so. Reports wait on disk |
+| "I'll roll back to `online` since the successor never started" | You can't know it never started. Leave `reseating`; your partner decides |
+| "Killing a hung monitor is cleanup" | It manufactures the gate. Hold and tell your partner |
+| "I'll message the successor about the leftover claim" | It lists it as `reconcile` itself. Your message is one more act after you stopped being the orchestrator |
+| "I'll close my own terminal to tidy up" | The successor closes it through the pane once it is online; closing it first loses your read-back |

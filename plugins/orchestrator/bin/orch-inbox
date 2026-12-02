@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""orch-inbox: the disk inbox and the orchestrator's address file. Every command takes --dir <records dir>.
+
+  write --from <seat> --file <report|->     publish a report; prints the item's absolute path (a seat's
+                                            message carries it as the first line). Refused (exit 3, one line)
+                                            when the effort is closed: report to your partner instead. Waits
+                                            while the records lock is held exclusively
+  list                                      pending items oldest first, then `reconcile` items an older epoch
+                                            claimed but never marked done
+  claim <item> --token <t>                  take an item (holder's token, state online); prints its new path
+  done <item> --token <t>                   mark a claimed item acted on. On exit 3 both print, on stderr after the
+                                            refusal, one `->` line saying what to do for its cause
+  address get [--token <t>]                 print the address (`legacy: true` for a tokenless file). It never prints
+                                            the fencing token. With --token it adds `holder: yes|no`: whether <t> is
+                                            the token on the address
+  address set --token <t> --epoch <expected> --state online|reseating|closed
+              [--name n] [--ref r] [--session s] [--bound-minutes m] [--prev-terminal id] [--reopen]
+                                            compare-and-swap on the epoch; a new token going online increments it,
+                                            must pass --name, and drops the old ref unless it passes its own; the
+                                            holder can't go back online from reseating (exit 3). --session is the
+                                            Claude Code session id (one token); a new holder passing none drops it.
+                                            `closed` (the holder, from online) is refused while an item is pending
+                                            or claimed and not done, or an answered question is not acted on.
+                                            Nothing leaves `closed` except a new token going online with --reopen
+  address rename --token <t> --name <n> [--ref r] [--session s]
+                                            the holder, while online, changes its name and ref (no --ref drops
+                                            the old one); the epoch and `since` stay
+  address wait-online [--interval s] [--bound-minutes m]
+                                            block until online (exit 0), or past the reseating bound or closed
+                                            (exit 2); --interval is seconds, above 0 and at most a day
+  token                                     print a fresh random token
+
+Exit codes: 0 done; 1 no address file (get); 2 bad input, or wait-online past its bound or with nobody to wait
+for; 3 refused (stale epoch, a token that isn't the holder's, not online, closed, or an item that can't move).
+"""
+import argparse
+import binascii
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+
+from orchlib import address, bootrows, inbox  # noqa: E402
+
+EXIT_MISSING = 1
+EXIT_BAD = 2
+EXIT_REFUSED = 3
+MAX_POLL_SECONDS = 86400
+
+
+def records_dir(args):
+    path = os.path.abspath(args.dir)
+    if not os.path.isdir(path):
+        raise address.BadInput("--dir is not a directory: %s" % args.dir)
+    return path
+
+
+def cmd_write(args):
+    if args.file == "-":
+        data = sys.stdin.buffer.read()
+    else:
+        with open(args.file, "rb") as fh:
+            data = fh.read()
+    print(inbox.write_item(records_dir(args), args.seat, data,
+                           log=lambda m: sys.stderr.write("orch-inbox: %s\n" % m)))
+    return 0
+
+
+def cmd_list(args):
+    for kind, path, epoch in inbox.list_items(records_dir(args)):
+        print(bootrows.inbox_row(kind, path, epoch))
+    return 0
+
+
+def cmd_claim(args):
+    print(inbox.claim(records_dir(args), args.item, args.token))
+    return 0
+
+
+def cmd_done(args):
+    print(inbox.done(records_dir(args), args.item, args.token))
+    return 0
+
+
+def cmd_get(args):
+    addr = address.read(records_dir(args))
+    if addr is None:
+        sys.stderr.write("orch-inbox: no address file at %s\n" % address.address_path(records_dir(args)))
+        return EXIT_MISSING
+    print("name: %s" % addr["name"])
+    print("state: %s" % (addr["state"] or "unknown"))
+    # The fencing token is never printed: every seat runs `get` before a send, and only a holder needs the token.
+    for key in ("ref", "epoch", "since", "bound_minutes", "prev_terminal", "session",
+                "handover_since"):
+        if addr.get(key) is not None and not (key == "epoch" and addr["legacy"]):
+            print("%s: %s" % (key, addr[key]))
+    for key, value in addr["extra"]:
+        print("%s: %s" % (key, value))
+    if addr["legacy"]:
+        print("legacy: true")
+    # Last, so a `holder:` line smuggled into the file as an unknown key can't be the one a reader keeps.
+    if args.token is not None:
+        print("holder: %s" % ("yes" if addr["token"] is not None and args.token == addr["token"] else "no"))
+    return 0
+
+
+def cmd_set(args):
+    if args.state == "closed":
+        given = [flag for flag, value in (("--name", args.name), ("--ref", args.ref), ("--session", args.session),
+                                          ("--prev-terminal", args.prev_terminal), ("--reopen", args.reopen or None),
+                                          ("--bound-minutes", args.bound_minutes))
+                 if value is not None]
+        if given:
+            raise address.BadInput("--state closed takes only --token and --epoch (not %s)" % ", ".join(given))
+        new = inbox.close_address(records_dir(args), args.token, args.epoch)
+    else:
+        new = address.set_state(
+            records_dir(args), token=args.token, expected_epoch=args.epoch, state=args.state, name=args.name,
+            bound_minutes=args.bound_minutes, prev_terminal=args.prev_terminal, ref=args.ref,
+            session=args.session, reopen=args.reopen,
+        )
+    print("epoch: %d" % new["epoch"])
+    print("state: %s" % new["state"])
+    return 0
+
+
+def cmd_rename(args):
+    new = address.rename(records_dir(args), args.token, args.name, ref=args.ref, session=args.session)
+    print("name: %s" % new["name"])
+    if new.get("ref"):
+        print("ref: %s" % new["ref"])
+    print("epoch: %d" % new["epoch"])
+    return 0
+
+
+def cmd_wait(args):
+    return address.wait_online(
+        records_dir(args), interval=args.interval, bound_minutes=args.bound_minutes,
+        log=lambda m: sys.stderr.write("orch-inbox: %s\n" % m),
+    )
+
+
+def cmd_token(args):
+    print(binascii.hexlify(os.urandom(16)).decode("ascii"))
+    return 0
+
+
+def positive_int(text):
+    value = int(text)
+    if value <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return value
+
+
+def poll_seconds(text):
+    """A poll interval: a positive number of seconds, at most a day. Zero would spin, and a negative, non-finite or
+    larger one makes the sleep itself fail."""
+    try:
+        value = float(text)
+    except ValueError:
+        value = None
+    if value is None or not (0 < value <= MAX_POLL_SECONDS):
+        raise argparse.ArgumentTypeError("must be a number of seconds above 0 and at most %d, got %r"
+                                         % (MAX_POLL_SECONDS, text))
+    return value
+
+
+def parser():
+    top = argparse.ArgumentParser(prog="orch-inbox", description="The disk inbox and the orchestrator's address.")
+    sub = top.add_subparsers(dest="cmd", required=True)
+
+    def add(name, func, parent=sub, needs_dir=True):
+        p = parent.add_parser(name)
+        if needs_dir:
+            p.add_argument("--dir", required=True, help="the records dir")
+        p.set_defaults(func=func)
+        return p
+
+    p = add("write", cmd_write)
+    p.add_argument("--from", dest="seat", required=True)
+    p.add_argument("--file", required=True)
+    add("list", cmd_list)
+    for name, func in (("claim", cmd_claim), ("done", cmd_done)):
+        p = add(name, func)
+        p.add_argument("item")
+        p.add_argument("--token", required=True)
+    add("token", cmd_token, needs_dir=False)
+
+    addr = sub.add_parser("address").add_subparsers(dest="addr_cmd", required=True)
+    p = add("get", cmd_get, parent=addr)
+    p.add_argument("--token", help="add `holder: yes|no`: whether this is the token on the address")
+    p = add("set", cmd_set, parent=addr)
+    p.add_argument("--token", required=True)
+    p.add_argument("--epoch", type=int, required=True, help="the epoch you last read (CAS)")
+    p.add_argument("--state", choices=address.STATES, required=True)
+    p.add_argument("--name")
+    p.add_argument("--ref", help="your session's ref, from ListAgents line 1: `<name> [<ref>]`, without brackets")
+    p.add_argument("--session", help="the Claude Code session id ($CLAUDE_CODE_SESSION_ID), one token")
+    p.add_argument("--bound-minutes", type=positive_int)
+    p.add_argument("--prev-terminal")
+    p.add_argument("--reopen", action="store_true",
+                   help="go online over a closed address (a new token, the epoch +1): the partner's call only")
+    p = add("rename", cmd_rename, parent=addr)
+    p.add_argument("--token", required=True)
+    p.add_argument("--name", required=True)
+    p.add_argument("--ref", help="the new ref, without brackets; leave off to drop the old one")
+    p.add_argument("--session", help="the new Claude Code session id; leave off to keep the one on file")
+    p = add("wait-online", cmd_wait, parent=addr)
+    p.add_argument("--interval", type=poll_seconds, default=10.0,
+                   help="seconds between reads, above 0 and at most a day (default 10)")
+    p.add_argument("--bound-minutes", type=positive_int, help="used only when the file carries no bound")
+    return top
+
+
+def main(argv):
+    args = parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except address.Refused as exc:
+        sys.stderr.write("orch-inbox: refused: %s\n" % exc)
+        step = inbox.NEXT_STEP.get(exc.cause) if args.cmd in ("claim", "done") else None
+        if step:
+            sys.stderr.write(step + "\n")
+        return EXIT_REFUSED
+    except (address.BadInput, OSError) as exc:
+        sys.stderr.write("orch-inbox: %s\n" % exc)
+        return EXIT_BAD
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

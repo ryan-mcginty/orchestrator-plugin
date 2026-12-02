@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""orch-questions: questions for the partner, on disk, and the footer's count of them.
+
+  add --dir <records> --token <t> --file <json|-> [--blocking] [--context <text>]
+                                            record one question (the form's own shape: question, header, options,
+                                            multiSelect false); prints the path, and on stderr its next steps (the
+                                            notify step when it blocks or the footer is not seen). The holder only
+  list --dir <records>                      open questions oldest first, then `answered` rows (act on them, then
+                                            `acted`) and `orphan-withdrawn` rows (say what was taken, then `acted`)
+  list --dir <records> --count              one integer: how many open questions, by the footer's own name scan (an
+                                            unreadable file counts); takes no lock and writes nothing
+  list --all [--root <dir>]                 one row per domain under the records root that has open questions
+  answer <id|path> --dir <records> --token <t> --choice <label> [--other] [--notes <text>]
+  acted <id|path> --dir <records> --token <t>
+  withdraw <id|path> --dir <records> --reason <text> (--token <t> | --orphan)
+                                            --orphan is the partner's word for an orchestrator that is gone, allowed
+                                            on any domain (online included); the reason says whose word it is
+  notified <id|path> --dir <records> --token <t>
+                                            mark first, push second: on exit 3 a `->` line on stderr says why (skip
+                                            the push, or stop)
+  how --dir <records> [--blocking] --live-seats <n>
+                                            line 1: form | disk | disk+notify; line 2: the footer's state with its age;
+                                            line 3: the partner's mode and its source (`mode: <mode> (<source>)`).
+                                            Live seats = every roster seat not retired. On stderr, `->` lines: the
+                                            step for that way, and what each note means
+  mode --dir <records> [--token <t> (--set <auto|footer|form> | --toggle)]
+                                            read the ask mode (`mode: <mode> (<source>)`), or switch it. Switching is
+                                            the partner's: `/orch-ask` runs it. The orchestrator runs it only on the
+                                            partner's explicit word naming the mode, never on its own. --toggle goes
+                                            auto <-> footer, and from form or ? to auto. The holder only (exit 3
+                                            names who holds the address)
+  count                                     the footer segment (a status line's payload on stdin); exit 0 always
+  snippet [--payload-var <name>] [--leading-newline]
+                                            the sh lines that add the segment to a status-line script (printed, never
+                                            written)
+
+Exit codes: 0 done; 2 bad input; 3 refused (a token that isn't the holder's, a state that forbids it, a question
+that isn't where the command needs it).
+"""
+import sys
+
+# `count` runs on every status-line render: it must import nothing but the light count module, so the rest loads
+# only after the subcommand is known.
+if len(sys.argv) > 1 and sys.argv[1] == "count":
+    import os
+
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
+    from orchlib import questioncount
+
+    sys.exit(questioncount.main(sys.argv[2:]))
+
+import argparse  # noqa: E402
+import os  # noqa: E402
+import time  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+
+from orchlib import address, bootrows, questioncount, questions  # noqa: E402
+
+EXIT_BAD = 2
+EXIT_REFUSED = 3
+
+
+def records_dir(args):
+    path = os.path.abspath(args.dir)
+    if not os.path.isdir(path):
+        raise address.BadInput("--dir is not a directory: %s" % args.dir)
+    return path
+
+
+def cmd_add(args):
+    import json
+    if args.file == "-":
+        text = sys.stdin.read()
+    else:
+        with open(args.file, encoding="utf-8") as fh:
+            text = fh.read()
+    try:
+        question = json.loads(text)
+    except ValueError as exc:
+        raise address.BadInput("the question file is not JSON: %s" % exc)
+    records = records_dir(args)
+    path = questions.add(records, args.token, question, blocking=args.blocking, context=args.context)
+    print(path)
+    root = questioncount.records_root(os.environ)
+    if root is None:
+        sys.stderr.write("footer: will NOT show this (no records root found)\n")
+    elif os.path.dirname(os.path.realpath(records)) != root:
+        sys.stderr.write("footer: will NOT show this (the footer reads the records root %s)\n" % root)
+    for step in questions.add_steps(records, path, args.blocking):
+        sys.stderr.write(step + "\n")
+    return 0
+
+
+def cmd_list(args):
+    now = time.time()
+    if args.all and args.count:
+        raise address.BadInput("--count takes --dir, not --all")
+    if args.all:
+        root = args.root or questioncount.records_root(os.environ)
+        if not root or not os.path.isdir(root):
+            raise address.BadInput("no records root found: pass --root, or set the policy's records-root")
+        for dom in questioncount.scan(os.path.realpath(root)):
+            if dom.open_names or dom.unreadable:
+                oldest = questioncount.format_age(now - dom.oldest_epoch) if dom.oldest_epoch else "?"
+                print("domain %s name=%s state=%s open=%d oldest=%s%s" % (
+                    dom.name, dom.address_name or "none", dom.state or "none", len(dom.open_names), oldest,
+                    " unreadable" if dom.unreadable else ""))
+        return 0
+    if not args.dir:
+        raise address.BadInput("--dir is required (or --all)")
+    records = records_dir(args)
+    if args.count:
+        try:
+            print(questioncount.count_open(records))
+        except OSError as exc:
+            raise address.BadInput("cannot list the open questions: %s" % exc)
+        return 0
+    for _kind, lines in bootrows.question_rows(records, now):
+        for line in lines:
+            print(line)
+    return 0
+
+
+def cmd_answer(args):
+    print(questions.answer(records_dir(args), args.item, args.token, args.choice, notes=args.notes, other=args.other))
+    return 0
+
+
+def cmd_acted(args):
+    print(questions.acted(records_dir(args), args.item, args.token))
+    return 0
+
+
+def cmd_withdraw(args):
+    print(questions.withdraw(records_dir(args), args.item, args.reason, token=args.token, orphan=args.orphan))
+    sys.stderr.write(questions.MARK_STEP + "\n")
+    return 0
+
+
+def cmd_notified(args):
+    questions.mark_notified(records_dir(args), args.item, args.token)
+    return 0
+
+
+def cmd_how(args):
+    records = records_dir(args)
+    lines = questions.how(records, args.blocking, args.live_seats)
+    for line in lines:
+        print(line)
+    sys.stdout.flush()
+    for step in questions.how_steps(records, lines, args.blocking):
+        sys.stderr.write(step + "\n")
+    return 0
+
+
+def cmd_mode(args):
+    records = records_dir(args)
+    if args.set is None and not args.toggle:
+        mode, source = questioncount.ask_mode(os.environ, records)
+        print("mode: %s (%s)" % (mode, source))
+        return 0
+    if not args.token:
+        raise address.BadInput("mode --set and --toggle need --token (the holder's)")
+    if args.toggle:
+        mode = questions.toggle_mode(records, args.token)
+    else:
+        mode = questions.set_mode(records, args.token, args.set)
+    print("mode: %s (file)" % mode)
+    return 0
+
+
+def cmd_snippet(args):
+    from orchlib import questionsnippet
+    sys.stdout.write(questionsnippet.render(payload_var=args.payload_var, leading_newline=args.leading_newline))
+    return 0
+
+
+def nonneg_int(text):
+    value = int(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be zero or more")
+    return value
+
+
+def parser():
+    top = argparse.ArgumentParser(prog="orch-questions", description="Questions for the partner, on disk.")
+    sub = top.add_subparsers(dest="cmd", required=True)
+
+    def add(name, func, needs_dir=True):
+        p = sub.add_parser(name)
+        if needs_dir:
+            p.add_argument("--dir", required=True, help="the records dir")
+        p.set_defaults(func=func)
+        return p
+
+    p = add("add", cmd_add)
+    p.add_argument("--token", required=True)
+    p.add_argument("--file", required=True)
+    p.add_argument("--blocking", action="store_true")
+    p.add_argument("--context", help="what each answer unblocks, with pointers (a successor reads this)")
+    p = add("list", cmd_list, needs_dir=False)
+    p.add_argument("--dir")
+    p.add_argument("--all", action="store_true", help="every domain under the records root with open questions")
+    p.add_argument("--root", help="the records root (default: the policy's records-root)")
+    p.add_argument("--count", action="store_true", help="with --dir: print one integer, the open questions")
+    for name, func in (("answer", cmd_answer), ("acted", cmd_acted), ("withdraw", cmd_withdraw),
+                       ("notified", cmd_notified)):
+        p = add(name, func)
+        p.add_argument("item")
+        if name == "withdraw":
+            p.add_argument("--reason", required=True)
+            group = p.add_mutually_exclusive_group(required=True)
+            group.add_argument("--token")
+            group.add_argument("--orphan", action="store_true",
+                               help="the partner's word that the orchestrator is gone; no token")
+        else:
+            p.add_argument("--token", required=True)
+        if name == "answer":
+            p.add_argument("--choice", required=True)
+            p.add_argument("--other", action="store_true", help="the choice is free text, not an option label")
+            p.add_argument("--notes")
+    p = add("how", cmd_how)
+    p.add_argument("--blocking", action="store_true")
+    p.add_argument("--live-seats", type=nonneg_int, required=True,
+                   help="every roster seat not retired. The footer line says `seen` only when the status line ran "
+                        "in a pane whose session id matches this orchestrator's; that is not proof its row shows")
+    p = add("mode", cmd_mode)
+    p.add_argument("--token")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--set", help="one of %s" % ", ".join(questioncount.MODES))
+    group.add_argument("--toggle", action="store_true", help="auto <-> footer; from form or ? to auto")
+    p = add("snippet", cmd_snippet, needs_dir=False)
+    p.add_argument("--payload-var", help="the variable the script already read the payload into (default: read stdin)")
+    p.add_argument("--leading-newline", action="store_true",
+                   help="print a newline before the segment (for a script whose own output has no trailing newline)")
+    return top
+
+
+def main(argv):
+    args = parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except address.Refused as exc:
+        sys.stderr.write("orch-questions: refused: %s\n" % exc)
+        step = questions.NOTIFIED_NEXT.get(exc.cause) if args.cmd == "notified" else None
+        if step:
+            sys.stderr.write(step + "\n")
+        return EXIT_REFUSED
+    except (address.BadInput, OSError) as exc:
+        sys.stderr.write("orch-questions: %s\n" % exc)
+        return EXIT_BAD
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

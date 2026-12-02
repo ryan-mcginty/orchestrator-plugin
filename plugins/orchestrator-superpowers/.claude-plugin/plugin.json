@@ -1,0 +1,10 @@
+{
+  "name": "orchestrator-superpowers",
+  "description": "Preset for the orchestrator plugin: a role-to-skill map for users of the superpowers plugin.",
+  "author": {
+    "name": "Ryan McGinty"
+  },
+  "dependencies": [
+    "orchestrator"
+  ]
+}

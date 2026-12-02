@@ -1,0 +1,210 @@
+"""Seam configuration: thresholds from userConfig, and the auto-compact resolution.
+
+The thresholds live in exactly one place, the core plugin.json `userConfig` defaults. Claude Code exports a
+`CLAUDE_PLUGIN_OPTION_<KEY>` variable only for options that have been set (a fresh install exports none), so
+anything unset falls back to the default declared in the manifest.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+
+SOFT_VAR = "CLAUDE_PLUGIN_OPTION_SEAM_SOFT"
+HARD_VAR = "CLAUDE_PLUGIN_OPTION_SEAM_HARD"
+ENABLED_VAR = "CLAUDE_PLUGIN_OPTION_SEAM_WARN_ENABLED"
+
+
+def config_dir(env):
+    """The Claude config dir: $CLAUDE_CONFIG_DIR, else ~/.claude."""
+    return env.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+
+
+def global_config_path(env):
+    """Claude Code's global config file: $CLAUDE_CONFIG_DIR/.claude.json when that variable is set, else
+    ~/.claude.json. Both readers of the legacy autoCompactEnabled key use this one rule."""
+    return os.path.join(env.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~"), ".claude.json")
+
+
+def global_autocompact(env):
+    """(path, value) of the global config's autoCompactEnabled; value is None unless the key is a boolean."""
+    path = global_config_path(env)
+    data = _load_json(path)
+    value = data.get("autoCompactEnabled") if data is not None else None
+    return path, value if isinstance(value, bool) else None
+
+
+def _load_json(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def manifest_defaults(manifest_path):
+    """{'soft': int, 'hard': int, 'enabled': bool} from userConfig defaults; missing keys are absent. None if unreadable."""
+    data = _load_json(manifest_path)
+    if data is None:
+        return None
+    cfg = data.get("userConfig")
+    if not isinstance(cfg, dict):
+        return {}
+    out = {}
+    for name, key in (("seam_soft", "soft"), ("seam_hard", "hard")):
+        value = _positive_int(cfg.get(name, {}).get("default") if isinstance(cfg.get(name), dict) else None)
+        if value is not None:
+            out[key] = value
+    opt = cfg.get("seam_warn_enabled")
+    if isinstance(opt, dict) and isinstance(opt.get("default"), bool):
+        out["enabled"] = opt["default"]
+    return out
+
+
+def _positive_int(value):
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        number = int(value)
+    elif isinstance(value, str):
+        try:
+            number = int(value.strip())
+        except ValueError:
+            return None
+    else:
+        return None
+    return number if number > 0 else None
+
+
+def _bool(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text == "true":
+            return True
+        if text == "false":
+            return False
+    return None
+
+
+def thresholds(env, manifest_path):
+    """(soft, hard, enabled). A value is None only when neither the env nor the manifest supplies it.
+
+    `enabled` defaults to True when nothing says otherwise: the warning is on after a plain enable.
+    """
+    defaults = manifest_defaults(manifest_path) or {}
+    soft = _positive_int(env.get(SOFT_VAR))
+    hard = _positive_int(env.get(HARD_VAR))
+    enabled = _bool(env.get(ENABLED_VAR))
+    if soft is None:
+        soft = defaults.get("soft")
+    if hard is None:
+        hard = defaults.get("hard")
+    if enabled is None:
+        enabled = defaults.get("enabled", True)
+    return soft, hard, enabled
+
+
+def manifest_readable(manifest_path):
+    return manifest_defaults(manifest_path) is not None
+
+
+def managed_settings_path():
+    if sys.platform == "darwin":
+        return "/Library/Application Support/ClaudeCode/managed-settings.json"
+    return "/etc/claude-code/managed-settings.json"
+
+
+def file_identity(path):
+    """What makes two spellings one file. An existing file is its inode, which a symlink, a hard link and a case
+    variant on a case-insensitive volume all share. A file not created yet is its directory's inode and its casefolded
+    name, so a spelling that would create it is caught too (a case-sensitive volume can only over-match, never miss).
+    Anything else is its realpath."""
+    real = os.path.realpath(path)
+    try:
+        st = os.stat(real)
+        return ("file", st.st_dev, st.st_ino)
+    except OSError:
+        pass
+    try:
+        st = os.stat(os.path.dirname(real) or ".")
+        return ("entry", st.st_dev, st.st_ino, os.path.basename(real).casefold())
+    except OSError:
+        return ("path", real)
+
+
+def _truthy(value):
+    return isinstance(value, str) and value.strip().lower() in ("1", "true", "yes", "on")
+
+
+def autocompact_enabled(env, cwd=None, managed_path=None, legacy_path=None):
+    """True (on), False (off) or None (cannot tell).
+
+    Order: DISABLE_AUTO_COMPACT / DISABLE_COMPACT in the environment, then the `autoCompactEnabled` key in managed,
+    project-local, project and user settings (first file that sets it wins), then the legacy `.claude.json` key.
+    The caller's text may say auto-compact is off only when this returns False.
+    """
+    if _truthy(env.get("DISABLE_AUTO_COMPACT")) or _truthy(env.get("DISABLE_COMPACT")):
+        return False
+    cdir = config_dir(env)
+    sources = []
+    sources.append(managed_path if managed_path is not None else managed_settings_path())
+    project = env.get("CLAUDE_PROJECT_DIR") or cwd
+    if project:
+        sources.append(os.path.join(project, ".claude", "settings.local.json"))
+        sources.append(os.path.join(project, ".claude", "settings.json"))
+    sources.append(os.path.join(cdir, "settings.json"))
+    if legacy_path is None:
+        legacy_path = global_config_path(env)
+    sources.append(legacy_path)
+    for path in sources:
+        data = _load_json(path)
+        if data is not None and isinstance(data.get("autoCompactEnabled"), bool):
+            return data["autoCompactEnabled"]
+    return None
+
+
+# The personal policy's bullet rule. It lives here, in a light module, because the footer count reads one policy key
+# on every status-line render and must not import the settings writer; `settingsmerge` and `profilelines` use the same
+# functions, so a spelling one reads is a spelling all read.
+
+_POLICY_KEY = re.compile(r"^\s*[-*]\s+([^:]+?)\s*:")
+_POLICY_LINE = re.compile(r"^\s*[-*]\s+([^:]+?)\s*:\s*(.*)$")
+_BULLETISH = re.compile(r"^\s*([-*+]|\d+[.)])(\s|$)")
+
+
+def policy_key(line):
+    """The lower-cased key of a `- key: value` policy bullet (`*` also bullets), or None."""
+    match = _POLICY_KEY.match(line)
+    return match.group(1).strip().lower() if match else None
+
+
+def policy_groups(lines):
+    """[(key, [lines])]: a keyed bullet with the indented non-bullet lines that wrap it, or (None, [line]) for any
+    other line (an indented bullet, keyed or not, starts its own group). A continuation belongs to the bullet above
+    it, so the writer and the classifier treat a wrapped bullet as one unit."""
+    groups = []
+    for line in lines:
+        key = policy_key(line)
+        if (key is None and groups and groups[-1][0] is not None and line.strip()
+                and line[:1] in (" ", "\t") and not _BULLETISH.match(line)):
+            groups[-1][1].append(line)
+        else:
+            groups.append((key, [line]))
+    return groups
+
+
+def policy_values(text, keys=None):
+    """{key: value} for every keyed bullet of a policy text (only `keys` when given): the value is the bullet's text
+    after the colon with its wrapped continuation lines joined, stripped. The last bullet of a key wins."""
+    values = {}
+    for key, group in policy_groups((text or "").splitlines()):
+        if key is None or (keys is not None and key not in keys):
+            continue
+        match = _POLICY_LINE.match(group[0])
+        if match:
+            values[key] = " ".join([match.group(2).strip()] + [ln.strip() for ln in group[1:]]).strip()
+    return values

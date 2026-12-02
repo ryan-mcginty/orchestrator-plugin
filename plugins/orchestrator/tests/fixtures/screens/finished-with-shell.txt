@@ -1,0 +1,12 @@
+⏺ The review is paused on purpose; the report comes later. This message ends with a path.
+     
+  @@CONTINUATION@@
+
+✻ Sautéed for 6m 27s · done 6:36 AM · 1 shell still running
+               
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⎇ review/example-plan · 191k/1M (19%) · Model X
+  questions: 2 across 2
+  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage

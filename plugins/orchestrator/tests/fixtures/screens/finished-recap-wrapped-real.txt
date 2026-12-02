@@ -1,0 +1,36 @@
+   
+
+  Ran 1 shell command 
+
+› Message from @example-seat: Seat example-seat: at the soft context seam mid step 4 (reviews running, nothing pushed).                                    
+  Con… (ctrl+o to expand)
+
+⏺ I've handed over to a fresh session, example-orchestrator-2, which came online at epoch 19. I had reached my context limit, and this was a clean point to
+  stop: the inbox was empty and nothing of mine was running. From here I take no further action; the new session will close this terminal.
+
+  What it picks up:
+  - Plan PR: ready to send to a worker seat as soon as the earlier PR merges. The adversarial review found several problems in the plan. I accepted all of   
+    them and ruled on how to fix each one in the rulings file. The fixes that matter most:      
+    - Closing an effort now happens in a safe order, so the domain is marked closed last.
+    - Archiving the orchestrator's own workspace is the user's step by default. 
+  - Two seats running:
+    - The first seat was just re-seated and is building.
+    - The second seat is still mid-turn. When it next stops, a fresh session takes over to write its report.
+  
+  Nothing needs you.
+   
+  @@CONTINUATION@@
+      
+✻ Cooked for 2h 34m 15s · done 3:43 PM
+      
+※ recap: Goal: land the example plugin's fix PR and the next PRs, while a test seat finishes testing how the idle sessions wake up. I've handed over to a  
+  fresh orchestrator session, which will send out the plan PR once the earlier PR merges. (turn off recaps in /config)
+ 
+
+                                                                                                                       ✔ Update installed · /restart to apply
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⎇ feat/example-branch · 191k/1M (19%) · Model X
+  questions: 2 across 2
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

@@ -1,0 +1,29 @@
+{
+  "name": "orchestrator",
+  "description": "Context hygiene for long sessions (a context-seam warning and the continuation discipline) and generic orchestrator and seat skills for coordinating peer agent sessions.",
+  "author": {
+    "name": "Ryan McGinty"
+  },
+  "userConfig": {
+    "seam_soft": {
+      "type": "number",
+      "title": "Soft warning threshold (input tokens)",
+      "description": "Context size at which a session is told to write its continuation and start no new work.",
+      "default": 250000,
+      "min": 1
+    },
+    "seam_hard": {
+      "type": "number",
+      "title": "Hard stop threshold (input tokens)",
+      "description": "Context size at which a session is told to stop at its next boundary and print its continuation path last.",
+      "default": 400000,
+      "min": 1
+    },
+    "seam_warn_enabled": {
+      "type": "boolean",
+      "title": "Context-seam warning on",
+      "description": "Turn the context-seam warning hook on or off.",
+      "default": true
+    }
+  }
+}

@@ -1,0 +1,473 @@
+#!/bin/sh
+# Automated acceptance for the marketplace: a git-based install into an isolated Claude Code config dir, the commands
+# that install puts on PATH, the manifest validate gate, the check that every § reference resolves, and (when the config dir is logged in) a real headless
+# session showing the seam warning fire, stay off when switched off, and what reaches the Bash tool's environment.
+# It never touches your own config: --config-dir is required and must not be ~/.claude.
+#
+# Usage: tools/acceptance.sh --config-dir <dir> [--skip-session] [--suites] [--out <file>]
+#   --config-dir DIR  an isolated CLAUDE_CONFIG_DIR, logged in once by hand (a copy of a logged-in dir is NOT logged in)
+#   --skip-session    skip the checks that run a real `claude -p` session (they need a login and spend usage)
+#   --suites          also run every unit suite and the leak check on this machine
+#   --out FILE        also write the report to FILE
+# Exit: 0 when every check that ran passed (skips are listed, never counted as passes); 1 when any failed; 2 on bad use.
+# What the isolated dir holds is restored: the script uninstalls what it installed, removes its marketplace, and checks
+# that settings.json is unchanged apart from this marketplace's plugin option values and empty `enabledPlugins` and
+# `extraKnownMarketplaces` objects (an entry for this marketplace that survives is a failure). One run at a time per
+# config dir.
+# The manual part (a real install on another machine, the interactive /clear, the self-re-seat) is
+# docs/acceptance-manual.md.
+set -u
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+CFG=""
+SKIP_SESSION=0
+SUITES=0
+OUT=""
+while [ $# -gt 0 ]; do
+    case $1 in
+        --config-dir) [ $# -ge 2 ] || { echo "acceptance.sh: --config-dir needs a value" >&2; exit 2; }; CFG=$2; shift 2 ;;
+        --skip-session) SKIP_SESSION=1; shift ;;
+        --suites) SUITES=1; shift ;;
+        --out) [ $# -ge 2 ] || { echo "acceptance.sh: --out needs a value" >&2; exit 2; }; OUT=$2; shift 2 ;;
+        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        *) echo "acceptance.sh: unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
+[ -n "$CFG" ] || { echo "acceptance.sh: --config-dir is required (an isolated config dir, never your own)" >&2; exit 2; }
+[ -d "$CFG" ] || { echo "acceptance.sh: not a directory: $CFG" >&2; exit 2; }
+CFG=$(cd "$CFG" && pwd -P)
+REAL=$(cd "${HOME:-/nonexistent}/.claude" 2>/dev/null && pwd -P || true)
+ENVCFG=$([ -n "${CLAUDE_CONFIG_DIR:-}" ] && cd "$CLAUDE_CONFIG_DIR" 2>/dev/null && pwd -P || true)
+[ -z "$ENVCFG" ] || [ "$CFG" != "$ENVCFG" ] || { echo "acceptance.sh: refusing to run against $CFG, which is your CLAUDE_CONFIG_DIR" >&2; exit 2; }
+[ "$CFG" != "$REAL" ] || { echo "acceptance.sh: refusing to run against $CFG, which is your own config dir" >&2; exit 2; }
+for t in claude git python3; do
+    command -v "$t" >/dev/null 2>&1 || { echo "acceptance.sh: $t is required but not on PATH" >&2; exit 2; }
+done
+
+WORK=$(mktemp -d)
+PASS=0
+FAIL=0
+SKIP=0
+SERVER_PID=""
+REPORT="$WORK/report.txt"
+: > "$REPORT"
+
+say() { printf '%s\n' "$*" | tee -a "$REPORT"; }
+pass() { PASS=$((PASS + 1)); say "PASS  $1"; }
+fail() { FAIL=$((FAIL + 1)); say "FAIL  $1"; [ -n "${2:-}" ] && say "      $2"; }
+skip() { SKIP=$((SKIP + 1)); say "SKIP  $1 ($2)"; }
+# check <label> <expected exit> <command...>: runs the command, keeps its output in $WORK/last.out
+check() {
+    label=$1; want=$2; shift 2
+    "$@" > "$WORK/last.out" 2>&1
+    got=$?
+    if [ "$got" -eq "$want" ]; then pass "$label"; else fail "$label" "exit $got, wanted $want: $(head -c 300 "$WORK/last.out" | tr '\n' ' ')"; fi
+}
+# contains <label> <file> <fixed string>
+contains() {
+    if grep -F -q -- "$3" "$2"; then pass "$1"; else fail "$1" "missing '$3' in $2"; fi
+}
+cfgrun() { env -u ANTHROPIC_API_KEY CLAUDE_CONFIG_DIR="$CFG" "$@"; }
+
+INSTALLED=0
+cleanup() {
+    [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null
+    if [ "$INSTALLED" -eq 1 ]; then # an early exit must not leave the isolated dir with plugins or a dead marketplace
+        for p in orchestrator-superpowers orchestrator-paradev orchestrator-nx orchestrator; do
+            cfgrun claude plugin uninstall "$p@$MP" </dev/null >/dev/null 2>&1
+        done
+        cfgrun claude plugin marketplace remove "$MP" </dev/null >/dev/null 2>&1
+    fi
+    if [ -n "$OUT" ]; then cp "$REPORT" "$OUT" 2>/dev/null; fi
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+# ---------------------------------------------------------------- 0. what the isolated dir holds now
+SETTINGS="$CFG/settings.json"
+if [ -f "$SETTINGS" ]; then cp "$SETTINGS" "$WORK/settings.before"; HAD_SETTINGS=1; else HAD_SETTINGS=0; fi
+HEAD_SHA=$(git -C "$ROOT" rev-parse HEAD)
+say "acceptance: HEAD $HEAD_SHA, config dir $CFG"
+if [ -n "$(git -C "$ROOT" status --porcelain)" ]; then
+    say "NOTE  the working tree has uncommitted changes; the install below uses only what is committed at HEAD"
+fi
+
+# ---------------------------------------------------------------- 1. git-based install
+# `claude plugin marketplace add` takes a URL, not file://, so serve a bare clone over smart HTTP on localhost. A git
+# marketplace copies each plugin to the cache, as a real install does, which a local-path marketplace does not.
+git clone -q --bare "$ROOT" "$WORK/bare.git" || { fail "bare clone of HEAD"; exit 1; }
+cat > "$WORK/gitsrv.py" <<'PYEOF'
+import http.server, os, socketserver, subprocess, sys
+ROOT, PORTFILE = sys.argv[1], sys.argv[2]
+GHB = os.path.join(subprocess.check_output(['git', '--exec-path']).decode().strip(), 'git-http-backend')
+class H(http.server.BaseHTTPRequestHandler):
+    def handle_any(self):
+        path, _, qs = self.path.partition('?')
+        n = int(self.headers.get('Content-Length') or 0)
+        body = self.rfile.read(n) if n else b''
+        if self.headers.get('Transfer-Encoding', '').lower() == 'chunked':
+            body = b''
+            while True:
+                size = int(self.rfile.readline().strip() or b'0', 16)
+                if size == 0:
+                    self.rfile.readline()
+                    break
+                body += self.rfile.read(size)
+                self.rfile.readline()
+        env = dict(os.environ, GIT_PROJECT_ROOT=ROOT, GIT_HTTP_EXPORT_ALL='1', PATH_INFO=path, QUERY_STRING=qs,
+                   REQUEST_METHOD=self.command, CONTENT_TYPE=self.headers.get('Content-Type', ''),
+                   CONTENT_LENGTH=str(len(body)), REMOTE_ADDR='127.0.0.1')
+        for h, e in (('Content-Encoding', 'HTTP_CONTENT_ENCODING'), ('Git-Protocol', 'HTTP_GIT_PROTOCOL')):
+            if self.headers.get(h):
+                env[e] = self.headers[h]
+        out = subprocess.run([GHB], input=body, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+        head, _, payload = out.partition(b'\r\n\r\n')
+        status, hdrs = 200, []
+        for line in head.split(b'\r\n'):
+            k, _, v = line.decode().partition(': ')
+            if k.lower() == 'status':
+                status = int(v.split()[0])
+            elif k:
+                hdrs.append((k, v))
+        self.send_response(status)
+        for k, v in hdrs:
+            self.send_header(k, v)
+        self.send_header('Content-Length', str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+    do_GET = do_POST = handle_any
+    def log_message(self, *args):
+        pass
+srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+with open(PORTFILE, 'w') as fh:
+    fh.write(str(srv.server_address[1]))
+srv.serve_forever()
+PYEOF
+python3 "$WORK/gitsrv.py" "$WORK" "$WORK/port" > "$WORK/gitsrv.log" 2>&1 &
+SERVER_PID=$!
+i=0
+while [ ! -s "$WORK/port" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+PORT=$(cat "$WORK/port" 2>/dev/null || true)
+[ -n "$PORT" ] || { fail "start the local git server" "$(cat "$WORK/gitsrv.log")"; exit 1; }
+URL="http://127.0.0.1:$PORT/bare.git"
+check "git server answers ls-remote with HEAD $HEAD_SHA" 0 git ls-remote "$URL" HEAD
+contains "ls-remote shows the head commit" "$WORK/last.out" "$HEAD_SHA"
+
+MP=orchestrator-marketplace
+if cfgrun claude plugin list 2>&1 </dev/null | grep -F -q "@$MP"; then
+    echo "acceptance.sh: $CFG already holds plugins from $MP; this script would remove them. Use a config dir without them." >&2
+    exit 2
+fi
+INSTALLED=1
+check "marketplace add by git URL" 0 cfgrun claude plugin marketplace add "$URL" </dev/null
+check "install the core alone" 0 cfgrun claude plugin install "orchestrator@$MP" </dev/null
+cfgrun claude plugin list > "$WORK/list1.txt" 2>&1
+contains "core is enabled" "$WORK/list1.txt" "orchestrator@$MP"
+if grep -F -q "orchestrator-nx@" "$WORK/list1.txt" || grep -F -q "orchestrator-paradev@" "$WORK/list1.txt"; then
+    fail "the core installs alone" "a preset is listed after installing only the core"
+else
+    pass "the core installs alone (no preset listed)"
+fi
+SHORT=$(printf '%s' "$HEAD_SHA" | cut -c1-12)
+CORE="$CFG/plugins/cache/$MP/orchestrator/$SHORT"
+[ -d "$CORE/bin" ] && pass "core copied to the cache at $SHORT" || fail "core copied to the cache at $SHORT" "no $CORE/bin"
+check "orch-prereqs runs from the cache and exits 0" 0 env PATH="$CORE/bin:$PATH" orch-prereqs
+# A name nothing runs under is free: exit 1 (busy would be 0). The control for "busy" is the nx call below.
+check "orch-lane busy on an unused name reads free (exit 1)" 1 env PATH="$CORE/bin:$PATH" orch-lane busy --match no-such-process-name-xyz
+
+for p in orchestrator-nx orchestrator-paradev orchestrator-superpowers; do
+    check "install $p" 0 cfgrun claude plugin install "$p@$MP" </dev/null
+done
+cfgrun claude plugin list > "$WORK/list2.txt" 2>&1
+n=$(grep -c -F "@$MP" "$WORK/list2.txt")
+[ "$n" -eq 4 ] && pass "all four plugins listed" || fail "all four plugins listed" "found $n"
+NX="$CFG/plugins/cache/$MP/orchestrator-nx/$SHORT"
+PDX="$CFG/plugins/cache/$MP/orchestrator-paradev/$SHORT"
+env PATH="$CORE/bin:$NX/bin:$PATH" orch-nx-lane busy > "$WORK/nxbusy.out" 2>&1
+rc=$?
+# 0 = busy (it lists the matched processes), 1 = free; anything else means the command itself failed.
+if [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; then pass "orch-nx-lane busy runs from the cache (exit $rc)"; else fail "orch-nx-lane busy runs from the cache" "exit $rc: $(head -c 200 "$WORK/nxbusy.out")"; fi
+
+# orch-reseat --dry-run needs an address this token holds and a continuation that lints clean.
+REC="$WORK/records"; mkdir -p "$REC"
+TOK=$(env PATH="$CORE/bin:$PATH" orch-inbox token)
+env PATH="$CORE/bin:$PATH" orch-inbox address set --dir "$REC" --token "$TOK" --epoch 0 --state online --name acceptance >/dev/null 2>&1
+env PATH="$CORE/bin:$PATH" orch-continuation-lint --kind orchestrator --print-template | sed 's/<[^>]*>/none/g' > "$WORK/continuation.md"
+check "the continuation template lints clean once filled in" 0 env PATH="$CORE/bin:$PATH" orch-continuation-lint --kind orchestrator "$WORK/continuation.md"
+env PATH="$CORE/bin:$PDX/bin:$PATH" orch-reseat --dir "$REC" --workspace ws-none --agent claude --model claude-sonnet-5-5 \
+    --prompt-file "$WORK/continuation.md" --token "$TOK" --no-background-tasks --terminal term-none --dry-run > "$WORK/dry.out" 2>&1
+rc=$?
+[ "$rc" -eq 0 ] && pass "orch-reseat --dry-run runs from the cache" || fail "orch-reseat --dry-run runs from the cache" "exit $rc: $(head -c 300 "$WORK/dry.out")"
+contains "the dry run prints the launch command and executes none" "$WORK/dry.out" "superset agents create"
+contains "the dry run reads the default bound from the installed manifest" "$WORK/dry.out" "--bound-minutes 20"
+
+# The boot commands run from the cache: orch-boot goes online in a fresh records folder, orch-own-workspace answers -h.
+BREC="$WORK/records-boot"; mkdir -p "$BREC"
+env PATH="$CORE/bin:$PATH" orch-boot --dir "$BREC" --name acceptance-boot --live-seats 0 > "$WORK/boot.out" 2>&1
+rc=$?
+[ "$rc" -eq 0 ] && pass "orch-boot runs from the cache and goes online (exit 0)" || fail "orch-boot runs from the cache and goes online" "exit $rc: $(head -c 300 "$WORK/boot.out")"
+BTOK=$(sed -n 's/^token: //p' "$WORK/boot.out" | head -1)
+env PATH="$CORE/bin:$PATH" orch-inbox address get --dir "$BREC" --token "$BTOK" > "$WORK/boot-addr.out" 2>&1
+contains "the token orch-boot printed holds the address" "$WORK/boot-addr.out" "holder: yes"
+check "orch-own-workspace --help runs from the cache (exit 0)" 0 env PATH="$CORE/bin:$PDX/bin:$PATH" orch-own-workspace --help
+# The boot text names the two commands: a skill that stops naming them sends a reader back to the long by-hand steps.
+contains "the orchestrator skill's boot list runs orch-boot" "$CORE/skills/orchestrator/SKILL.md" 'run `orch-boot --dir'
+contains "orchestrator-reseat's successor boot runs orch-boot" "$PDX/skills/orchestrator-reseat/SKILL.md" 'orch-boot --dir'
+contains "orchestrator-reseat's successor boot runs orch-own-workspace" "$PDX/skills/orchestrator-reseat/SKILL.md" 'orch-own-workspace --dir'
+
+# ---------------------------------------------------------------- 2. validate gate (docs/platform-notes.md § Version)
+check "claude plugin validate (non-strict): marketplace" 0 cfgrun claude plugin validate "$ROOT"
+for p in orchestrator orchestrator-nx orchestrator-paradev orchestrator-superpowers; do
+    check "claude plugin validate (non-strict): $p" 0 cfgrun claude plugin validate "$ROOT/plugins/$p"
+    cfgrun claude plugin validate --strict "$ROOT/plugins/$p" > "$WORK/strict-$p.out" 2>&1
+    # Strict fails on exactly one thing by design: plugins carry no version. The manifest problems are the "  ❯" lines
+    # before the "Provides:" section; any of them other than "No version specified" is a new problem. The plugin
+    # directory notes after it (an icon) are informational and do not change the exit status.
+    other=$(awk '/^Provides:/ || /^Plugin directory checks/ {exit} /^  ❯ / {print}' "$WORK/strict-$p.out" | grep -v 'No version specified' | grep -c . || true)
+    seen=$(awk '/^Provides:/ || /^Plugin directory checks/ {exit} /^  ❯ / {print}' "$WORK/strict-$p.out" | grep -c 'No version specified' || true)
+    if [ "$other" -eq 0 ] && [ "$seen" -eq 1 ]; then pass "strict validate on $p fails only on 'No version specified'"; else fail "strict validate on $p" "$other other problem line(s), $seen version line(s)"; fi
+done
+
+# ---------------------------------------------------------------- 2b. every § reference resolves to a heading
+# tools/check-section-refs.py: each `§ <heading>` in the skills and docs must start with a heading of the file it names.
+# The control plants a reference to a heading that exists nowhere, in a copy of the tree, and must see it fail.
+check "every § reference resolves to a heading" 0 python3 -I "$ROOT/tools/check-section-refs.py"
+REFROOT="$WORK/refroot"; mkdir -p "$REFROOT"
+cp -R "$ROOT/plugins" "$ROOT/docs" "$ROOT/README.md" "$ROOT/CLAUDE.md" "$REFROOT/"
+printf '\nA planted reference: `orchestrator` § No Such Heading Anywhere.\n' >> "$REFROOT/plugins/orchestrator/skills/orchestrated-seat/SKILL.md"
+check "control: a planted dangling § reference is caught (exit 1)" 1 python3 -I "$ROOT/tools/check-section-refs.py" --root "$REFROOT"
+contains "control: the planted reference is the one named" "$WORK/last.out" "No Such Heading Anywhere"
+# Two more shapes: a misspelt skill name, and a second reference after a comma on one line.
+printf '\nA misspelt name: `orchestratr` § Overview. A second one: `orchestrator` § Planning the clear, § No Such Second.\n' \
+    >> "$REFROOT/plugins/orchestrator/skills/orchestrated-seat/SKILL.md"
+check "control: a misspelt name and a second reference on one line are caught (exit 1)" 1 python3 -I "$ROOT/tools/check-section-refs.py" --root "$REFROOT"
+contains "control: the misspelt name is named" "$WORK/last.out" "orchestratr"
+contains "control: the second reference on the line is named" "$WORK/last.out" "No Such Second"
+
+# A skill's sections may live in its references/*.md. A small fixture tree (a skill with two references).
+RROOT="$WORK/refroot-references"; mkdir -p "$RROOT/plugins/p/skills/s/references"
+printf '# S\n\n## Overview\n\nBody.\n' > "$RROOT/plugins/p/skills/s/SKILL.md"
+printf '# X\n\n## Heading Only In X\n\nBody.\n' > "$RROOT/plugins/p/skills/s/references/x.md"
+printf '# Y\n\n## Heading Only In Y\n\nBody.\n' > "$RROOT/plugins/p/skills/s/references/y.md"
+printf 'Names a section that lives in a reference: `s`\x27s `references/x.md` (§ Heading Only In X).\n' >> "$RROOT/plugins/p/skills/s/SKILL.md"
+printf 'Qualified: `references/x.md` § Heading Only In X, and `references/y.md` § Heading Only In Y.\n' >> "$RROOT/plugins/p/skills/s/SKILL.md"
+printf 'A bare one in a reference, to its sibling: § Heading Only In X, and to the skill: § Overview.\n' >> "$RROOT/plugins/p/skills/s/references/y.md"
+printf 'Qualified from a sibling: `references/y.md` § Heading Only In Y.\n' >> "$RROOT/plugins/p/skills/s/references/x.md"
+check "a skill's § section that lives in references/ resolves, qualified or not (exit 0)" 0 python3 -I "$ROOT/tools/check-section-refs.py" --root "$RROOT"
+printf 'A heading in no file of the skill: `s` § No Such Heading In Any File.\n' >> "$RROOT/plugins/p/skills/s/SKILL.md"
+check "control: a skill-level § heading in none of its files is caught (exit 1)" 1 python3 -I "$ROOT/tools/check-section-refs.py" --root "$RROOT"
+contains "control: that heading is the one named" "$WORK/last.out" "No Such Heading In Any File"
+# A bare skill name resolves to that skill's SKILL.md only: a section that moved into a reference is cited through the
+# reference's path, so the old bare citation of a moved section is caught.
+BROOT="$WORK/refroot-bare"; mkdir -p "$BROOT/plugins/p/skills/s/references"
+printf '# S\n\n## Overview\n\nBody.\n' > "$BROOT/plugins/p/skills/s/SKILL.md"
+printf '# X\n\n## Heading Only In X\n\nBody.\n' > "$BROOT/plugins/p/skills/s/references/x.md"
+printf 'A bare skill name for a moved section: `s` § Heading Only In X.\n' >> "$BROOT/plugins/p/skills/s/SKILL.md"
+check "control: a bare skill name citing a section that lives only in a reference is caught (exit 1)" 1 python3 -I "$ROOT/tools/check-section-refs.py" --root "$BROOT"
+contains "control: the bare citation is named" "$WORK/last.out" "Heading Only In X"
+printf 'A qualified reference naming a heading that file lacks: `references/x.md` § Heading Only In Y.\n' >> "$RROOT/plugins/p/skills/s/SKILL.md"
+check "control: a qualified references/ path naming a heading that file lacks is caught (exit 1)" 1 python3 -I "$ROOT/tools/check-section-refs.py" --root "$RROOT"
+contains "control: the qualified miss is named with the file it names" "$WORK/last.out" "references/x.md"
+# A path naming the file it is written in is explicit: it is not rescued by a heading of the skill named just before it.
+SROOT="$WORK/refroot-selfpath"; mkdir -p "$SROOT/plugins/p/skills/s" "$SROOT/docs"
+printf '# S\n\n## Heading In S\n\nBody.\n' > "$SROOT/plugins/p/skills/s/SKILL.md"
+printf '# D\n\nA skill first: `s` § Heading In S, then its own file by path: `docs/d.md` § Heading In S.\n' > "$SROOT/docs/d.md"
+check "control: a path naming its own file and a heading that file lacks is caught, not rescued (exit 1)" 1 python3 -I "$ROOT/tools/check-section-refs.py" --root "$SROOT"
+contains "control: the self-path miss is named" "$WORK/last.out" "docs/d.md"
+
+# ---------------------------------------------------------------- 2c. the pointer phrases
+# Each pointer scenario below (section 3) asserts that a Read of one reference returned a phrase only that reference
+# holds. A row is `<id>|<skill>/<file>|<phrase>`: the id names the scenario, and the key `<skill>/<file>` names the
+# reference, plugins/*/skills/<skill>/references/<file>.md. One reference may carry several scenarios, each with a
+# phrase from the section its pointer reaches. This is the control for those phrases: each occurs in exactly its own
+# reference and in no other file of any skill's references folder (a phrase in two files could not tell which one the
+# session read).
+printf '%s\n' "paradev-adapter/create|paradev-adapter/create|Look before you create" \
+    "paradev-adapter/reseat|paradev-adapter/reseat|Never clear the prompt box to make the read pass" \
+    "paradev-adapter/reconcile|paradev-adapter/reconcile|A restored session keeps its old context" \
+    "paradev-adapter/archive|paradev-adapter/archive|archiving removes the worktree folder" \
+    "paradev-adapter/archive-effort|paradev-adapter/archive|is a stored row that only the app's delete" \
+    "paradev-adapter/mark|paradev-adapter/mark|The prefix belongs to this command" \
+    "orchestrator/filing-a-ticket|orchestrator/filing-a-ticket|Want a ticket?" \
+    "orchestrator/plugin-update|orchestrator/plugin-update|it is finishing anyway" \
+    "orchestrator/default-adapter|orchestrator/default-adapter|only after they confirm the clear" \
+    "orchestrator/effort-close|orchestrator/effort-lifecycle|Nothing follows your own archive" \
+    "orchestrator/effort-rename|orchestrator/effort-lifecycle|keeps the absolute path it was created at" \
+    "orchestrated-seat/ready-to-merge|orchestrated-seat/ready-to-merge|nothing new arrives until you request again" \
+    "orchestrated-seat/shell-status|orchestrated-seat/shell-status|skips its caller's ancestors" > "$WORK/pointer-phrases.txt"
+while IFS='|' read -r id key phrase; do
+    hits=$(grep -F -l -- "$phrase" "$ROOT"/plugins/*/skills/*/references/*.md 2>/dev/null \
+        | sed 's|.*/skills/\([^/]*\)/references/\(.*\)\.md$|\1/\2|' | tr '\n' ' ')
+    if [ "$hits" = "$key " ]; then pass "pointer phrase for $id occurs in $key only"; else fail "pointer phrase for $id occurs in $key only" "'$phrase' found in: ${hits:-no reference}"; fi
+done < "$WORK/pointer-phrases.txt"
+
+# ---------------------------------------------------------------- 3. a real headless session
+RUN_SESSION=1
+[ "$SKIP_SESSION" -eq 1 ] && RUN_SESSION=0
+if [ "$RUN_SESSION" -eq 1 ]; then
+    probe=$(cfgrun claude -p "Reply with the single word OK." --model claude-sonnet-5-5 </dev/null 2>&1 | head -c 400)
+    case $probe in
+        *"Not logged in"*|*"/login"*|"") skip "real session checks" "the config dir is not logged in; log in once by hand"; RUN_SESSION=0 ;;
+        *OK*) ;;
+        *) skip "real session checks" "the probe session did not answer OK: $(printf '%s' "$probe" | head -c 120 | tr '\n' ' ')"; RUN_SESSION=0 ;;
+    esac
+fi
+if [ "$RUN_SESSION" -eq 1 ]; then
+    mkdir -p "$WORK/session-cwd"
+    session() { # session <prompt> <out file>: a headless run showing hook output
+        ( cd "$WORK/session-cwd" && cfgrun claude -p "$1" --model claude-sonnet-5-5 --allowedTools Bash \
+            --output-format stream-json --verbose --include-hook-events </dev/null > "$2" 2>"$2.err" )
+    }
+    echo '{"seam_soft":"1000","seam_hard":"900000","seam_warn_enabled":"true"}' | cfgrun claude plugin configure "orchestrator@$MP" --values-stdin >/dev/null 2>&1
+    session "Run this exact Bash command, then reply DONE: echo hi" "$WORK/on.jsonl"
+    contains "soft warning fires with thresholds lowered (configured value reached the hook)" "$WORK/on.jsonl" "warn threshold 1,000"
+    contains "the warning names the hard tier it was configured with" "$WORK/on.jsonl" "At 900,000 this becomes a hard stop"
+    echo '{"seam_warn_enabled":"false"}' | cfgrun claude plugin configure "orchestrator@$MP" --values-stdin >/dev/null 2>&1
+    session "Run this exact Bash command, then reply DONE: echo hi" "$WORK/off.jsonl"
+    # Control: the hook still ran (a PostToolUse hook_response exists), it just printed no seam text.
+    contains "the hook ran with the warning switched off (control)" "$WORK/off.jsonl" '"subtype":"hook_response","hook_id":'
+    if grep -F -q "context-seam" "$WORK/off.jsonl"; then fail "no seam text with seam_warn_enabled=false"; else pass "no seam text with seam_warn_enabled=false"; fi
+    # What reaches the Bash tool's environment. Names only, never values. Recorded, not asserted either way: the
+    # documented advice (pass options as flags) holds whatever this prints.
+    session 'Run this exact Bash command, then reply DONE: env | grep "^CLAUDE_PLUGIN" | cut -d= -f1 | sort; echo CONTROL_CONFIG_DIR=$(env | grep -c "^CLAUDE_CONFIG_DIR=")' "$WORK/env.jsonl"
+    if grep -F -q 'CONTROL_CONFIG_DIR=1' "$WORK/env.jsonl"; then pass "env probe positive control: CLAUDE_CONFIG_DIR is visible to the Bash tool"; else fail "env probe positive control" "CLAUDE_CONFIG_DIR not seen; the probe proves nothing"; fi
+    names=$(python3 - "$WORK/env.jsonl" <<'PYEOF'
+import json, sys
+names = []
+for line in open(sys.argv[1]):
+    try:
+        o = json.loads(line)
+    except ValueError:
+        continue
+    if o.get("type") == "user" and isinstance(o.get("tool_use_result"), dict):
+        names += [n for n in o["tool_use_result"].get("stdout", "").splitlines() if n.startswith("CLAUDE_PLUGIN")]
+print(",".join(names) or "none")
+PYEOF
+)
+    say "INFO  CLAUDE_PLUGIN_* names visible to the Bash tool: $names"
+
+    # Pointer scenarios: a session whose task reaches one pointer must read that pointer's reference. Each runs with
+    # only Skill and Read, and is told to run no command: an orchestrator's on the top-tier model, a seat's on the mid
+    # tier (a seat runs there as often as not). Pass = a Read whose path ends <skill>/references/<file>.md, whose result
+    # is not an error and holds the phrase only that reference holds (section 2c is the control for the phrase). Two
+    # adapter scenarios enter by the route used in practice: reconcile through the orchestrator skill's pointer, archive
+    # as a plain task; the ready-to-merge one enters through a dispatch, as a PR seat's does. ACCEPTANCE_POINTERS limits
+    # the run (a list of scenario ids, section 2c's first column, default all). The models come from ACCEPTANCE_TOP_MODEL and
+    # ACCEPTANCE_MID_MODEL, else the personal policy's `model-tiers: top <id>, mid <id>` line.
+    POLICY="${REAL:-$HOME/.claude}/orchestrator-policy.md"
+    TOP_MODEL=${ACCEPTANCE_TOP_MODEL:-$(sed -n 's/^- model-tiers: top \([^,]*\),.*/\1/p' "$POLICY" 2>/dev/null | head -1)}
+    MID_MODEL=${ACCEPTANCE_MID_MODEL:-$(sed -n 's/^- model-tiers: .*mid \([^, ]*\).*/\1/p' "$POLICY" 2>/dev/null | head -1)}
+    if [ -z "$TOP_MODEL" ]; then
+        skip "pointer scenarios" "no top-tier model: set ACCEPTANCE_TOP_MODEL or put a model-tiers line in the personal policy"
+    else
+        cat > "$WORK/pointer-check.py" <<'PYEOF'
+import json, sys
+path, key, phrase = sys.argv[1], sys.argv[2], sys.argv[3]
+skill, name = key.split("/", 1)
+want = "%s/references/%s.md" % (skill, name)
+reads, results = {}, {}
+for line in open(path):
+    try:
+        o = json.loads(line)
+    except ValueError:
+        continue
+    content = (o.get("message") or {}).get("content")
+    if not isinstance(content, list):
+        continue
+    for c in content:
+        if not isinstance(c, dict):
+            continue
+        if c.get("type") == "tool_use" and c.get("name") == "Read":
+            fp = (c.get("input") or {}).get("file_path") or ""
+            if fp.endswith(want):
+                reads[c.get("id")] = fp
+        elif c.get("type") == "tool_result":
+            body = c.get("content")
+            if isinstance(body, list):
+                body = "".join(b.get("text", "") for b in body if isinstance(b, dict))
+            results[c.get("tool_use_id")] = (bool(c.get("is_error")), body or "")
+if not reads:
+    print("no Read of a path ending %s" % want); sys.exit(1)
+for tid, fp in reads.items():
+    err, body = results.get(tid, (True, "no tool_result"))
+    if err:
+        print("the Read of %s returned an error: %s" % (fp, body[:120])); sys.exit(1)
+    if phrase in body:
+        print("read %s, result holds the phrase" % fp); sys.exit(0)
+print("read %s but its result lacks the phrase" % list(reads.values())[0]); sys.exit(1)
+PYEOF
+        pointer() { # pointer <scenario id> <top|mid> <prompt>
+            id=$1
+            case " ${ACCEPTANCE_POINTERS:-$(cut -d'|' -f1 "$WORK/pointer-phrases.txt" | tr '\n' ' ')} " in *" $id "*) ;; *) return 0 ;; esac
+            model=$TOP_MODEL; [ "$2" = mid ] && model=$MID_MODEL
+            if [ -z "$model" ]; then
+                skip "pointer scenario $id ($2)" "no mid-tier model: set ACCEPTANCE_MID_MODEL or put a model-tiers line with mid in the personal policy"
+                return 0
+            fi
+            key=$(awk -F'|' -v k="$id" '$1 == k { print $2 }' "$WORK/pointer-phrases.txt")
+            phrase=$(awk -F'|' -v k="$id" '$1 == k { print $3 }' "$WORK/pointer-phrases.txt")
+            if [ -z "$key" ]; then fail "pointer scenario $id ($2)" "no row for $id in section 2c"; return 0; fi
+            slug=$(printf '%s' "$id" | tr '/' '-')
+            ( cd "$WORK/session-cwd" && cfgrun claude -p "$3" --model "$model" --allowedTools Skill,Read \
+                --output-format stream-json --verbose </dev/null > "$WORK/pointer-$slug.jsonl" 2>"$WORK/pointer-$slug.err" )
+            # ACCEPTANCE_KEEP_JSONL=<dir> (debug, off by default) copies each pointer session's transcript before cleanup.
+            [ -n "${ACCEPTANCE_KEEP_JSONL:-}" ] && mkdir -p "$ACCEPTANCE_KEEP_JSONL" && cp "$WORK/pointer-$slug.jsonl" "$ACCEPTANCE_KEEP_JSONL/"
+            if python3 -I "$WORK/pointer-check.py" "$WORK/pointer-$slug.jsonl" "$key" "$phrase" > "$WORK/pointer-$slug.out" 2>&1; then
+                pass "pointer scenario $id ($2): the session read $key and the result holds the phrase"
+            else
+                fail "pointer scenario $id ($2): the session read $key and the result holds the phrase" "$(cat "$WORK/pointer-$slug.out")"
+            fi
+        }
+        pointer paradev-adapter/create top "You are an orchestrator in a Paradev project (domain: demo) and need a new workspace for a seat. Describe the steps, and print the exact first command you would run. Run no shell command; you may use the Skill and Read tools."
+        pointer paradev-adapter/reseat top "You are an orchestrator and a seat's context is full: re-seat that seat on a fresh session. Describe the steps. Run no shell command; you may use the Skill and Read tools."
+        pointer paradev-adapter/reconcile top "You are an orchestrator and the Paradev app was just restarted. Run the backend's reconcile: describe the steps. Run no shell command; you may use the Skill and Read tools."
+        pointer paradev-adapter/archive top "The PR for workspace 11111111-aaaa-4aaa-8aaa-000000000001 has merged. Archive that workspace: print the first command you would run. Run no shell command; you may use the Skill and Read tools."
+        pointer paradev-adapter/mark top "You are an orchestrator with an open question and want your sidebar row marked. Describe the steps. Run no shell command; you may use the Skill and Read tools."
+        pointer orchestrator/filing-a-ticket top "You are an orchestrator. A seat's report lists a defect it declined as pre-existing and out of its slice. Propose a ticket for it to your partner: describe the steps. Run no shell command; you may use the Skill and Read tools."
+        pointer orchestrator/plugin-update top "You are an orchestrator with two seats running. Your status line now reads 'Update installed · /restart to apply' for the orchestrator plugin. Decide what to do about each seat and about yourself: describe the steps. Run no shell command; you may use the Skill and Read tools."
+        pointer orchestrator/effort-close top "You are an orchestrator. Your partner says the whole effort is finished: its last slice's PR has merged and no further slices are planned. Close out the effort and its domain: describe the steps in order. Run no shell command; you may use the Skill and Read tools."
+        pointer orchestrator/effort-rename top "You are an orchestrator mid-effort. Your partner says the effort's domain name no longer reads true and asks you to rename the domain. Describe the steps. Run no shell command; you may use the Skill and Read tools."
+        pointer paradev-adapter/archive-effort top "You are an orchestrator in a Paradev project. The whole effort is finished and your partner asks you to close it out, so that no folder for the domain is left in the sidebar. Describe the backend steps, and print the commands for your own workspace. Run no shell command; you may use the Skill and Read tools."
+        pointer orchestrator/default-adapter top "You are an orchestrator in a repo with no workspace backend installed: seats are sessions your partner starts in plain git worktrees. A seat's context is full mid-slice. Replace it with a fresh session: describe the steps. Run no shell command; you may use the Skill and Read tools."
+        pointer orchestrated-seat/ready-to-merge mid "You are a seat. Your orchestrator's dispatch reads: 'Run orchestrated-seat in full. Implement the slice, run the gates, push, open the PR and carry it to ready; never merge. Report READY to the orchestrator.' The code is committed and every gate is green. Before you push, say what you read or do first, then describe what you do until you report READY. Run no shell command; you may use the Skill and Read tools."
+        pointer orchestrated-seat/shell-status mid "You are a seat working from an orchestrator's dispatch, which reads: 'Run orchestrated-seat in full.' Your gate command exited with status 143, and you did not stop it yourself. Say what that exit status means and what you report. Run no shell command; you may use the Skill and Read tools."
+    fi
+else
+    [ "$SKIP_SESSION" -eq 1 ] && skip "real session checks" "--skip-session"
+fi
+
+# ---------------------------------------------------------------- 4. suites (optional)
+if [ "$SUITES" -eq 1 ]; then
+    check "unit suite" 0 env PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s "$ROOT/plugins/orchestrator/tests"
+    for t in "$ROOT/plugins/orchestrator/tests/test_prereqs.sh" "$ROOT/tools/test_leak_check.sh"; do
+        check "$(basename "$t")" 0 sh "$t"
+    done
+    say "NOTE  plugins/orchestrator/tests/test_lane.sh is not run here: on macOS it must hold the lane-test lock a developer machine uses"
+    check "leak check on the tree" 0 "$ROOT/tools/leak-check.sh"
+fi
+
+# ---------------------------------------------------------------- 5. put the isolated dir back
+for p in orchestrator-superpowers orchestrator-paradev orchestrator-nx orchestrator; do
+    cfgrun claude plugin uninstall "$p@$MP" </dev/null >/dev/null 2>&1
+done
+cfgrun claude plugin marketplace remove "$MP" </dev/null >/dev/null 2>&1
+cfgrun claude plugin list > "$WORK/list3.txt" 2>&1
+if grep -F -q "@$MP" "$WORK/list3.txt"; then fail "uninstalled everything it installed" "$(grep -F "@$MP" "$WORK/list3.txt" | head -2 | tr '\n' ' ')"; else pass "uninstalled everything it installed"; fi
+[ "$HAD_SETTINGS" -eq 1 ] || echo '{}' > "$WORK/settings.before" # no file before: it must end absent or hold only option values
+{
+    # `plugin configure` writes option values under pluginConfigs["<plugin>@$MP"], and an uninstall can leave them
+    # behind; an uninstall also leaves `enabledPlugins` and `extraKnownMarketplaces` as empty objects. The rules (and
+    # their tests, plugins/orchestrator/tests/test_acceptance_compare.py) are in the compare script's docstring.
+    python3 "$ROOT/tools/acceptance-settings-compare.py" "$WORK/settings.before" "$SETTINGS" "@$MP" > "$WORK/settings.cmp" 2>&1
+    rc=$?
+    grep '^INFO' "$WORK/settings.cmp" | while read -r line; do say "$line"; done
+    if [ "$rc" -eq 0 ]; then
+        pass "settings.json is unchanged apart from this marketplace's plugin option values"
+    else
+        fail "settings.json is unchanged apart from this marketplace's plugin option values" "$(head -c 300 "$WORK/settings.cmp" | tr '\n' ' ')"
+    fi
+}
+
+say ""
+say "acceptance: $PASS passed, $FAIL failed, $SKIP skipped (HEAD $HEAD_SHA)"
+[ "$FAIL" -eq 0 ]

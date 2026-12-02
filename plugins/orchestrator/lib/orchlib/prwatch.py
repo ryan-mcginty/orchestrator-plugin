@@ -1,0 +1,599 @@
+"""Read a GitHub PR as facts pinned to a head (orch-pr-watch's read layer).
+
+Three calls per read (core GraphQL, branch activity, reviews), strict parsing, and no verdicts: a field the query asks
+for that is absent is a ParseFail, a failed `gh` call is a GhFail, and neither is ever read as a state. Only `mergedAt`
+means merged. `gh` stdout is the data. On a failing call stdout (parsed, never searched as text), stderr and the exit code
+classify the failure: a permanent one (`GhPermanentFail`: bad credentials, no access) ends a watch, any other is retried.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from urllib.parse import quote
+
+from . import ghrun
+from .prwatchstate import age as age_text, epoch as _epoch
+
+GH_TIMEOUT = 30
+REREAD_SPACING = 15
+REREAD_CAP = 60
+QUEUE_WAIT = 20
+MAX_PAGES = 10
+RED = ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR", "STALE")
+PASSING = ("SUCCESS", "NEUTRAL", "SKIPPED")
+STATUS_RED = ("FAILURE", "ERROR")
+
+
+class GhFail(Exception):
+    """A `gh` call failed (not installed, timed out, non-zero exit, not JSON): the read says nothing about the PR."""
+
+    not_installed = False  # set on the instance when `gh` itself could not be started
+    needs_confirm = False  # a permanent failure that is confirmed by a second read even on the first read (see _permanent)
+
+    def __init__(self, detail, stdout=None):
+        Exception.__init__(self, detail)
+        self.detail = detail
+        self.stdout = stdout
+
+
+class GhPermanentFail(GhFail):
+    """A `gh` call failed in a way retrying won't fix: the credentials can't read this repo (401, 403 without a rate
+    limit, missing scopes, SAML enforcement, REST 404, gh's authentication-required exit 4)."""
+
+
+class ParseFail(Exception):
+    """The response lacks a field the query asked for, or the PR does not exist."""
+
+    def __init__(self, detail):
+        Exception.__init__(self, detail)
+        self.detail = detail
+
+
+def clean(text, limit=60):
+    """Text from the forge, safe for one line: control characters and whitespace become `_`, cut to `limit`."""
+    text = "" if text is None else str(text)
+    return "".join("_" if (c.isspace() or ord(c) < 32 or 0x7F <= ord(c) < 0xA0) else c for c in text)[:limit]
+
+
+AUTH_REQUIRED_EXIT = 4  # `gh help exit-codes`: "If a command requires authentication, the exit code will be 4"
+_STATUS_LINE = re.compile(r"^gh: .+ \(HTTP (401|403|404)\)\s*$", re.MULTILINE)  # a message is required: `gh: HTTP 403` is not it
+_PERMANENT_PHRASES = ("has not been granted the required scopes", "SAML enforcement")
+
+
+def _permanent(rc, stderr, body):
+    """None, "hard" or "soft" for a failing exit. Called only after NOT_FOUND and the rate-limit test. stdout is read only
+    as parsed JSON: `errors[].type`, and a REST body's top-level `status` (a slurped list is unwrapped).
+    "hard": no retry will help (exit 4, 401, 403, missing scopes, SAML enforcement). "soft": permanent, but also what a
+    just-opened PR can answer for a moment (a REST 404, a per-field FORBIDDEN), so the watch confirms it with a second
+    read even on its first read. Any hard signal beats a soft one."""
+    hard = soft = False
+    for m in _STATUS_LINE.finditer(stderr):
+        hard, soft = hard or m.group(1) != "404", soft or m.group(1) == "404"
+    hard = hard or rc == AUTH_REQUIRED_EXIT or any(p in stderr for p in _PERMANENT_PHRASES)
+    for obj in ghrun._bodies(body):
+        errors = obj.get("errors")
+        if isinstance(errors, list):
+            for e in errors:
+                kind = e.get("type") if isinstance(e, dict) else None
+                hard, soft = hard or kind == "INSUFFICIENT_SCOPES", soft or kind == "FORBIDDEN"
+        else:
+            status = str(obj.get("status"))
+            hard, soft = hard or status in ("401", "403"), soft or status == "404"
+    return "hard" if hard else "soft" if soft else None
+
+
+def gh_json(argv, run, env=None):
+    """One `gh` call; stdout parsed as JSON. On a failing exit, in this order: NOT_FOUND is a ParseFail; a rate limit is
+    a plain GhFail (retry); a permanent failure (see `_permanent`) is a GhPermanentFail; anything else, a timeout, a
+    missing `gh` and unparsable output are plain GhFails (retry). Classified on the raw text, before `clean()`."""
+    proc, why = ghrun.run_gh(run, os.environ if env is None else env, argv, GH_TIMEOUT)
+    if proc is None:
+        exc = GhFail(why)
+        exc.not_installed = why == ghrun.NOT_FOUND
+        raise exc
+    out = proc.stdout or ""
+    if proc.returncode != 0:
+        try:
+            body = json.loads(out)
+        except ValueError:
+            body = None
+        errors = body.get("errors") if isinstance(body, dict) else None
+        if isinstance(errors, list) and any(isinstance(e, dict) and e.get("type") == "NOT_FOUND" for e in errors):
+            raise ParseFail("no such PR")
+        raw = (proc.stderr or "").strip()
+        detail = clean(raw, 200) or "gh exit %d" % proc.returncode
+        kind = None if ghrun.rate_limited(raw, body) else _permanent(proc.returncode, raw, body)
+        if kind:
+            exc = GhPermanentFail(detail, out)
+            exc.needs_confirm = kind == "soft"
+            raise exc
+        raise GhFail(detail, out)
+    try:
+        return json.loads(out)
+    except ValueError:
+        raise GhFail("not JSON")
+
+
+def need(obj, key, path):
+    if not isinstance(obj, dict) or key not in obj:
+        raise ParseFail("%s.%s" % (path, key) if path else key)
+    return obj[key]
+
+
+_QUEUE = ("mq:timelineItems(itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT,REMOVED_FROM_MERGE_QUEUE_EVENT],last:1)"
+          "{nodes{__typename ... on AddedToMergeQueueEvent{createdAt} ... on RemovedFromMergeQueueEvent{createdAt}}}")
+_NO_QUEUE = "mq:timelineItems(itemTypes:[REVIEW_REQUESTED_EVENT],last:0){nodes{__typename}}"
+_NODE = ("nodes{__typename ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$n)} "
+         "... on StatusContext{context state isRequired(pullRequestNumber:$n)}}")
+_CORE = (
+    "query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$n){"
+    " state mergedAt mergeable mergeStateStatus reviewDecision headRefOid headRefName"
+    " headRepository{nameWithOwner} author{login __typename}"
+    " baseRefName baseRefOid baseRef{target{oid}} mergeQueueEntry{state}"
+    " commits(last:100){totalCount nodes{commit{oid}}}"
+    " head:commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:100){totalCount"
+    " pageInfo{hasNextPage endCursor} " + _NODE + "}}}}}"
+    " reviewThreads(first:100){pageInfo{hasNextPage endCursor} nodes{isResolved}}"
+    " comments(last:100){nodes{databaseId body author{__typename login}}}"
+    " rr:timelineItems(itemTypes:[REVIEW_REQUESTED_EVENT],last:50){nodes{__typename ... on ReviewRequestedEvent{"
+    "createdAt requestedReviewer{__typename ... on User{login} ... on Bot{login} ... on Team{name} ... on Mannequin{login}}}}}"
+    " %s }}}")
+CORE_QUERY = _CORE % _QUEUE
+CORE_QUERY_NO_QUEUE = _CORE % _NO_QUEUE
+CONTEXTS_QUERY = (
+    "query($owner:String!,$repo:String!,$oid:GitObjectID!,$n:Int!,$after:String!){repository(owner:$owner,name:$repo){"
+    "object(oid:$oid){... on Commit{statusCheckRollup{contexts(first:100,after:$after){totalCount "
+    "pageInfo{hasNextPage endCursor} " + _NODE + "}}}}}}")
+THREADS_QUERY = (
+    "query($owner:String!,$repo:String!,$n:Int!,$after:String!){repository(owner:$owner,name:$repo){"
+    "pullRequest(number:$n){headRefOid reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} "
+    "nodes{isResolved}}}}}")
+
+
+class _Moved(Exception):
+    pass
+
+
+def _graphql(repo, n, run, env, query, extra=()):
+    owner, name = repo.split("/", 1)
+    argv = ["api", "graphql", "-f", "owner=" + owner, "-f", "repo=" + name, "-F", "n=%d" % n]
+    for k, v in extra:
+        argv += ["-f", "%s=%s" % (k, v)]
+    argv += ["-f", "query=" + query]
+    return gh_json(argv, run, env)
+
+
+def _pull_request(data, path="pullRequest"):
+    repo = ((data or {}).get("data") or {}).get("repository") if isinstance(data, dict) else None
+    pr = repo.get("pullRequest") if isinstance(repo, dict) else None
+    if not isinstance(pr, dict):
+        raise ParseFail("no such PR")
+    return pr
+
+
+def _context(node, path):
+    typename = need(node, "__typename", path)
+    if typename == "CheckRun":
+        for key in ("name", "status", "conclusion", "isRequired"):
+            need(node, key, path)
+        concl = node["conclusion"]
+        state = "red" if concl in RED else "pass" if concl in PASSING else "pend"
+        return {"name": node["name"], "state": state, "required": bool(node["isRequired"])}
+    if typename == "StatusContext":
+        for key in ("context", "state", "isRequired"):
+            need(node, key, path)
+        st = node["state"]
+        state = "red" if st in STATUS_RED else "pass" if st == "SUCCESS" else "pend"
+        return {"name": node["context"], "state": state, "required": bool(node["isRequired"])}
+    raise ParseFail("%s.__typename=%s" % (path, typename))
+
+
+def _checks(contexts):
+    if not contexts:
+        return {"kind": "none", "total": 0, "passing": 0, "pending": 0, "failing": 0, "red": []}
+    required = [c for c in contexts if c["required"]]
+    kind, counted = ("required", required) if required else ("all", contexts)
+    return {"kind": kind, "total": len(counted), "passing": sum(c["state"] == "pass" for c in counted),
+            "pending": sum(c["state"] == "pend" for c in counted), "failing": sum(c["state"] == "red" for c in counted),
+            "red": [c["name"] for c in counted if c["state"] == "red"]}
+
+
+def _page_info(conn, path):
+    info = need(conn, "pageInfo", path)
+    return need(info, "hasNextPage", path + ".pageInfo"), need(info, "endCursor", path + ".pageInfo")
+
+
+def _read_once(repo, n, run, env, with_queue):
+    pr = _pull_request(_graphql(repo, n, run, env, CORE_QUERY if with_queue else CORE_QUERY_NO_QUEUE))
+    p = "pullRequest"
+    for key in ("state", "mergedAt", "mergeable", "mergeStateStatus", "reviewDecision", "headRefOid", "headRefName",
+                "headRepository", "author", "baseRefName", "baseRefOid", "baseRef", "mergeQueueEntry", "commits", "head",
+                "reviewThreads", "comments", "rr", "mq"):
+        need(pr, key, p)
+    state, merged_at, head = pr["state"], pr["mergedAt"], pr["headRefOid"]
+    if state == "MERGED" and not merged_at:
+        raise ParseFail("pullRequest.mergedAt (state MERGED)")
+    head_repo = None if pr["headRepository"] is None else need(pr["headRepository"], "nameWithOwner", p + ".headRepository")
+    author = None if pr["author"] is None else need(pr["author"], "login", p + ".author")
+    base_tip = None
+    if pr["baseRef"] is not None:
+        target = need(pr["baseRef"], "target", p + ".baseRef")
+        base_tip = None if target is None else need(target, "oid", p + ".baseRef.target")
+    entry = None if pr["mergeQueueEntry"] is None else need(pr["mergeQueueEntry"], "state", p + ".mergeQueueEntry")
+    commits = need(pr["commits"], "nodes", p + ".commits")
+    total = need(pr["commits"], "totalCount", p + ".commits")
+    oids = [need(need(c, "commit", p + ".commits.nodes"), "oid", p + ".commits.nodes.commit") for c in commits]
+    # the head commit's checks
+    hn = need(pr["head"], "nodes", p + ".head")
+    if not hn:
+        raise ParseFail("pullRequest.head.nodes[0]")
+    commit = need(hn[0], "commit", p + ".head.nodes[0]")
+    roll = need(commit, "statusCheckRollup", p + ".head.nodes[0].commit")
+    contexts = []
+    if roll is not None:
+        conn = need(roll, "contexts", p + ".statusCheckRollup")
+        path = p + ".statusCheckRollup.contexts"
+        contexts += [_context(x, path + ".nodes") for x in need(conn, "nodes", path)]
+        more, cursor = _page_info(conn, path)
+        pages = 1
+        while more:
+            if pages >= MAX_PAGES:
+                raise ParseFail("more than 1000 contexts")
+            nxt = _graphql(repo, n, run, env, CONTEXTS_QUERY, (("oid", head), ("after", cursor)))
+            obj = need(need(need(nxt, "data", ""), "repository", "data"), "object", "data.repository")
+            if obj is None:
+                raise _Moved()
+            conn = need(need(obj, "statusCheckRollup", "object"), "contexts", "object.statusCheckRollup")
+            contexts += [_context(x, "contexts.nodes") for x in need(conn, "nodes", "contexts")]
+            more, cursor = _page_info(conn, "contexts")
+            pages += 1
+    # threads
+    unresolved = 0
+    conn = pr["reviewThreads"]
+    pages = 1
+    while True:
+        for t in need(conn, "nodes", p + ".reviewThreads"):
+            unresolved += 0 if need(t, "isResolved", p + ".reviewThreads.nodes") else 1
+        more, cursor = _page_info(conn, p + ".reviewThreads")
+        if not more:
+            break
+        if pages >= MAX_PAGES:
+            raise ParseFail("more than 1000 threads")
+        nxt = _pull_request(_graphql(repo, n, run, env, THREADS_QUERY, (("after", cursor),)))
+        if need(nxt, "headRefOid", p) != head:
+            raise _Moved()
+        conn = need(nxt, "reviewThreads", p)
+        pages += 1
+    comments = []
+    for c in need(pr["comments"], "nodes", p + ".comments"):
+        cid = need(c, "databaseId", p + ".comments.nodes")
+        body = need(c, "body", p + ".comments.nodes")
+        auth = need(c, "author", p + ".comments.nodes")
+        login = None if auth is None else need(auth, "login", p + ".comments.nodes.author")
+        typename = None if auth is None else need(auth, "__typename", p + ".comments.nodes.author")
+        comments.append({"id": cid, "bot": typename == "Bot", "slash": (body or "").lstrip().startswith("/"),
+                         "login": login})
+    requests = []
+    for e in need(pr["rr"], "nodes", p + ".rr"):
+        at = need(e, "createdAt", p + ".rr.nodes")
+        who = need(e, "requestedReviewer", p + ".rr.nodes")
+        login = None if who is None else (who.get("login") or who.get("name"))
+        if login:
+            requests.append({"login": login, "at": at})
+    queue_last = None
+    for e in need(pr["mq"], "nodes", p + ".mq"):
+        kind = {"AddedToMergeQueueEvent": "added", "RemovedFromMergeQueueEvent": "removed"}.get(need(e, "__typename", p + ".mq"))
+        if kind:
+            queue_last = {"type": kind, "at": need(e, "createdAt", p + ".mq.nodes")}
+    return {"state": state, "merged_at": merged_at, "mergeable": pr["mergeable"], "merge_state": pr["mergeStateStatus"],
+            "review_decision": pr["reviewDecision"], "head": head, "head_ref": pr["headRefName"], "head_repo": head_repo,
+            "author": author, "base_ref": pr["baseRefName"], "base_oid": pr["baseRefOid"], "base_tip": base_tip,
+            "checks": _checks(contexts), "unresolved": unresolved, "queue_entry": entry, "queue_last": queue_last,
+            "commits": oids, "commits_total": total, "comments": comments, "requests": requests}
+
+
+def read_core(repo, n, run, env=None, with_queue=True):
+    """The PR's facts from one GraphQL query (plus follow-up pages). A page whose head moved restarts the read once."""
+    try:
+        return _read_once(repo, n, run, env, with_queue)
+    except _Moved:
+        try:
+            return _read_once(repo, n, run, env, with_queue)
+        except _Moved:
+            raise GhFail("head moved while paging")
+
+
+# --- review facts and when the head arrived -------------------------------------------------------------------------
+
+def head_arrived(repo, core, run, env=None):
+    """ISO time the head arrived on its branch, or None (unknown). One request of 100 activity rows; the newest
+    non-deletion row whose `after` is the head. No fork lookup, no commit-date fallback: a guess would read as a fact."""
+    head_repo = core.get("head_repo")
+    if head_repo is None or head_repo.casefold() != repo.casefold():
+        return None
+    ref = quote("refs/heads/" + core["head_ref"], safe="")
+    rows = gh_json(["api", "repos/%s/activity?ref=%s&per_page=100" % (repo, ref)], run, env)
+    if not isinstance(rows, list):
+        raise ParseFail("activity")
+    best = None
+    for row in rows:
+        if not isinstance(row, dict) or row.get("activity_type") == "branch_deletion":
+            continue
+        if row.get("after") == core["head"] and row.get("timestamp"):
+            if best is None or row["timestamp"] > best:
+                best = row["timestamp"]
+    return best
+
+
+def _login_key(login):
+    login = (login or "").casefold()
+    return login[:-5] if login.endswith("[bot]") else login
+
+
+def _same_login(a, b):
+    a, b = _login_key(a), _login_key(b)
+    return bool(a) and bool(b) and (a.startswith(b) or b.startswith(a))
+
+
+def review_facts(repo, n, core, run, env=None, reviewer=None):
+    """Facts about the newest review by someone other than the PR's author (the author's thread replies are reviews
+    too, and are not the review of anything). `review_ids` lists every submitted review, the author's included."""
+    data = gh_json(["api", "--paginate", "--slurp", "repos/%s/pulls/%d/reviews" % (repo, n)], run, env)
+    if not isinstance(data, list):
+        raise ParseFail("reviews")
+    items = []
+    for page in data:
+        items += page if isinstance(page, list) else [page]
+    reviews = []
+    for r in items:
+        if not isinstance(r, dict):
+            raise ParseFail("reviews[]")
+        if not r.get("submitted_at"):  # PENDING: not submitted yet
+            continue
+        for key in ("id", "state", "commit_id", "body"):
+            need(r, key, "reviews[]")
+        user = r.get("user")
+        reviews.append({"id": r["id"], "login": user.get("login") if isinstance(user, dict) else None,
+                        "state": r["state"], "commit": r["commit_id"], "at": r["submitted_at"], "body": r["body"] or ""})
+    ids = [r["id"] for r in reviews]
+    author = (core.get("author") or "").casefold()
+    pool = [r for r in reviews if r["login"] and r["login"].casefold() != author
+            and (not reviewer or r["login"].casefold().startswith(reviewer.casefold()))]
+    if not pool:
+        return {"login": None, "review_ids": ids}
+    top = max(pool, key=lambda r: r["at"])
+    cid, oids = top["commit"], core["commits"]
+    idx = next((i for i, o in enumerate(oids) if cid and o.startswith(cid)), None)
+    if idx is not None:
+        after = len(oids) - 1 - idx
+    else:
+        after = "gone" if core["commits_total"] <= 100 else "unknown"
+    asked = [q["at"] for q in core["requests"] if _same_login(q["login"], top["login"])]
+    return {"login": top["login"], "state": top["state"], "commit": (cid or "-")[:7], "commit_full": cid,
+            "submitted": top["at"], "requested": max(asked) if asked else None, "commits_after": after,
+            "body_chars": len(top["body"]), "review_ids": ids}
+
+
+def review_is_of_head(core, rf, arrived):
+    """True when the review is of the head (its commit is the head, submitted after the head arrived and after the
+    reviewer was requested, when a request event exists); False when it is not; None when `arrived` is unknown, so
+    nothing can be pinned."""
+    if arrived is None:
+        return None
+    if not rf.get("login"):
+        return False
+    cid = rf.get("commit_full") or ""
+    if not cid or not (core["head"].startswith(cid) or cid.startswith(core["head"])):
+        return False
+    if rf["submitted"] <= arrived:
+        return False
+    return not (rf.get("requested") and rf["submitted"] <= rf["requested"])
+
+
+# --- the whole read: mergeability by confirm-reads, the queue ---------------------------------------------------------
+
+def _core_with_queue(repo, n, run, env):
+    """(core, queue_unknown). An older server that doesn't know the merge-queue item types fails the whole query: the
+    read is retried without them and the queue part says unknown."""
+    try:
+        return read_core(repo, n, run, env), False
+    except GhFail as exc:
+        if "MERGE_QUEUE_EVENT" in ((exc.stdout or "") + exc.detail):
+            return read_core(repo, n, run, env, with_queue=False), True
+        raise
+
+
+def _verdict(core):
+    if core["mergeable"] == "CONFLICTING" or core["merge_state"] == "DIRTY":
+        return "CONFLICTING"
+    return "MERGEABLE" if core["mergeable"] == "MERGEABLE" else "UNKNOWN"
+
+
+def _trust_mergeable(core, reread, sleep, spacing, cap, prior_age):
+    """The read's mergeability: CONFLICTING at once; MERGEABLE only when two reads at least `spacing` seconds apart
+    both say so (a first read can be the value from before a base push: observed, one PR); else `unknown`.
+    `prior_age` is how long ago the previous loop read said MERGEABLE (under --watch), or None."""
+    waited = 0
+    first = None if prior_age is None else -prior_age
+    cur = core
+    while True:
+        verdict = _verdict(cur)
+        if verdict == "CONFLICTING":
+            return cur, "CONFLICTING"
+        if verdict == "MERGEABLE":
+            if first is not None and waited - first >= spacing:
+                return cur, "MERGEABLE"
+            if first is None:
+                first = waited
+        else:
+            first = None
+        if waited >= cap:
+            return cur, "unknown"
+        sleep(spacing)
+        waited += spacing
+        cur = reread()
+
+
+def read_pr(repo, n, run, sleep=time.sleep, env=None, reviewer=None, prior_mergeable_age=None, spacing=None, cap=None,
+            queue_wait=None):
+    """Every fact about the PR: the core read, the queue, trusted mergeability, when the head arrived, the review."""
+    spacing = REREAD_SPACING if spacing is None else spacing
+    cap = REREAD_CAP if cap is None else cap
+    queue_wait = QUEUE_WAIT if queue_wait is None else queue_wait
+    core, queue_unknown = _core_with_queue(repo, n, run, env)
+    last = core["queue_last"]
+    left = False
+    if (core["state"] == "OPEN" and not queue_unknown and last and last["type"] == "removed"
+            and core["queue_entry"] is None):
+        sleep(queue_wait)
+        again, queue_unknown = _core_with_queue(repo, n, run, env)
+        core, last = again, again["queue_last"]
+        left = (core["state"] == "OPEN" and core["queue_entry"] is None and bool(last) and last["type"] == "removed")
+    if core["state"] in ("MERGED", "CLOSED"):
+        mergeable = "-"
+    else:
+        def reread():
+            return _core_with_queue(repo, n, run, env)[0]
+        core, mergeable = _trust_mergeable(core, reread, sleep, spacing, cap, prior_mergeable_age)
+        last = core["queue_last"] if mergeable != "-" else last
+    arrived = head_arrived(repo, core, run, env)
+    rf = review_facts(repo, n, core, run, env, reviewer)
+    out = dict(core)
+    out.update({"mergeable_read": mergeable, "head_arrived": arrived, "review": rf,
+                "of_head": review_is_of_head(core, rf, arrived),
+                "queue": {"entry": core["queue_entry"], "last": last["type"] if last else None,
+                          "last_at": last["at"] if last else None, "left": left, "unknown": queue_unknown}})
+    return out
+
+
+# --- evaluate and the lines --------------------------------------------------------------------------------------------
+
+TRIGGER_ORDER = ("MERGED", "CLOSED", "HEAD", "CONFLICT", "CHECK", "REVIEW", "EJECTED")
+RED_CAP = 5
+
+
+def same_head(a, b):
+    """A full oid and a shorter prefix of it are the same head (the other way round too)."""
+    a, b = (a or "").lower(), (b or "").lower()
+    return bool(a) and bool(b) and (a.startswith(b) or b.startswith(a))
+
+
+def human_comments(facts, after):
+    return [c for c in facts["comments"] if not c["bot"] and not c["slash"] and c["id"] > after]
+
+
+def evaluate(facts, want_head, baseline, now=None):
+    """Triggers (level-based: they hold until someone re-arms or the cause goes away), flags, and which triggers
+    are "since the baseline" parts. A baseline taken for another head is never compared across heads."""
+    state = "none" if not baseline else ("this" if same_head(baseline["head"], facts["head"]) else "other-head")
+    base = baseline if state == "this" else None
+    trig, flags, since = [], [], []
+    if facts["merged_at"]:
+        trig.append(("MERGED", "at=%s" % facts["merged_at"]))
+    elif facts["state"] == "CLOSED":
+        trig.append(("CLOSED", "unmerged"))
+    if not same_head(facts["head"], want_head):
+        trig.append(("HEAD", "head=%s wanted=%s" % (facts["head"][:7], want_head[:7])))
+    if facts["mergeable_read"] == "CONFLICTING" or facts["merge_state"] == "DIRTY":
+        trig.append(("CONFLICT", "mergeable=%s mss=%s" % (facts["mergeable_read"], facts["merge_state"])))
+    k = facts["checks"]
+    if k["kind"] == "required" and k["failing"] > 0:
+        trig.append(("CHECK", "required red: %s" % ",".join(clean(x) for x in k["red"][:RED_CAP])))
+    elif k["kind"] == "all" and base:
+        fresh = [x for x in k["red"] if x not in base["red"]]
+        if fresh:
+            trig.append(("CHECK", "new red: %s" % ",".join(clean(x) for x in fresh[:RED_CAP])))
+    parts, since_parts = [], []
+    if base:
+        new_reviews = [i for i in facts["review"]["review_ids"] if i not in base["review_ids"]]
+        new_comments = human_comments(facts, base["last_comment_id"])
+        if new_reviews:
+            parts.append("%d new review" % len(new_reviews))
+        if new_comments:
+            parts.append("%d new comment" % len(new_comments))
+        if parts:
+            since.append("REVIEW")
+            since_parts = list(parts)
+    if facts["review_decision"] == "CHANGES_REQUESTED":
+        parts.append("changes-requested")
+    if facts["unresolved"] > 0:
+        parts.append("unresolved=%d" % facts["unresolved"])
+    if parts:
+        trig.append(("REVIEW", ", ".join(parts)))
+    q = facts["queue"]
+    if q["entry"] == "UNMERGEABLE":
+        trig.append(("EJECTED", "queue entry UNMERGEABLE"))
+    elif q["left"] and base and q["last_at"] and q["last_at"] > base["armed_at"]:
+        trig.append(("EJECTED", "left the merge queue at %s" % q["last_at"]))
+    trig.sort(key=lambda t: TRIGGER_ORDER.index(t[0]))
+    if k["kind"] == "none":
+        flags.append("checks=none")
+    if facts["head_arrived"] is None:
+        flags.append("head-arrived=unknown")
+    if facts["mergeable_read"] == "unknown":
+        flags.append("mergeable=unknown")
+    if q["unknown"]:
+        flags.append("queue=unknown")
+    if state == "other-head":
+        flags.append("baseline=other-head")
+    if state == "none":
+        flags.append("baseline=none (review and comment triggers are off)")
+    return {"triggers": trig, "flags": flags, "since": since, "since_detail": ", ".join(since_parts),
+            "baseline": state}
+
+
+def _t(value):
+    return value if value else "-"
+
+
+def render(repo, n, facts, ev, want_head, view):
+    """{"fields", "line1", "line2"}: facts only, never a verdict. `fields` are the diffable parts of line 1.
+    `view` carries `now`, the baseline, `read` (age of this reader's last read or None), the watch text, `prev_watch`,
+    and `armed`."""
+    k, q, rf = facts["checks"], facts["queue"], facts["review"]
+    red = [clean(x) for x in k["red"]]
+    red_text = ",".join(red[:RED_CAP]) + ("+%d" % (len(red) - RED_CAP) if len(red) > RED_CAP else "") if red else "-"
+    queue = (q["entry"] or ("left" if q["left"] else "unknown" if q["unknown"] else "none"))
+    fields = [("head", facts["head"][:7]), ("state", facts["state"]), ("merged", _t(facts["merged_at"])),
+              ("mergeable", facts["mergeable_read"]), ("mss", facts["merge_state"]),
+              ("base", (facts["base_tip"] or "gone")[:7]), ("checks", k["kind"]), ("total", k["total"]),
+              ("passing", k["passing"]), ("pending", k["pending"]), ("failing", k["failing"]), ("red", red_text),
+              ("unresolved", facts["unresolved"]), ("queue", queue)]
+    fields = [(a, str(b)) for a, b in fields]
+    bl = view["baseline"]
+    now = view["now"]
+    ages = [("baseline", "none" if ev["baseline"] == "none" else "other-head" if ev["baseline"] == "other-head"
+             else age_text(now - _epoch(bl["armed_at"]))),
+            ("read", "first" if view["read"] is None else age_text(view["read"])), ("watch", view["watch"])]
+    if view.get("prev_watch"):
+        ages.append(("prev-watch", view["prev_watch"]))
+    head = facts["head"][:7] + ("" if same_head(facts["head"], want_head) else " (wanted %s)" % want_head[:7])
+    parts = []
+    for key, value in fields:
+        parts.append("head=%s" % head if key == "head" else "%s=%s" % (key, value))
+    parts += ["%s=%s" % kv for kv in ages]
+    line1 = ("ARMED " if view.get("armed") else "") + "PR %s#%d " % (repo, n) + " ".join(parts)
+    if ev["baseline"] == "this":
+        new = "%d/%d" % (len([i for i in rf["review_ids"] if i not in bl["review_ids"]]),
+                         len(human_comments(facts, bl["last_comment_id"])))
+    else:
+        new = "-"
+    arrived = _t(facts["head_arrived"]) if facts["head_arrived"] else "unknown"
+    if rf.get("login"):
+        line2 = ("review=%s:%s@%s submitted=%s requested=%s head-arrived=%s commits-after=%s body=%d new-since-baseline=%s"
+                 % (clean(rf["login"]), clean(rf["state"]), rf["commit"], rf["submitted"], _t(rf["requested"]), arrived,
+                    rf["commits_after"], rf["body_chars"], new))
+    else:
+        line2 = "review=none head-arrived=%s new-since-baseline=%s" % (arrived, new)
+    return {"fields": dict(fields), "line1": line1, "line2": line2}
+
+
+def change_lines(fields, prev):
+    """One `CHANGE <field> <old> -> <new>` per diffable field that differs from this reader's previous read."""
+    if not prev:
+        return []
+    old = prev.get("fields", {})
+    return ["CHANGE %s %s -> %s" % (key, old[key], value) for key, value in fields.items()
+            if key in old and old[key] != value]
