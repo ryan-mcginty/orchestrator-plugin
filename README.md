@@ -334,8 +334,9 @@ runs. Pass what a command needs as a flag (`--bound-minutes`, `--data-dir`).
 ## Development
 
 Python 3.9 and the standard library only; shell is POSIX `sh`. The unit suite is
-`python3 -m unittest discover -s plugins/orchestrator/tests`, plus the shell suites in the same folder and
-`tools/test_leak_check.sh`. `tools/leak-check.sh` scans the tree and the history for personal or private content and
+`python3 -m unittest discover -s plugins/orchestrator/tests`, plus `tools/test_leak_check.sh` and the two shell
+suites, run as `sh plugins/orchestrator/tests/test_lane.sh` and `sh plugins/orchestrator/tests/test_prereqs.sh`. Each
+shell suite prints `<n> checks, <f> failed` and must show `0 failed`. `tools/leak-check.sh` scans the tree and the history for personal or private content and
 must pass before every commit. `tools/acceptance.sh` runs the automatable acceptance checks, and
 `docs/acceptance-manual.md` is the checklist for a real install on another machine. See `docs/design.md` for the
 design and `docs/platform-notes.md` for what was read and probed on a real install.

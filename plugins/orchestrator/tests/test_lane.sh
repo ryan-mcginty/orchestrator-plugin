@@ -1421,7 +1421,7 @@ contains "slots docs: the skill says to restart the sessions" "$SKILLTEXT" "rest
 contains "slots docs: orch-lane help names --slots" "$(sh "$LANE" --help 2>&1)" "--slots"
 SPEC="$REPO/docs/superpowers/specs/2026-11-19-nx-lane-slots-design.md"
 CASES=$((CASES + 1)); [ -f "$SPEC" ] || fail "slots docs: the design spec is committed at $SPEC"
-contains "slots docs: the spec keeps its status line" "$(cat "$SPEC" 2>/dev/null)" "Status: APPROVED"
+contains "slots docs: the spec keeps its status line" "$(cat "$SPEC" 2>/dev/null)" "Status: design"
 # the one-at-a-time wording says it is the default, now that the count can be raised
 lacks "slots docs: the skill no longer promises one invocation always" "$SKILLTEXT" "one invocation at a time, across every orchestrator"
 
