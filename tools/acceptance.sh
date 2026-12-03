@@ -243,6 +243,10 @@ FIX="$ROOT/tools/fixtures/strict-bin-warning.txt"
 sh "$ROOT/tools/strict-filter.sh" "$FIX" 1 >/dev/null && pass "strict filter accepts the recorded bin/ warning" || fail "strict filter accepts the recorded bin/ warning" "rejected the fixture"
 sed 's/though Claude Code loads it/and Claude Code refuses it too/' "$FIX" > "$WORK/fix-reworded.txt"
 awk '{print} /^  ❯ bin: /{print "  ❯ bogus: Unknown field"}' "$FIX" > "$WORK/fix-extra.txt"
+sed 's/run them by path\./run them by path. Also Claude Code refuses it./' "$FIX" > "$WORK/fix-tail.txt"
+awk '{print} /^  ❯ bin: /{print "  - other: x"}' "$FIX" > "$WORK/fix-bullet.txt"
+sh "$ROOT/tools/strict-filter.sh" "$WORK/fix-bullet.txt" 1 >/dev/null && fail "control: strict filter rejects a differently bulleted problem line" "accepted" || pass "control: strict filter rejects a differently bulleted problem line"
+sh "$ROOT/tools/strict-filter.sh" "$WORK/fix-tail.txt" 1 >/dev/null && fail "control: strict filter rejects a reworded tail" "accepted" || pass "control: strict filter rejects a reworded tail"
 sh "$ROOT/tools/strict-filter.sh" "$WORK/fix-reworded.txt" 1 >/dev/null && fail "control: strict filter rejects a reworded bin/ warning" "accepted" || pass "control: strict filter rejects a reworded bin/ warning"
 sh "$ROOT/tools/strict-filter.sh" "$WORK/fix-extra.txt" 1 >/dev/null && fail "control: strict filter rejects a second warning" "accepted" || pass "control: strict filter rejects a second warning"
 # The same through the real validator: a bin/ plugin copy with an unknown manifest field, and one without a version,
@@ -254,7 +258,8 @@ p,k=sys.argv[1:3]; m=json.load(open(p))
 m.pop("version") if k=="noversion" else m.update(bogusField=1)
 json.dump(m, open(p,"w"), indent=2)' "$PL/.claude-plugin/plugin.json" "$plant"
     cfgrun claude plugin validate --strict "$PL" > "$WORK/strict-plant.out" 2>&1; rc=$?
-    sh "$ROOT/tools/strict-filter.sh" "$WORK/strict-plant.out" "$rc" >/dev/null && fail "control: strict gate fails a bin/ plugin with $plant" "accepted (exit $rc)" || pass "control: strict gate fails a bin/ plugin with $plant"
+    want=$([ "$plant" = noversion ] && echo 'No version specified' || echo "Unknown field 'bogusField'")
+    if [ "$rc" -eq 1 ] && grep -q "$want" "$WORK/strict-plant.out" && ! sh "$ROOT/tools/strict-filter.sh" "$WORK/strict-plant.out" "$rc" >/dev/null; then pass "control: strict gate fails a bin/ plugin with $plant"; else fail "control: strict gate fails a bin/ plugin with $plant" "exit $rc, plant line seen or filter verdict wrong"; fi
 done
 # The one strict negative (the control for the strict passes above): a copy of a manifest without its version fails
 # strict, and its only manifest problem is the "No version specified" line. The manifest problems are the "  ❯" lines

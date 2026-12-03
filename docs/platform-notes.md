@@ -61,7 +61,7 @@ exit status.
 2026-12-03: Claude Code 2.1.336 adds a warning to `validate` for a plugin with a `bin/` folder (`orchestrator`,
 `orchestrator-nx`, `orchestrator-paradev`): "bin: claude.ai refuses a plugin with files in its bin/ folder, though
 Claude Code loads it." Non-strict `validate` still exits 0; `--strict` promotes the warning and exits 1, and no flag
-scopes it away. CI pins 2.1.335, whose strict run passes. The plugin keeps `bin/`, because that is how its `orch-*`
+scopes it away. At the time of writing CI pins 2.1.335, whose strict run passes. The plugin keeps `bin/`, because that is how its `orch-*`
 commands reach `PATH` and Claude Code is its target. `tools/acceptance.sh` therefore keeps `--strict` and passes a
 `--strict` run that fails only on that one line (`tools/strict-filter.sh`, matched by its stable parts; the real output
 is recorded in `tools/fixtures/strict-bin-warning.txt`). Any other warning, an error, or the line reworded (for
