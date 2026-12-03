@@ -6,7 +6,7 @@ Thanks for helping. Changes go through pull requests, squash merged, with a conv
 ## Before you open a pull request
 
 - Python is 3.9 compatible and standard library only; shell is POSIX `sh`.
-- Run the unit suite, the shell suites and `tools/test_leak_check.sh` (see the README's Development section).
+- Run the unit suite, the shell suites and `tools/test_leak_check.sh` (see `docs/reference.md` § Development).
 - Run `sh tools/lint.sh` with the pinned tools: `python3 -m pip install --require-hashes -r tools/lint-requirements.txt`
   (into a virtual environment, so nothing is installed system-wide). Without them it prints `lint: skipped (...)`, which
   CI does not accept. A suppression carries a rule code and a reason.
