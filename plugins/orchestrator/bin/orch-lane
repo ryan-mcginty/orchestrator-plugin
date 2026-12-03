@@ -257,6 +257,7 @@ matches() {
 
 # The working directory of pid $1 (the worktree it runs in), when it can be read: /proc/<pid>/cwd (Linux, own uid),
 # else lsof (macOS; often absent on Linux). Prints nothing when neither can say.
+# A second copy of this probe, batched, is lib/orchlib/procs.py; change both.
 holder_cwd() {
     hd=$(readlink "${ORCH_LANE_TEST_PROC:-/proc}/$1/cwd" 2>/dev/null)
     if [ -z "$hd" ] && command -v lsof >/dev/null 2>&1; then
