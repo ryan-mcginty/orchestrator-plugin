@@ -267,8 +267,8 @@ def _is_login_shell(argv):
 
 def _is_watcher(argv):
     """Rule 2, by tokens: an argv element whose basename is `orch-pr-watch` with `--watch` somewhere after it. A
-    `<shell> -c` wrapper whose text merely contains that is not a watcher (this refines the plan's substring rule: a
-    watcher launched through the Bash tool counts once, as its own process, and the wrapper stays a tool call)."""
+    `<shell> -c` wrapper whose text merely contains that is not a watcher (a watcher launched
+    through the Bash tool counts once, as its own process, and the wrapper stays a tool call)."""
     if _is_shell_c(argv):
         return False
     tokens = argv.split()
@@ -292,7 +292,7 @@ def _longest_first(items):
 
 
 def classify(snap, worktree, own_pid, seat_pid):
-    """Sort the processes that matter for one seat. See the plan's Task 3 for the rules; they run in this order:
+    """Sort the processes that matter for one seat. The rules run in this order:
     1 drop the check-in's own chain, the seat and its parents, login shells, `login` and `caffeinate`; 2 the seat's
     PR watchers; 3 every other descendant by its direct child of the seat (3d, 3c, 3b, 3a, 3e); 4 non-descendants
     with a cwd in the worktree."""

@@ -207,6 +207,10 @@ class CliTests(Records):
         self.assertEqual(res.returncode, 2)
         self.assertIn("roster line 1", res.stderr + res.stdout)
 
+    def test_number_with_trailing_newline_is_not_valid(self):
+        self.assertFalse(roster.valid_number("5\n"))
+        self.assertTrue(roster.valid_number("5"))
+
     def test_repo_dot_components_refused(self):
         """A `repo` of `../..` would make the PR state path leave its folder (review of the branch)."""
         for repo in ("../..", "./x", "x/..", "./."):

@@ -39,8 +39,8 @@ _KEY = re.compile(r"^[A-Za-z0-9_.-]+$")
 _BAD_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _REPO = re.compile(r"^[^/\s]+/[^/\s]+$")
 _COMMENT = "#"
-_ISO = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$", re.ASCII)
-_NUMBER = re.compile(r"^(0|[1-9][0-9]*)$", re.ASCII)
+_ISO = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z", re.ASCII)
+_NUMBER = re.compile(r"^(0|[1-9][0-9]*)\Z", re.ASCII)
 
 
 class RosterError(Exception):

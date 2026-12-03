@@ -1180,6 +1180,18 @@ class DeltaTests(World):
         lines, _ = self.run_check(full=True)
         self.assertEqual(len(lines), 3)
 
+    def test_log_rotates_past_its_cap(self):
+        """The log keeps one older generation and starts again past the cap (it holds session text and argv)."""
+        self.basic("a")
+        self.run_check()
+        log = os.path.join(self.records, "check-in", "log")
+        with open(log, "a") as fh:
+            fh.write("x" * (checkin.LOG_MAX_BYTES + 1))
+        self.advance(60)
+        self.run_check()
+        self.assertTrue(os.path.exists(log + ".1"))
+        self.assertLess(os.path.getsize(log), checkin.LOG_MAX_BYTES)
+
     def test_full_rewrites_last_json(self):
         self.basic("a")
         self.run_check()

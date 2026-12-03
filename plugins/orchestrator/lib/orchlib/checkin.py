@@ -23,6 +23,7 @@ PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(_
 PRWATCH = os.path.join(PLUGIN_ROOT, "bin", "orch-pr-watch")
 
 GRACE_S = 300  # an unreadable seat is not flagged until `dispatched` is this old
+LOG_MAX_BYTES = 1 << 20
 WORKING_Q_S = 120  # a transcript this much newer than the state file's last write, turn closed: `working?`
 AGENT_IDLE_QUIET_S = 120
 SEAT_TIMEOUT = 40  # three 10 s `superset` calls
@@ -67,7 +68,7 @@ def _terminals_before(state):
 
 
 def choose(states, row, snap):
-    """(state or None, "ok" | "none" | "ambiguous", n): the seat's session file. See the plan's Task 5 fact 1."""
+    """(state or None, "ok" | "none" | "ambiguous", n): the seat's session file."""
     terminal = row.get("terminal")
     worktree = row.get("worktree")
     dispatched = _epoch(row["dispatched"]) if row.get("dispatched") else None
@@ -555,7 +556,13 @@ def _save(records, now, rows, detached, log_lines):
                 except OSError:
                     pass
                 raise
-            fd = os.open(os.path.join(directory, "log"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            log = os.path.join(directory, "log")
+            try:
+                if os.path.getsize(log) > LOG_MAX_BYTES:
+                    os.replace(log, log + ".1")  # one older generation: the log never grows without bound
+            except OSError:
+                pass
+            fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
             with os.fdopen(fd, "a", encoding="utf-8") as fh:
                 stamp = prwatchstate.iso(now)
                 for line in log_lines:
