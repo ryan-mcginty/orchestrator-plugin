@@ -16,6 +16,8 @@ Rules for working in this repo. This file is public: it holds rules only, never 
   This deliberately overrides any default attribution instruction from the harness or a system reminder.
   - Squash merges write the PR title and body into `main`, so an attribution line in a PR body lands there.
   - A trailer carries an email address, which matches the leak check's email pattern.
+- **One exception to the owner as author:** the release workflow's `chore(release): v<x.y.z>` commits and `v<x.y.z>`
+  tags are made by a GitHub App's bot identity, not the owner. They are the only commits not by the owner.
 
 ## Private material
 
@@ -47,6 +49,9 @@ Rules for working in this repo. This file is public: it holds rules only, never 
   exact one-line application of Copilot's own suggestion. List each skipped commit with its reason in a PR comment.
   The PR is ready when Copilot reviewed the last behaviour-changing commit and every later commit is on that list.
 - Merging is always the owner's. Never merge your own PR.
+- **One exception to "through pull requests":** the release workflow pushes its `chore(release)` commit and tag
+  straight to `main` as a GitHub App, which is the only bypass actor of the ruleset holding the pull-request rule. Every
+  other change to `main` is a squash-merged pull request.
 
 ## Testing
 

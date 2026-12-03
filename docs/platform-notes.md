@@ -44,18 +44,19 @@ needs a plugin path writes `${CLAUDE_PLUGIN_ROOT}` in its Markdown body, which C
 
 ## Version
 
-With no `version` in the manifest or the entry, the version is the source commit SHA shortened to 12 characters
-(probed: `claude plugin list` showed a 12-hex version equal to the repo's head). New commits therefore reach users.
-
-**`claude plugin validate --strict` fails on that.** Missing `version` is a warning ("No version specified"), and
-`--strict` turns warnings into failures. Probed with a control: the same core plugin passes `--strict` (exit 0) once
-`version` is added to a temp copy, and fails (exit 1) without it; with `version` absent the only warning left is the
-version one. Non-strict `validate` exits 0 on all four plugins and the marketplace. The plan's "strict, no errors"
-gate and "plugins carry no version" cannot both hold; this repo keeps no version (updates reach users by SHA). The
-validate gate is therefore: non-strict `claude plugin validate` exits 0 on every target, plus a strict run whose only
-failure is the "No version specified" warning (asserted, so any new strict failure shows up). `--strict` is not a
-pass/fail gate. `validate` also prints informational "plugin directory" notes (README, LICENSE, icon); those do not
-change the exit status.
+The four plugins carry one shared `version` in each `plugin.json` (the marketplace entries carry none), and
+`.github/workflows/ci.yml` moves it: a merged `fix`, `feat`, `revert` or breaking change releases a new version
+(CONTRIBUTING.md, Releases). **An update reaches users only when the version moves.** Probed 2026-12-03 against a
+marketplace served over smart HTTP, in a throwaway config dir: with the manifests at `1.0.0`, a docs-only commit leaves
+`claude plugin update` at "already at the latest version"; bumping to `1.0.1` updates; the same plugin with no
+`version` updates on every commit, because its version is then the source commit SHA shortened to 12 characters; an
+install made at a SHA version is not stranded when the marketplace later carries `1.0.0` (the update is taken); a fresh
+install takes the marketplace's current content. The cache directory of an installed plugin is named by that version.
+`claude plugin validate --strict` fails on a missing `version` ("No version specified") and passes once it is set, so
+`--strict` is now a pass/fail gate: it exits 0 on all four plugins and the marketplace, and `tools/acceptance.sh` keeps
+one negative, a manifest copy without `version` that fails with that one line. Non-strict `validate` also exits 0 on
+every target. `validate` prints informational "plugin directory" notes (README, LICENSE, icon); those do not change the
+exit status.
 
 ## userConfig delivery
 

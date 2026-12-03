@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -19,6 +20,9 @@ LITERAL = re.compile(
     re.I,
 )
 SKIP_DIRS = {".git", "docs", "__pycache__"}
+# CHANGELOG.md quotes released commit descriptions, which may mention any number; the leak check still scans it.
+SKIP_FILES = {"CHANGELOG.md"}
+SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 
 
 def load(path):
@@ -36,6 +40,8 @@ def literal_hits(root):
     for base, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
         for name in files:
+            if name in SKIP_FILES:
+                continue
             path = os.path.join(base, name)
             try:
                 with open(path, encoding="utf-8") as fh:
@@ -85,9 +91,24 @@ class ManifestTests(unittest.TestCase):
             cfg = load(plugin_json(name)).get("userConfig", {})
             self.assertFalse({"seam_soft", "seam_hard", "seam_warn_enabled"} & set(cfg), name)
 
-    def test_no_plugin_sets_version(self):
-        for name in PLUGINS:
-            self.assertNotIn("version", load(plugin_json(name)), name)
+    def test_every_plugin_carries_the_same_semver_version(self):
+        versions = {name: load(plugin_json(name)).get("version") for name in PLUGINS}
+        for name, version in versions.items():
+            self.assertRegex(version or "", SEMVER, "%s needs a x.y.z version" % name)
+        self.assertEqual(len(set(versions.values())), 1, "the four plugins share one version: %r" % versions)
+
+    def test_changelog_heading_matches_the_manifest_after_a_release(self):
+        """Once a release commit exists in history, the newest CHANGELOG heading is the manifests' version. Before the
+        first one it is skipped: the bootstrap tags v1.0.0 without writing a heading."""
+        log = subprocess.run(["git", "-C", ROOT, "log", "--format=%s"], capture_output=True, text=True)
+        if log.returncode != 0:
+            self.skipTest("no git history here")
+        if not any(line.startswith("chore(release): v") for line in log.stdout.splitlines()):
+            self.skipTest("no release commit in history yet")
+        with open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8") as fh:
+            m = re.search(r"^## v?(\d+\.\d+\.\d+)\b", fh.read(), re.M)
+        self.assertIsNotNone(m, "CHANGELOG.md has no version heading")
+        self.assertEqual(m.group(1), load(plugin_json("orchestrator"))["version"])
 
     def test_names_and_descriptions(self):
         for name in PLUGINS:
@@ -100,6 +121,17 @@ class ManifestTests(unittest.TestCase):
         core = os.path.join("plugins", "orchestrator", ".claude-plugin", "plugin.json")
         self.assertIn(core, hits, "positive control: the core manifest must hold the defaults")
         self.assertEqual([h for h in hits if h != core], [], "threshold literal outside userConfig")
+
+    def test_changelog_is_skipped_by_the_threshold_scan(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            with open(os.path.join(tmp, "CHANGELOG.md"), "w", encoding="utf-8") as fh:
+                fh.write("- raise the warning to %s tokens\n" % SOFT)
+            with open(os.path.join(tmp, "NOTES.md"), "w", encoding="utf-8") as fh:
+                fh.write("- raise the warning to %s tokens\n" % SOFT)
+            self.assertEqual(literal_hits(tmp), ["NOTES.md"], "control: another file is still caught")
+        finally:
+            shutil.rmtree(tmp)
 
     def test_thresholds_check_fails_on_planted_literal(self):
         tmp = tempfile.mkdtemp()

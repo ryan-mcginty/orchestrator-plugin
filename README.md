@@ -54,7 +54,7 @@ claude plugin install orchestrator-paradev@orchestrator-marketplace     # option
 claude plugin install orchestrator-superpowers@orchestrator-marketplace  # optional
 ```
 
-Plugins carry no `version`, so the version is the source commit SHA and `claude plugin update` picks up new commits.
+Each plugin carries a `version` (all four share it), and `claude plugin update` picks up a new release when the version moves; see Versions and releases below.
 Installing writes only Claude Code's own plugin records (the enabled plugin and the marketplace entry in `settings.json`) and edits no other config file. Enabling the plugin is the opt-in: it turns on the warning hook.
 
 ### Updating
@@ -67,12 +67,20 @@ claude plugin marketplace update orchestrator-marketplace
 claude plugin update orchestrator@orchestrator-marketplace     # and each other plugin you installed
 ```
 
-`claude plugin list` shows the new commit SHA. **A running session keeps the version it started on** until
+`claude plugin list` shows the new version. **A running session keeps the version it started on** until
 `/reload-plugins` or a restart, so a seat started before an update runs the old skills (the orchestrator judges that:
 the `orchestrator` skill's `references/plugin-update.md`). Your `userConfig` options persist across an update.
 Per-marketplace auto-update is off by default for a third-party marketplace, and it needs git authentication that
 doesn't prompt. The authority for all of this is the Claude Code docs (Plugins: install, loading, and host a
 marketplace), not this README's own probing.
+
+### Versions and releases
+
+Releases are automatic. When a pull request is squash merged to `main`, CI tests the merge commit and then the
+release job reads the commit subjects since the last tag: a `fix` or `revert` is a patch bump, a `feat` a minor
+bump, a `!` after the type or a `BREAKING CHANGE:` line a major bump; `docs`, `chore`, `test`, `ci`, `refactor`, `style`, `build` and
+`perf` release nothing. A release sets the version in all four manifests, adds a section to `CHANGELOG.md`, tags
+`v<x.y.z>` and publishes a GitHub Release. The table of types is in `CONTRIBUTING.md`.
 
 ### Options (`userConfig`)
 

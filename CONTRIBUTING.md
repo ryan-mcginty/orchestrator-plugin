@@ -24,6 +24,26 @@ measured on that runner (`CI_EXPECT_UNIT_SKIPS`, `CI_EXPECT_LANE_SKIPS` in `ci.y
 one platform, update the count in the same pull request. `CI_SUITES_SKIP=lane` leaves out the lane suite when another
 session holds the lane lock on your machine.
 
+## Releases
+
+Releases are automatic and the pull request title decides them: it becomes the squash commit subject, and the release
+job reads the subjects since the last tag. Titles follow [Conventional Commits](https://www.conventionalcommits.org/):
+`type(scope)!: description`. The `pr-meta` check fails on an unknown type or an unparseable title, and its job summary
+says what the merge will release.
+
+| Type | Release |
+| --- | --- |
+| `fix`, `revert` | patch (a revert of released behaviour must reach users) |
+| `feat` | minor |
+| `!` after the type or scope, or a `BREAKING CHANGE: <text>` line in the last paragraph of the body | major |
+| `docs`, `chore`, `test`, `ci`, `refactor`, `style`, `build`, `perf` | none |
+
+GitHub's default title for a revert, `Revert "<title>"`, is not accepted: retitle it `revert: <the reverted title>`.
+`BREAKING CHANGE` is upper case and counts only at the start of a line in the body's last paragraph, outside a code
+fence. A release commits `chore(release): v<x.y.z>` (the version in the four manifests and a `CHANGELOG.md` section),
+tags `v<x.y.z>` and publishes a GitHub Release. Release commits are made by a bot and are unsigned.
+Changelog and release notes link commits, never pull requests.
+
 ## Use a GitHub noreply address for your commits
 
 A commit carries the author email in its history for good. GitHub gives every account a noreply address of the form
