@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -239,16 +240,21 @@ class ManifestEditTests(unittest.TestCase):
         return os.path.join(root, "plugins", name, ".claude-plugin", "plugin.json")
 
     def copy_manifests(self, version):
-        """A tree holding a copy of each real plugin.json, with a top-level version of `version` inserted."""
+        """A tree holding a copy of each real plugin.json whose top-level version is `version`, whatever the real
+        files carry: an existing top-level line is replaced, otherwise one is inserted."""
+        top = re.compile(r'^(  "version"\s*:\s*)"[^"\n]*"(,?)$', re.M)
         for name in PLUGINS:
             with open(self.plugin_json(REPO, name), encoding="utf-8") as fh:
                 text = fh.read()
             dst = self.plugin_json(self.tmp, name)
             os.makedirs(os.path.dirname(dst))
-            if '\n  "version"' not in text:  # the real files carry none until the release work lands
+            if top.search(text):
+                text = top.sub(lambda m: '%s"%s"%s' % (m.group(1), version, m.group(2)), text, count=1)
+            else:
                 text = text.replace('\n  "description"', '\n  "version": "%s",\n  "description"' % version, 1)
             with open(dst, "w", encoding="utf-8") as fh:
                 fh.write(text)
+            self.assertEqual(json.loads(text)["version"], version, name)
 
     def test_write_version_changes_only_the_version_line(self):
         self.copy_manifests("1.0.0")
