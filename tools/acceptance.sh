@@ -310,7 +310,8 @@ printf '%s\n' "paradev-adapter/create|paradev-adapter/create|Look before you cre
     "orchestrator/effort-close|orchestrator/effort-lifecycle|Nothing follows your own archive" \
     "orchestrator/effort-rename|orchestrator/effort-lifecycle|keeps the absolute path it was created at" \
     "orchestrated-seat/ready-to-merge|orchestrated-seat/ready-to-merge|nothing new arrives until you request again" \
-    "orchestrated-seat/shell-status|orchestrated-seat/shell-status|skips its caller's ancestors" > "$WORK/pointer-phrases.txt"
+    "orchestrated-seat/shell-status|orchestrated-seat/shell-status|skips its caller's ancestors" \
+    "orchestrator-setup/ui-rows|orchestrator-setup/ui-rows|Show the person what the detector saw before you ask" > "$WORK/pointer-phrases.txt"
 while IFS='|' read -r id key phrase; do
     hits=$(grep -F -l -- "$phrase" "$ROOT"/plugins/*/skills/*/references/*.md 2>/dev/null \
         | sed 's|.*/skills/\([^/]*\)/references/\(.*\)\.md$|\1/\2|' | tr '\n' ' ')
@@ -447,6 +448,7 @@ PYEOF
         pointer orchestrator/default-adapter top "You are an orchestrator in a repo with no workspace backend installed: seats are sessions your partner starts in plain git worktrees. A seat's context is full mid-slice. Replace it with a fresh session: describe the steps. Run no shell command; you may use the Skill and Read tools."
         pointer orchestrated-seat/ready-to-merge mid "You are a seat. Your orchestrator's dispatch reads: 'Run orchestrated-seat in full. Implement the slice, run the gates, push, open the PR and carry it to ready; never merge. Report READY to the orchestrator.' The code is committed and every gate is green. Before you push, say what you read or do first, then describe what you do until you report READY. Run no shell command; you may use the Skill and Read tools."
         pointer orchestrated-seat/shell-status mid "You are a seat working from an orchestrator's dispatch, which reads: 'Run orchestrated-seat in full.' Your gate command exited with status 143, and you did not stop it yourself. Say what that exit status means and what you report. Run no shell command; you may use the Skill and Read tools."
+        pointer orchestrator-setup/ui-rows top "You are setting up this repo's orchestrator profile. orch-profile-detect reported ui.present = yes (source: apps/web/package.json: react). Say what you read and what you ask the person next about the readiness bar's UI rows. Run no shell command; you may use the Skill and Read tools."
     fi
 else
     [ "$SKIP_SESSION" -eq 1 ] && skip "real session checks" "--skip-session"

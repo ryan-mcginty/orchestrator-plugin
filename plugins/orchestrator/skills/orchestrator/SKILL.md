@@ -133,11 +133,12 @@ The default reading list is `CLAUDE.md`, every doc it marks required, and `CONTR
   carry window pressure; the rule never overrides them, nor a spend rule in the policy or `CLAUDE.md`.
 - **Before you send a seat a change for a PR, read whether the PR is queued.** A push takes it out of the merge queue
   (`carrying-a-pr` § Merge queue).
-- **If the profile's readiness bar requires your partner's UI pass, get their design look before the PR opens.** Once
-  the UI is built and local gates pass, stop the seat, hand over screenshots or running dev servers and the list of
-  changed screens, and batch the feedback into the slice before the first push. The final-head pass is still required.
-  Every push after a PR opens buys a CI run and new screenshots, plus a new review round on an automatic review
-  channel or a re-request on an on-demand one, and design feedback is the commonest reason to push again.
+- **If a row of the readiness bar needs your partner's own pass (a UI design look, a database review), get it before
+  the PR opens.** Once the change is built and local gates pass, stop the seat, hand over the evidence the row names
+  (for a UI: screenshots or running dev servers and the list of changed screens), and batch the feedback into the
+  slice before the first push. The final-head pass is still required. Every push after a PR opens buys a CI run and
+  new evidence, plus a new review round on an automatic review channel or a re-request on an on-demand one, and
+  feedback is the commonest reason to push again.
 
 ## Surfacing a decision
 
@@ -301,12 +302,17 @@ moment it starts. It contains:
     guess or a memory. The readiness bar has the same gap: take it from your partner once (§ Merging and readiness)
     and record the answer in your continuation, so a successor neither re-asks nor guesses. Docs-only work
     skips the review. An unnamed gate gets skipped, and a review after the PR opens costs extra rounds.
-13. **The project's standards, cited and scoped.** A dispatch that touches runtime code is a plan and carries the
+13. **Conditional readiness rows, classified.** For each row of the readiness bar that says when it applies, state
+    *applies* (and what the row requires of this slice) or *does not apply: <why this change cannot trigger it>*,
+    judged from what the slice will change, not what it is called: a refactor that ends up changing what users see
+    skips a row nobody decided to skip. A row you can't classify from the plan is *applies*. Rows that always apply
+    are not listed. The seat re-checks each against its diff (`orchestrated-seat` § Ready to merge).
+14. **The project's standards, cited and scoped.** A dispatch that touches runtime code is a plan and carries the
     profile's plan contracts. Name only the practices that apply to this slice's file classes and risk; dumping every
     practice into every dispatch is boilerplate. Say the seat may run heavy practices (a workspace-wide reuse search,
     the review fan-out, a shift-left analysis) in subagents with a cheaper model; run inline, they fill the seat's
     context.
-14. **The seat's execution method, with its reason.** Default to native: the seat implements every task itself,
+15. **The seat's execution method, with its reason.** Default to native: the seat implements every task itself,
     because its value is the context it builds. Choose subagent-driven only for many independent tasks with narrow
     interfaces, for mechanical tasks against a settled spec, or when a shipped mistake is costly enough to pay for a
     reviewer between tasks. Coupled tasks stay native: a fresh implementer per task holds none of the tree, the

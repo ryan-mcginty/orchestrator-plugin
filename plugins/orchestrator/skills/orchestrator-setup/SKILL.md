@@ -201,6 +201,12 @@ rules for every write above hold for each of these writes.
    | `hook-skip` | PR and tracker rules | Rule |
 
    No personal-only key goes in the shared draft: it belongs in the personal file.
+   **The UI keys wait on the `ui.present` fact.** On `yes`, read `references/ui-rows.md` (§ UI rows) before you ask
+   `ui-evidence` or `ui-look`. On `no` or `unknown`, ask one yes/no first: "does this repo ship a UI?" (with the
+   fact's reason: on `no`, no JS UI framework or component file is tracked; on `unknown`, why it could not say).
+   Only a yes reads the reference. On a no (or "that is not a UI we verify" after a yes), draft neither key and say
+   in step 6's report: "no UI detected; UI rows not drafted". A key that already has a value in the personal file is
+   not asked again.
 4. **Portability check.** For each skill the draft names that exists only in the person's own config folder
    (`skills.named_user_only`), offer two choices: copy the skill into the repo's `.claude/skills/` (print the command and
    the file list; the person runs it), or move that line to the personal file. Print the copy, `.gitignore`,

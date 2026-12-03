@@ -592,6 +592,119 @@ class CommitsAndStandardsTests(DetectCase):
         self.assertEqual(self.facts(path)["standards.linked_docs"]["value"], ["docs/kept.md"])
 
 
+class UiFactTests(DetectCase):
+    """`ui.present`: whether the repo ships a UI. It gates setup's UI walkthrough and is never drafted as a line."""
+
+    def ui(self, path):
+        return self.facts(path)["ui.present"]
+
+    def assert_not_drafted(self, f):
+        self.assertEqual(f["kind_hint"], "info")
+        self.assertIsNone(f["profile_heading"])
+        self.assertIsNone(f["profile_key"])
+
+    def test_ui_dependency_in_root_package(self):
+        path = self.repo("ui1")
+        self.ship(path, "package.json", json.dumps({"dependencies": {"react": "18"}}))
+        f = self.ui(path)
+        self.assertEqual(f["value"], "yes")
+        self.assertIn("package.json", f["source"])
+        self.assertIn("react", f["source"])
+        self.assert_not_drafted(f)
+
+    def test_ui_dependency_in_monorepo_package(self):
+        path = self.repo("ui2")
+        self.ship(path, "apps/web/package.json", json.dumps({"devDependencies": {"vue": "3"}}))
+        f = self.ui(path)
+        self.assertEqual(f["value"], "yes")
+        self.assertTrue(f["source"].startswith("apps/web/package.json"), f["source"])
+
+    def test_ui_component_file(self):
+        for n, rel in enumerate(["src/Button.tsx", "src/x.vue", "src/x.svelte", "src/x.stories.mdx", "src/a.jsx",
+                                 "src/Café/Näme.tsx"]):
+            with self.subTest(rel=rel):
+                path = self.repo("uif%d" % n)
+                self.ship(path, rel)
+                f = self.ui(path)
+                self.assertEqual((f["value"], f["source"]), ("yes", rel))
+
+    def test_ui_stories_data_files_are_not_components(self):
+        path = self.repo("uistories")
+        self.ship(path, "fixtures/users.stories.json")
+        self.ship(path, "fixtures/notes.stories.md")
+        self.assertEqual(self.ui(path)["value"], "no")
+        self.ship(path, "src/a.stories.ts")  # the positive control on the same repo
+        self.assertEqual(self.ui(path)["value"], "yes")
+
+    def test_ui_backend_only_is_no(self):
+        path = self.repo("ui3")
+        self.ship(path, "package.json", json.dumps({"dependencies": {"express": "4"}}))
+        self.ship(path, "server.ts")
+        f = self.ui(path)
+        self.assertEqual(f["value"], "no")
+        self.assert_not_drafted(f)
+
+    def test_ui_ignores_pruned_and_untracked(self):
+        path = self.repo("ui4")
+        self.ship(path, "node_modules/react/package.json", json.dumps({"dependencies": {"react": "x"}}))
+        self.ship(path, "vendor/a.tsx")
+        self.put(path, "src/App.tsx")  # untracked
+        self.assertEqual(self.ui(path)["value"], "no")
+        self.ship(path, "src/App.tsx")  # the positive control on the same repo
+        self.assertEqual(self.ui(path)["value"], "yes")
+
+    def test_ui_bad_package_json_skipped(self):
+        path = self.repo("ui5")
+        self.ship(path, "package.json", "{not json")
+        self.ship(path, "apps/a/package.json", "[]")
+        self.ship(path, "apps/b/package.json", json.dumps({"dependencies": ["react"]}))
+        self.assertEqual(self.ui(path)["value"], "no")
+
+    def test_ui_package_symlink_out_of_the_repo_is_not_read(self):
+        path = self.repo("ui6")
+        outside = self.write(self.tmp, "elsewhere/package.json", json.dumps({"dependencies": {"react": "18"}}))
+        os.symlink(outside, os.path.join(path, "package.json"))
+        git(path, "add", "-f", "--", "package.json")
+        self.assertEqual(self.ui(path)["value"], "no")
+
+    def test_ui_unknown_when_git_fails(self):
+        path = self.repo("ui7")
+        self.ship(path, "src/Button.tsx")
+
+        def git_handler(argv):
+            if "ls-files" in argv:
+                return done(argv, "", 128, "fatal: bad")
+            return subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        f = self.facts(path, run=Stub(router(), git_handler=git_handler))["ui.present"]
+        self.assertEqual(f["value"], "unknown")
+        self.assertRegex(f["source"], r"git exit \d+")
+        self.assertTrue(any("ls-files" in c for c in self.stub.calls))
+
+    def test_ui_unknown_in_a_folder_that_is_not_a_repo(self):
+        plain = os.path.join(self.tmp, "plain")
+        os.makedirs(plain)
+        f = self.ui(plain)
+        self.assertEqual(f["value"], "unknown")
+        self.assertRegex(f["source"], r"git exit \d+")
+
+    def test_ui_reads_the_same_from_a_subfolder(self):
+        path = self.repo("ui8")
+        self.ship(path, "src/Button.tsx")
+        self.ship(path, "docs/a.md")
+        self.assertEqual(self.ui(os.path.join(path, "docs"))["value"], "yes")
+
+    def test_ui_truncated_when_the_package_cap_is_hit(self):
+        path = self.repo("ui9")
+        for n in range(3):
+            self.ship(path, "p%d/package.json" % n, json.dumps({"dependencies": {"express": "4"}}))
+        with mock.patch.object(profiledetect, "UI_MAX_PACKAGES", 2):
+            f = self.ui(path)
+        self.assertEqual((f["value"], f["source"]), ("unknown", "truncated"))
+
+    def test_ui_fact_never_drafted(self):
+        self.assertNotIn("ui.present", profiledetect.PLACEMENT)
+
+
 class BuildAndPortTests(DetectCase):
     def port(self, path, key="ports.apps-web"):
         return self.facts(path)[key]

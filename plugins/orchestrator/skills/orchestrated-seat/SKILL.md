@@ -270,6 +270,11 @@ orchestrator's or your partner's call; ask for it rather than inventing one.
 - **Carry your open PR to that point yourself** with the PR skill the profile names, or `carrying-a-pr` when it names
   none. Its act-or-decline calls are adjudication, so they are yours. **Carry it in your own session, not a
   subagent:** a subagent that has returned can't be woken by its watcher, so a red check or a new review goes unseen.
+- **Before you open the PR, and again at ready, re-check each conditional-row classification in your dispatch against
+  your diff.** A row classed *does not apply* that your diff now triggers, or one classed *applies* that needs a
+  partner pass you cannot give, is a stop-and-report before the PR opens: name the row, the files that trigger it and
+  what it needs. Never do a partner's pass yourself or reclassify silently. A dispatch with no classification while
+  the bar has conditional rows is a premise gap (§ Pushing back).
 - **When you start or resume carrying a PR, and before your first push on it, Read first:**
   `references/ready-to-merge.md` (§ Ready to merge): the review waits, what a push makes stale, and what a READY
   report holds.
