@@ -125,20 +125,29 @@ def next_version(current, bump):
     raise ValueError("no such bump: %r" % bump)
 
 
-_CODE_SPAN = re.compile(r"(`+).+?\1", re.S)
-_MENTION = re.compile(r"(?<![\w.`/@-])@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:/[A-Za-z0-9_-]+)?")
+# One pass over the text, alternatives tried in order at each position: an inline code span (opening and closing
+# backtick runs of equal length, as Markdown has it), a backtick run that closes nothing, a mention.
+_TOKEN = re.compile(
+    r"(?P<span>(?<!`)(?P<fence>`+)(?!`).+?(?<!`)(?P=fence)(?!`))"
+    r"|(?P<stray>`+)"
+    r"|(?P<mention>\\?(?<![A-Za-z0-9])@[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?(?:/[A-Za-z0-9_-]+)?)",
+    re.S)
 
 
 def defuse_mentions(text):
     """Wrap each GitHub mention (`@handle`, `@org/team`) outside inline code in inline code, so a release body renders
-    it as text and notifies nobody. An email address and text already in an inline code span are left alone."""
-    out, pos = [], 0
-    for m in _CODE_SPAN.finditer(text):
-        out.append(_MENTION.sub(lambda h: "`%s`" % h.group(0), text[pos:m.start()]))
-        out.append(m.group(0))
-        pos = m.end()
-    out.append(_MENTION.sub(lambda h: "`%s`" % h.group(0), text[pos:]))
-    return "".join(out)
+    it as text and notifies nobody. Text in an inline code span, and an email address (a handle right after a letter
+    or digit), are left alone. A backtick that closes no span is escaped, so it cannot pair with a wrapper; a mention
+    next to a span gets a space between them, so the wrapper cannot fuse with the span's backticks."""
+    def sub(m):
+        if m.group("span"):
+            return m.group("span")
+        if m.group("stray"):
+            return "\\`" * len(m.group("stray"))
+        before = " " if m.start() and text[m.start() - 1] == "`" else ""
+        after = " " if m.end() < len(text) and text[m.end()] == "`" else ""
+        return "%s`%s`%s" % (before, m.group("mention"), after)
+    return _TOKEN.sub(sub, text)
 
 
 def render_notes(version, prev, commits, repo_url):

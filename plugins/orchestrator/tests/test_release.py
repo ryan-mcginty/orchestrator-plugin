@@ -191,6 +191,26 @@ class NotesTests(unittest.TestCase):
         notes = self.notes_for("fix: `x` by @someone and `@kept`")
         self.assertIn("- `x` by `@someone` and `@kept` (", notes)
 
+    def test_defuse_edge_cases(self):
+        d = release.defuse_mentions
+        # a mention next to a code span: the wrapper must not fuse with the span's backticks
+        self.assertEqual(d("`x`@a"), "`x` `@a`")
+        self.assertEqual(d("@a`b`"), "`@a` `b`")
+        # a backslash before the @ stays inside the wrapper
+        self.assertEqual(d("\\@x"), "`\\@x`")
+        # a stray backtick is escaped so it cannot pair with a wrapper; the mention is still wrapped
+        self.assertEqual(d("use ` and @user ok"), "use \\` and `@user` ok")
+        self.assertEqual(d("`@user"), "\\` `@user`")
+        # a closing run of another length does not close a span
+        self.assertEqual(d("`a`` @user"), "\\`a\\`\\` `@user`")
+        # a mention after punctuation or a slash is still a mention
+        for text in ("thanks.@user", "x-@user", "(a/@user)", "_@user"):
+            self.assertIn("`@user`", d(text), text)
+        # handles with an underscore or a hyphen are wrapped whole
+        self.assertEqual(d("@a_b and @c-d"), "`@a_b` and `@c-d`")
+        # more than one line
+        self.assertEqual(d("one @a\ntwo `@b`\nthree @c"), "one `@a`\ntwo `@b`\nthree `@c`")
+
     def test_rendered_notes_pass_the_leak_check_message_mode(self):
         notes = release.render_notes("1.1.0", "1.0.0", self.commits(), URL)
         tmp = tempfile.mkdtemp()
@@ -577,7 +597,7 @@ class BumpRunTests(RunCase):
                 "--repo-url", URL, "--notes-file", notes, "--bot-name", BOT_NAME, "--bot-email", BOT_EMAIL]
         with mock.patch.object(release, "remote_main", remote_main), mock.patch("sys.stdout", io.StringIO()) as so:
             code = release.main(argv)
-        self.assertGreaterEqual(len(calls), 2, "the push fallback never looked at main again")
+        self.assertEqual(len(calls), 2, "one tip check, then one look after the refused push")
         self.assertEqual(code, 0, "a push refused because main moved is the newer run's to release")
         self.assertIn("main has moved to " + moved[:7], so.getvalue())
         self.assertEqual(self.remote_tags(), ["v1.0.0"])
