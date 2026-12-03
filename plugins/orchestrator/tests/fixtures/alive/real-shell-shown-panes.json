@@ -1,0 +1,32 @@
+{
+  "activeTabId": "tab-00000000-0000-4000-8000-0000000000f2",
+  "tabs": [
+    {
+      "id": "tab-00000000-0000-4000-8000-0000000000f2",
+      "title": null,
+      "active": true,
+      "activePaneId": "pane-00000000-0000-4000-8000-0000000000e2",
+      "layout": {
+        "type": "pane",
+        "paneId": "pane-00000000-0000-4000-8000-0000000000e2"
+      },
+      "panes": [
+        {
+          "id": "pane-00000000-0000-4000-8000-0000000000e2",
+          "kind": "terminal",
+          "title": null,
+          "terminalId": "dddddddd-0000-4000-8000-0000000000d2",
+          "active": true,
+          "terminalTitle": null,
+          "agent": null
+        }
+      ]
+    }
+  ],
+  "sidebar": {
+    "open": false,
+    "fullScreen": false,
+    "activeTabId": null,
+    "tabs": []
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "sessions": [
+    {
+      "terminalId": "dddddddd-0000-4000-8000-0000000000d1",
+      "workspaceId": "11111111-aaaa-4aaa-8aaa-0000000000a1",
+      "createdAt": 1796333751379,
+      "exited": false,
+      "exitCode": 0,
+      "attached": false,
+      "title": "own session",
+      "customTitle": null
+    },
+    {
+      "terminalId": "dddddddd-0000-4000-8000-0000000000d2",
+      "workspaceId": "11111111-aaaa-4aaa-8aaa-0000000000a1",
+      "createdAt": 1796333782494,
+      "exited": false,
+      "exitCode": 0,
+      "attached": false,
+      "title": "Claude Code",
+      "customTitle": null
+    }
+  ],
+  "savedNames": []
+}

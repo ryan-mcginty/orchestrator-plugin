@@ -3,13 +3,15 @@
 `superset` is a stub on PATH that logs every call and serves `workspaces list`, `panes list` and `terminals list` from
 JSON files. Nothing here touches a real workspace.
 
-EVERY FIXTURE in `fixtures/alive/` IS SYNTHETIC: no real capture of these shapes was taken for this suite (the
-command was written without permission to run `superset` beyond `--version`). The ids, titles and paths are invented.
-The shapes follow `superset terminals list --workspace <id> --local --json` as observed on CLI 2.0.13
-(`{"sessions": [{terminalId, workspaceId, createdAt (ms), exited, exitCode, attached, title, customTitle}]}`) and the
-`panes list` / `workspaces list` shapes `orch-own-workspace` and `test_own_workspace.py` already read. OPEN ITEM: the
-real shape of a terminal where Claude exited back to a shell (a stale `agent` badge or not) is unobserved, so
-`test_capture_d_exited_to_shell` pins only the two shapes it can imagine; check live after install.
+FIXTURES: the `real-*.json` files in `fixtures/alive/` ARE REAL CAPTURES (Claude Code 2.1.336, Superset CLI 2.0.13, one
+own workspace, one scratch terminal at a time), with every id and title replaced by an invented one and nothing else
+edited. They are the own live session, a bare shell (shown and not shown), a Claude starting in a shown terminal, and the
+shell Claude exited back to (`/exit`). Every other fixture is SYNTHETIC (the ids, titles and paths are invented; the
+shapes follow the same commands). Captures (c) `agents create` and (e) `--resume` were not taken: (c) is a ruled live
+check after install; (e) a resumed session could not be produced in the time allowed, so its test is synthetic and
+says so. The real shapes are `superset terminals list --workspace <id> --local --json`
+(`{"sessions": [{terminalId, workspaceId, createdAt (ms), exited, exitCode, attached, title, customTitle}]}`) and
+`panes list --json` (`tabs[].panes[]` with `terminalId`, `terminalTitle`, `agent`).
 """
 import json
 import os
@@ -239,32 +241,61 @@ class RuleTests(AliveCase):
         self.assertEqual(calls[2], ["terminals", "list", "--workspace", WS, "--local", "--json"])
 
 
+OWN = "dddddddd-0000-4000-8000-0000000000d1"      # the capturing session's own terminal (real capture, id invented)
+SCRATCH = "dddddddd-0000-4000-8000-0000000000d2"  # the scratch terminal (real capture, id invented)
+
+
 class CaptureTests(AliveCase):
-    """SYNTHETIC stand-ins for the planned real captures (see the module docstring)."""
+    """REAL captures unless a docstring says SYNTHETIC (see the module docstring)."""
+
+    def alive_for(self, terminal):
+        return self.line(args=["--workspace", WS, "--terminal", terminal])
+
+    def test_capture_a_own_session_unshown(self):
+        """REAL. The own session's terminal exists, is not exited, and no pane shows it (a CLI-launched terminal)."""
+        self.serve(panes="real-own-and-shell-panes.json", terminals="real-own-and-shell-terminals.json")
+        self.assertEqual(self.alive_for(OWN), "alive-unshown terminal present, not exited (no pane shows it)")
+
+    def test_capture_b_bare_shell(self):
+        """REAL. A scratch terminal from `terminals create` running a bare shell: not shown it is alive-unshown;
+        shown in a pane (`panes new-tab`) its `agent` is null, so it shows no Claude session."""
+        self.serve(panes="real-own-and-shell-panes.json", terminals="real-own-and-shell-terminals.json")
+        self.assertEqual(self.alive_for(SCRATCH), "alive-unshown terminal present, not exited (no pane shows it)")
+        self.serve(panes="real-shell-shown-panes.json", terminals="real-shell-shown-terminals.json")
+        self.assertEqual(self.alive_for(SCRATCH), "no-session terminal shows no Claude session")
+
+    def test_capture_claude_starting_is_alive_with_state(self):
+        """REAL. `claude` started in the shown terminal: the badge reads `starting` while the banner draws."""
+        self.serve(panes="real-claude-starting-panes.json", terminals="real-claude-starting-terminals.json")
+        self.assertEqual(self.alive_for(SCRATCH), "alive agent=starting")
+        self.assertEqual(self.alive_for(OWN), "alive agent=working")
 
     def test_capture_c_unshown_agents_create(self):
-        """SYNTHETIC. A seat made by `agents create` and not shown: `terminals list` has it, `attached: false`, and
-        `panes list` has no pane for it. Falls under the unshown rule: alive-unshown, never a flag by itself."""
+        """SYNTHETIC (a ruled live check after install, not captured). A seat made by `agents create` and not
+        shown: `terminals list` has it, `attached: false`, and `panes list` has no pane for it. Falls under the
+        unshown rule: alive-unshown, never a flag by itself."""
         self.serve(panes="panes-empty.json", terminals="terminals-unattached.json")
         self.assertEqual(self.line(), "alive-unshown terminal present, not exited (no pane shows it)")
 
     def test_capture_d_exited_to_shell(self):
-        """SYNTHETIC, and the real shape is UNOBSERVED. Claude ran and exited back to the shell: the terminal is not
-        exited. Two imagined shapes: a pane whose `agent` is null falls under 'shows no Claude session'; with no
-        pane it falls under the unshown rule (alive-unshown cannot tell it from a live session, so `proc=` is
-        primary). Neither may print `alive agent=`. A STALE `agent` badge (id claude on a dead session) has no rule
-        and cannot be tested without a capture: check live after install (NL9)."""
-        self.serve(panes="panes-shell.json", terminals="terminals-attached.json")
-        shown = self.line()
+        """REAL. `claude --model haiku` ran in a shown terminal and exited (`/exit`) back to the shell: the terminal is
+        not exited, the pane stays and its `agent` is null (no stale badge; the title stays `Claude Code`), so it
+        falls under 'shows no Claude session'. Never `alive agent=` (NL9 does not occur on this build)."""
+        self.serve(panes="real-exited-to-shell-panes.json", terminals="real-exited-to-shell-terminals.json")
+        shown = self.alive_for(SCRATCH)
         self.assertEqual(shown, "no-session terminal shows no Claude session")
+        self.assertFalse(shown.startswith("alive agent="))
+        self.assertEqual(self.alive_for(OWN), "alive agent=working")
+
+    def test_capture_d_unshown_exited_to_shell(self):
+        """SYNTHETIC. The same shell with no pane shows nothing of Claude: the unshown rule, so alive-unshown, which
+        cannot tell it from a live session (`proc=` is primary)."""
         self.serve(panes="panes-empty.json", terminals="terminals-unattached.json")
-        unshown = self.line()
-        self.assertTrue(unshown.startswith("alive-unshown "))
-        for text in (shown, unshown):
-            self.assertFalse(text.startswith("alive agent="))
+        self.assertTrue(self.line().startswith("alive-unshown "))
 
     def test_capture_e_resumed(self):
-        """SYNTHETIC. A session resumed with `--resume` in a shown terminal: an ordinary claude pane."""
+        """SYNTHETIC (no real capture: a resumed scratch session could not be produced in time). A session resumed
+        with `--resume` in a shown terminal: an ordinary claude pane."""
         self.serve(panes="panes-claude-idle.json", terminals="terminals-attached.json")
         self.assertEqual(self.line(), "alive agent=idle")
 
