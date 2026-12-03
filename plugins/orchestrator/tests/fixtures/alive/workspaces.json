@@ -1,0 +1,12 @@
+[
+  {
+    "id": "11111111-aaaa-4aaa-8aaa-0000000000a1",
+    "name": "example-workspace",
+    "worktreePath": "/example/worktree"
+  },
+  {
+    "id": "11111111-aaaa-4aaa-8aaa-0000000000a2",
+    "name": "other-workspace",
+    "worktreePath": "/example/other"
+  }
+]

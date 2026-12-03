@@ -1,0 +1,14 @@
+{
+  "sessions": [
+    {
+      "terminalId": "cccccccc-0000-4000-8000-0000000000a2",
+      "workspaceId": "11111111-aaaa-4aaa-8aaa-0000000000a1",
+      "createdAt": 1764000000000,
+      "exited": false,
+      "exitCode": null,
+      "attached": false,
+      "title": null,
+      "customTitle": null
+    }
+  ]
+}

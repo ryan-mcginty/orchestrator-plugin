@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""orch-session-alive: does a seat's terminal still hold a live session? Prints exactly ONE line and exits 0 (2 on
+usage). This is the liveness contract every backend's command keeps:
+
+  orch-session-alive --workspace <id> --terminal <id>
+
+  alive agent=<state>        a pane shows the terminal and its agent is Claude; <state> is the pane's `agent.state`
+                             (`idle`, `working`, ...) or `-`
+  alive-unshown <rule>       no pane shows the terminal (a CLI-launched terminal is not shown until `panes new-tab`),
+                             and `terminals list` has it, not exited. It cannot tell a live session from a shell
+                             Claude exited to, so it is never a flag by itself: the caller's process check is primary
+  no-session <why>           the workspace is gone, the terminal is gone or exited, or its pane shows no Claude
+  unknown <why>              a `superset` call failed, timed out or printed what is not the expected JSON
+
+Reads: `superset workspaces list --local`, `panes list --workspace <id>`, `terminals list --workspace <id> --local`
+(the last only when no pane shows the terminal). Each call is bounded by 10 seconds (ORCH_SESSION_ALIVE_TIMEOUT
+overrides it, for tests). It only reads.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+
+import paradevws  # noqa: E402
+from paradevws import Stop  # noqa: E402
+
+STATE = re.compile(r"[A-Za-z0-9_-]{1,30}\Z")
+
+
+class Unknown(Exception):
+    pass
+
+
+def timeout():
+    try:
+        value = float(os.environ.get("ORCH_SESSION_ALIVE_TIMEOUT") or 10)
+    except ValueError:
+        return 10.0
+    return value if 0 < value < float("inf") else 10.0
+
+
+def read_json(cmd, name):
+    try:
+        proc = paradevws.run(cmd, timeout=timeout())
+        if proc.returncode != 0:
+            raise Unknown(name)
+        return json.loads(proc.stdout)
+    except (Stop, ValueError):
+        raise Unknown(name)
+
+
+def workspace_present(wid):
+    try:
+        listing = paradevws.entries(timeout=timeout())
+    except Stop:
+        raise Unknown("workspaces list")
+    return any(e.get("id") == wid for e in listing)
+
+
+def panes_showing(listing, tid):
+    if not isinstance(listing, dict):
+        raise Unknown("panes list")
+    sidebar = listing.get("sidebar")
+    tabs = list(listing.get("tabs") or []) + list((sidebar if isinstance(sidebar, dict) else {}).get("tabs") or [])
+    found = []
+    for tab in tabs:
+        for pane in (tab.get("panes") or []) if isinstance(tab, dict) else []:
+            if isinstance(pane, dict) and pane.get("terminalId") == tid:
+                found.append(pane)
+    return found
+
+
+def sessions_of(listing):
+    sessions = listing.get("sessions") if isinstance(listing, dict) else None
+    if not isinstance(sessions, list):
+        raise Unknown("terminals list")
+    return [s for s in sessions if isinstance(s, dict)]
+
+
+def verdict(wid, tid):
+    if not workspace_present(wid):
+        return "no-session workspace gone"
+    shown = panes_showing(read_json(["superset", "panes", "list", "--workspace", wid, "--json"], "panes list"), tid)
+    if shown:
+        for pane in shown:
+            agent = pane.get("agent")
+            if isinstance(agent, dict) and agent.get("id") == "claude":
+                state = agent.get("state")
+                return "alive agent=%s" % (state if isinstance(state, str) and STATE.match(state) else "-")
+        return "no-session terminal shows no Claude session"
+    listing = read_json(["superset", "terminals", "list", "--workspace", wid, "--local", "--json"],
+                        "terminals list")
+    mine = [s for s in sessions_of(listing) if s.get("terminalId") == tid]
+    if not mine:
+        return "no-session terminal gone"
+    if all(s.get("exited") for s in mine):
+        return "no-session terminal exited"
+    return "alive-unshown terminal present, not exited (no pane shows it)"
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print("usage: orch-session-alive --workspace <id> --terminal <id>")
+        sys.exit(paradevws.EXIT_BAD)
+
+
+def main():
+    parser = Parser(prog="orch-session-alive", add_help=False, allow_abbrev=False)
+    parser.add_argument("--workspace", required=True)
+    parser.add_argument("--terminal", required=True)
+    args = parser.parse_args()
+    try:
+        print(verdict(args.workspace, args.terminal))
+    except Unknown as exc:
+        print("unknown superset %s failed" % exc)
+    except Exception:
+        print("unknown superset read failed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -17,17 +17,17 @@ class Stop(Exception):
         self.code = code
 
 
-def run(cmd):
+def run(cmd, timeout=60):
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except OSError as exc:
         raise Stop(EXIT_FAILED, "could not run %s: %s" % (cmd[0], exc))
     except subprocess.TimeoutExpired:
         raise Stop(EXIT_FAILED, "%s timed out" % cmd[0])
 
 
-def entries():
-    proc = run(["superset", "workspaces", "list", "--local", "--json"])
+def entries(timeout=60):
+    proc = run(["superset", "workspaces", "list", "--local", "--json"], timeout=timeout)
     if proc.returncode != 0:
         raise Stop(EXIT_FAILED, "superset workspaces list failed: %s" % (proc.stderr.strip() or proc.returncode))
     try:
