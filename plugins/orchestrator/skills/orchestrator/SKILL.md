@@ -306,7 +306,8 @@ moment it starts. It contains:
     *applies* (and what the row requires of this slice) or *does not apply: <why this change cannot trigger it>*,
     judged from what the slice will change, not what it is called: a refactor that ends up changing what users see
     skips a row nobody decided to skip. A row you can't classify from the plan is *applies*. Rows that always apply
-    are not listed. The seat re-checks each against its diff (`orchestrated-seat` § Ready to merge).
+    are not listed, not even to say they always apply. The seat re-checks each against its diff (`orchestrated-seat`
+    § Ready to merge).
 14. **The project's standards, cited and scoped.** A dispatch that touches runtime code is a plan and carries the
     profile's plan contracts. Name only the practices that apply to this slice's file classes and risk; dumping every
     practice into every dispatch is boilerplate. Say the seat may run heavy practices (a workspace-wide reuse search,
