@@ -45,12 +45,9 @@ repo, and the same orchestrator tracks both PRs. A seat never edits two repos in
 
 **Generated files are regenerated, never hand-merged.** **[practice]** Regenerated specs and bindings tend to merge
 cleanly, which is exactly why a clean merge cannot be trusted: after a merge, re-run the generator on the merged tree.
-If your frontend treats the generated types, mocks and hooks as the only source of truth, a hand-written copy of a
-backend type counts as a miss even when it is correct.
 
 **Version truth.** **[plugin]** After a rebase or any ref move, re-install dependencies before trusting a red, a green or
-a complete (`orchestrated-seat` § Evidence rules). **[practice]** Reads made against stale installed bindings are void:
-an old package can answer questions about a new one.
+a complete (`orchestrated-seat` § Evidence rules). **[practice]** Reads made against stale installed packages are void.
 
 **Shared clones.** **[practice]** If one repo is a shared clone instead of a per-seat worktree, its HEAD moves under the
 seats. Record a base commit for every measurement and diff against it, never against a moving HEAD.

@@ -1,7 +1,7 @@
 # A bug-fix batch
 
 A batch of related bugs, run triage-first: one seat reproduces and root-causes the batch, you rule on scope, and each
-root cause then gets its own fix slice, usually one or two seats at a time. Read
+root cause then gets its own fix slice, usually a small number of seats at a time. Read
 [Choosing a pattern](choosing-a-pattern.md) first for what the labels mean: **[plugin]**, **[your tools]**,
 **[practice]**.
 
@@ -31,19 +31,16 @@ continuation. **[practice]** A ruling that must outlive the effort gets its own 
 
 **Tickets.** **[plugin]** Filing a ticket is the orchestrator's, once you rule it should exist
 (`orchestrator` § Skill-driven work; the `orchestrator` skill's `references/filing-a-ticket.md` (§ Filing a ticket)), with the access your
-tracker connector gives it. **[practice]** One ticket per root cause. Related fixes can share a PR as separate commits or
-go to separate workspaces. A finding out of scope gets its own follow-up ticket, or stays deliberately unfiled when you
-rule it pre-existing and minor.
+tracker connector gives it. **[practice]** File what your rulings say to file, one item per root cause; out-of-scope
+findings are ruled on like anything else.
 
 **Fix slices.** One workspace per slice (`orchestrator` § One workspace per slice). The dispatch carries stop conditions,
-**[practice]** typically: ready for your review; local commits with no push; an unexplained failure; any change to UI
-behaviour. It also pins what collides between seats on one machine (a dev-server port, a cache shared across
-worktrees) and bans scripts that wipe a shared cache.
+**[practice]** such as ready for review, unexplained failures, or anything you want to see first. It also pins anything
+that would collide between seats on one machine.
 
-**The pipeline for each fix.** **[practice]** Local lint, typecheck and tests green; browser proof for UI fixes, with
-screenshots saved for you to attach; required CI green; the AI review bot and the bug-pattern bot on the head commit,
-plus a full review of the local branch before the PR opens (`orchestrated-seat` § Project standards); then your own
-browser pass on the final head. Any push voids that pass. Bots are **[your tools]**.
+**The pipeline for each fix.** **[practice]** Local checks green, required CI green, the repo's review bots on the head
+commit, a full review of the local branch before the PR opens (`orchestrated-seat` § Project standards), and any pass of
+your own on the final head; a later push voids it. Bots are **[your tools]**.
 
 **The review request.** **[your tools]** Once the fix is ready, the orchestrator can post the human-review request in
 your team channel. **[plugin]** That is an outward-facing action, so it needs your ask each time, or a standing
@@ -55,27 +52,24 @@ authorisation you have given for exactly that, with the trigger and the format f
 - A UI check on the final head, when the repo's readiness bar asks for your pass. **[plugin]** Get your design look
   before the PR opens, and batch the feedback into one push (`orchestrator` § Merging and readiness).
 - The merge hand-off: "Merge PR <n>?" with the exact head-pinned command (`orchestrator` § Merging and readiness).
-  **[your tools]** If your repo merges through a queue, you enqueue; the orchestrator hands you the command and a
-  background watcher reads for the merged timestamp (`carrying-a-pr` § Merge queue, § Post-readiness watch).
+  **[your tools]** If your repo merges through a queue, you enqueue; the orchestrator hands you the command and reads the
+  merged state afterwards (`carrying-a-pr` § Merge queue).
 
 ## How it ends
 
 - **Merged is the end of the fix for the effort.** **[plugin]** Read from the forge, not assumed
-  (`orchestrator` § Merging and readiness). **[practice]** Whether the ticket then reads done is your tracker's rule: if
-  closing means deployed, never hand-close it, and a fix that only changes tests will never ship in a deploy, so file it
-  as a kind of ticket that closes on merge.
-- **When a fix waits on something outside the repo** (a backend change that must be live first), **[practice]** a
-  background watcher polls a public endpoint on an interval with a time cap, and a fresh seat is dispatched when the
-  change lands. The watcher outlives a session swap, so look for an existing one before arming another.
+  (`orchestrator` § Merging and readiness). **[practice]** Whether the ticket then reads done is your tracker's rule;
+  follow it.
+- **When a fix waits on something outside the repo** (a change that must be live first), **[practice]** wait for it with a
+  watcher you start, with a time cap, and dispatch a fresh seat when it lands. A watcher may outlive the session that
+  armed it, so check for one before arming another.
 - **Close-out.** **[plugin]** Close out a slice's workspace when the PR has merged, the seat's continuation is validated,
   any only copy is copied out and checked, and the worktree is clean (`orchestrator` § One workspace per slice).
-  **[practice]** Stop the dev server first, delete the branch once the archive reports it deleted, and drop the seat from
-  the roster.
+  **[practice]** Stop anything the seat left running, then archive, delete the branch, and update the roster.
 
 ## Pitfalls
 
-- **A workspace's base-branch flag was ignored when the local default branch was stale.** Create the branch at the
-  remote tip first (`carrying-a-pr` § Before the first commit: assert the base).
-- **Message a seat by its session name,** not its terminal id. **[practice]**
-- **Find the first error in a CI log,** not the loudest, before relaying a failure. **[practice]**
+- **Assert the base before the first commit** (`carrying-a-pr` § Before the first commit: assert the base).
+- **Address a seat by the name your adapter documents** (the Paradev preset uses the session name). **[practice]**
+- **Read a CI log from its first error** before relaying a failure. **[practice]**
 - **Update a dispatch when a ruling it calls pending is settled,** or the seat keeps working to the old line. **[practice]**

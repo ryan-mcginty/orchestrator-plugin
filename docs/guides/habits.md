@@ -38,8 +38,7 @@ Verify what was posted, merged or filed from the source of record, not from a re
 - **[plugin]** After a merge, the PR reads merged and each ticket it should close reads closed; only the forge's merged
   timestamp counts (`orchestrator` § Merging and readiness; `carrying-a-pr` § Merge queue).
 - **[plugin]** A review on the head is not a review until its body is read (`carrying-a-pr` § The review channel).
-- **[practice]** Read back a posted review from the forge API by its id, a ticket's state from the tracker, and a
-  continuation's claims from the files it points at.
+- **[practice]** Read back what was posted, merged or filed from the source of record.
 
 ## Close-out
 
@@ -49,7 +48,7 @@ only copy has been copied out and the copy checked, and `git status --porcelain`
 (`orchestrator` § One workspace per slice). The effort has its own close-out, in a fixed order
 (the `orchestrator` skill's `references/effort-lifecycle.md` (§ Closing out the effort)).
 
-**[practice]** A short checklist per slice: stop dev servers, copy untracked artifacts out of the worktree and verify the
+**[practice]** A short checklist per slice: stop anything still running, copy untracked artifacts out of the worktree and verify the
 copy, confirm a clean tree, archive the workspace, delete the branch once the archive reports deleted, update the roster.
 
 ## Context discipline

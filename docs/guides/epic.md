@@ -1,6 +1,6 @@
 # An epic
 
-A planned body of work, split into slices, that runs for days or weeks with two to four seats live at once. Read
+A planned body of work, split into slices, that runs for days or weeks with a few seats live at once. Read
 [Choosing a pattern](choosing-a-pattern.md) first for what the labels mean: **[plugin]**, **[your tools]**,
 **[practice]**.
 
@@ -26,32 +26,27 @@ slices, show me the plan, and ask me about anything that is mine to decide."
 
 ## What the orchestrator does
 
-**Decomposes.** **[practice]** A classification table: one row per unit of work, one column naming its slice. Early
-seats build it; later overrides are appended, not edited. Size slices by how many production files they touch.
+**Decomposes.** **[practice]** A table mapping each unit of work to a slice, built by early seats; record later changes as
+appended overrides. Size slices by what a seat can finish in one stretch.
 
-**Orders by shared files, not by tickets.** **[practice]** Slices that edit the same hot file run in series.
-Independent slices run in parallel once their common prerequisite has merged. A slice that settles a design decision can
-gate several others.
+**Orders by what slices share, not by tickets.** **[practice]** Slices that touch the same files run in series;
+independent ones run in parallel once their prerequisite merges.
 
 **Dispatches each slice** to a seat in its own workspace, with a plan, the gates, the model for the next stretch and a
-stop point (`orchestrator` § Dispatching, § Planning the clear). The model follows the work: the top tier where a seat
-must decide or make claims about UI behaviour, the mid tier for settled mechanical work (`orchestrator` § The seat's
-model).
+stop point (`orchestrator` § Dispatching, § Planning the clear). The model follows the work: the stronger model where a
+seat must decide or judge, a cheaper one for settled mechanical work (`orchestrator` § The seat's model).
 
 **Keeps the roster.** **[plugin]** Each seat's name, workspace, session and slice go in the orchestrator's continuation,
 so a successor can tell its own seats from another pool's (`orchestrator` § Seat ownership).
 
 **Replaces a seat mid-slice, in the same workspace,** when the seat reaches a context seam or a stop condition:
 the orchestrator drafts the seat's continuation, the seat validates it by editing it, and a fresh session starts from it
-(`orchestrator` § Retiring a seat; `context-continuation` § Validate it cold). **[practice]** Retire only when the seat's
-prompt is empty after its report, no shells or gate processes are running, the tree is clean or a WIP patch is saved
-outside the worktree, and the continuation lints clean.
+(`orchestrator` § Retiring a seat; `context-continuation` § Validate it cold). **[plugin]** Retire a seat only under the
+plugin's retirement gate (`orchestrator` § Retiring a seat).
 
 **Carries each PR to ready.** The seat opens and carries it with the repo's PR skill, or `carrying-a-pr`. The bar is the
-profile's; **[practice]** a typical one: required CI green, the AI review bot approved on the head commit, the
-bug-pattern bot has no gating findings, required human approvals present, zero unresolved threads, merge state clean,
-and for UI work a browser check on the final head plus your own design pass over saved screenshots. The bots are
-**[your tools]**.
+profile's: **[practice]** for example required checks green, required reviews present, no unresolved threads and merge
+state clean. Review bots are **[your tools]**.
 
 ## What you see and answer
 
@@ -66,23 +61,21 @@ and for UI work a browser check on the final head plus your own design pass over
 ## How it ends
 
 - **After each merge.** **[plugin]** The orchestrator reads that the PR is merged (only the forge's merged timestamp
-  counts, `carrying-a-pr` § Merge queue), checks that the tickets it should close read closed, reads the merge state of every other open PR in the effort
+  counts, `carrying-a-pr` § Merge queue), checks that the tickets it should close read closed, reads the merge state of
+  every other open PR in the effort
   for new conflicts, and closes out the slice's workspace once the PR has merged, the seat's continuation is validated,
   any only copy is copied out and the worktree is clean (`orchestrator` § Merging and readiness, § One workspace per
-  slice). **[practice]** Move the ticket to its merged state, never hand-close it if your tracker closes on deploy.
+  slice). **[practice]** Update the ticket the way your tracker expects after a merge.
 - **When the last slice has merged,** the effort is closed out in a fixed order, with branches first and the archives last
   (the `orchestrator` skill's `references/effort-lifecycle.md` (§ Closing out the effort)).
 
 ## Pitfalls
 
-- **Slices that share a hot file run in parallel,** and the second rebases into a conflict. Serialise them in the plan.
-- **Re-requesting a review from someone who already approved** can void their approval; read the repo's branch-protection
-  rules before assuming approvals reset on a push. **[practice]** The plugin's own rule is to read whether a PR is
-  queued before sending a seat a change for it, because a push takes it out of the merge queue (`carrying-a-pr` § Merge
-  queue).
-- **A push takes a queued PR out of the merge queue,** and re-queueing it is yours: read the queue entry before you send
-  a seat a change for it. **[plugin]** `carrying-a-pr` § Merge queue.
-- **Long runs die when the laptop sleeps;** wrap them so the machine stays awake. **[practice]**
-- **A remote-cache auth error means a human re-authenticates;** it never means turning the cache off. **[practice]**
+- **Slices that touch the same files run in series,** or the second rebases into a conflict. Serialise them in the plan.
+- **Whether an approval survives a push is a branch-protection setting:** read it, or record it in the repo's profile,
+  before assuming. A bot's review is re-checked on the head; whether a human approval over later commits still stands is
+  your call.
+- **What a push does to a queued PR depends on the forge and its queue settings.** A change to a queued PR comes to you
+  first; taking it out of the queue, like putting it back, is your call.
 - **Every fact has one home.** **[practice]** State in the continuation, rulings in ruling files, evidence in a reports
   folder, each cited by path ([Habits](habits.md#context-discipline)).
