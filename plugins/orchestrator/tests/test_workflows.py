@@ -16,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 WORKFLOWS = os.path.join(REPO, ".github", "workflows")
 CI = os.path.join(WORKFLOWS, "ci.yml")
+PR_META = os.path.join(WORKFLOWS, "pr-meta.yml")
 SUITES = os.path.join(REPO, "tools", "ci-suites.sh")
 
 
@@ -111,14 +112,18 @@ class WorkflowRuleTests(unittest.TestCase):
         for name in os.listdir(WORKFLOWS):
             self.assertRegex(name, r"\.ya?ml$", "unexpected file in .github/workflows: " + name)
 
-    def test_no_write_permission_anywhere(self):
+    def test_write_appears_only_as_the_app_token_permission_in_the_release_job(self):
         for path in workflow_files():
+            jobs = job_blocks(read(path))
+            release = set(id(l) for l in jobs.get("release", []))
             for n, l in enumerate(read(path), 1):
                 if l.lstrip().startswith("#"):
                     continue
-                l = strip_comment(l)
-                self.assertNotRegex(l, r"\bwrite(-all)?\b",
-                                    "%s:%d grants write" % (path, n))
+                code = strip_comment(l)
+                if re.search(r"\bwrite(-all)?\b", code):
+                    self.assertEqual(code.strip(), "permission-contents: write", "%s:%d grants write" % (path, n))
+        ci = job_blocks(read(CI))
+        self.assertIn("          permission-contents: write", [l.rstrip() for l in ci["release"]])
 
     def test_job_level_permissions_are_read_only(self):
         for path in workflow_files():
@@ -132,16 +137,28 @@ class WorkflowRuleTests(unittest.TestCase):
                             block.append(m.strip())
                         self.assertEqual(block, ["contents: read"], "%s job %s" % (path, job))
 
-    def test_every_checkout_drops_the_token(self):
+    def test_every_checkout_drops_the_token_except_the_releases(self):
+        """The release job's checkout keeps the App token for its push (it is minted for this run and expires); every
+        other checkout, in every workflow, drops the token."""
         for path in workflow_files():
             lines = read(path)
+            jobs = job_blocks(lines)
+            release = set(id(l) for l in jobs.get("release", []))
+            seen_keep = 0
             for i, l in enumerate(lines):
                 if re.match(r"^\s*-?\s*uses:\s*actions/checkout@", l):
                     j = i + 1
                     while j < len(lines) and not re.match(r"^\s*-\s", lines[j]):
                         j += 1
                     window = "\n".join(lines[i + 1:j])
-                    self.assertIn("persist-credentials: false", window, "%s:%d" % (path, i + 1))
+                    if id(l) in release:
+                        seen_keep += 1
+                        self.assertIn("persist-credentials: true", window, "%s:%d" % (path, i + 1))
+                        self.assertIn("token: ${{ steps.app-token.outputs.token }}", window)
+                    else:
+                        self.assertIn("persist-credentials: false", window, "%s:%d" % (path, i + 1))
+            if path == CI:
+                self.assertEqual(seen_keep, 1, "the release job has exactly one checkout")
 
     def test_ci_job_ids(self):
         jobs = job_blocks(read(CI))
@@ -199,6 +216,117 @@ class WorkflowRuleTests(unittest.TestCase):
                         in_run_indent = None
                     elif re.search(UNTRUSTED, l):
                         self.fail("%s:%d interpolates PR text in run" % (path, n))
+
+
+def step_blocks(job_lines):
+    """The steps of a job, each a list of lines (a step starts at `      - `)."""
+    steps, current = [], None
+    for line in job_lines:
+        if re.match(r"^      - ", line):
+            current = [line]
+            steps.append(current)
+        elif current is not None and (line.startswith("        ") or not line.strip()):
+            current.append(line)
+        elif re.match(r"^\s{0,4}\S", line):
+            current = None
+    return steps
+
+
+def needs_of(job_lines):
+    for i, line in enumerate(job_lines):
+        m = re.match(r"^    needs:\s*(.*)$", line)
+        if m:
+            value = strip_comment(m.group(1))
+            if value.startswith("["):
+                return sorted(x.strip() for x in value.strip("[]").split(",") if x.strip())
+            out = []
+            for nxt in job_lines[i + 1:]:
+                mm = re.match(r"^      - (\S+)", nxt)
+                if not mm:
+                    break
+                out.append(mm.group(1))
+            return sorted(out)
+    return None
+
+
+class ReleaseJobTests(unittest.TestCase):
+    def setUp(self):
+        self.jobs = job_blocks(read(CI))
+        self.assertIn("release", self.jobs, "ci.yml has no release job")
+        self.release = self.jobs["release"]
+
+    def test_needs_every_other_job(self):
+        self.assertEqual(needs_of(self.release), sorted(j for j in self.jobs if j != "release"))
+
+    def test_runs_only_for_a_push_to_main(self):
+        ifs = [strip_comment(l.split("if:", 1)[1]) for l in self.release if re.match(r"^    if:", l)]
+        self.assertEqual(ifs, ["github.event_name == 'push' && github.ref == 'refs/heads/main'"])
+
+    def test_environment_release_and_serial_concurrency(self):
+        text = "\n".join(self.release)
+        self.assertRegex(text, r"(?m)^    environment: release\s*(#.*)?$")
+        self.assertRegex(text, r"(?m)^    concurrency:\n      group: release\n      cancel-in-progress: false\b")
+
+    def test_job_token_is_read_only(self):
+        text = "\n".join(self.release)
+        self.assertRegex(text, r"(?m)^    permissions:\n      contents: read\s*$")
+
+    def test_app_token_step(self):
+        steps = step_blocks(self.release)
+        mint = [st for st in steps if any("actions/create-github-app-token@" in l for l in st)]
+        self.assertEqual(len(mint), 1)
+        text = "\n".join(mint[0])
+        self.assertRegex(text, r"uses: actions/create-github-app-token@[0-9a-f]{40}")
+        self.assertIn("client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}", text)
+        self.assertIn("private-key: ${{ secrets.RELEASE_APP_KEY }}", text)
+        self.assertIn("permission-contents: write", text)
+        self.assertIn("id: app-token", text)
+
+    def test_the_release_step_gets_the_dry_run_variable_through_env(self):
+        steps = step_blocks(self.release)
+        run = [st for st in steps if any("tools/release.py run" in l for l in st)]
+        self.assertEqual(len(run), 1)
+        text = "\n".join(run[0])
+        self.assertRegex(text, r"(?m)^        env:\n(?:          .*\n)*?          RELEASE_DRY_RUN: \$\{\{ vars\.RELEASE_DRY_RUN \}\}")
+
+    def test_github_release_uses_verify_tag_and_runs_on_every_job(self):
+        text = "\n".join(self.release)
+        self.assertIn("gh release create", text)
+        self.assertIn("--verify-tag", text)
+        steps = step_blocks(self.release)
+        gh = [st for st in steps if any("gh release create" in l for l in st)]
+        self.assertEqual(len(gh), 1)
+        self.assertFalse([l for l in gh[0] if re.match(r"^        if:", l)], "the Release step is idempotent, not conditional")
+
+    def test_the_concurrency_choice_is_documented(self):
+        text = "\n".join(l for l in read(CI) if l.lstrip().startswith("#"))
+        self.assertIn("newer tip", text)
+        self.assertIn("no fork can make", text)
+
+
+class PrMetaTests(unittest.TestCase):
+    def test_trigger_types_and_job_id(self):
+        lines = read(PR_META)
+        text = "\n".join(lines)
+        self.assertRegex(text, r"(?m)^on:\n  pull_request:\n    types: \[opened, edited, synchronize, reopened\]\s*$")
+        self.assertIn("pr-meta", job_blocks(lines))
+
+    def test_no_secret_and_title_and_body_only_through_env(self):
+        lines = read(PR_META)
+        code = "\n".join(l for l in lines if not l.lstrip().startswith("#"))
+        self.assertNotIn("secrets.", code)
+        self.assertNotIn("environment:", code)
+        self.assertIn("PR_TITLE: ${{ github.event.pull_request.title }}", code)
+        self.assertIn("PR_BODY: ${{ github.event.pull_request.body }}", code)
+        self.assertIn("release.py check-title", code)
+        self.assertIn("tools/leak-check.sh --message", code)
+        self.assertIn("GITHUB_STEP_SUMMARY", code)
+
+    def test_it_does_not_check_out_the_pull_requests_code_with_credentials(self):
+        lines = read(PR_META)
+        for i, l in enumerate(lines):
+            if "actions/checkout@" in l:
+                self.assertIn("persist-credentials: false", "\n".join(lines[i:i + 6]))
 
 
 class CiSuitesTests(unittest.TestCase):
