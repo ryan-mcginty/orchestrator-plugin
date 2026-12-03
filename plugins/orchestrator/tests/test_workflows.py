@@ -216,6 +216,20 @@ class WorkflowRuleTests(unittest.TestCase):
                         self.fail("%s:%d interpolates PR text in run" % (path, n))
 
 
+def block_after(lines, header, indent):
+    """{key: value} of the mapping whose header line matches `header`: the `key: value` lines indented `indent` + 2."""
+    for i, line in enumerate(lines):
+        if re.match(header, line):
+            out = {}
+            for nxt in lines[i + 1:]:
+                m = re.match(r"^ {%d}([a-z-]+):\s*(.*)$" % (indent + 2), nxt)
+                if not m:
+                    break
+                out[m.group(1)] = strip_comment(m.group(2))
+            return out
+    raise AssertionError("no line matches %r" % header)
+
+
 def step_blocks(job_lines):
     """The steps of a job, each a list of lines (a step starts at `      - `)."""
     steps, current = [], None
@@ -296,10 +310,16 @@ class ReleaseJobTests(unittest.TestCase):
         self.assertEqual(len(gh), 1)
         self.assertFalse([l for l in gh[0] if re.match(r"^        if:", l)], "the Release step is idempotent, not conditional")
 
-    def test_the_concurrency_choice_is_documented(self):
-        text = "\n".join(l for l in read(CI) if l.lstrip().startswith("#"))
-        self.assertIn("newer tip", text)
-        self.assertIn("no fork can make", text)
+    def test_the_concurrency_blocks_have_the_keys_and_values_the_release_relies_on(self):
+        """Workflow-level: one group per ref, cancelling only for pull requests (a push to main must run to the end, as
+        the release job needs its tested commit). Release job: one serial group that never cancels a running release, so
+        a newer pending run replaces an older pending one and the newer tip's range covers both."""
+        lines = read(CI)
+        top = block_after(lines, r"^concurrency:\s*$", 0)
+        self.assertEqual(top, {"group": "ci-${{ github.ref }}",
+                               "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"})
+        job = block_after(self.release, r"^    concurrency:\s*$", 4)
+        self.assertEqual(job, {"group": "release", "cancel-in-progress": "false"})
 
 
 def step_script(step):
