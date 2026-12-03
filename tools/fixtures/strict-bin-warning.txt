@@ -1,0 +1,33 @@
+Validating plugin manifest: <plugin>/.claude-plugin/plugin.json
+
+Validating plugin: <plugin>/bin
+
+⚠ Found 1 warning:
+
+  ❯ bin: claude.ai refuses a plugin with files in its bin/ folder, though Claude Code loads it. To publish there, move the files to another folder and run them by path.
+
+Provides:
+
+  ❯ hooks: PreToolUse Bash command python3 ["${CLAUDE_PLUGIN_ROOT}/hooks/nx_wait.py"]
+  ❯ skills: orchestrator-nx:nx-lane
+  ❯ bin: orch-nx-lane
+
+Hosts not read for: hooks (1), skills (1), bin (1)
+Hosts not declared: list what these parts reach under "network.hosts" in plugin.json
+
+Plugin directory checks for <plugin>. The plugin directory is the catalog that plugins are submitted to; this is a subset of what it runs.
+
+⚠ Found 1 plugin directory warning:
+
+  ❯ .claude-plugin/plugin.json icon: No icon (ICON_MISSING). No icon found in the plugin. The validator looked for `icon` in plugin.json and for a file at .claude-plugin/icon.png or .svg, assets/icon.png or .svg, or a similar path.
+    Fix: Add a square PNG to the plugin folder at .claude-plugin/icon.png, or set `icon` in plugin.json to the path of a square PNG or JPEG in the plugin: 512 to 2048 px on each side, under 2 MB. SVG and WebP are not accepted. That file may become the listing icon only once: the first time the plugin is saved or submitted in the developer portal. Adding or changing it later does not change the icon.
+
+About these checks:
+
+  ❯ The repository root was taken to be <repo>, the nearest parent folder with a .git folder or file. README.md and LICENSE were taken from it, because this plugin folder has none of its own. For a plugin submitted from a git repository, the repository root is the top folder of that repository, with only what is committed there, so check that the folder named above is that top folder.
+
+These plugin directory checks do not change the result below.
+
+The directory also runs a safety scan and a policy review that this command does not.
+
+✘ Validation failed (--strict treats warnings as errors)

@@ -226,10 +226,35 @@ contains "orchestrator-reseat's successor boot runs orch-own-workspace" "$PDX/sk
 
 # ---------------------------------------------------------------- 2. validate gate (docs/platform-notes.md § Version)
 check "claude plugin validate (non-strict): marketplace" 0 cfgrun claude plugin validate "$ROOT"
-check "claude plugin validate --strict: marketplace" 0 cfgrun claude plugin validate --strict "$ROOT"
+# --strict also promotes Claude Code 2.1.336's "claude.ai refuses a plugin with files in its bin/ folder" warning to an
+# error (docs/platform-notes.md § Version). tools/strict-filter.sh tolerates exactly that line and nothing else.
+strict_check() { # strict_check <label> <path>
+    cfgrun claude plugin validate --strict "$2" > "$WORK/strict.out" 2>&1; rc=$?
+    why=$(sh "$ROOT/tools/strict-filter.sh" "$WORK/strict.out" "$rc") && pass "claude plugin validate --strict: $1" || fail "claude plugin validate --strict: $1" "exit $rc; $why; $(head -c 300 "$WORK/strict.out")"
+}
+strict_check marketplace "$ROOT"
 for p in orchestrator orchestrator-nx orchestrator-paradev orchestrator-superpowers; do
     check "claude plugin validate (non-strict): $p" 0 cfgrun claude plugin validate "$ROOT/plugins/$p"
-    check "claude plugin validate --strict: $p" 0 cfgrun claude plugin validate --strict "$ROOT/plugins/$p"
+    strict_check "$p" "$ROOT/plugins/$p"
+done
+# The filter itself, against the recorded real output of a bin/ plugin on 2.1.336 (tools/fixtures/): it accepts it, and
+# rejects the same output reworded or with one more warning line.
+FIX="$ROOT/tools/fixtures/strict-bin-warning.txt"
+sh "$ROOT/tools/strict-filter.sh" "$FIX" 1 >/dev/null && pass "strict filter accepts the recorded bin/ warning" || fail "strict filter accepts the recorded bin/ warning" "rejected the fixture"
+sed 's/though Claude Code loads it/and Claude Code refuses it too/' "$FIX" > "$WORK/fix-reworded.txt"
+awk '{print} /^  ❯ bin: /{print "  ❯ bogus: Unknown field"}' "$FIX" > "$WORK/fix-extra.txt"
+sh "$ROOT/tools/strict-filter.sh" "$WORK/fix-reworded.txt" 1 >/dev/null && fail "control: strict filter rejects a reworded bin/ warning" "accepted" || pass "control: strict filter rejects a reworded bin/ warning"
+sh "$ROOT/tools/strict-filter.sh" "$WORK/fix-extra.txt" 1 >/dev/null && fail "control: strict filter rejects a second warning" "accepted" || pass "control: strict filter rejects a second warning"
+# The same through the real validator: a bin/ plugin copy with an unknown manifest field, and one without a version,
+# still fail strict (each has the tolerated bin/ line plus one more problem).
+for plant in bogus noversion; do
+    PL="$WORK/plant-$plant"; rm -rf "$PL"; mkdir -p "$PL"; cp -R "$ROOT/plugins/orchestrator-nx/." "$PL/"
+    python3 -I -c 'import json,sys
+p,k=sys.argv[1:3]; m=json.load(open(p))
+m.pop("version") if k=="noversion" else m.update(bogusField=1)
+json.dump(m, open(p,"w"), indent=2)' "$PL/.claude-plugin/plugin.json" "$plant"
+    cfgrun claude plugin validate --strict "$PL" > "$WORK/strict-plant.out" 2>&1; rc=$?
+    sh "$ROOT/tools/strict-filter.sh" "$WORK/strict-plant.out" "$rc" >/dev/null && fail "control: strict gate fails a bin/ plugin with $plant" "accepted (exit $rc)" || pass "control: strict gate fails a bin/ plugin with $plant"
 done
 # The one strict negative (the control for the strict passes above): a copy of a manifest without its version fails
 # strict, and its only manifest problem is the "No version specified" line. The manifest problems are the "  ❯" lines
