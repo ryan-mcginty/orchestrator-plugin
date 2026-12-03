@@ -12,6 +12,8 @@ A fact is `{key, value, source, kind_hint, profile_heading, profile_key}`.
   (`REASONS`), never a tool's stderr (which can carry absolute paths and remote URLs). The command still exits 0.
 - A file-based fact (a commit-lint config, `nx.json`, a backend config, `CLAUDE.md`) is reported only when the file is
   there: an absent file is the absence of the fact, not a value.
+- `ui.present` is `yes` (with the first evidence), `no` (no JS UI framework or component file is tracked: "no evidence
+  found", not a stated fact) or `unknown`. It carries no profile heading or key and is never drafted as a line.
 - `kind_hint`: `rule` for a known forge fact, the commit-lint config and the hook chain; `default`/`personal` are the
   skill's to assign; everything else, and every `unknown`, is `info`. `profile_heading` and `profile_key` say where the
   fact's line goes, so two runs draft the same key for the same fact.
@@ -528,6 +530,43 @@ def backend_facts(ctx):
     return []
 
 
+# ------------------------------------------------------------------------------------------------------------- ui
+
+# `ui.present` says whether tracked files show a JavaScript UI. Both lists are short on purpose: a framework or file kind
+# that is missing reads `no`, and setup then asks the person (a `no` is "no evidence found", not a stated fact). A UI
+# inside a submodule is one gitlink line in the listing and is not seen. The filter is `PRUNE` segments only, wider than
+# the port walk's depth and file caps; a vendored folder that is not in `PRUNE` can count.
+UI_DEPS = ("react", "react-dom", "vue", "svelte", "@angular/core", "solid-js", "preact", "lit", "next", "nuxt",
+           "@sveltejs/kit", "astro")
+UI_FILE = re.compile(r"\.(?:tsx|jsx|vue|svelte)$|\.stories\.[^/]+$")
+UI_MAX_PACKAGES = 200
+
+
+def ui_facts(ctx):
+    """One `ui.present` fact: `yes` with the first evidence as its source, `no`, or `unknown` with the reason. It has no
+    profile heading or key: it gates a walkthrough and is never drafted as a profile line."""
+    proc = ctx.git(["ls-files", "-z", "--full-name", "--", ctx.top])
+    if proc.returncode != 0:
+        return [unknown("ui.present", _git_reason(proc))]
+    paths = sorted(p for p in proc.stdout.split("\0") if p and not PRUNE.intersection(p.split("/")))
+    for rel in paths:
+        if UI_FILE.search(rel):
+            return [fact("ui.present", "yes", rel)]
+    packages = [p for p in paths if p == "package.json" or p.endswith("/package.json")]
+    for rel in packages[:UI_MAX_PACKAGES]:
+        if not _inside(ctx.top, ctx.path(rel))[0]:  # a tracked symlink out of the repo is not the repo's
+            continue
+        data = _json_file(ctx.path(rel)) or {}
+        for field in ("dependencies", "devDependencies", "peerDependencies"):
+            deps = data.get(field)
+            for name in UI_DEPS:
+                if isinstance(deps, dict) and name in deps:
+                    return [fact("ui.present", "yes", "%s: %s" % (rel, name))]
+    if len(packages) > UI_MAX_PACKAGES:
+        return [unknown("ui.present", "truncated")]
+    return [fact("ui.present", "no", "no UI dependency or component file tracked")]
+
+
 # ----------------------------------------------------------------------------------------------------------- ports
 
 PRUNE = {"node_modules", "dist", "build", "coverage", "out", "target", "vendor"}
@@ -855,6 +894,7 @@ def detect(cwd, run=subprocess.run, env=os.environ, remote=None):
     facts.extend(commit_facts(ctx))
     facts.extend(build_facts(ctx))
     facts.extend(backend_facts(ctx))
+    facts.extend(ui_facts(ctx))
     facts.extend(port_facts(ctx))
     state, text = profile_state(ctx)
     facts.extend(skill_facts(ctx, text))
