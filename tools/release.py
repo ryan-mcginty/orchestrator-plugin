@@ -240,6 +240,10 @@ def check_title(title, body):
             hint = " GitHub's default revert title is not accepted: retitle it `revert: <the reverted title>`."
         raise ReleaseError("not a conventional-commit title with a known type (%s): %r.%s"
                            % (", ".join(TYPES), title, hint))
+    c = parse_subject(title)
+    if c.type == "chore" and (c.scope or "").lower() == "release":
+        raise ReleaseError("`chore(release)` is reserved for the release workflow's own commits and blocks every later "
+                           "release if it lands in a range: retitle it")
     return bump_for(title, body) or "nothing"
 
 

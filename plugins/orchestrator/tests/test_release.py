@@ -293,6 +293,13 @@ class CheckTitleTests(unittest.TestCase):
         r = cli("check-title", "--title", "fix: x", "--body-file", path)
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "major"))
 
+    def test_a_release_commit_title_is_refused(self):
+        for title in ("chore(release): v1.2.3", "chore(Release): v1.2.3"):
+            r = cli("check-title", "--title", title)
+            self.assertEqual(r.returncode, 1, title)
+            self.assertIn("release", r.stderr)
+        self.assertEqual(cli("check-title", "--title", "chore(deps): x").returncode, 0)
+
     def test_unknown_type_and_default_revert_title_exit_1(self):
         for title in ('Revert "feat: x"', "wip: x", "just words"):
             r = cli("check-title", "--title", title)
