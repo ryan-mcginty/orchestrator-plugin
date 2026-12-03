@@ -43,6 +43,7 @@ GitHub's default title for a revert, `Revert "<title>"`, is not accepted: retitl
 fence. A release commits `chore(release): v<x.y.z>` (the version in the four manifests and a `CHANGELOG.md` section),
 tags `v<x.y.z>` and publishes a GitHub Release. Release commits are made by a bot and are unsigned.
 Changelog and release notes link commits, never pull requests.
+A mention in a title (`@user`, `@org/team`) is written into them as inline code, so it notifies nobody.
 
 ## Use a GitHub noreply address for your commits
 

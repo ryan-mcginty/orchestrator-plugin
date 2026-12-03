@@ -125,6 +125,22 @@ def next_version(current, bump):
     raise ValueError("no such bump: %r" % bump)
 
 
+_CODE_SPAN = re.compile(r"(`+).+?\1", re.S)
+_MENTION = re.compile(r"(?<![\w.`/@-])@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:/[A-Za-z0-9_-]+)?")
+
+
+def defuse_mentions(text):
+    """Wrap each GitHub mention (`@handle`, `@org/team`) outside inline code in inline code, so a release body renders
+    it as text and notifies nobody. An email address and text already in an inline code span are left alone."""
+    out, pos = [], 0
+    for m in _CODE_SPAN.finditer(text):
+        out.append(_MENTION.sub(lambda h: "`%s`" % h.group(0), text[pos:m.start()]))
+        out.append(m.group(0))
+        pos = m.end()
+    out.append(_MENTION.sub(lambda h: "`%s`" % h.group(0), text[pos:]))
+    return "".join(out)
+
+
 def render_notes(version, prev, commits, repo_url):
     """The notes for one release. `commits` is a list of (Commit, full sha); a Commit whose breaking flag is set (the
     `!`, or the body token the caller found) is listed under Breaking changes. One compare line per release, none
@@ -139,7 +155,7 @@ def render_notes(version, prev, commits, repo_url):
             key = "### Fixes"
         else:
             continue
-        groups[key].append("- %s ([%s](%s/commit/%s))" % (c.description, sha[:7], repo_url, sha))
+        groups[key].append("- %s ([%s](%s/commit/%s))" % (defuse_mentions(c.description), sha[:7], repo_url, sha))
     out = []
     for heading, lines in groups.items():
         if lines:

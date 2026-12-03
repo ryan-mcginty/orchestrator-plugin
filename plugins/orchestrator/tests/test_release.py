@@ -1,6 +1,7 @@
 """tools/release.py: the pure release logic (subject parsing, bump rules, notes, manifest and CHANGELOG edits) and the
 `check-title` command. The `run` command, against a local bare repo, is tested in the second half of this file."""
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gitfix import EMAIL, GitCase, git  # noqa: E402
@@ -162,6 +164,32 @@ class NotesTests(unittest.TestCase):
         notes = release.render_notes("2.0.0", "1.0.0", [(c, FULL)], URL)
         self.assertIn("### Breaking changes", notes)
         self.assertNotIn("### Fixes", notes)
+
+    def notes_for(self, subject):
+        return release.render_notes("1.0.1", "1.0.0", [(release.parse_subject(subject), FULL)], URL)
+
+    def test_a_mention_is_wrapped_in_inline_code(self):
+        notes = self.notes_for("fix: thanks @some-user for the report")
+        self.assertIn("- thanks `@some-user` for the report (", notes)
+
+    def test_a_team_mention_is_wrapped_whole(self):
+        notes = self.notes_for("fix: ask @some-org/some-team, then (@other) again")
+        self.assertIn("`@some-org/some-team`, then (`@other`) again", notes)
+
+    def test_an_email_address_is_not_altered(self):
+        mail = "user" + "@" + "example.com"  # built at run time: the leak check flags an email literal in a tracked file
+        notes = self.notes_for("fix: mail %s about it" % mail)
+        self.assertIn("- mail %s about it (" % mail, notes)
+        self.assertNotIn("`", notes)
+
+    def test_a_mention_inside_inline_code_is_not_wrapped_twice(self):
+        notes = self.notes_for("fix: keep `@already` and ``@also`` as they are")
+        self.assertIn("- keep `@already` and ``@also`` as they are (", notes)
+        self.assertNotIn("``@already", notes)
+
+    def test_a_mention_beside_inline_code_is_still_wrapped(self):
+        notes = self.notes_for("fix: `x` by @someone and `@kept`")
+        self.assertIn("- `x` by `@someone` and `@kept` (", notes)
 
     def test_rendered_notes_pass_the_leak_check_message_mode(self):
         notes = release.render_notes("1.1.0", "1.0.0", self.commits(), URL)
@@ -529,6 +557,32 @@ class BumpRunTests(RunCase):
         self.assertEqual(self.remote_main(), sha)
         self.assertEqual(git(self.work, "tag", "--list").stdout.split(), ["v1.0.0"], "no local tag left to be pushed later")
         self.assertEqual(self.head(), sha)
+
+    def test_a_refused_push_with_main_moved_exits_0_and_leaves_no_tag(self):
+        sha = self.commit("fix: repair it")
+        hook = os.path.join(self.remote, "hooks", "update")
+        with open(hook, "w") as fh:
+            fh.write('#!/bin/sh\n[ "$1" = refs/heads/main ] && { echo rejected by the test hook >&2; exit 1; }\nexit 0\n')
+        os.chmod(hook, 0o755)
+        moved = "9" * 40
+        calls = []
+
+        def remote_main(remote, root):
+            # the tip check sees the tested sha; main moves before the push is refused and looked at again
+            calls.append(1)
+            return sha if len(calls) == 1 else moved
+
+        notes = os.path.join(self.tmp, "notes.md")
+        argv = ["run", "--root", self.work, "--remote", self.remote, "--sha", sha, "--date", "2026-01-02",
+                "--repo-url", URL, "--notes-file", notes, "--bot-name", BOT_NAME, "--bot-email", BOT_EMAIL]
+        with mock.patch.object(release, "remote_main", remote_main), mock.patch("sys.stdout", io.StringIO()) as so:
+            code = release.main(argv)
+        self.assertGreaterEqual(len(calls), 2, "the push fallback never looked at main again")
+        self.assertEqual(code, 0, "a push refused because main moved is the newer run's to release")
+        self.assertIn("main has moved to " + moved[:7], so.getvalue())
+        self.assertEqual(self.remote_tags(), ["v1.0.0"])
+        self.assertEqual(git(self.work, "tag", "--list").stdout.split(), ["v1.0.0"], "no local tag left to be pushed later")
+        self.assertEqual(self.head(), sha, "the local release commit is rolled back")
 
     def test_unparsed_subject_in_the_range_exits_non_zero(self):
         sha = self.commit('Revert "feat: x"')
