@@ -320,6 +320,14 @@ class PrMetaTests(unittest.TestCase):
         self.assertIn("tools/leak-check.sh --message", code)
         self.assertIn("GITHUB_STEP_SUMMARY", code)
 
+    def test_it_fails_a_pull_request_that_hand_edits_a_version_or_a_changelog_heading(self):
+        lines = read(PR_META)
+        code = "\n".join(l for l in lines if not l.lstrip().startswith("#"))
+        # the checkout is the merge commit of the pull request into its base: two commits deep, so HEAD^1 (the base tip)
+        # is there, and the diff from it is exactly the pull request's change
+        self.assertRegex(code, r"(?m)^          fetch-depth: 2\s*$")
+        self.assertIn("tools/release.py check-hand-release --base HEAD^1", code)
+
     def test_it_does_not_check_out_the_pull_requests_code_with_credentials(self):
         lines = read(PR_META)
         for i, l in enumerate(lines):

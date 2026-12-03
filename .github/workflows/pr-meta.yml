@@ -1,6 +1,7 @@
 # Checks a pull request's title and body, since squash merge writes both into main and the release job reads them.
-# A required check. The title and body reach the script only through `env:`, never interpolated into a `run:` step, and
-# no secret is used here.
+# A required check. It also fails a pull request that edits a manifest version or a CHANGELOG version heading by hand.
+# The title and body reach the script only through `env:`, never interpolated into a `run:` step, and no secret is
+# used here.
 name: PR meta
 
 on:
@@ -21,6 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The checkout is the pull request merged into its base: depth 2 keeps the base tip (HEAD^1) for the diff below.
+          fetch-depth: 2
           persist-credentials: false
       - name: Check the title and body
         env:
@@ -34,5 +37,8 @@ jobs:
           bump=$(python3 tools/release.py check-title --title "$PR_TITLE" --body-file "$RUNNER_TEMP/body.txt")
           echo "this PR will release: $bump" >> "$GITHUB_STEP_SUMMARY"
           echo "this PR will release: $bump"
+          # A hand edit of a manifest version or a CHANGELOG version heading merges green and then fails every release
+          # run. The release job pushes to main directly and never opens a pull request, so this never sees its commits.
+          python3 tools/release.py check-hand-release --base HEAD^1
           # Public patterns only; the private patterns stay a local check.
           tools/leak-check.sh --message "$RUNNER_TEMP/message.txt"

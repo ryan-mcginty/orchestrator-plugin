@@ -700,6 +700,79 @@ class BumpRunTests(RunCase):
         self.assertEqual(self.run_release(dry=True).returncode, 1)
 
 
+class HandReleaseEditTests(RunCase):
+    """`check-hand-release`: a pull request must not change a manifest version or add a CHANGELOG version heading,
+    because the release job owns both and a hand edit makes every later release run fail."""
+
+    def setUp(self):
+        RunCase.setUp(self)
+        self.base = self.head()
+
+    def check(self):
+        return cli("check-hand-release", "--root", self.work, "--base", self.base)
+
+    def manifest(self, name, version):
+        return ("plugins/%s/.claude-plugin/plugin.json" % name,
+                '{\n  "name": "%s",\n  "version": "%s",\n  "description": "d"\n}\n' % (name, version))
+
+    def test_a_bumped_manifest_version_fails_naming_the_file_and_the_section(self):
+        path, text = self.manifest("orchestrator-nx", "1.0.1")
+        self.commit("fix: x", files={path: text}, push=False)
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(path, r.stderr)
+        self.assertIn("1.0.0", r.stderr)
+        self.assertIn("1.0.1", r.stderr)
+        self.assertIn("CONTRIBUTING.md", r.stderr)
+        self.assertIn("Releases", r.stderr)
+
+    def test_an_unrelated_manifest_edit_passes(self):
+        path = "plugins/orchestrator/.claude-plugin/plugin.json"
+        self.commit("docs: x", push=False, files={
+            path: '{\n  "name": "orchestrator",\n  "version": "1.0.0",\n  "description": "a new description"\n}\n'})
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_nested_version_key_is_not_the_manifest_version(self):
+        path = "plugins/orchestrator/.claude-plugin/plugin.json"
+        self.commit("docs: x", push=False, files={
+            path: '{\n  "name": "orchestrator",\n  "version": "1.0.0",\n  "dependencies": [{"version": "2"}]\n}\n'})
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_new_changelog_version_heading_fails(self):
+        self.commit("docs: x", push=False, files={"CHANGELOG.md": "# Changelog\n\n## 1.0.1 (2026-01-01)\n\n- hand\n"})
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("CHANGELOG.md", r.stderr)
+        self.assertIn("Releases", r.stderr)
+
+    def test_an_edited_changelog_version_heading_fails(self):
+        self.commit("chore: seed log", files={"CHANGELOG.md": "# Changelog\n\n## 1.0.0 (2026-01-01)\n\n- first\n"})
+        self.base = self.head()
+        self.commit("docs: x", push=False, files={"CHANGELOG.md": "# Changelog\n\n## 1.0.0 (2026-02-02)\n\n- first\n"})
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_a_changelog_edit_that_leaves_every_heading_alone_passes(self):
+        self.commit("chore: seed log", files={"CHANGELOG.md": "# Changelog\n\n## 1.0.0 (2026-01-01)\n\n- first\n"})
+        self.base = self.head()
+        self.commit("docs: x", push=False, files={"CHANGELOG.md": "# Changelog\n\nnew seed text\n\n## 1.0.0 (2026-01-01)\n\n- first\n"})
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_bad_base_fails_rather_than_passing_over_nothing(self):
+        self.base = "0" * 40
+        r = self.check()
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+
+    def test_a_release_commit_is_a_hand_edit_by_this_check(self):
+        # the check runs on pull requests only: the release bot pushes to main and never opens one (ci.yml `release`)
+        path, text = self.manifest("orchestrator", "1.0.1")
+        self.commit("chore(release): v1.0.1", files={path: text}, push=False)
+        self.assertEqual(self.check().returncode, 1)
+
+
 class PlanCliTests(RunCase):
     def setUp(self):
         RunCase.setUp(self)
