@@ -15,8 +15,7 @@ uncommitted change in it:
 
 Then `superset workspaces archive <workspace id> --local --json`, as a background task when the worktree holds large
 dependency trees: it deletes the folder, and a large delete blocks your session for its whole run. Check that the id
-is in `deleted` and that `failed` is empty, then move the seat's Roster line, with its workspace id, from your
-continuation to its history file, by hand and under its own `##` heading (`orchestrator` § *Writing the record*): an
+is in `deleted` and that `failed` is empty, then run `orch-roster --dir <records> retire <name> archived=<iso>`, which keeps the workspace id in the file's `retired` row; copy it to the history file under its own `##` heading when the record is trimmed (`orchestrator` § *Writing the record*): an
 effort's close-out finds archived workspaces only by those ids. The branch survives an archive; delete it only if your
 partner's policy says so.
 

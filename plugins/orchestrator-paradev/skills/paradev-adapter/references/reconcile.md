@@ -14,12 +14,12 @@ owner's.**
 **A restored session keeps its old context** (it may be well past its seam): never dispatch into it. Re-seat it as a
 fresh session (`references/reseat.md` § *Re-seat a seat*, under the same authorisation as any re-seat).
 
-For each workspace on your roster, re-run it until a pass changes nothing:
+For each `seat` row of the roster file, re-run it until a pass changes nothing:
 
 1. `superset panes list --workspace <id> --json` and `superset terminals list --workspace <id> --local --json`.
 2. Sort every terminal into one of three:
    - **The roster terminal** of that workspace's live seat: keep it. Check `exited: false`.
-   - **A terminal whose id you recorded as a retired seat's** (a roster or seat record, not a guess from its title):
+   - **A terminal whose id you recorded as a retired seat's** (a `retired` / `retired-terminal` row, not a guess from its title):
      read its screen (`terminals read`). If it runs a retired session, or is that seat's idle shell, close it through
      its pane (§ *Close through the pane* in `SKILL.md`). Never send to it first.
    - **Any other terminal:** presumed the owner's. Leave it, and report its id, title and what its screen shows. A
@@ -30,20 +30,20 @@ For each workspace on your roster, re-run it until a pass changes nothing:
 3. **A roster terminal that looks dead** (`exited: true`, or gone from the list): before any `agents create`, read each
    unrecorded terminal in that workspace. If one shows the live seat's own session (it resumed in a new terminal),
    confirm it is the seat's and not the owner's `claude --resume` of that session (Paradev records no creator): its
-   session name, from the first line of its own `ListAgents`, matches the roster's, or your partner says so. Only
-   then adopt it into the roster instead of creating a second session; if you can't tell, hold and ask your partner
+   session name, from the first line of its own `ListAgents`, matches the `seat` row's `session` key, or your partner says so. Only
+   then adopt it (`orch-roster set <name> terminal=<id> session=<name>`) instead of creating a second session; if you can't tell, hold and ask your partner
    before any create or send. When none shows the seat's session, create a fresh
    session in the same workspace from the seat's continuation or dispatch (`references/reseat.md` § *Re-seat a seat* steps 2-3), then close
    the dead pane. Read the seat's work back from the worktree, not from the dead session.
-4. Update the roster with the new session names and terminal ids, then re-list as in § *Close through the pane* in `SKILL.md`
+4. `orch-roster set` per seat with the new session names and terminal ids, then re-list as in § *Close through the pane* in `SKILL.md`
    step 3. The pass is idempotent: it closes nothing that a second run would have to close, and a resumed session
    present or absent gives the same result.
 
 ### Your own workspace
 
 The reconcile covers the workspace you run in as well as your seats'. A restart or a re-seat started by a human can
-leave your predecessor's terminal beside yours. Your roster's first line is your own terminal id and session name
-(`orchestrator` § *Seat ownership*), set on every boot, so you can tell yours from the rest.
+leave your predecessor's terminal beside yours. The roster file's `orchestrator` row is your own terminal and workspace, written by `orch-roster me`
+(`orchestrator` § *Seat ownership*) at every boot, after the own-workspace step, so you can tell yours from the rest.
 
 `orch-own-workspace` (`paradev-adapter` § Boot: your own workspace) does the reads and the classification of steps 1-3
 for you: it prints the close command where these rules allow one and never runs it, and every rule below still holds.
@@ -52,10 +52,10 @@ Where its class and step 3's list differ, its class decides: it reads a session 
 
 1. Do it after your own boot is done (token, `online`, `list`), never before. `panes list` and `terminals list` for
    your workspace; leave your own terminal alone.
-2. **A predecessor's terminal is positively identified only by being recorded** (your continuation's roster, or the
+2. **A predecessor's terminal is positively identified only by being recorded** (the roster file's `retired-terminal` rows, or the
    address file's `prev_terminal`), **or by its last turn printing the continuation path you were started from.**
    Nothing else on the screen says whose a terminal is. Never a terminal on your live roster. Check a recorded id
-   against `terminals list` first; a roster line that says the id was unknown identifies nothing. The address's
+   against `terminals list` first; a row whose `terminal` is absent identifies nothing. The address's
    `prev_terminal` is the stronger record: it is written by the predecessor's own re-seat and cleared on a later boot
    over a non-reseating address, so it names a hand-over to the session that read it, not an old one.
 3. **Close it through its pane, with no question,** only when it is positively identified AND its screen (`terminals

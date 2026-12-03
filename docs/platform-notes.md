@@ -108,6 +108,24 @@ config, haiku via `--model`. The raw lines are in `plugins/orchestrator/tests/fi
 
 `working?` compares against the state file's last write, with a 120 s margin for slow Stop hooks.
 
+### The session-state file
+
+The hook (`hooks/session_state.py`, registered on `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure` and
+`SessionEnd`) writes `<plugin data dir>/sessions/<session id>.json`. Its `event` is `start`, `resume`, `clear`,
+`compact`, `fork` (the `SessionStart` sources), `prompt`, `stop`, `stop-failure` or `end`. Fields: `session`, `event`, `at`
+(the last write, any event), `turn` (`open` or `closed`), `turn_at` (the last turn event), `prompt_at`, `error`
+(`StopFailure` only; a later `stop` clears it), `reason` (`end` only), `last` (the latest `Stop`'s first line),
+`background_tasks` and `session_crons` (counts from the latest `Stop`), `transcript_path`, `cwd`, `terminal` and
+`terminals_before` (the backend's terminal id, from `SUPERSET_TERMINAL_ID` in the hook's environment, and the earlier ones
+with when each was left), `pid` and `pid_start` (the Claude process, read from `ps` under `LC_ALL=C TZ=UTC`), and `marker`
+(`scratchpad`, `entrypoint`). `SUPERSET_TERMINAL_ID` is present in a hook's environment, and a resumed session's terminal
+id is new (§ *Hook stdin (probed)* above and § *Sessions and the Superset CLI (probed)*; the earlier hook-environment probe
+used the string command form, § Real-harness check of the seam hook, whole). A resume starts a new process, so
+`SessionStart` rewrites `pid`. The directory is `0700`, each file `0600`, and a file untouched for 14 days is deleted.
+
+`Notification`: unvalidated, not hooked. `StopFailure` for a real usage limit: unvalidated (it never fired in the probe
+sessions).
+
 Unvalidated: a session launched by a backend's agent command (`agents create`) was not probed, because it cannot carry
 the probe plugin; it is checked after install by reading a real seat's state file `marker`. `Notification`:
 unvalidated, not hooked. `StopFailure` for a real usage limit: unvalidated (it never fired in the probe sessions).

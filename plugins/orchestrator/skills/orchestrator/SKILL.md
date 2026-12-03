@@ -147,7 +147,7 @@ e.g. `AskUserQuestion`) or as a question on disk, whichever `orch-questions how`
 and arrive mid-report; the same question gets re-raised in successive reports, looks new each time, and stays
 unanswered.
 
-**Which path.** Run `orch-questions how --dir <records> --live-seats <n> [--blocking]`. `<n>` is every roster seat
+**Which path.** Run `orch-questions how --dir <records> --live-seats <n> [--blocking]`. `<n>` is every `seat` row of the roster file
 not retired. It prints three lines: the way to ask, a `footer:` line, and a `mode:` line. The `mode:` line is
 your partner's switch (`auto`, `footer` or `form`, from `/orch-ask`, else the policy, else `auto`) and the answer
 already follows it, so you never choose a way to ask yourself. Then do what its `->` lines say: the step for that
@@ -237,14 +237,14 @@ else.** A rule you only remember is broken after the next compaction or clear.
 
 Several orchestrators can share one machine, and every seat shows up in one agent listing.
 
-- **A seat is yours only if it is on your roster.** Keep the roster in your continuation: each seat's name, its
-  workspace or worktree, its session or terminal id, and its current slice. Without it, a successor can't tell its own
-  seats from another pool's. **Its first line is you:** your own terminal id and session name, set on every boot, so
-  the next boot can tell your terminal from your predecessor's. If you can't tell which terminal is yours, write
-  "unknown": a guessed id gets a seat's terminal closed.
+- **A seat is yours only if it is on your roster.** The roster is the file `<records>/roster`, edited with
+  `orch-roster --dir <records>`; the continuation's *Roster* names the file. Without it, a successor can't tell its own
+  seats from another pool's. **Its `orchestrator` row is you:** `orch-roster me`, at every boot after the
+  own-workspace step. With no roster file, run `orch-roster me`, then `add` per seat. If you can't tell which terminal
+  is yours, leave `--terminal` off: a guessed id gets a seat's terminal closed.
 - **A seat joins the roster when your partner assigns it or you start it, and leaves when you hand it off, close it or
-  archive it.** A roster that isn't maintained at those moments drifts from reality.
-- **Keep a retired seat's terminal ids** in your continuation, marked retired, when it leaves the roster. They are the
+  archive it:** `orch-roster add` / `retire`. A roster that isn't maintained at those moments drifts from reality.
+- **`retire` keeps a retired seat's `workspace` and `terminal`** in the file's `retired` row. They are the
   only terminals a workspace reconcile may close (the boot step below, "after a restart").
 - **Off the roster means hands off, even when idle:** don't dispatch to it, re-seat it, close it or message it. Need
   capacity? Ask your partner. An idle seat in another pool is another orchestrator's spare.
@@ -270,7 +270,7 @@ moment it starts. It contains:
 1. **Every step, enumerated, and "complete all of these in one turn, report once at the end",** plus "build a todo
    list from these steps". Seats stop between steps by default, and lose steps across a long turn without a list.
 2. **Where to send the report:** your session name and ref (`<name> [<ref>]`), or the records folder whose address
-   file the seat reads before every send (§ The inbox and the address file). A seat is a separate session and can't guess it. Tell it that its
+   file the seat reads before every send (§ The inbox and the address file). A seat is a separate session and can't guess it. Name the seat's exact `--from`, the roster row's `from`. Tell it that its
    message starts with the report's absolute path on disk: the message is a doorbell, and the file is the source of
    truth.
 3. **"Run `orchestrated-seat` in full",** instead of retyping the reporting contract. Per-dispatch boilerplate is one
@@ -518,8 +518,8 @@ the rushed continuation that omits the dead ends; deciding early is what makes a
 - **When a seat stops, read why before calling it a seam.** Look at its terminal for a usage-limit banner. A seat
   stopped by the usage limit keeps its context and resumes at the reset; it needs no re-seat. Calling a usage stop a
   seam throws away a loaded context. **A usage-limit banner can be stale:** confirm with recent activity (new output,
-  a changing token count) before deciding a seat is paused.
-- **A seat that looks idle mid-shepherd may be waiting on a background watcher that never woke it.** Read the seat's PR with
+  a changing token count) before deciding a seat is paused. A screen is a diagnosis for a flagged seat only.
+- **A seat that looks idle mid-shepherd may be waiting on a background watcher that never woke it.** Run `orch-check-in` first (below); then read the seat's PR with
   `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --dir <records> --reader orchestrator`: its `watch=` field says
   whether the seat's watcher is running, silent or exited, and on what, and the log sits beside the state file.
   `watch=unrecorded` means no `--watch` record exists: no watcher was armed, one was armed without `--dir` (it writes
@@ -528,8 +528,9 @@ the rushed continuation that omits the dead ends; deciding early is what makes a
   the watcher is done, wake the seat with a message. A harness background task's exit wakes an idle seat; an `&`
   job never does, and nothing wakes a session that is gone or held on a prompt, so don't wait for the wake: read the
   log yourself at each boundary.
-- **After a sleep, or a "Request timed out" in any seat's terminal, read every roster seat's terminal.** A turn that
-  ended on a timeout reports nothing, and the seat looks idle. Keep the machine awake for a long stretch
+- **After a sleep, or a "Request timed out" in any seat's terminal, run `orch-check-in --dir <records>`** (Bash timeout
+  300000 ms; exit 1 means flagged: never chain it with `&&`; read `references/check-in.md` § Reading a check-in). A turn
+  that ended on a timeout reports nothing, and the seat looks idle. Read a screen only for a flagged seat. Keep the machine awake for a long stretch
   (`context-continuation` § When to write it).
 
 ## Retiring a seat
@@ -607,7 +608,7 @@ exited 0, 4 or 5), you act on nothing, token or not (`orchestrator-reseat`).
 - **On boot, and on resume after a clear,** before acting on anything, run `orch-boot --dir <records> --name <name>
   --ref <ref> --live-seats <n>` (name and ref from the first line of `ListAgents`: `This session is <name> [<ref>]`,
   the ref without its brackets; with no `ListAgents`, leave `--ref` off and seats then send to the bare name;
-  `<n>` is your roster's seats not retired). It mints a token, goes online and reads the inbox and the questions in
+  `<n>` is the file's `seat` rows). It mints a token, goes online and reads the inbox and the questions in
   one process, printing what to do beside each result. Keep its `token:` line in your context, never in a file a
   successor reads. A new session always mints a new token, even after a clear: the epoch it increments is what makes
   your predecessor's unfinished claims come back for reconciliation.
@@ -629,8 +630,8 @@ exited 0, 4 or 5), you act on nothing, token or not (`orchestrator-reseat`).
   resume a retired seat's session beside the live one, or leave a roster terminal dead. It can resume yours under a
   new name and ref: `orch-inbox address rename --token <yours> --name <name> --ref <ref>` before acting; refused
   means it is no longer yours: act on nothing, tell your partner. Without a backend, there is nothing
-  to reconcile. **Off the roster means hands off applies here too:** close only a terminal you recorded as a retired
-  seat's, report any other. **The reconcile covers your own workspace too:** your predecessor's terminal is closed
+  to reconcile. **Off the roster means hands off applies here too:** close only a terminal recorded in a `retired` / `retired-terminal`
+  row, report any other. **The reconcile covers your own workspace too:** your predecessor's terminal is closed
   only once it is positively identified, and a predecessor with no address file to fence it is never messaged
   (`paradev-adapter`'s `references/reconcile.md` (§ Your own workspace)).
 - **Act only on an item you have claimed:** `orch-inbox claim <item> --token <yours>`, act, then
@@ -675,19 +676,19 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
      session otherwise.
   3. Anything in the worktree that is the only copy has been copied out and the copy checked.
   4. `git status --porcelain` in the worktree is empty.
-- **Drop the closed-out workspace from the roster.** A stale entry is mistaken for a live seat.
+- **Drop the closed-out workspace from the roster:** `orch-roster retire`. A stale entry is mistaken for a live seat.
 
 ## Writing the record
 
 Your continuation is written with `context-continuation`, from `orch-continuation-lint --print-template --kind
-orchestrator`, which adds a *Roster* and your *Standing authorisations*. Write it while several slices remain, not
+orchestrator`, which adds a *Roster* (the file's path plus the domain) and your *Standing authorisations*. Write it while several slices remain, not
 when the window is nearly full.
 
 At each seam, snapshot before you rewrite: `orch-continuation-lint --archive <path> --by <you>` appends *State* and
 *Next step* to the history file beside it; then rewrite them as what is true now. The snapshot does not touch the
-Roster. By hand, copy every retired seat whose workspace is archived into the history file under its own heading at the
-end (`## Retired seats (<date>)`: a `##` heading keeps the next snapshot's "unchanged" check working), then delete the
-lines from the Roster; a seat whose workspace may still exist stays. The history file is read on demand, never at boot.
+roster. Copy each `retired` row whose workspace is archived into the history file under its own heading at the
+end (`## Retired seats (<date>)`: a `##` heading keeps the next snapshot's "unchanged" check working), then
+`orch-roster purge <name>` (exit 3 while a `pr` row names it; never by hand); a seat whose workspace may still exist stays. The history file is read on demand, never at boot.
 
 **Permanent documents carry rules, not decaying state.** A measurement, a version or a "not live yet" goes in a dated
 artefact the permanent document links to. Test: would this sentence still be true in a year? Decaying state in a

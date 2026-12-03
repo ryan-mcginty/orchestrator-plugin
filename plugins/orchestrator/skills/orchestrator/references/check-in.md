@@ -1,0 +1,56 @@
+# Reading a check-in
+
+How to read `orch-check-in`'s output; reached from `orchestrator` § Planning the clear, which says when to run it.
+
+## Reading a check-in
+
+`orch-check-in --dir <records>` prints one line per `seat` row of the roster file and one per `pr` row, read from the
+session state the plugin's hook writes, never from a screen. Run it with a Bash timeout of 300000 ms: it can spend
+about 40 s per seat and 100 s per PR. It is not read-only: each PR read rewrites that PR's watch state. Pass
+`--full` to print every row, `--data-dir <dir>` when it cannot find the plugin data dir.
+
+**Exit 1 means something is flagged, never a failure: do not chain it with `&&`.** Exit 0 nothing flagged; exit 2 usage,
+no roster file, a roster that does not parse, or no data dir.
+
+A flag is a reason to look, never a verdict. Line 1 always prints: `CHECK-IN <time> data=<dir> files=<n> seats=<n>
+flagged=<n> new=<n> still=<n> calm=<n>; log <path>`. Then only the rows whose state changed since the last run print;
+a quiet run is that one line. `new` is a flag not seen on the last run, `still` one already shown, `calm` a seat with
+no flag. Detail goes to the log on disk. A row starting `! ` is flagged and ends in `flags=<list>`.
+
+A seat row: `<name> activity=<..> proc=<..> session=<..> report=<age> running=<..> local=<sha> last="<line>"`.
+
+- `activity=`: `working <age> quiet=<age>` (a turn is open; `quiet` is how long since the transcript moved);
+  `working? quiet=<age>` (the turn reads closed but the transcript moved later than the hook's last write: a turn the
+  hook never saw open); `idle <age>`; `failed:"<error>"`; `ended <reason>`; `unknown`; `ambiguous(<n>)`.
+- `proc=`: `alive`, `gone` or `unknown`, from the Claude process the state file names.
+- `session=`: the backend's own answer (`alive agent=<state>`, `alive-unshown`, `no-session <why>`, `unknown <why>`) or
+  `n/a` with no backend command.
+- `report=`: age of the newest inbox item from the row's `from`, `none`, or `unknown`.
+- `running=`: the longest tool call or detached job in the seat's worktree, `(+n)` for more; `none`; `unknown`.
+
+What to do on each flag:
+
+- **`moved <old> -> <new>`:** the seat's session now runs in another terminal. Run the `->` line under it
+  (`orch-roster set <name> terminal=<new>`) once you know the move is real; the roster then matches.
+- **`ambiguous`:** two sessions both claim the terminal, or a mix of interactive and headless files. Read the seat's
+  screen once, then fix the row; do not pick one by guess.
+- **`no-session`:** the backend says the workspace or terminal holds no live session. Confirm with `proc=`, then
+  re-seat or retire the row. `alive-unshown` is never a flag by itself.
+- **`unknown` (`activity-unknown`, `proc-unknown`, `session-unknown`, `report-unknown`, `local-unknown`,
+  `running-unknown`, `pr-unknown`):** a read failed or has no data. It never means healthy. A seat parked more than
+  14 days loses its state file and reads `unknown`; a seat just dispatched is not flagged for 5 minutes.
+- **`quiet` / `quiet-unknown`:** an open turn, or `working?`, with no transcript movement for longer than
+  `--quiet-minutes` (default 20). The process may be alive and stuck on a prompt, or killed. Read its screen.
+- **`agent-idle`:** the backend shows the agent idle while the turn reads open.
+- **`proc=gone`:** the Claude process is dead. Re-seat the seat from its continuation.
+- **`ended`:** the session closed (`SessionEnd`, with its reason). A `clear` reason means a new session id in the same
+  terminal should follow; anything else, treat as `proc=gone`.
+- **`failed`:** the last turn stopped on an error (for example a usage limit). Read why before calling it a seam.
+- **`idle-no-report`:** a turn ended with no inbox item from the seat since the turn began, a one-line "hold" answer
+  included. It stays in `still` until a report arrives. Ask the seat for the report.
+- **`long-tool`, `long-detached`:** a tool call or a detached process outlived `--long-minutes` (default 60).
+- **`local-detached`:** the seat's worktree is on a detached HEAD.
+- **PR rows:** `trigger`, `bang` and `pr-fail` mean the PR watch saw something to act on; `ready-unwatched` means a
+  ready PR has no armed watcher; `pr-unknown` means the read timed out or failed.
+
+A screen is a diagnosis for a flagged seat, not a routine read.

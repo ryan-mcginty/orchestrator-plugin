@@ -62,7 +62,7 @@ it. Read every file the row names.
    it too only when it is a pane you just closed out of (the second pane on the terminal you closed, or the pane of
    one you closed). **A dead pane whose terminal you never recorded is reported, not closed:** it may be the owner's.
 
-Close only terminals on your records: the roster, or a retired seat's terminal id you recorded; the one other case is
+Close only terminals on your records: the roster file's `seat` rows, or a `retired` / `retired-terminal` row's terminal; the one other case is
 your own predecessor's, once positively identified (`references/reconcile.md` § *Your own workspace*). A session you don't own is hands off,
 even when it looks idle.
 
@@ -78,7 +78,7 @@ even when it looks idle.
 | Read a screen | `superset terminals read --workspace <id> --local --terminal <tid>` (the `text` field) | `references/reseat.md` (step 1 says what a screen is evidence for) |
 | Wait for the banner | `superset terminals wait --workspace <id> --local --terminal <tid> --match 'Claude Code v[0-9]' --timeout 120` | `references/reseat.md` |
 | Show a terminal | `superset panes new-tab --workspace <id> --terminal <tid> --json`, then `superset panes focus --workspace <id> --pane <paneId> --json` | `references/create.md` (§ Make a session visible) |
-| Reconcile after a restart | `panes list` + `terminals list` per roster workspace and your own; close by pane only a recorded retired terminal (or your predecessor's, once positively identified); report the rest | `references/reconcile.md`, `references/reseat.md` |
+| Reconcile after a restart | `panes list` + `terminals list` per `seat` row of the roster file and your own; close by pane only a recorded retired terminal (a `retired` / `retired-terminal` row) (or your predecessor's, once positively identified); report the rest | `references/reconcile.md`, `references/reseat.md` |
 | Close | `panes list` → `panes close --pane <pid>`, or `terminals close --terminal <tid>`; then re-list | this file, § Close through the pane |
 | Archive | `superset workspaces archive <id> --local` after the close-out gate | `references/archive.md` |
 
@@ -92,7 +92,7 @@ even when it looks idle.
 | Closing the predecessor before the read-back | Close it after a good read-back; until then it is your fallback |
 | Predicting a successor's name (`-02`) | Names carry a random suffix; take it from the session's own `ListAgents` line |
 | Switching a seat's model with `/model` | A fresh session with `--model` |
-| Closing a terminal because it isn't the roster terminal | Paradev records no creator: close only ids you recorded as a retired seat's, and report the rest |
+| Closing a terminal because it isn't a `seat` row's terminal | Paradev records no creator: close only ids recorded in a `retired` / `retired-terminal` row, and report the rest |
 | Closing a terminal and not re-listing | Re-run `panes list` and `terminals list`; a dead pane you just closed out of is a leftover to close. One you never recorded is reported |
 | Opening a second pane on a terminal a pane already shows | `panes list` first; closing either pane ends the terminal and strands the other |
 | Typing `? ` into a workspace name, or fixing the name and leaving the mark off | The mark owns the prefix: run `orch-workspace-mark` after any name or tag fix. A partner's rename between its read and its write is overwritten |

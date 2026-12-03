@@ -49,5 +49,5 @@ nothing in flight). Re-check each of those right before acting, then:
    only the predecessor's idle state (step 1) keeps them from colliding, so close it at once. If the
    read-back failed, the predecessor is your fallback: keep it, close the failed launch, and tell your partner.
    Then, as the last action, `panes list`, find the pane showing the successor's terminal and make it the active one (`panes focus --pane <id>`, as in `references/create.md` § Make a session visible): closing the predecessor can activate another tab, and nobody should type into the old one.
-5. Update the roster (new terminal id, new name once the successor reports it), and tell your partner in one line:
+5. Update the row: `orch-roster set <name> terminal=<id> session=<name> dispatched=<now>`, with `dispatched` set before the launch and `terminal` after the read-back, and tell your partner in one line:
    the new terminal id, the model and the continuation path.
