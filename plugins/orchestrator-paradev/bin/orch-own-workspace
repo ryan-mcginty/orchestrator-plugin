@@ -176,6 +176,35 @@ def me_terminal(path):
     return (found.group(1) if found else None), None
 
 
+def roster_terminals(records):
+    """The predecessor candidates the roster file gives: ([(terminal, label)], note). The `orchestrator` row's terminal,
+    then the newest `retired-terminal` row's. ([], None) when the file is absent, has no orchestrator row, or the row has
+    no terminal (the Me line is the fallback then); ([], note) when it does not parse (never an exit 1)."""
+    if not os.path.exists(os.path.join(records, "roster")):
+        return [], None
+    try:
+        proc = paradevws.run(["orch-roster", "--dir", records, "show"])
+    except (OSError, Stop):
+        return [], "note: orch-roster could not be run: no roster-file candidate"
+    if proc.returncode != 0:
+        why = (proc.stderr or proc.stdout or "").strip().splitlines()
+        return [], "note: the roster file is not readable (%s): falling back to the Me line" % (why[-1] if why else proc.returncode)
+    orch, retired = None, None
+    for line in proc.stdout.splitlines():
+        kind, _, rest = line.partition(" ")
+        fields = dict(tok.partition("=")[::2] for tok in rest.split() if "=" in tok)
+        if kind == "orchestrator" and fields.get("terminal"):
+            orch = fields["terminal"]
+        elif kind == "retired-terminal" and fields.get("terminal"):
+            retired = fields["terminal"]  # the newest one is written last
+    out = []
+    if orch:
+        out.append((orch, "roster orchestrator row"))
+    if retired and orch:
+        out.append((retired, "roster retired-terminal row"))
+    return out, None
+
+
 def panes_of(listing):
     """Every pane id by the terminal it shows, in `tabs[]` then `sidebar.tabs[]` order."""
     by_terminal = {}
@@ -327,14 +356,22 @@ def run(args):
     prev = address.get("prev_terminal")
     if prev:
         candidates.append([prev, ["address prev_terminal"]])
-    me, note = me_terminal(args.continuation)
-    if me:
+    from_roster, roster_note = roster_terminals(records)
+    notes = [roster_note] if roster_note else []
+    extra = list(from_roster)
+    if not from_roster:  # the Me line is the fallback, and is not read with a usable roster row
+        me, me_note = me_terminal(args.continuation)
+        if me_note:
+            notes.append(me_note)
+        if me:
+            extra = [(me, "continuation Me line")]
+    for tid, label in extra:
         for cand in candidates:
-            if cand[0] == me:
-                cand[1].append("continuation Me line")
+            if cand[0] == tid:
+                cand[1].append(label)
                 break
         else:
-            candidates.append([me, ["continuation Me line"]])
+            candidates.append([tid, [label]])
 
     def evaluate():
         reader.use_address(address_fields(records))  # the address too is read again: a wait can outlast what it said
@@ -389,7 +426,7 @@ def run(args):
     if args.session and os.environ.get("CLAUDE_CODE_SESSION_ID") and args.session != os.environ["CLAUDE_CODE_SESSION_ID"]:
         print("session: --session %s is used; $CLAUDE_CODE_SESSION_ID is %s" % (args.session,
                                                                                 os.environ["CLAUDE_CODE_SESSION_ID"]))
-    if note:
+    for note in notes:
         print(note)
 
     for tid, srcs in candidates:

@@ -59,7 +59,7 @@ class TemplateTests(LintCase):
         orch = self.run_cli("--print-template", "--kind", "orchestrator").stdout
         self.assertIn("`<dir>/name`", seat)
         self.assertIn("model TIER", seat)
-        self.assertIn("your own terminal id and session name", orch)
+        self.assertIn("- Roster file: <records>/roster", orch)
         self.assertNotIn("your own terminal id", seat)
 
     def test_future_output_as_placeholder_passes(self):
@@ -159,6 +159,39 @@ class LintTests(LintCase):
 
     def test_no_path_is_a_usage_error(self):
         self.assertEqual(self.run_cli().returncode, 2)
+
+class RosterFileTests(LintCase):
+    """`- Roster file: <path>` in the Roster section: the lint parses that file with `roster.parse`."""
+
+    def roster_cont(self, roster_text, line=True):
+        rost = os.path.join(self.tmp, "roster")
+        if roster_text is not None:
+            with open(rost, "w", encoding="utf-8") as fh:
+                fh.write(roster_text)
+        body = ("- Roster file: `%s`\n" % rost) if line else ""
+        self.write(complete("orchestrator", "").replace("## Roster\n", "## Roster\n\n" + body, 1))
+
+    def test_lint_roster_file_ok(self):
+        self.roster_cont("orchestrator name=o terminal=t1\nseat name=a from=a\n")
+        proc = self.run_cli(self.cont, "--kind", "orchestrator")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+
+    def test_lint_roster_file_error_names_line(self):
+        self.roster_cont("orchestrator name=o\nbogus row\n")
+        proc = self.run_cli(self.cont, "--kind", "orchestrator")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("Roster file: roster line 2:", proc.stdout)
+
+    def test_lint_old_roster_section_still_ok(self):
+        self.roster_cont(None, line=False)
+        proc = self.run_cli(self.cont, "--kind", "orchestrator")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+
+    def test_template_roster_hint_names_the_file(self):
+        hint = dict(continuation.ORCHESTRATOR_SECTIONS)["Roster"]
+        self.assertIn("Roster file:", hint)
+        self.assertIn("orch-roster", hint)
+
 
 class ReviewFixTests(LintCase):
     def test_backticked_path_with_spaces_is_one_path(self):
