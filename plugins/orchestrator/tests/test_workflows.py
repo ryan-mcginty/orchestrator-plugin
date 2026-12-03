@@ -240,6 +240,26 @@ class CiSuitesTests(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stdout)
             self.assertRegex(p.stdout, r"suite: outer2 ok")
 
+    def test_ci_suites_fails_when_the_suite_list_cannot_be_made(self):
+        # a mktemp that fails (full or missing temp storage): the run must not pass over zero suites
+        with tempfile.TemporaryDirectory() as logs, tempfile.TemporaryDirectory() as shim:
+            fake = os.path.join(shim, "mktemp")
+            with open(fake, "w") as fh:
+                fh.write("#!/bin/sh\nexit 1\n")
+            os.chmod(fake, 0o755)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("CI_")}
+            env.update(CI_SUITES_LOGDIR=logs, CI_SUITES_ONLY="a|^ok$|echo ok", PATH=shim + os.pathsep + os.environ["PATH"])
+            p = subprocess.run(["sh", SUITES], cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               universal_newlines=True)
+            self.assertNotEqual(p.returncode, 0, p.stdout)
+            self.assertNotIn("suite: a ok", p.stdout)
+
+    def test_ci_suites_fails_when_no_suite_ran(self):
+        rc, out = self.run_suites("")
+        self.assertNotEqual(rc, 0, out)
+        rc, out = self.run_suites("a|^ok$|echo ok", CI_SUITES_SKIP="a")
+        self.assertNotEqual(rc, 0, out)
+
     def test_ci_suites_one_bad_suite_fails_the_run(self):
         rc, out = self.run_suites('a|^ok$|echo ok\nb|^ok$|echo nope')
         self.assertEqual(rc, 1, out)

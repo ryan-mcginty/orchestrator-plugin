@@ -68,10 +68,11 @@ if [ -n "${CI_REQUIRE_PY:-}" ]; then
 fi
 
 echo "logs: $LOGDIR"
-SUITES=${CI_SUITES_ONLY:-$DEFAULT_SUITES}
-TMPLIST=$(mktemp)
+SUITES=${CI_SUITES_ONLY-$DEFAULT_SUITES}   # unset = the default set; set but empty = no suites, which fails below
+TMPLIST=$(mktemp) || { echo "ci-suites: cannot create the suite list" >&2; exit 2; }
 trap 'rm -f "$TMPLIST"' EXIT
-printf '%s\n' "$SUITES" > "$TMPLIST"
+printf '%s\n' "$SUITES" > "$TMPLIST" || { echo "ci-suites: cannot write the suite list" >&2; exit 2; }
+RAN=0
 while IFS= read -r entry; do
     [ -n "$entry" ] || continue
     name=${entry%%|*}
@@ -80,6 +81,7 @@ while IFS= read -r entry; do
     cmd=${rest#*|}
     case " ${CI_SUITES_SKIP:-} " in *" $name "*) printf 'suite: %s skipped (CI_SUITES_SKIP)\n' "$name"; continue ;; esac
     log=$LOGDIR/$name.log
+    RAN=$((RAN + 1))
     sh -c "$cmd" > "$log" 2>&1 </dev/null
     rc=$?
     last=$(grep -v '^[[:space:]]*$' "$log" | tail -n 1)
@@ -95,4 +97,5 @@ while IFS= read -r entry; do
     fi
 done < "$TMPLIST"
 
+[ "$RAN" -gt 0 ] || { echo "ci-suites: no suite ran" >&2; exit 1; }
 [ "$FAILED" -eq 0 ]
