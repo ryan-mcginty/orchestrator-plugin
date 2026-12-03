@@ -38,9 +38,9 @@ says what the merge will release.
 | `!` after the type or scope, or a `BREAKING CHANGE: <text>` line in the last paragraph of the body | major |
 | `docs`, `chore`, `test`, `ci`, `refactor`, `style`, `build`, `perf` | none |
 
-Only a change under `plugins/` is a new version, because only that reaches what users install. A pull request that
-changes nothing there takes a non-releasing type (`ci`, `build`, `docs`, `test`, `chore` or `refactor`, as fits),
-never `feat` or `fix`. Never edit a manifest's `version`, a `CHANGELOG.md` version section or a `v<x.y.z>` tag by hand:
+Only a change to what an installed plugin does (its skills, hooks, commands or code under `plugins/`, not its tests)
+is a new version. Any other pull request takes a non-releasing type (`ci`, `build`, `docs`, `test`, `chore` or
+`refactor`, as fits), never `feat` or `fix`. Never edit a manifest's `version`, a `CHANGELOG.md` version section or a `v<x.y.z>` tag by hand:
 the release job writes them.
 
 GitHub's default title for a revert, `Revert "<title>"`, is not accepted: retitle it `revert: <the reverted title>`.
