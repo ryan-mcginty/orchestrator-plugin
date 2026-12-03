@@ -378,12 +378,13 @@ class BootstrapTests(RunCase):
         self.assertIn("First versioned release", slurp(self.notes_path))
 
     def test_bootstrap_needs_every_manifest_at_1_0_0(self):
-        self.write(self.work, "plugins/orchestrator-nx/.claude-plugin/plugin.json",
-                   '{\n  "name": "orchestrator-nx",\n  "version": "0.9.0"\n}\n')
+        for name in PLUGINS:
+            self.write(self.work, "plugins/%s/.claude-plugin/plugin.json" % name,
+                       '{\n  "name": "%s",\n  "version": "0.9.0"\n}\n' % name)
         self.commit("chore: drift")
         r = self.run_release()
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("orchestrator-nx", r.stderr)
+        self.assertIn("0.9.0", r.stderr)
         self.assertEqual(self.remote_tags(), [])
 
     def test_dry_run_at_bootstrap_creates_no_tag(self):
@@ -473,6 +474,7 @@ class BumpRunTests(RunCase):
         newer = self.remote_main()
         r = self.run_release(sha=stale)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing to release here", r.stdout, "the stale guard, not the refused push, stopped it")
         self.assertEqual(self.remote_main(), newer)
         self.assertEqual(self.remote_tags(), ["v1.0.0"], "an untested sha is never tagged")
         # the later run releases both
@@ -501,9 +503,11 @@ class BumpRunTests(RunCase):
 
     def test_a_rejected_push_leaves_no_tag_behind(self):
         sha = self.commit("fix: repair it")
-        hook = os.path.join(self.remote, "hooks", "pre-receive")
+        # an `update` hook judges each ref alone (pre-receive would refuse the whole push, atomic or not): it refuses
+        # only the branch, so the tag would be accepted unless the push is atomic
+        hook = os.path.join(self.remote, "hooks", "update")
         with open(hook, "w") as fh:
-            fh.write("#!/bin/sh\necho rejected by the test hook >&2\nexit 1\n")
+            fh.write('#!/bin/sh\n[ "$1" = refs/heads/main ] && { echo rejected by the test hook >&2; exit 1; }\nexit 0\n')
         os.chmod(hook, 0o755)
         r = self.run_release()
         self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
