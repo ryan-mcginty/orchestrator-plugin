@@ -89,9 +89,21 @@ The default reading list is `CLAUDE.md`, every doc it marks required, and `CONTR
   (`carrying-a-pr` § Never wait on merge state, § The review channel); a seat's "ready" doesn't carry them.
 - **Merge authority, when the policy delegates it to you, is never passed down to a seat, and each PR needs its own
   grant.** A seat holding merge authority merges without your partner seeing the final state.
-- **The hand-off** is the PR link, the head SHA, one line on what it does in product terms, and a paste-ready merge
-  command pinned to the head (the profile gives the command's form). Your partner should merge exactly the reviewed
-  head without re-deriving anything; an unpinned merge can take a commit nobody reviewed.
+- **The hand-off is a question, never prose:** "Merge PR <n>: <one product line>?" with header "PR <n>", asked as
+  § Surfacing a decision says. The first option's description holds the head SHA, and the paste-ready merge command
+  pinned to the head (the profile gives its form) sits in the description of the option your partner runs; the PR
+  link and head go in `--context` (disk) or the prose mirror (form), and no SHA in the question text. An unpinned
+  merge can take a commit nobody reviewed. The options follow the policy's `merge` key. Delegated (b): "Merge it
+  (recommended)" (you run the pinned merge and verify) / "I'll merge it myself" / "Hold". Otherwise (a, or no
+  policy): "I'll merge it" / "Hold" (not now), and none in which you merge.
+- **One head per question.** If the head moves or a readiness condition fails, withdraw it (`--reason` names the new
+  head or the condition; an `answered` one gets `acted` instead), re-read the bar, then ask again. Before acting on
+  an answer compare the question's head with the PR's: a mismatch is a re-ask, never a re-pin. An explicit chat
+  answer naming the PR at the current head is the answer: record it on the open question, act, `acted`; one given
+  before any question means ask none, record it, and act only as the policy allows (under (a) hand back the pinned
+  command; only (b) runs the merge). A general or earlier-head "merge it" grants nothing for a later head. "Hold"
+  and "I'll merge it myself" are answers: record them under *Carried to the partner* with the head, `acted`, and
+  don't re-ask on that head. Post-merge verification withdraws a hand-off question still open for that PR.
 - **After a merge, verify rather than assume:** the PR reads merged, and each ticket it should close reads closed.
   Merge output can look like failure, and a malformed closing keyword silently leaves tickets open.
 - **After every merge, read the merge state of every other open PR in the effort.** A sibling merge can turn a ready
@@ -110,7 +122,7 @@ The default reading list is `CLAUDE.md`, every doc it marks required, and `CONTR
   (b) a question that is your partner's by § Surfacing a decision (the gate) is on disk or in the form; "whether to
   proceed" is not one. Record a blocking question first (`orch-questions add` returns without waiting; its "end the
   turn" means "don't wait for the answer"), then do owned work that no open question turns on.
-  (c) the hand-off is out (the ready PR with its merge command, or a report), or your partner has said they hold the
+  (c) the hand-off question is asked (or a report is out), or your partner has said they hold the
   next move, recorded under *Carried to the partner*. (d) the effort is closed, after the last step of
   `references/effort-lifecycle.md` § Closing out the effort.
   **This yields to every stop another rule orders:** a seam notice, a clear that is due (a seam notice has fired,
@@ -190,6 +202,12 @@ them either stalls work or hands back what is yours.
 - **Anything carried also goes in your continuation's *Carried to the partner*,** because a clear loses whatever
   lived only in a form. A question on disk is carried by the command `orch-questions list --dir <records>`, not by
   copies.
+  A ready PR waiting on your partner is carried the same way, by its hand-off question, never only as *Next step* text.
+  A successor asks the hand-off when no question in `open` or `answered` names the PR at its current head (`list`
+  shows header and context; read an answered row's file for its head) and the continuation records no answer for it,
+  after re-reading the bar; this yields to the stops the turn-end rule's last paragraph lists (§ Merging and
+  readiness). Ask the way `how` says; on the form path, record an unanswered hand-off under *Carried to the partner*
+  as not yet asked. `--blocking` only when owned work waits on the merge.
 - **Mirror each asked question as one prose line in the same reply.** A form can vanish on a stray click and record
   an answer nobody gave; the prose line is what can be recovered from the scrollback.
 - **An answer your partner says they didn't see is not a ruling.** Stop whatever it started and ask again.
@@ -686,4 +704,5 @@ permanent document becomes a false rule.
 | Letting your own text become the bloat | Put standing constraints in one file and cite it; per-dispatch boilerplate and prose ledgers cost more than the reads they avoid. An edit to that file reaches a running seat only by message: list the running seats and tell each, or record which started before the edit |
 | Setting `reseating` by hand, then trying `orch-reseat` | `orch-reseat` is refused: it needs `online`, and nothing goes back to `online` after `reseating`. Choose the fork first (§ Planning the clear) |
 | Acting on a seat's message before `orch-inbox claim` succeeds | The message is a doorbell. Without the claim, two holders can act on one report across a hand-over, and a refused claim is your signal to stop |
+| Handing a ready PR over in prose ("waiting on your merge it") | No question lists it and the footer never shows it; a successor inherits the prose and repeats it (§ Merging and readiness) |
 | Ending a turn on a list of your own next steps | Nothing wakes you unless a seat or a background task of yours is in flight; the effort stalls until the partner notices (§ Merging and readiness) |
