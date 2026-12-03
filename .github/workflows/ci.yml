@@ -191,7 +191,18 @@ jobs:
           if [ "${RELEASE_DRY_RUN:-}" = true ]; then echo "dry run: no GitHub Release"; exit 0; fi
           tag=$(python3 tools/release.py latest-tag --remote origin)
           if [ -z "$tag" ]; then echo "no release tag yet"; exit 0; fi
-          if gh release view "$tag" > /dev/null 2>&1; then echo "$tag already has a Release"; exit 0; fi
+          # Only "release not found" means there is none; any other failure (auth, network, API) fails the step.
+          if view=$(gh release view "$tag" 2>&1); then echo "$tag already has a Release"; exit 0; fi
+          case "$view" in
+            *"release not found"*) ;;
+            *) echo "gh release view $tag failed: $view" >&2; exit 1;;
+          esac
           python3 tools/release.py release-notes --root . --tag "$tag" --out "$RUNNER_TEMP/release-notes.md" || {
             echo "no notes for $tag in this checkout: the newer run that made it creates the Release"; exit 0; }
-          gh release create "$tag" --verify-tag --title "$tag" --notes-file "$RUNNER_TEMP/release-notes.md"
+          # A parallel run may create it between the view and here: "already exists" is the state we wanted.
+          if ! created=$(gh release create "$tag" --verify-tag --title "$tag" --notes-file "$RUNNER_TEMP/release-notes.md" 2>&1); then
+            case "$created" in
+              *"already exists"*|*already_exists*) echo "$tag already has a Release (created meanwhile)";;
+              *) echo "gh release create $tag failed: $created" >&2; exit 1;;
+            esac
+          fi
