@@ -351,6 +351,44 @@ class CheckTitleTests(unittest.TestCase):
         r = cli("check-title", "--title", "fix: x", "--body-file", path)
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "major"))
 
+    def test_a_crlf_body_is_read_like_an_lf_body(self):
+        """GitHub's web editor submits a PR body with CRLF line ends; pr-meta writes it to a file for check-title."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cases = (("what\n\nBREAKING CHANGE: it moved\n", "major"),
+                 ("what\n\nBREAKING CHANGE: it moved\n\nCo-authored-by: A B <a" + "@" + "b.example>\n", "major"),
+                 ("```\nBREAKING CHANGE: in a fence\n```\n", "nothing"),
+                 ("BREAKING CHANGE: it moved\n\nand then more text\n", "nothing"),
+                 ("no marker\n", "nothing"))
+        for body, want in cases:
+            lf, crlf = os.path.join(tmp, "lf"), os.path.join(tmp, "crlf")
+            with open(lf, "wb") as fh:
+                fh.write(body.encode())
+            with open(crlf, "wb") as fh:
+                fh.write(body.replace("\n", "\r\n").encode())
+            for path in (lf, crlf):
+                r = cli("check-title", "--title", "docs: x", "--body-file", path)
+                self.assertEqual((r.returncode, r.stdout.strip()), (0, want), "%r via %s" % (body, os.path.basename(path)))
+        # and the function itself, for a caller that hands it the raw text (the CLI's text-mode read already folds CRLF)
+        for body, want in cases:
+            self.assertEqual(release.bump_for("docs: x", body.replace("\n", "\r\n")), release.bump_for("docs: x", body),
+                             repr(body))
+            self.assertEqual(release.bump_for("docs: x", body.replace("\n", "\r\n")) or "nothing", want, repr(body))
+
+    def test_the_leak_check_reads_a_crlf_message_like_an_lf_one(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        planted = "see " + "/Users/" + "somebody" + "/file"
+        for body, want in (("a clean body\n", 0), ("a line\n\n%s\n" % planted, 1)):
+            for name, text in (("lf", body), ("crlf", body.replace("\n", "\r\n"))):  # the title stays LF: pr-meta adds it
+                path = os.path.join(tmp, name)
+                with open(path, "wb") as fh:
+                    fh.write(("docs: title\n\n%s" % text).encode())
+                r = subprocess.run(["sh", LEAK, "--message", path], cwd=REPO, capture_output=True, text=True,
+                                   stdin=subprocess.DEVNULL, env={k: v for k, v in os.environ.items()
+                                                                 if k != "LEAK_PATTERNS_PRIVATE"})
+                self.assertEqual(r.returncode, want, "%s %r: %s" % (name, body, r.stdout + r.stderr))
+
     def test_a_release_commit_title_is_refused(self):
         for title in ("chore(release): v1.2.3", "chore(Release): v1.2.3"):
             r = cli("check-title", "--title", title)
