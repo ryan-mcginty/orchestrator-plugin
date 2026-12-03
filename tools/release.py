@@ -125,6 +125,36 @@ def next_version(current, bump):
     raise ValueError("no such bump: %r" % bump)
 
 
+# One pass over the text, alternatives tried in order at each position: an inline code span (opening and closing
+# backtick runs of equal length, as Markdown has it), a backslash escape of a backtick or a backslash (a literal
+# character: it neither opens a span nor needs a mention wrapper next to it escaped again), a backtick run that closes
+# nothing, a mention.
+_TOKEN = re.compile(
+    r"(?P<span>(?<!`)(?P<fence>`+)(?!`).+?(?<!`)(?P=fence)(?!`))"
+    r"|(?P<esc>\\[`\\])"
+    r"|(?P<stray>`+)"
+    r"|(?P<mention>\\?(?<![A-Za-z0-9])@[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?(?:/[A-Za-z0-9_-]+)?)",
+    re.S)
+
+
+def defuse_mentions(text):
+    """Wrap each GitHub mention (`@handle`, `@org/team`) outside inline code in inline code, so a release body renders
+    it as text and notifies nobody. Text in an inline code span, and an email address (a handle right after a letter
+    or digit), are left alone. A backtick that closes no span is escaped, so it cannot pair with a wrapper; a mention
+    next to a span gets a space between them, so the wrapper cannot fuse with the span's backticks."""
+    def sub(m):
+        if m.group("span"):
+            return m.group("span")
+        if m.group("esc"):
+            return m.group("esc")
+        if m.group("stray"):
+            return "\\`" * len(m.group("stray"))
+        before = " " if m.start() and text[m.start() - 1] == "`" else ""
+        after = " " if m.end() < len(text) and text[m.end()] == "`" else ""
+        return "%s`%s`%s" % (before, m.group("mention"), after)
+    return _TOKEN.sub(sub, text)
+
+
 def render_notes(version, prev, commits, repo_url):
     """The notes for one release. `commits` is a list of (Commit, full sha); a Commit whose breaking flag is set (the
     `!`, or the body token the caller found) is listed under Breaking changes. One compare line per release, none
@@ -139,7 +169,7 @@ def render_notes(version, prev, commits, repo_url):
             key = "### Fixes"
         else:
             continue
-        groups[key].append("- %s ([%s](%s/commit/%s))" % (c.description, sha[:7], repo_url, sha))
+        groups[key].append("- %s ([%s](%s/commit/%s))" % (defuse_mentions(c.description), sha[:7], repo_url, sha))
     out = []
     for heading, lines in groups.items():
         if lines:

@@ -38,11 +38,18 @@ says what the merge will release.
 | `!` after the type or scope, or a `BREAKING CHANGE: <text>` line in the last paragraph of the body | major |
 | `docs`, `chore`, `test`, `ci`, `refactor`, `style`, `build`, `perf` | none |
 
+Only a change to what an installed plugin does (its skills, hooks, commands or code under `plugins/`, not its tests)
+is a new version. Any other pull request takes a non-releasing type (`ci`, `build`, `docs`, `test`, `chore` or
+`refactor`, as fits), never `feat` or `fix`. Never edit a manifest's `version`, a `CHANGELOG.md` version section or a `v<x.y.z>` tag by hand:
+the release job writes them.
+
 GitHub's default title for a revert, `Revert "<title>"`, is not accepted: retitle it `revert: <the reverted title>`.
 `BREAKING CHANGE` is upper case and counts only at the start of a line in the body's last paragraph, outside a code
 fence. A release commits `chore(release): v<x.y.z>` (the version in the four manifests and a `CHANGELOG.md` section),
 tags `v<x.y.z>` and publishes a GitHub Release. Release commits are made by a bot and are unsigned.
 Changelog and release notes link commits, never pull requests.
+A mention in a title (`@user`, `@org/team`) is written into the changelog and the release notes as inline code, so
+it notifies nobody.
 
 ## Use a GitHub noreply address for your commits
 

@@ -40,6 +40,11 @@ Rules for working in this repo. This file is public: it holds rules only, never 
 ## Workflow
 
 - Changes go through pull requests, squash merge only, with a conventional-commit title.
+  - The title's type decides the release (type table: `CONTRIBUTING.md` § Releases). A releasing type (`feat`, `fix`,
+    `revert`, or a breaking marker) only when the change alters what an installed plugin does: its skills, hooks,
+    commands or code under `plugins/`, not its tests. Any other change takes a non-releasing type.
+  - Never edit a plugin manifest's `version`, a `CHANGELOG.md` version section or a `v<x.y.z>` tag by hand: the
+    release job owns them.
 - Resolve every review thread.
 - Request Copilot by hand, once, when the PR is otherwise ready: gates green, local review adjudicated, threads
   resolved. Not on every push. Each request spends review quota.
