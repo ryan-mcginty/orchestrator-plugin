@@ -126,9 +126,12 @@ def next_version(current, bump):
 
 
 # One pass over the text, alternatives tried in order at each position: an inline code span (opening and closing
-# backtick runs of equal length, as Markdown has it), a backtick run that closes nothing, a mention.
+# backtick runs of equal length, as Markdown has it), a backslash escape of a backtick or a backslash (a literal
+# character: it neither opens a span nor needs a mention wrapper next to it escaped again), a backtick run that closes
+# nothing, a mention.
 _TOKEN = re.compile(
     r"(?P<span>(?<!`)(?P<fence>`+)(?!`).+?(?<!`)(?P=fence)(?!`))"
+    r"|(?P<esc>\\[`\\])"
     r"|(?P<stray>`+)"
     r"|(?P<mention>\\?(?<![A-Za-z0-9])@[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?(?:/[A-Za-z0-9_-]+)?)",
     re.S)
@@ -142,6 +145,8 @@ def defuse_mentions(text):
     def sub(m):
         if m.group("span"):
             return m.group("span")
+        if m.group("esc"):
+            return m.group("esc")
         if m.group("stray"):
             return "\\`" * len(m.group("stray"))
         before = " " if m.start() and text[m.start() - 1] == "`" else ""

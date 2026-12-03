@@ -185,7 +185,6 @@ class NotesTests(unittest.TestCase):
     def test_a_mention_inside_inline_code_is_not_wrapped_twice(self):
         notes = self.notes_for("fix: keep `@already` and ``@also`` as they are")
         self.assertIn("- keep `@already` and ``@also`` as they are (", notes)
-        self.assertNotIn("``@already", notes)
 
     def test_a_mention_beside_inline_code_is_still_wrapped(self):
         notes = self.notes_for("fix: `x` by @someone and `@kept`")
@@ -204,8 +203,13 @@ class NotesTests(unittest.TestCase):
         # a closing run of another length does not close a span
         self.assertEqual(d("`a`` @user"), "\\`a\\`\\` `@user`")
         # a mention after punctuation or a slash is still a mention
-        for text in ("thanks.@user", "x-@user", "(a/@user)", "_@user"):
-            self.assertIn("`@user`", d(text), text)
+        for text, want in (("thanks.@user", "thanks.`@user`"), ("x-@user", "x-`@user`"),
+                           ("(a/@user)", "(a/`@user`)"), ("_@user", "_`@user`")):
+            self.assertEqual(d(text), want)
+        # a backslash is a Markdown escape: an escaped backtick is a literal one, never a span delimiter
+        self.assertEqual(d("a\\`@u"), "a\\` `@u`")
+        self.assertEqual(d("\\\\@u"), "\\\\`@u`")
+        self.assertEqual(d("\\`@u\\`"), "\\` `@u`\\`")
         # handles with an underscore or a hyphen are wrapped whole
         self.assertEqual(d("@a_b and @c-d"), "`@a_b` and `@c-d`")
         # more than one line
@@ -543,6 +547,14 @@ class BumpRunTests(RunCase):
         git(self.work, "pull", "-q", "origin", "main")
         self.assertEqual(self.run_release().returncode, 0)
         self.assert_released("1.0.1", newer)
+
+    def test_a_mention_is_defused_in_the_changelog_and_the_notes_file(self):
+        self.commit("fix: thanks @some-user")
+        r = self.run_release()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- thanks `@some-user` (", slurp(self.notes_path))
+        git(self.work, "pull", "-q", "origin", "main")
+        self.assertIn("- thanks `@some-user` (", slurp(os.path.join(self.work, "CHANGELOG.md")))
 
     def test_second_run_on_one_sha_is_a_no_op(self):
         sha = self.commit("fix: repair it")
