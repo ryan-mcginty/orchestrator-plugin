@@ -1,0 +1,346 @@
+"""Per-session state files, written by the session-state hook and read by the check-in.
+
+One file per session: <data dir>/sessions/<session_id>.json (the directory 0700, each file 0600: they hold the last
+assistant line). The hook calls `record`; readers call `load_all` and `interactive`. See docs/design.md for what the
+fields mean and docs/platform-notes.md for the hook inputs they come from.
+"""
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import stat
+import subprocess
+import time
+
+VERSION = 1
+SESSION_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
+PRUNE_AFTER = 14 * 86400
+TERMINALS_KEPT = 5
+LOCK_TRIES = 200
+LOCK_WAIT = 0.01  # about 2 s in all: a dropped stop or prompt leaves the turn wrong until the next event
+MAX_COUNT = 10 ** 6
+NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+START_EVENTS = {"startup": "start", "resume": "resume", "clear": "clear", "compact": "compact", "fork": "fork"}
+HOOK_EVENTS = {
+    "UserPromptSubmit": "prompt",
+    "Stop": "stop",
+    "StopFailure": "stop-failure",
+    "SessionEnd": "end",
+}
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-Z\\-_]")
+# C0 and C1 controls, bidi overrides and isolates, line and paragraph separators, zero-width and BOM characters
+_CONTROL = re.compile("[\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\ufeff]")
+_PS_ROW = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\w{3} \w{3} +\d{1,2} \d\d:\d\d:\d\d \d{4})\s+(.*)$")
+
+
+def sessions_dir(data_dir):
+    return os.path.join(data_dir, "sessions")
+
+
+def sanitise(text, limit):
+    """Control characters and ANSI escape sequences removed, truncated with an ellipsis to `limit` characters."""
+    if not isinstance(text, str):
+        return ""
+    text = _CONTROL.sub("", _ANSI.sub("", text))
+    if len(text) > limit:
+        text = text[: max(limit - 1, 0)] + "\u2026"
+    return text
+
+
+def _iso(ts):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
+
+
+def default_ps(env):
+    """The one `ps` call: every process's pid, ppid, start and argv. None when it fails."""
+    full = dict(os.environ)
+    full.update(env)
+    try:
+        proc = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,ppid=,lstart=,args="], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, env=full, universal_newlines=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def _claude_process(ps, ppid):
+    """(pid, lstart) of the Claude process: the hook's parent when it is `claude`, else the nearest ancestor that
+    is. None when `ps` fails or no such process is found."""
+    text = ps({"LC_ALL": "C", "TZ": "UTC"})  # lstart is zone-dependent; the check-in reads it the same way
+    if not text:
+        return None
+    table = {}
+    for line in text.splitlines():
+        match = _PS_ROW.match(line)
+        if match:
+            table[int(match.group(1))] = (int(match.group(2)), match.group(3), match.group(4))
+    cur = ppid
+    for _ in range(64):
+        row = table.get(cur)
+        if row is None:
+            return None
+        parent, lstart, args = row
+        argv = args.split()  # an executable path containing a space is not recognised (known limitation)
+        if argv and os.path.basename(argv[0]) == "claude":
+            return cur, lstart
+        if parent == cur or parent <= 0:
+            return None
+        cur = parent
+    return None
+
+
+def _prune(directory, now):
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return
+    present = set(names)
+    for name in names:
+        path = os.path.join(directory, name)
+        try:
+            if now - os.path.getmtime(path) <= PRUNE_AFTER:
+                continue
+            if name.endswith(".json"):
+                os.remove(path)
+                try:
+                    os.remove(path[: -len(".json")] + ".lock")  # a lock goes with its own file
+                except OSError:
+                    pass
+            elif ".json.tmp." in name:  # left by a write killed before its rename
+                os.remove(path)
+            elif name.endswith(".lock") and name[: -len(".lock")] + ".json" not in present:
+                os.remove(path)  # an orphan: its file is gone; a lock beside a live file is never pruned alone
+        except OSError:
+            continue
+
+
+def _read(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _count(value):
+    if isinstance(value, list):
+        value = len(value)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return min(max(value, 0), MAX_COUNT)
+    return None
+
+
+_STR_KEYS = ("event", "at", "turn_at", "prompt_at", "error", "reason", "last", "transcript_path", "terminal", "cwd",
+             "pid_start", "session")
+
+
+def _normalise(prior):
+    """The prior file with every wrong-typed field dropped (a hand-edited or corrupt file must not freeze the
+    session's state: the next write repairs it)."""
+    out = {}
+    for key in _STR_KEYS:
+        if isinstance(prior.get(key), str):
+            out[key] = prior[key]
+    out["turn"] = prior["turn"] if prior.get("turn") in ("open", "closed") else "closed"
+    for key in ("pid", "background_tasks", "session_crons"):
+        value = prior.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            out[key] = value
+    before = prior.get("terminals_before")
+    if isinstance(before, list):
+        kept = [{"id": sanitise(t["id"], 128), "until": t["until"]} for t in before
+                if isinstance(t, dict) and isinstance(t.get("id"), str) and isinstance(t.get("until"), str)]
+        if kept:
+            out["terminals_before"] = kept
+    marker = prior.get("marker")
+    if isinstance(marker, dict):
+        entry = marker.get("entrypoint")
+        out["marker"] = {"scratchpad": marker.get("scratchpad") is True,
+                         "entrypoint": entry if isinstance(entry, str) else None}
+    return out
+
+
+def _build(prior, payload, env, at, event, found):
+    prior = _normalise(prior)
+    state = dict(prior)
+    state["v"] = VERSION
+    state["session"] = payload["session_id"]
+    state["event"] = event
+    state["at"] = at
+    state.setdefault("turn", "closed")
+
+    if event == "prompt":
+        state["turn"] = "open"
+        state["turn_at"] = at
+        state["prompt_at"] = at
+        state.pop("error", None)
+    elif event in ("stop", "stop-failure", "end"):
+        if event != "end" and state["turn"] == "closed" and prior.get("turn_at"):
+            state["prompt_at"] = prior["turn_at"]  # no prompt fired for this turn: it began at the previous close
+        state["turn"] = "closed"
+        state["turn_at"] = at
+        if event == "stop":
+            state.pop("error", None)
+        if event == "stop-failure":
+            error = sanitise(payload.get("error"), 30)
+            if error:
+                state["error"] = error
+            else:
+                state.pop("error", None)
+        if event == "end":
+            reason = sanitise(payload.get("reason"), 30)
+            if reason:
+                state["reason"] = reason
+            else:
+                state.pop("reason", None)
+    if event in ("stop", "stop-failure"):
+        message = payload.get("last_assistant_message")
+        state.pop("last", None)  # the latest Stop's line, or none
+        if isinstance(message, str):
+            for line in message[:4096].splitlines():
+                if line.strip():
+                    state["last"] = sanitise(line, 80)
+                    break
+    if event == "stop":
+        for key in ("background_tasks", "session_crons"):  # from the latest Stop: absent there, absent here
+            count = _count(payload.get(key))
+            if count is None:
+                state.pop(key, None)
+            else:
+                state[key] = count
+
+    if isinstance(payload.get("transcript_path"), str):
+        # kept as given (a path is compared and opened later), length-capped; the check-in sanitises it on print
+        state["transcript_path"] = payload["transcript_path"][:1024]
+    if isinstance(payload.get("cwd"), str):
+        state["cwd"] = sanitise(payload["cwd"], 512)
+
+    terminal = sanitise(env.get("SUPERSET_TERMINAL_ID") or env.get("PARADEV_TERMINAL_ID") or "", 128) or None
+    before = list(prior.get("terminals_before", []))
+    old = prior.get("terminal")
+    if terminal and old and old != terminal:
+        before = [t for t in before if t["id"] != old] + [{"id": old, "until": at}]
+    before = [t for t in before if t["id"] != terminal]  # the current terminal is never also an earlier one
+    if before:
+        state["terminals_before"] = before[-TERMINALS_KEPT:]
+    else:
+        state.pop("terminals_before", None)
+    if terminal:
+        state["terminal"] = terminal
+    else:
+        state.pop("terminal", None)
+
+    if event in ("start", "resume", "clear", "compact", "fork"):  # every SessionStart: a resume is a new process
+        state.pop("pid", None)
+        state.pop("pid_start", None)
+        if found:
+            state["pid"], state["pid_start"] = found
+
+    old_marker = prior.get("marker") if isinstance(prior.get("marker"), dict) else {}
+    entry = env.get("CLAUDE_CODE_ENTRYPOINT") or old_marker.get("entrypoint") or None
+    state["marker"] = {"scratchpad": bool(payload.get("scratchpad_dir")) or old_marker.get("scratchpad") is True,
+                       "entrypoint": sanitise(entry, 64) if entry else None}
+    return state
+
+
+def record(data_dir, payload, env, now, ps=default_ps, ppid=None):
+    """Fold one hook event into the session's state file. Never raises for a bad session id; a lock that stays
+    held skips the write silently."""
+    if not isinstance(payload, dict):
+        return
+    sid = payload.get("session_id")
+    if not isinstance(sid, str) or not SESSION_ID.fullmatch(sid):
+        return
+    name = payload.get("hook_event_name")
+    if name == "SessionStart":
+        event = START_EVENTS.get(payload.get("source"), "start")
+    elif name in HOOK_EVENTS:
+        event = HOOK_EVENTS[name]
+    else:
+        return
+    directory = sessions_dir(data_dir)
+    if not _safe_dir(directory):
+        return
+    starts = event in ("start", "resume", "clear", "compact", "fork")
+    found = _claude_process(ps, os.getppid() if ppid is None else ppid) if starts else None  # before the lock
+    if starts:
+        _prune(directory, now)
+    lock_fd = os.open(os.path.join(directory, sid + ".lock"), os.O_CREAT | os.O_RDWR | NOFOLLOW, 0o600)
+    tmp = None
+    try:
+        for _ in range(LOCK_TRIES):
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                time.sleep(LOCK_WAIT)
+        else:
+            return
+        path = os.path.join(directory, sid + ".json")
+        state = _build(_read(path) or {}, payload, env, _iso(now), event, found)
+        tmp = "%s.tmp.%d" % (path, os.getpid())
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(state, fh)
+        os.replace(tmp, path)
+        tmp = None
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        os.close(lock_fd)
+
+
+def _safe_dir(directory):
+    """Create the sessions dir 0700, or accept ours; refuse a symlink or a directory another user owns."""
+    try:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        info = os.lstat(directory)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            return False
+        os.chmod(directory, 0o700)
+    except OSError:
+        return False
+    return True
+
+
+def load_all(data_dir):
+    """(states, unreadable): every readable state file; files that do not parse as an object are counted."""
+    directory = sessions_dir(data_dir)
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError:
+        return [], 0
+    states, unreadable = [], 0
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        data = _read(os.path.join(directory, name))
+        if data is None:
+            unreadable += 1
+        else:
+            states.append(data)
+    return states, unreadable
+
+
+def interactive(state):
+    """True for an interactive session, False for a headless one, None when the state carries no marker.
+
+    Probed rule (Claude Code 2.1.335): `scratchpad_dir` is in the stdin of every interactive event and of no
+    headless one. The entrypoint also separates them there, but IDE and desktop entrypoints were not probed, so it
+    is not used.
+    """
+    marker = state.get("marker") if isinstance(state, dict) else None
+    if not isinstance(marker, dict) or not isinstance(marker.get("scratchpad"), bool):
+        return None
+    return marker["scratchpad"]
