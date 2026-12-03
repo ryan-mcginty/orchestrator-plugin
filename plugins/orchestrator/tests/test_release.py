@@ -9,6 +9,9 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gitfix import EMAIL, GitCase, git  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 RELEASE = os.path.join(REPO, "tools", "release.py")
@@ -289,6 +292,368 @@ class CheckTitleTests(unittest.TestCase):
             self.assertEqual(r.returncode, 1, title)
             self.assertEqual(r.stdout.strip(), "", title)
         self.assertIn("revert:", cli("check-title", "--title", 'Revert "feat: x"').stderr)
+
+
+BOT_NAME = "release-test[bot]"
+BOT_EMAIL = "7+release-test[bot]@users.noreply." + "github.com"
+
+
+class RunCase(GitCase):
+    """`release.py run` against a local bare repo standing in for the remote, from a clone of it."""
+
+    def setUp(self):
+        GitCase.setUp(self)
+        self.remote = os.path.join(self.tmp, "remote.git")
+        os.makedirs(self.remote)
+        git(self.remote, "init", "-q", "--bare", "-b", "main")
+        self.work = os.path.join(self.tmp, "work")
+        git(self.tmp, "clone", "-q", self.remote, self.work)
+        git(self.work, "checkout", "-q", "-b", "main")
+        tools = os.path.join(self.work, "tools")
+        os.makedirs(tools)
+        for name in ("leak-check.sh", "leak-patterns.txt", "leak-allowlist.txt", "leak-history-accepted.txt"):
+            shutil.copy(os.path.join(REPO, "tools", name), tools)
+        for name in PLUGINS:
+            self.write(self.work, "plugins/%s/.claude-plugin/plugin.json" % name,
+                       '{\n  "name": "%s",\n  "version": "1.0.0",\n  "description": "d"\n}\n' % name)
+        self.commit("chore: seed")
+        self.env = {k: v for k, v in os.environ.items() if k != "RELEASE_DRY_RUN"}
+
+    def commit(self, subject, body="", files=None, push=True):
+        for rel, text in (files or {}).items():
+            self.write(self.work, rel, text)
+        if not files:
+            self.counter = getattr(self, "counter", 0) + 1
+            n = self.counter
+            self.write(self.work, "f%d.txt" % n, "x%d\n" % n)
+        git(self.work, "add", "-A")
+        msg = subject + ("\n\n" + body if body else "")
+        git(self.work, "commit", "-q", "-m", msg)
+        if push:
+            git(self.work, "push", "-q", "origin", "HEAD:refs/heads/main")
+        return git(self.work, "rev-parse", "HEAD").stdout.strip()
+
+    def tag_released(self, version="1.0.0"):
+        git(self.work, "tag", "-a", "v" + version, "-m", "v" + version)
+        git(self.work, "push", "-q", "origin", "refs/tags/v" + version)
+
+    def head(self):
+        return git(self.work, "rev-parse", "HEAD").stdout.strip()
+
+    def remote_main(self):
+        return git(self.remote, "rev-parse", "refs/heads/main").stdout.strip()
+
+    def remote_tags(self):
+        return sorted(git(self.remote, "tag", "--list").stdout.split())
+
+    def run_release(self, sha=None, dry=False, env=None, notes=None):
+        notes = notes or os.path.join(self.tmp, "notes.md")
+        args = ["run", "--remote", self.remote, "--sha", sha or self.head(), "--date", "2026-01-02", "--repo-url", URL,
+                "--notes-file", notes, "--bot-name", BOT_NAME, "--bot-email", BOT_EMAIL]
+        if dry:
+            args.append("--dry-run")
+        e = dict(self.env)
+        e.update(env or {})
+        r = cli(*args, cwd=self.work, env=e)
+        self.notes_path = notes
+        return r
+
+    def manifest_versions(self, ref="HEAD"):
+        out = set()
+        for name in PLUGINS:
+            blob = git(self.work, "show", "%s:plugins/%s/.claude-plugin/plugin.json" % (ref, name)).stdout
+            out.add(json.loads(blob)["version"])
+        return out
+
+
+class BootstrapTests(RunCase):
+    def test_bootstrap_tags_the_tested_sha_as_is(self):
+        sha = self.head()
+        r = self.run_release()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.remote_tags(), ["v1.0.0"])
+        self.assertEqual(git(self.remote, "rev-parse", "v1.0.0^{commit}").stdout.strip(), sha)
+        self.assertEqual(git(self.remote, "cat-file", "-t", "v1.0.0").stdout.strip(), "tag", "annotated")
+        self.assertEqual(self.remote_main(), sha, "no release commit at bootstrap")
+        self.assertIn("First versioned release", slurp(self.notes_path))
+
+    def test_bootstrap_needs_every_manifest_at_1_0_0(self):
+        self.write(self.work, "plugins/orchestrator-nx/.claude-plugin/plugin.json",
+                   '{\n  "name": "orchestrator-nx",\n  "version": "0.9.0"\n}\n')
+        self.commit("chore: drift")
+        r = self.run_release()
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("orchestrator-nx", r.stderr)
+        self.assertEqual(self.remote_tags(), [])
+
+    def test_dry_run_at_bootstrap_creates_no_tag(self):
+        r = self.run_release(dry=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.remote_tags(), [])
+        self.assertEqual(git(self.work, "tag", "--list").stdout, "")
+
+    def test_a_tag_that_is_not_semver_is_an_error_not_a_bootstrap(self):
+        git(self.work, "tag", "-a", "vnext", "-m", "x")
+        git(self.work, "push", "-q", "origin", "refs/tags/vnext")
+        r = self.run_release()
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(self.remote_tags(), ["vnext"])
+
+
+class BumpRunTests(RunCase):
+    def setUp(self):
+        RunCase.setUp(self)
+        self.tag_released("1.0.0")
+
+    def assert_released(self, version, prev_head):
+        r_head = self.remote_main()
+        self.assertNotEqual(r_head, prev_head)
+        self.assertEqual(git(self.remote, "rev-parse", "v%s^{commit}" % version).stdout.strip(), r_head)
+        self.assertEqual(git(self.remote, "log", "-1", "--format=%s", r_head).stdout.strip(), "chore(release): v" + version)
+        self.assertEqual(git(self.remote, "rev-parse", r_head + "^").stdout.strip(), prev_head, "one release commit on top")
+        self.assertEqual(git(self.remote, "log", "-1", "--format=%an|%ae|%cn|%ce", r_head).stdout.strip(),
+                         "|".join([BOT_NAME, BOT_EMAIL] * 2))
+        git(self.work, "pull", "-q", "origin", "main")
+        self.assertEqual(self.manifest_versions(), {version})
+        self.assertEqual(release.newest_changelog_version(self.work), version)
+
+    def test_patch(self):
+        sha = self.commit("fix(core): repair it (" + HASH + "5)")
+        r = self.run_release()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assert_released("1.0.1", sha)
+        self.assertEqual(self.remote_tags(), ["v1.0.0", "v1.0.1"])
+        body = git(self.remote, "log", "-1", "--format=%b", self.remote_main()).stdout
+        self.assertIn("### Fixes", body)
+        self.assertIn("- repair it", body)
+        self.assertIn("/compare/v1.0.0...v1.0.1", body)
+
+    def test_minor(self):
+        sha = self.commit("feat: add a thing")
+        self.assertEqual(self.run_release().returncode, 0)
+        self.assert_released("1.1.0", sha)
+
+    def test_major_from_the_bang_and_from_the_body(self):
+        sha = self.commit("feat(core)!: drop a flag")
+        self.assertEqual(self.run_release().returncode, 0)
+        self.assert_released("2.0.0", sha)
+
+    def test_major_from_a_body_token(self):
+        sha = self.commit("fix: change it", body="why\n\nBREAKING CHANGE: the output moved")
+        self.assertEqual(self.run_release().returncode, 0)
+        self.assert_released("2.0.0", sha)
+
+    def test_no_bump_pushes_nothing(self):
+        sha = self.commit("docs: words")
+        self.commit("chore: tidy")
+        sha = self.head()
+        r = self.run_release()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.remote_main(), sha)
+        self.assertEqual(self.remote_tags(), ["v1.0.0"])
+
+    def test_one_run_covers_every_commit_since_the_tag(self):
+        self.commit("fix: first repair")
+        self.commit("feat: a feature")
+        sha = self.commit("fix: second repair")
+        self.assertEqual(self.run_release().returncode, 0)
+        self.assert_released("1.1.0", sha)
+        body = git(self.remote, "log", "-1", "--format=%b", self.remote_main()).stdout
+        for line in ("first repair", "a feature", "second repair"):
+            self.assertIn(line, body)
+
+    def test_stale_tip_releases_nothing(self):
+        stale = self.commit("fix: repair it")
+        other = os.path.join(self.tmp, "other")
+        git(self.tmp, "clone", "-q", self.remote, other)
+        self.write(other, "g.txt", "g\n")
+        git(other, "add", "-A")
+        git(other, "commit", "-q", "-m", "fix: a newer merge")
+        git(other, "push", "-q", "origin", "HEAD:refs/heads/main")
+        newer = self.remote_main()
+        r = self.run_release(sha=stale)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.remote_main(), newer)
+        self.assertEqual(self.remote_tags(), ["v1.0.0"], "an untested sha is never tagged")
+        # the later run releases both
+        git(self.work, "pull", "-q", "origin", "main")
+        self.assertEqual(self.run_release().returncode, 0)
+        self.assert_released("1.0.1", newer)
+
+    def test_second_run_on_one_sha_is_a_no_op(self):
+        sha = self.commit("fix: repair it")
+        self.assertEqual(self.run_release(sha=sha).returncode, 0)
+        after = self.remote_main()
+        r = self.run_release(sha=sha)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.remote_main(), after)
+        self.assertEqual(self.remote_tags(), ["v1.0.0", "v1.0.1"])
+
+    def test_run_over_the_release_commit_plans_no_bump(self):
+        self.commit("fix: repair it")
+        self.assertEqual(self.run_release().returncode, 0)
+        git(self.work, "pull", "-q", "origin", "main")
+        tip = self.head()
+        r = self.run_release(sha=tip)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.remote_main(), tip)
+        self.assertEqual(self.remote_tags(), ["v1.0.0", "v1.0.1"])
+
+    def test_a_rejected_push_leaves_no_tag_behind(self):
+        sha = self.commit("fix: repair it")
+        hook = os.path.join(self.remote, "hooks", "pre-receive")
+        with open(hook, "w") as fh:
+            fh.write("#!/bin/sh\necho rejected by the test hook >&2\nexit 1\n")
+        os.chmod(hook, 0o755)
+        r = self.run_release()
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.remote_tags(), ["v1.0.0"], "the atomic push took the tag with the branch")
+        self.assertEqual(self.remote_main(), sha)
+        self.assertEqual(git(self.work, "tag", "--list").stdout.split(), ["v1.0.0"], "no local tag left to be pushed later")
+        self.assertEqual(self.head(), sha)
+
+    def test_unparsed_subject_in_the_range_exits_non_zero(self):
+        sha = self.commit('Revert "feat: x"')
+        r = self.run_release()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.remote_main(), sha)
+        self.assertEqual(self.remote_tags(), ["v1.0.0"])
+
+    def test_range_holding_a_release_commit_exits_non_zero(self):
+        self.commit("chore(release): v1.0.1")
+        sha = self.commit("fix: repair it")
+        r = self.run_release()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("chore(release)", r.stderr)
+        self.assertEqual(self.remote_main(), sha)
+
+    def test_manifest_version_that_differs_from_the_last_tag_exits_non_zero(self):
+        for name in PLUGINS:
+            self.write(self.work, "plugins/%s/.claude-plugin/plugin.json" % name,
+                       '{\n  "name": "%s",\n  "version": "1.0.5"\n}\n' % name)
+        sha = self.commit("fix: repair it")
+        r = self.run_release()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("1.0.5", r.stderr)
+        self.assertEqual(self.remote_main(), sha)
+        self.assertEqual(self.remote_tags(), ["v1.0.0"])
+
+    def test_manifests_that_disagree_exit_2_naming_the_files(self):
+        self.write(self.work, "plugins/orchestrator-nx/.claude-plugin/plugin.json",
+                   '{\n  "name": "orchestrator-nx",\n  "version": "1.0.1"\n}\n')
+        sha = self.commit("fix: repair it")
+        r = self.run_release()
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("orchestrator-nx", r.stderr)
+        self.assertEqual(self.remote_main(), sha)
+
+    def test_a_manifest_without_a_version_exits_2(self):
+        self.write(self.work, "plugins/orchestrator-nx/.claude-plugin/plugin.json", '{\n  "name": "orchestrator-nx"\n}\n')
+        self.commit("fix: repair it")
+        r = self.run_release()
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("orchestrator-nx", r.stderr)
+
+    def test_a_leak_check_hit_before_the_push_exits_non_zero_and_pushes_nothing(self):
+        sha = self.commit("fix: mention " + "/Users/" + "someone/notes")
+        r = self.run_release()
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("leak", r.stderr.lower())
+        self.assertEqual(self.remote_main(), sha)
+        self.assertEqual(self.remote_tags(), ["v1.0.0"])
+
+    def test_dry_run_flag_pushes_nothing_and_creates_no_tag(self):
+        sha = self.commit("fix: repair it")
+        r = self.run_release(dry=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("1.0.1", r.stdout)
+        self.assertEqual(self.remote_main(), sha)
+        self.assertEqual(self.remote_tags(), ["v1.0.0"])
+        self.assertEqual(git(self.work, "tag", "--list").stdout.split(), ["v1.0.0"], "no local tag either")
+        self.assertEqual(self.head(), sha)
+        self.assertEqual(git(self.work, "status", "--porcelain").stdout, "")
+        self.assertIn("repair it", slurp(self.notes_path))
+
+    def test_dry_run_from_the_environment_pushes_nothing_and_creates_no_tag(self):
+        sha = self.commit("fix: repair it")
+        r = self.run_release(env={"RELEASE_DRY_RUN": "true"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.remote_main(), sha)
+        self.assertEqual(self.remote_tags(), ["v1.0.0"])
+        # control: any other value is a real run
+        r = self.run_release(env={"RELEASE_DRY_RUN": "false"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.remote_tags(), ["v1.0.0", "v1.0.1"])
+
+    def test_dry_run_still_applies_the_planning_exits(self):
+        self.commit('Revert "feat: x"')
+        self.assertEqual(self.run_release(dry=True).returncode, 1)
+
+
+class PlanCliTests(RunCase):
+    def setUp(self):
+        RunCase.setUp(self)
+        self.tag_released("1.0.0")
+
+    def plan(self, rng):
+        return cli("plan", "--root", self.work, "--range", rng, "--repo-url", URL, "--date", "2026-01-02")
+
+    def test_plan_prints_json(self):
+        self.commit("feat: add a thing")
+        self.commit("fix: repair it")
+        r = self.plan("v1.0.0..HEAD")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        got = json.loads(r.stdout)
+        self.assertEqual((got["bump"], got["current"], got["version"], got["unparsed"]), ("minor", "1.0.0", "1.1.0", []))
+        self.assertIn("### Features", got["notes"])
+
+    def test_plan_with_nothing_to_release(self):
+        self.commit("docs: words")
+        got = json.loads(self.plan("v1.0.0..HEAD").stdout)
+        self.assertEqual((got["bump"], got["version"]), (None, None))
+
+    def test_plan_exits_hold_for_plan_too(self):
+        self.commit("chore(release): v1.0.1")
+        self.assertEqual(self.plan("v1.0.0..HEAD").returncode, 1)
+        self.commit('Revert "feat: x"')
+        r = self.plan("v1.0.0..HEAD")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(len(json.loads(r.stdout)["unparsed"]), 1)
+
+    def test_apply_writes_manifests_and_changelog(self):
+        self.commit("fix: repair it")
+        r = cli("apply", "--root", self.work, "--range", "v1.0.0..HEAD", "--repo-url", URL, "--date", "2026-01-02",
+                "--version", "1.0.1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.manifest_versions("HEAD"), {"1.0.0"}, "committed copy unchanged")
+        self.assertEqual(release.read_versions(self.work).popitem()[1], "1.0.1")
+        self.assertEqual(release.newest_changelog_version(self.work), "1.0.1")
+
+
+class ReleaseNotesCliTests(RunCase):
+    def test_latest_tag(self):
+        self.assertEqual(cli("latest-tag", "--remote", self.remote).stdout.strip(), "")
+        self.tag_released("1.0.0")
+        self.tag_released("1.0.10")
+        self.tag_released("1.0.9")
+        self.assertEqual(cli("latest-tag", "--remote", self.remote).stdout.strip(), "v1.0.10")
+
+    def test_release_notes_from_the_changelog_section(self):
+        release.prepend_changelog(self.work, "## 1.0.1 (2026-01-02)\n\n### Fixes\n\n- a thing\n")
+        out = os.path.join(self.tmp, "n.md")
+        r = cli("release-notes", "--root", self.work, "--tag", "v1.0.1", "--out", out)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(slurp(out), "### Fixes\n\n- a thing\n")
+
+    def test_bootstrap_tag_has_no_section_and_gets_the_fixed_text(self):
+        out = os.path.join(self.tmp, "n.md")
+        r = cli("release-notes", "--root", self.work, "--tag", "v1.0.0", "--out", out)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(slurp(out).strip(), "First versioned release")
+
+    def test_a_later_tag_without_a_section_is_an_error(self):
+        out = os.path.join(self.tmp, "n.md")
+        self.assertEqual(cli("release-notes", "--root", self.work, "--tag", "v1.0.1", "--out", out).returncode, 1)
 
 
 if __name__ == "__main__":
