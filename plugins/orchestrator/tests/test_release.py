@@ -90,6 +90,13 @@ class BumpTests(unittest.TestCase):
         self.assertIsNone(release.bump_for('Revert "feat: x"', ""))
         self.assertIsNone(release.bump_for("wip: x", "BREAKING CHANGE: y"))
 
+    def test_breaking_change_before_trailer_paragraphs(self):
+        b = release.bump_for
+        trailer = "Co-authored-by: A Person"
+        self.assertEqual(b("docs: x", "intro\n\nBREAKING CHANGE: y\n\n" + trailer), "major")
+        self.assertEqual(b("docs: x", "intro\n\nBREAKING CHANGE: y\n\n" + trailer + "\n\n" + trailer), "major")
+        self.assertIsNone(b("docs: x", "BREAKING CHANGE: y\n\nprose\n\n" + trailer), "prose paragraph stops the walk")
+
     def test_breaking_change_in_last_paragraph(self):
         self.assertEqual(release.bump_for("docs: x", "intro\n\nBREAKING CHANGE: y"), "major")
         self.assertEqual(release.bump_for("docs: x", "intro\n\nBREAKING-CHANGE: y\n"), "major")

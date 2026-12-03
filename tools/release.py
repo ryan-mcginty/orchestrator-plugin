@@ -15,7 +15,7 @@ Commands:
   release-notes --root D --tag vX.Y.Z --out F
                                           write the GitHub Release notes for that tag
 
-The bump table, the line format and the exit codes are in docs/design.md and CONTRIBUTING.md. Exit codes: 0 done or
+The bump table, the line format and the exit codes are in CONTRIBUTING.md. Exit codes: 0 done or
 nothing to do, 1 a rule failed (an unparsed subject, a release commit in the range, manifests that differ from the
 last tag, a leak-check hit, a refused push), 2 the inputs are inconsistent (versions disagree or are missing).
 """
@@ -70,8 +70,12 @@ def parse_subject(subject):
     return Commit(m.group("type").lower(), m.group("scope"), bool(m.group("bang")), desc, pr)
 
 
+TRAILER = re.compile(r"^[A-Za-z][A-Za-z0-9-]*: \S")
+
+
 def _last_paragraph(body):
-    """The body's last paragraph, with fenced code removed first (an unclosed fence runs to the end)."""
+    """The body's footer paragraph: the last one that is not only trailer lines (a squash merge appends
+    `Co-authored-by:` paragraphs after it), with fenced code removed first (an unclosed fence runs to the end)."""
     kept, fenced = [], False
     for line in body.splitlines():
         if line.lstrip().startswith("```"):
@@ -80,6 +84,8 @@ def _last_paragraph(body):
         if not fenced:
             kept.append(line)
     paragraphs = re.split(r"\n\s*\n", "\n".join(kept).strip("\n"))
+    while len(paragraphs) > 1 and all(TRAILER.match(ln) and not BREAKING.match(ln) for ln in paragraphs[-1].splitlines()):
+        paragraphs.pop()
     return paragraphs[-1] if paragraphs else ""
 
 

@@ -114,8 +114,6 @@ class WorkflowRuleTests(unittest.TestCase):
 
     def test_write_appears_only_as_the_app_token_permission_in_the_release_job(self):
         for path in workflow_files():
-            jobs = job_blocks(read(path))
-            release = set(id(l) for l in jobs.get("release", []))
             for n, l in enumerate(read(path), 1):
                 if l.lstrip().startswith("#"):
                     continue
