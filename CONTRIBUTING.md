@@ -14,7 +14,8 @@ Thanks for helping. Changes go through pull requests, squash merged, with a conv
 
 Every pull request and every push to `main` runs the test suites on GitHub Actions (`.github/workflows/ci.yml`): the
 unit and shell suites on Linux (`python:3.9-slim`) and on macOS, and the leak check on the tree and the history. Run
-`sh tools/ci-suites.sh` locally to see what it sees. The leak check's `--history` scans every commit on every branch of
+`sh tools/ci-suites.sh` locally to see what it sees (set `CI_REQUIRE_PY=3.9` and the skip counts from `ci.yml` to see
+the version and skip gates too). The leak check's `--history` scans every commit on every branch of
 the clone, so one stale branch holding a hit turns every pull request red: delete the branch or fix the hit. The
 private leak patterns stay a local check (`CLAUDE.md`, Leak check); CI uses the public ones only. CI runs the leak check
 and its allow-lists from the pull request's own checkout, so review any change to `tools/leak-check.sh`, its pattern

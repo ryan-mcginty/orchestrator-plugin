@@ -7,7 +7,7 @@
 # Usage: tools/acceptance.sh --config-dir <dir> [--skip-session] [--suites] [--out <file>]
 #   --config-dir DIR  an isolated CLAUDE_CONFIG_DIR, logged in once by hand (a copy of a logged-in dir is NOT logged in)
 #   --skip-session    skip the checks that run a real `claude -p` session (they need a login and spend usage)
-#   --suites          also run every unit suite and the leak check on this machine
+#   --suites          also run the suites of tools/ci-suites.sh (the lane suite excepted) and the leak check on this machine
 #   --out FILE        also write the report to FILE
 # Exit: 0 when every check that ran passed (skips are listed, never counted as passes); 1 when any failed; 2 on bad use.
 # What the isolated dir holds is restored: the script uninstalls what it installed, removes its marketplace, and checks

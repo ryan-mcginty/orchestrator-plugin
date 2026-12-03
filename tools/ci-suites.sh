@@ -18,8 +18,8 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 2
-LOGDIR=${CI_SUITES_LOGDIR:-$(mktemp -d)}
-mkdir -p "$LOGDIR"
+LOGDIR=${CI_SUITES_LOGDIR:-$(mktemp -d)} || { echo "ci-suites: cannot create a log directory" >&2; exit 2; }
+mkdir -p "$LOGDIR" || { echo "ci-suites: cannot create $LOGDIR" >&2; exit 2; }
 FLOOR=${CI_UNIT_FLOOR:-1300}
 FAILED=0
 
@@ -50,7 +50,7 @@ extras() {
         [ -n "$n" ] || { echo "no 'Ran <n> tests' line"; return 1; }
         [ "$n" -ge "$FLOOR" ] || { echo "ran $n tests, below the floor $FLOOR"; return 1; }
         if [ -n "${CI_EXPECT_UNIT_SKIPS:-}" ]; then
-            s=$(tail -n 1 "$2" | sed -n 's/^OK (skipped=\([0-9]*\))$/\1/p')
+            s=$(tail -n 1 "$2" | sed -n 's/.*skipped=\([0-9][0-9]*\).*/\1/p')
             [ "${s:-0}" = "$CI_EXPECT_UNIT_SKIPS" ] || { echo "skipped ${s:-0} unit tests, expected $CI_EXPECT_UNIT_SKIPS"; return 1; }
         fi ;;
     lane)

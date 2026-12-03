@@ -29,6 +29,11 @@ def workflow_files():
     return sorted(glob.glob(os.path.join(WORKFLOWS, "*.yml")) + glob.glob(os.path.join(WORKFLOWS, "*.yaml")))
 
 
+# text an outsider controls: a PR's title, body or branch, a pushed commit's message
+UNTRUSTED = (r"\$\{\{\s*github\.(event\.pull_request\.(title|body|head\.(ref|label))|head_ref|"
+             r"event\.head_commit\.message|event\.commits)")
+
+
 def strip_comment(value):
     return re.sub(r"\s+#.*$", "", value).strip()
 
@@ -68,6 +73,21 @@ class WorkflowRuleTests(unittest.TestCase):
                                  "%s:%d is not pinned to a 40-hex SHA" % (os.path.basename(path), n))
         self.assertGreater(seen, 0, "no `uses:` line found: the pin check ran over nothing")
 
+    def test_triggers_are_pull_request_and_push_only(self):
+        for path in workflow_files():
+            lines = read(path)
+            idx = [i for i, l in enumerate(lines) if re.match(r"^on:\s*$", l)]
+            self.assertEqual(len(idx), 1, "%s needs one block-form `on:`" % path)
+            keys = set()
+            for l in lines[idx[0] + 1:]:
+                if re.match(r"^\S", l):
+                    break
+                m = re.match(r"^  ([a-z_]+):", l)
+                if m:
+                    keys.add(m.group(1))
+            self.assertTrue(keys, path)
+            self.assertLessEqual(keys, {"pull_request", "push"}, path)
+
     def test_no_pull_request_target_and_no_workflow_run(self):
         for path in workflow_files():
             text = "\n".join(l for l in read(path) if not l.lstrip().startswith("#"))
@@ -96,7 +116,8 @@ class WorkflowRuleTests(unittest.TestCase):
             for n, l in enumerate(read(path), 1):
                 if l.lstrip().startswith("#"):
                     continue
-                self.assertNotRegex(l, r"^\s*[a-z-]+:\s*write(-all)?\s*$|^\s*permissions:\s*write-all",
+                l = strip_comment(l)
+                self.assertNotRegex(l, r"\bwrite(-all)?\b",
                                     "%s:%d grants write" % (path, n))
 
     def test_job_level_permissions_are_read_only(self):
@@ -116,7 +137,10 @@ class WorkflowRuleTests(unittest.TestCase):
             lines = read(path)
             for i, l in enumerate(lines):
                 if re.match(r"^\s*-?\s*uses:\s*actions/checkout@", l):
-                    window = "\n".join(lines[i + 1:i + 6])
+                    j = i + 1
+                    while j < len(lines) and not re.match(r"^\s*-\s", lines[j]):
+                        j += 1
+                    window = "\n".join(lines[i + 1:j])
                     self.assertIn("persist-credentials: false", window, "%s:%d" % (path, i + 1))
 
     def test_ci_job_ids(self):
@@ -167,13 +191,13 @@ class WorkflowRuleTests(unittest.TestCase):
                 m = re.match(r"^(\s*)-?\s*run:", l)
                 if m:
                     in_run_indent = len(m.group(1))
-                    if re.search(r"\$\{\{\s*github\.(event\.pull_request\.(title|body)|head_ref)", l):
+                    if re.search(UNTRUSTED, l):
                         self.fail("%s:%d interpolates PR text in run" % (path, n))
                     continue
                 if in_run_indent is not None:
                     if l.strip() and (len(l) - len(l.lstrip())) <= in_run_indent:
                         in_run_indent = None
-                    elif re.search(r"\$\{\{\s*github\.(event\.pull_request\.(title|body)|head_ref)", l):
+                    elif re.search(UNTRUSTED, l):
                         self.fail("%s:%d interpolates PR text in run" % (path, n))
 
 
@@ -259,6 +283,33 @@ class CiSuitesTests(unittest.TestCase):
         self.assertNotEqual(rc, 0, out)
         rc, out = self.run_suites("a|^ok$|echo ok", CI_SUITES_SKIP="a")
         self.assertNotEqual(rc, 0, out)
+
+    def test_ci_suites_unit_checks_floor_ran_line_and_skip_count(self):
+        unit = "unit|^OK( \\([a-z0-9=, ]+\\))?$|printf 'Ran 20 tests in 1s\\n\\nOK (skipped=2, expected failures=1)\\n'"
+        rc, out = self.run_suites(unit, CI_UNIT_FLOOR="10", CI_EXPECT_UNIT_SKIPS="2")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.run_suites(unit, CI_UNIT_FLOOR="10", CI_EXPECT_UNIT_SKIPS="0")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("skipped 2 unit tests, expected 0", out)
+        rc, out = self.run_suites(unit, CI_UNIT_FLOOR="21")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("below the floor", out)
+        rc, out = self.run_suites("unit|^OK$|echo OK")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("no 'Ran <n> tests' line", out)
+
+    def test_ci_suites_lane_skip_count(self):
+        lane = "lane|^test_lane: [1-9][0-9]* checks, 0 failed, [0-9]+ skipped$|echo 'test_lane: 9 checks, 0 failed, 3 skipped'"
+        rc, out = self.run_suites(lane, CI_EXPECT_LANE_SKIPS="3")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.run_suites(lane, CI_EXPECT_LANE_SKIPS="2")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("lane skipped 3 checks, expected 2", out)
+
+    def test_ci_suites_require_py_mismatch_fails(self):
+        rc, out = self.run_suites("a|^ok$|echo ok", CI_REQUIRE_PY="2.7")
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("suite: a ok", out)
 
     def test_ci_suites_one_bad_suite_fails_the_run(self):
         rc, out = self.run_suites('a|^ok$|echo ok\nb|^ok$|echo nope')
