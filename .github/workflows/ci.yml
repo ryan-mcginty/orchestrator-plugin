@@ -1,0 +1,123 @@
+# CI: the test suites that cost no Claude usage, on every pull request and every push to main.
+#
+# Rules this file keeps (plugins/orchestrator/tests/test_workflows.py reads them back):
+# - triggers are pull_request and push only; never pull_request_target;
+# - top-level permissions are read-only, and no job here reads a secret;
+# - every `uses:` is pinned to a full commit SHA, with its tag in a trailing comment;
+# - every `run:` step starts with `set -eu`.
+# Public patterns only: the private leak patterns never reach CI (CLAUDE.md, Leak check).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  unit-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: python:3.9-slim
+    steps:
+      # git must exist before checkout (otherwise checkout falls back to a download and leaves no .git).
+      - name: Install git and procps
+        run: |
+          set -eu
+          apt-get update
+          apt-get install -y procps git
+      # The workspace is owned by another user inside the container; without this git refuses it and the lane
+      # suite silently skips its old-and-new case.
+      - name: Trust the workspace
+        run: |
+          set -eu
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Skip counts measured on this runner (root user, no node): a different count fails, so a case that stops running is seen.
+      - name: Run the suites
+        env:
+          CI_REQUIRE_PY: "3.9"
+          CI_EXPECT_UNIT_SKIPS: "6"
+          CI_EXPECT_LANE_SKIPS: "2"
+        run: |
+          set -eu
+          sh tools/ci-suites.sh
+
+  unit-macos:
+    # Pinned, not macos-latest: the image moves, and setup-python's arm64 3.9 builds stop at 3.9.13.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.9"
+      - name: Run the suites
+        env:
+          CI_REQUIRE_PY: "3.9"
+          CI_EXPECT_UNIT_SKIPS: "0"
+          CI_EXPECT_LANE_SKIPS: "1"
+        run: |
+          set -eu
+          sh tools/ci-suites.sh
+
+  leak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Full history: --history scans every commit message and diff on every branch of the clone.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Leak check on the tree
+        run: |
+          set -eu
+          tools/leak-check.sh
+      - name: Leak check on the history
+        run: |
+          set -eu
+          tools/leak-check.sh --history
+
+  # The install-and-validate checks of tools/acceptance.sh, without the checks that start a real session (those need a
+  # login and spend usage; no credential is configured here). Not a required check.
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: python:3.9-slim
+    steps:
+      - name: Install git, procps and node
+        run: |
+          set -eu
+          apt-get update
+          apt-get install -y procps git nodejs npm
+      - name: Trust the workspace
+        run: |
+          set -eu
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the Claude Code CLI (pinned)
+        run: |
+          set -eu
+          npm install -g @anthropic-ai/claude-code@2.1.335
+          claude --version
+      # acceptance.sh refuses a config dir that is also the exported CLAUDE_CONFIG_DIR, so none is exported.
+      - name: Acceptance without a session
+        run: |
+          set -eu
+          sh tools/acceptance.sh --config-dir "$(mktemp -d)" --skip-session

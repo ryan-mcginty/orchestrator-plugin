@@ -112,6 +112,11 @@ with `/plugin configure`. The README tells 200k-window users to lower `seam_soft
 - Never fall back to an API key or change billing: run with `ANTHROPIC_API_KEY` unset (`env -u ANTHROPIC_API_KEY`) and
   stop and report if the isolated dir is not logged in.
 - `claude -p` reads stdin; pass `</dev/null` to avoid a 3-second wait.
+- **Install and validate need no login.** Probed in a clean `python:3.9-slim` container with Claude Code 2.1.335 and
+  no credentials: `tools/acceptance.sh --skip-session` (marketplace add by git URL, install, validate, the commands run
+  from the cache) passed 64 checks with 0 failed, the same as in a logged-in config dir. CI runs it as the
+  `acceptance` job. Install is by `npm install -g @anthropic-ai/claude-code`; a config dir that is also the exported
+  `CLAUDE_CONFIG_DIR` is refused, so CI exports none.
 
 ## Real-harness check of the seam hook
 

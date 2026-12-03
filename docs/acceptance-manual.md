@@ -63,6 +63,5 @@ Use a clean machine or a fresh `CLAUDE_CONFIG_DIR`. Never test against a config 
 
 ## 7. Platform
 
-- [ ] The unit suite passes on this machine (`python3 -m unittest discover -s plugins/orchestrator/tests`, then the shell
-      suites in that folder and `tools/test_leak_check.sh`).
+- [ ] The unit suite passes on this machine (`sh tools/ci-suites.sh`, the one list of suites).
 - [ ] `tools/leak-check.sh --history` is clean before anything is pushed to a remote.

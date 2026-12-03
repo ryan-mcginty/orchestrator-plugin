@@ -7,7 +7,7 @@
 # Usage: tools/acceptance.sh --config-dir <dir> [--skip-session] [--suites] [--out <file>]
 #   --config-dir DIR  an isolated CLAUDE_CONFIG_DIR, logged in once by hand (a copy of a logged-in dir is NOT logged in)
 #   --skip-session    skip the checks that run a real `claude -p` session (they need a login and spend usage)
-#   --suites          also run every unit suite and the leak check on this machine
+#   --suites          also run the suites of tools/ci-suites.sh (the lane suite excepted) and the leak check on this machine
 #   --out FILE        also write the report to FILE
 # Exit: 0 when every check that ran passed (skips are listed, never counted as passes); 1 when any failed; 2 on bad use.
 # What the isolated dir holds is restored: the script uninstalls what it installed, removes its marketplace, and checks
@@ -440,10 +440,8 @@ fi
 
 # ---------------------------------------------------------------- 4. suites (optional)
 if [ "$SUITES" -eq 1 ]; then
-    check "unit suite" 0 env PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s "$ROOT/plugins/orchestrator/tests"
-    for t in "$ROOT/plugins/orchestrator/tests/test_prereqs.sh" "$ROOT/tools/test_leak_check.sh"; do
-        check "$(basename "$t")" 0 sh "$t"
-    done
+    # The suite list lives in tools/ci-suites.sh (one place, shared with CI), which judges each suite by its own pass line.
+    check "suites (tools/ci-suites.sh)" 0 env PYTHONDONTWRITEBYTECODE=1 CI_SUITES_SKIP=lane sh "$ROOT/tools/ci-suites.sh"
     say "NOTE  plugins/orchestrator/tests/test_lane.sh is not run here: on macOS it must hold the lane-test lock a developer machine uses"
     check "leak check on the tree" 0 "$ROOT/tools/leak-check.sh"
 fi
