@@ -535,10 +535,11 @@ def backend_facts(ctx):
 # `ui.present` says whether tracked files show a JavaScript UI. Both lists are short on purpose: a framework or file kind
 # that is missing reads `no`, and setup then asks the person (a `no` is "no evidence found", not a stated fact). A UI
 # inside a submodule is one gitlink line in the listing and is not seen. The filter is `PRUNE` segments only, wider than
-# the port walk's depth and file caps; a vendored folder that is not in `PRUNE` can count.
+# the port walk's depth and file caps: a vendored folder that is not in `PRUNE` can count, and a source folder that is
+# named like one (`src/build/`) is skipped, so a `no` can be wrong and setup asks the person.
 UI_DEPS = ("react", "react-dom", "vue", "svelte", "@angular/core", "solid-js", "preact", "lit", "next", "nuxt",
            "@sveltejs/kit", "astro")
-UI_FILE = re.compile(r"\.(?:tsx|jsx|vue|svelte)$|\.stories\.[^/]+$")
+UI_FILE = re.compile(r"\.(?:tsx|jsx|vue|svelte)$|\.stories\.(?:[cm]?[jt]sx?|mdx|vue|svelte)$")
 UI_MAX_PACKAGES = 200
 
 

@@ -8,9 +8,8 @@ in bold, then the requirement, so a dispatch can tell from the row's own text wh
 ## UI rows
 
 Show the person what the detector saw before you ask: the `ui.present` fact's `source` (a file or a dependency), or
-that the answer came from them. Accept "that is not a UI we verify" as an answer: it drafts neither row, and the
-report says so. Ask one question at a time, the suggested default first. A key that already has a value in the personal
-file is not asked again.
+that the answer came from them. Accept "that is not a UI we verify" as an answer: it drafts neither row, and step 6's
+report says so, in the same words as a no. Ask one question at a time, the suggested default first.
 
 ### `ui-evidence`
 

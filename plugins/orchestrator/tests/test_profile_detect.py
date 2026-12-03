@@ -628,6 +628,14 @@ class UiFactTests(DetectCase):
                 f = self.ui(path)
                 self.assertEqual((f["value"], f["source"]), ("yes", rel))
 
+    def test_ui_stories_data_files_are_not_components(self):
+        path = self.repo("uistories")
+        self.ship(path, "fixtures/users.stories.json")
+        self.ship(path, "fixtures/notes.stories.md")
+        self.assertEqual(self.ui(path)["value"], "no")
+        self.ship(path, "src/a.stories.ts")  # the positive control on the same repo
+        self.assertEqual(self.ui(path)["value"], "yes")
+
     def test_ui_backend_only_is_no(self):
         path = self.repo("ui3")
         self.ship(path, "package.json", json.dumps({"dependencies": {"express": "4"}}))
