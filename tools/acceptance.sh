@@ -169,8 +169,15 @@ else
     pass "the core installs alone (no preset listed)"
 fi
 SHORT=$(printf '%s' "$HEAD_SHA" | cut -c1-12)
-CORE="$CFG/plugins/cache/$MP/orchestrator/$SHORT"
-[ -d "$CORE/bin" ] && pass "core copied to the cache at $SHORT" || fail "core copied to the cache at $SHORT" "no $CORE/bin"
+# The cache directory of a plugin is named by its manifest's version; a manifest without one falls back to the 12-hex
+# commit SHA (docs/platform-notes.md § Version).
+cachedir() { # cachedir <plugin>: the directory name under plugins/cache/<marketplace>/<plugin>/
+    v=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version") or "")' "$ROOT/plugins/$1/.claude-plugin/plugin.json")
+    printf '%s' "${v:-$SHORT}"
+}
+VER=$(cachedir orchestrator)
+CORE="$CFG/plugins/cache/$MP/orchestrator/$VER"
+[ -d "$CORE/bin" ] && pass "core copied to the cache at $VER" || fail "core copied to the cache at $VER" "no $CORE/bin"
 check "orch-prereqs runs from the cache and exits 0" 0 env PATH="$CORE/bin:$PATH" orch-prereqs
 # A name nothing runs under is free: exit 1 (busy would be 0). The control for "busy" is the nx call below.
 check "orch-lane busy on an unused name reads free (exit 1)" 1 env PATH="$CORE/bin:$PATH" orch-lane busy --match no-such-process-name-xyz
@@ -181,8 +188,8 @@ done
 cfgrun claude plugin list > "$WORK/list2.txt" 2>&1
 n=$(grep -c -F "@$MP" "$WORK/list2.txt")
 [ "$n" -eq 4 ] && pass "all four plugins listed" || fail "all four plugins listed" "found $n"
-NX="$CFG/plugins/cache/$MP/orchestrator-nx/$SHORT"
-PDX="$CFG/plugins/cache/$MP/orchestrator-paradev/$SHORT"
+NX="$CFG/plugins/cache/$MP/orchestrator-nx/$(cachedir orchestrator-nx)"
+PDX="$CFG/plugins/cache/$MP/orchestrator-paradev/$(cachedir orchestrator-paradev)"
 env PATH="$CORE/bin:$NX/bin:$PATH" orch-nx-lane busy > "$WORK/nxbusy.out" 2>&1
 rc=$?
 # 0 = busy (it lists the matched processes), 1 = free; anything else means the command itself failed.
@@ -219,16 +226,23 @@ contains "orchestrator-reseat's successor boot runs orch-own-workspace" "$PDX/sk
 
 # ---------------------------------------------------------------- 2. validate gate (docs/platform-notes.md § Version)
 check "claude plugin validate (non-strict): marketplace" 0 cfgrun claude plugin validate "$ROOT"
+check "claude plugin validate --strict: marketplace" 0 cfgrun claude plugin validate --strict "$ROOT"
 for p in orchestrator orchestrator-nx orchestrator-paradev orchestrator-superpowers; do
     check "claude plugin validate (non-strict): $p" 0 cfgrun claude plugin validate "$ROOT/plugins/$p"
-    cfgrun claude plugin validate --strict "$ROOT/plugins/$p" > "$WORK/strict-$p.out" 2>&1
-    # Strict fails on exactly one thing by design: plugins carry no version. The manifest problems are the "  ❯" lines
-    # before the "Provides:" section; any of them other than "No version specified" is a new problem. The plugin
-    # directory notes after it (an icon) are informational and do not change the exit status.
-    other=$(awk '/^Provides:/ || /^Plugin directory checks/ {exit} /^  ❯ / {print}' "$WORK/strict-$p.out" | grep -v 'No version specified' | grep -c . || true)
-    seen=$(awk '/^Provides:/ || /^Plugin directory checks/ {exit} /^  ❯ / {print}' "$WORK/strict-$p.out" | grep -c 'No version specified' || true)
-    if [ "$other" -eq 0 ] && [ "$seen" -eq 1 ]; then pass "strict validate on $p fails only on 'No version specified'"; else fail "strict validate on $p" "$other other problem line(s), $seen version line(s)"; fi
+    check "claude plugin validate --strict: $p" 0 cfgrun claude plugin validate --strict "$ROOT/plugins/$p"
 done
+# The one strict negative (the control for the strict passes above): a copy of a manifest without its version fails
+# strict, and its only manifest problem is the "No version specified" line. The manifest problems are the "  ❯" lines
+# before the "Provides:" section; the plugin directory notes after it (an icon) do not change the exit status.
+NOVER="$WORK/no-version"
+rm -rf "$NOVER"; mkdir -p "$NOVER"
+cp -R "$ROOT/plugins/orchestrator-superpowers/." "$NOVER/"
+python3 -I -c 'import json,sys
+p=sys.argv[1]; m=json.load(open(p)); m.pop("version"); json.dump(m, open(p,"w"), indent=2)' "$NOVER/.claude-plugin/plugin.json"
+cfgrun claude plugin validate --strict "$NOVER" > "$WORK/strict-noversion.out" 2>&1; rc=$?
+other=$(awk '/^Provides:/ || /^Plugin directory checks/ {exit} /^  ❯ / {print}' "$WORK/strict-noversion.out" | grep -v 'No version specified' | grep -c . || true)
+seen=$(awk '/^Provides:/ || /^Plugin directory checks/ {exit} /^  ❯ / {print}' "$WORK/strict-noversion.out" | grep -c 'No version specified' || true)
+if [ "$rc" -eq 1 ] && [ "$other" -eq 0 ] && [ "$seen" -eq 1 ]; then pass "control: strict validate fails on a manifest copy without a version, on 'No version specified' only"; else fail "control: strict validate on a manifest without a version" "exit $rc, $other other problem line(s), $seen version line(s)"; fi
 
 # ---------------------------------------------------------------- 2b. every § reference resolves to a heading
 # tools/check-section-refs.py: each `§ <heading>` in the skills and docs must start with a heading of the file it names.

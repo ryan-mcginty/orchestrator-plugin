@@ -2,7 +2,8 @@
 #
 # Rules this file keeps (plugins/orchestrator/tests/test_workflows.py reads them back):
 # - triggers are pull_request and push only; never pull_request_target;
-# - top-level permissions are read-only, and no job here reads a secret;
+# - top-level permissions are read-only, and no secret or write permission reaches a job that can run on a pull
+#   request: only the `release` job names the environment `release` and reads its secret;
 # - every `uses:` is pinned to a full commit SHA, with its tag in a trailing comment;
 # - every `run:` step starts with `set -eu`.
 # Public patterns only: the private leak patterns never reach CI (CLAUDE.md, Leak check).
@@ -121,3 +122,76 @@ jobs:
         run: |
           set -eu
           sh tools/acceptance.sh --config-dir "$(mktemp -d)" --skip-session
+
+  # Releases the tested commit: reads the commit subjects since the last tag and, when a `fix`, `feat`, `revert` or
+  # breaking change is among them, commits the new version and CHANGELOG, tags it and pushes both to main as the release
+  # App (tools/release.py; every decision is code there, with tests). The App is the only bypass actor of the ruleset
+  # holding the pull-request rule, so it can push where nobody else can.
+  #
+  # `if:` admits only a push to this repo's main, which no fork can make, so there is no separate fork guard.
+  # A pull request never runs this job, so no secret or write token reaches code from a pull request.
+  #
+  # `concurrency` queues releases one at a time without cancelling a running one. A newer pending release replaces an
+  # older pending one, which is correct: the newer tip's range since the last tag covers both.
+  #
+  # RELEASE_DRY_RUN (an environment variable, set to `true` before the first landing): release.py logs the plan and
+  # pushes nothing, creates no tag. It reaches release.py as the `env:` entry of the step below.
+  release:
+    needs: [unit-linux, unit-macos, leak, acceptance]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          permission-contents: write
+      # The App token is kept in the checkout's git config for the push; it is minted for this run and expires.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: true
+          token: ${{ steps.app-token.outputs.token }}
+      # The bot's noreply address uses the bot USER id, which is not the App id.
+      - name: Bot identity
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          set -eu
+          id=$(gh api "/users/${SLUG}[bot]" --jq .id)
+          echo "BOT_NAME=${SLUG}[bot]" >> "$GITHUB_ENV"
+          echo "BOT_EMAIL=${id}+${SLUG}[bot]@users.noreply.github.com" >> "$GITHUB_ENV"
+      - name: Release
+        env:
+          RELEASE_DRY_RUN: ${{ vars.RELEASE_DRY_RUN }}
+        run: |
+          set -eu
+          python3 tools/release.py run --remote origin --sha "$GITHUB_SHA" --date "$(date -u +%F)" \
+            --repo-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md" \
+            --bot-name "$BOT_NAME" --bot-email "$BOT_EMAIL"
+      # Idempotent, and run on every release job (no-bump and stale paths too): when the newest v* tag has no GitHub
+      # Release, create it from that version's CHANGELOG section (the first tag has none: its notes are fixed text).
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_DRY_RUN: ${{ vars.RELEASE_DRY_RUN }}
+        run: |
+          set -eu
+          if [ "${RELEASE_DRY_RUN:-}" = true ]; then echo "dry run: no GitHub Release"; exit 0; fi
+          tag=$(python3 tools/release.py latest-tag --remote origin)
+          if [ -z "$tag" ]; then echo "no release tag yet"; exit 0; fi
+          if gh release view "$tag" > /dev/null 2>&1; then echo "$tag already has a Release"; exit 0; fi
+          python3 tools/release.py release-notes --root . --tag "$tag" --out "$RUNNER_TEMP/release-notes.md" || {
+            echo "no notes for $tag in this checkout: the newer run that made it creates the Release"; exit 0; }
+          gh release create "$tag" --verify-tag --title "$tag" --notes-file "$RUNNER_TEMP/release-notes.md"
