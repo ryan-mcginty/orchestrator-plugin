@@ -53,11 +53,12 @@ The default reading list is `CLAUDE.md`, every doc it marks required, and `CONTR
 
 **In an effort that spans repos,** "the profile", "the personal file", "this repo" and "the project's standards" mean
 the seat's repo, and items 1 and 3 are read once per repo, before its first dispatch and after every clear. Take
-another repo's profile from a checkout on this machine (ask your partner for the path; none: ask them): `git -C
-<checkout> fetch`, then the `cat-file`/`show` form above with `-C <checkout>` and the remote and default branch
+another repo's profile from a checkout on this machine (no checkout: ask your partner): `git -C <checkout> fetch`
+(the only write there), then the `cat-file`/`show` form above with `-C <checkout>` and the remote and default branch
 `orch-profile-detect --cwd <checkout>` names, never a fixed `origin` (its `--personal-path` and `--effective` take
-`--cwd` too; `--effective` reads the working tree first). A subagent may return the review row and bar verbatim to a
-file. Your continuation records each repo and its checkout path.
+`--cwd` too; `--effective` reads that working tree first, so it can differ from the default branch's copy). A
+subagent may return the review row and bar verbatim to a file. Your continuation records each repo and its checkout
+path.
 
 ## The boundary
 
@@ -104,9 +105,9 @@ file. Your continuation records each repo and its checkout path.
   merge can take a commit nobody reviewed. The options follow the policy's `merge` key. Delegated (b): "Merge it
   (recommended)" (you run the pinned merge and verify) / "I'll merge it myself" / "Hold". Otherwise (a, or no
   policy): "I'll merge it" / "Hold" (not now), and none in which you merge.
-- **Readiness is per repo, and so is the question.** Verify each PR against its own repo's bar; the question names the
-  repo and the merge command carries `--repo`. If one PR must merge first, the option your partner runs says so;
-  delegated, merge in that order, and hand off a dependent PR only once the first reads merged.
+- **Readiness is per repo, and so is the question.** Verify each PR against its own repo's bar; the question names
+  the repo and the merge command names it (`--repo` for `gh`). If one PR must merge first, the option your partner
+  runs says so; delegated, merge in that order. Either way, hand off a dependent PR only once the first reads merged.
 - **One head per question.** If the head moves or a readiness condition fails, withdraw it (`--reason` names the new
   head or the condition; an `answered` one gets `acted` instead), re-read the bar, then ask again. Before acting on
   an answer compare the question's head with the PR's: a mismatch is a re-ask, never a re-pin. An explicit chat
