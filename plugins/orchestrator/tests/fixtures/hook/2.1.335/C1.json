@@ -1,0 +1,386 @@
+{
+ "claude_version": "2.1.335",
+ "case": "C1",
+ "events": [
+  {
+   "event": "SessionStart",
+   "t": 0.0,
+   "stdin": {
+    "session_id": "session-07",
+    "transcript_path": "<config>/projects/<project>/session-07.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "hook_event_name": "SessionStart",
+    "source": "startup",
+    "model": "claude-haiku-5-5"
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-08",
+    "PARADEV_TERMINAL_ID": "terminal-08",
+    "CLAUDE_CODE_SESSION_ID": "session-07"
+   },
+   "ppid": 54129,
+   "pid": 54240,
+   "ppid_ps": "54129 53291 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": null,
+   "subdir_mtime": null
+  },
+  {
+   "event": "UserPromptSubmit",
+   "t": 10.1,
+   "stdin": {
+    "session_id": "session-07",
+    "transcript_path": "<config>/projects/<project>/session-07.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "b3973b49-1607-482c-9496-639c8fab8278",
+    "permission_mode": "acceptEdits",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Use the Agent tool to start one general-purpose subagent whose only job is to run the Bash command `sleep 200; echo finished` and report the output. Wait for it, then reply with its output."
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-08",
+    "PARADEV_TERMINAL_ID": "terminal-08",
+    "CLAUDE_CODE_SESSION_ID": "session-07"
+   },
+   "ppid": 54129,
+   "pid": 56603,
+   "ppid_ps": "54129 53291 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": null,
+   "subdir_mtime": null
+  },
+  {
+   "event": "PostToolUse",
+   "t": 13.8,
+   "stdin": {
+    "session_id": "session-07",
+    "transcript_path": "<config>/projects/<project>/session-07.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "b3973b49-1607-482c-9496-639c8fab8278",
+    "permission_mode": "acceptEdits",
+    "effort": {
+     "level": "medium"
+    },
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Agent",
+    "tool_input": {
+     "description": "Run sleep then echo",
+     "prompt": "Your only job: run the Bash command `sleep 200; echo finished` and report its output exactly as printed. Do not run any other commands or make any changes.",
+     "subagent_type": "general-purpose"
+    },
+    "tool_response": {
+     "isAsync": true,
+     "status": "async_launched",
+     "agentId": "a01619fd77203e498",
+     "description": "Run sleep then echo",
+     "resolvedModel": "claude-haiku-5-5",
+     "prompt": "Your only job: run the Bash command `sleep 200; echo finished` and report its output exactly as printed. Do not run any other commands or make any changes.",
+     "outputFile": "<tmp>/output",
+     "canReadOutputFile": true,
+     "canContinueAgent": true
+    },
+    "tool_use_id": "toolu_01AZ86zTVaFNEpU9xReDPb6X",
+    "duration_ms": 14
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-08",
+    "PARADEV_TERMINAL_ID": "terminal-08",
+    "CLAUDE_CODE_SESSION_ID": "session-07"
+   },
+   "ppid": 54129,
+   "pid": 57924,
+   "ppid_ps": "54129 53291 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 10.9,
+   "subdir_mtime": 13.8
+  },
+  {
+   "event": "Stop",
+   "t": 14.9,
+   "stdin": {
+    "session_id": "session-07",
+    "transcript_path": "<config>/projects/<project>/session-07.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "b3973b49-1607-482c-9496-639c8fab8278",
+    "permission_mode": "acceptEdits",
+    "effort": {
+     "level": "medium"
+    },
+    "hook_event_name": "Stop",
+    "stop_hook_active": false,
+    "last_assistant_message": "<text>",
+    "background_tasks": [
+     {
+      "id": "a01619fd77203e498",
+      "type": "subagent",
+      "status": "running",
+      "description": "Run sleep then echo",
+      "agent_type": "general-purpose"
+     }
+    ],
+    "session_crons": []
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-08",
+    "PARADEV_TERMINAL_ID": "terminal-08",
+    "CLAUDE_CODE_SESSION_ID": "session-07"
+   },
+   "ppid": 54129,
+   "pid": 58144,
+   "ppid_ps": "54129 53291 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 14.0,
+   "subdir_mtime": 14.0
+  },
+  {
+   "event": "PostToolUse",
+   "t": 19.2,
+   "stdin": {
+    "session_id": "session-07",
+    "transcript_path": "<config>/projects/<project>/session-07.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "b3973b49-1607-482c-9496-639c8fab8278",
+    "permission_mode": "acceptEdits",
+    "agent_id": "a01619fd77203e498",
+    "agent_type": "general-purpose",
+    "effort": {
+     "level": "medium"
+    },
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "sleep 200; echo finished",
+     "description": "Sleep 200 seconds then echo finished",
+     "run_in_background": true
+    },
+    "tool_response": {
+     "stdout": "",
+     "stderr": "",
+     "interrupted": false,
+     "isImage": false,
+     "noOutputExpected": false,
+     "backgroundTaskId": "bjl8q1j2j",
+     "backgroundOutputPath": "<tmp>/output"
+    },
+    "tool_use_id": "toolu_01RHoSuCqM23KXobUrnDh77e",
+    "duration_ms": 527
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-08",
+    "PARADEV_TERMINAL_ID": "terminal-08",
+    "CLAUDE_CODE_SESSION_ID": "session-07"
+   },
+   "ppid": 54129,
+   "pid": 59150,
+   "ppid_ps": "54129 53291 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 18.7,
+   "subdir_mtime": 18.7
+  },
+  {
+   "event": "UserPromptSubmit",
+   "t": 21.2,
+   "stdin": {
+    "session_id": "session-07",
+    "transcript_path": "<config>/projects/<project>/session-07.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "3a047be8-3ec8-402e-82a3-b8d5fd53feb3",
+    "permission_mode": "acceptEdits",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "<task-notification>... (truncated)"
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-08",
+    "PARADEV_TERMINAL_ID": "terminal-08",
+    "CLAUDE_CODE_SESSION_ID": "session-07"
+   },
+   "ppid": 54129,
+   "pid": 59389,
+   "ppid_ps": "54129 53291 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 18.7,
+   "subdir_mtime": 21.1
+  },
+  {
+   "event": "Stop",
+   "t": 23.7,
+   "stdin": {
+    "session_id": "session-07",
+    "transcript_path": "<config>/projects/<project>/session-07.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "3a047be8-3ec8-402e-82a3-b8d5fd53feb3",
+    "permission_mode": "acceptEdits",
+    "effort": {
+     "level": "medium"
+    },
+    "hook_event_name": "Stop",
+    "stop_hook_active": false,
+    "last_assistant_message": "<text>",
+    "background_tasks": [
+     {
+      "id": "bjl8q1j2j",
+      "type": "shell",
+      "status": "running",
+      "description": "Sleep 200 seconds then echo finished",
+      "command": "sleep 200; echo finished"
+     }
+    ],
+    "session_crons": []
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-08",
+    "PARADEV_TERMINAL_ID": "terminal-08",
+    "CLAUDE_CODE_SESSION_ID": "session-07"
+   },
+   "ppid": 54129,
+   "pid": 60840,
+   "ppid_ps": "54129 53291 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 21.3,
+   "subdir_mtime": 21.2
+  },
+  {
+   "event": "PostToolUse",
+   "t": 221.6,
+   "stdin": {
+    "session_id": "session-07",
+    "transcript_path": "<config>/projects/<project>/session-07.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "3a047be8-3ec8-402e-82a3-b8d5fd53feb3",
+    "permission_mode": "acceptEdits",
+    "agent_id": "a01619fd77203e498",
+    "agent_type": "general-purpose",
+    "effort": {
+     "level": "medium"
+    },
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Read",
+    "tool_input": {
+     "file_path": "<tmp>/output"
+    },
+    "tool_response": {
+     "type": "text",
+     "file": {
+      "filePath": "<tmp>/output",
+      "content": "finished\n\n[exited with code 0]\n",
+      "numLines": 4,
+      "startLine": 1,
+      "totalLines": 4
+     }
+    },
+    "tool_use_id": "toolu_01Fc4pTTAT5CL64Qqea5QJfw",
+    "duration_ms": 15
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-08",
+    "PARADEV_TERMINAL_ID": "terminal-08",
+    "CLAUDE_CODE_SESSION_ID": "session-07"
+   },
+   "ppid": 54129,
+   "pid": 91799,
+   "ppid_ps": "54129 53291 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 221.6,
+   "subdir_mtime": 221.6
+  },
+  {
+   "event": "UserPromptSubmit",
+   "t": 222.8,
+   "stdin": {
+    "session_id": "session-07",
+    "transcript_path": "<config>/projects/<project>/session-07.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "31534689-58a2-45d8-9c68-295c133c29f7",
+    "permission_mode": "acceptEdits",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "<task-notification>... (truncated)"
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-08",
+    "PARADEV_TERMINAL_ID": "terminal-08",
+    "CLAUDE_CODE_SESSION_ID": "session-07"
+   },
+   "ppid": 54129,
+   "pid": 91947,
+   "ppid_ps": "54129 53291 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 221.6,
+   "subdir_mtime": 222.8
+  },
+  {
+   "event": "Stop",
+   "t": 224.0,
+   "stdin": {
+    "session_id": "session-07",
+    "transcript_path": "<config>/projects/<project>/session-07.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "31534689-58a2-45d8-9c68-295c133c29f7",
+    "permission_mode": "acceptEdits",
+    "effort": {
+     "level": "medium"
+    },
+    "hook_event_name": "Stop",
+    "stop_hook_active": false,
+    "last_assistant_message": "<text>",
+    "background_tasks": [],
+    "session_crons": []
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-08",
+    "PARADEV_TERMINAL_ID": "terminal-08",
+    "CLAUDE_CODE_SESSION_ID": "session-07"
+   },
+   "ppid": 54129,
+   "pid": 91949,
+   "ppid_ps": "54129 53291 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 222.9,
+   "subdir_mtime": 222.8
+  },
+  {
+   "event": "SessionEnd",
+   "t": 258.0,
+   "stdin": {
+    "session_id": "session-07",
+    "transcript_path": "<config>/projects/<project>/session-07.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "31534689-58a2-45d8-9c68-295c133c29f7",
+    "hook_event_name": "SessionEnd",
+    "reason": "other"
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-08",
+    "PARADEV_TERMINAL_ID": "terminal-08",
+    "CLAUDE_CODE_SESSION_ID": "session-07"
+   },
+   "ppid": 54129,
+   "pid": 94580,
+   "ppid_ps": "54129     1 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 257.9,
+   "subdir_mtime": 222.8
+  }
+ ]
+}

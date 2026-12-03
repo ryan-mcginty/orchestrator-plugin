@@ -1,0 +1,146 @@
+{
+ "claude_version": "2.1.335",
+ "case": "F1",
+ "events": [
+  {
+   "event": "SessionStart",
+   "t": 0.0,
+   "stdin": {
+    "session_id": "session-10",
+    "transcript_path": "<config>/projects/<project>/session-10.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "hook_event_name": "SessionStart",
+    "source": "startup",
+    "model": "claude-haiku-5-5"
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-11",
+    "PARADEV_TERMINAL_ID": "terminal-11",
+    "CLAUDE_CODE_SESSION_ID": "session-10"
+   },
+   "ppid": 30348,
+   "pid": 31157,
+   "ppid_ps": "30348 29895 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": null,
+   "subdir_mtime": null
+  },
+  {
+   "event": "UserPromptSubmit",
+   "t": 2.3,
+   "stdin": {
+    "session_id": "session-10",
+    "transcript_path": "<config>/projects/<project>/session-10.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "20b7553a-8c36-43ee-a952-814eda72d089",
+    "permission_mode": "acceptEdits",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Reply with the single word OK."
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-11",
+    "PARADEV_TERMINAL_ID": "terminal-11",
+    "CLAUDE_CODE_SESSION_ID": "session-10"
+   },
+   "ppid": 30348,
+   "pid": 31359,
+   "ppid_ps": "30348 29895 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": null,
+   "subdir_mtime": null
+  },
+  {
+   "event": "Stop",
+   "t": 3.9,
+   "stdin": {
+    "session_id": "session-10",
+    "transcript_path": "<config>/projects/<project>/session-10.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "20b7553a-8c36-43ee-a952-814eda72d089",
+    "permission_mode": "acceptEdits",
+    "effort": {
+     "level": "medium"
+    },
+    "hook_event_name": "Stop",
+    "stop_hook_active": false,
+    "last_assistant_message": "<text>",
+    "background_tasks": [],
+    "session_crons": []
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-11",
+    "PARADEV_TERMINAL_ID": "terminal-11",
+    "CLAUDE_CODE_SESSION_ID": "session-10"
+   },
+   "ppid": 30348,
+   "pid": 31588,
+   "ppid_ps": "30348 29895 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 3.1,
+   "subdir_mtime": null
+  },
+  {
+   "event": "Stop",
+   "t": 5.1,
+   "stdin": {
+    "session_id": "session-10",
+    "transcript_path": "<config>/projects/<project>/session-10.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "20b7553a-8c36-43ee-a952-814eda72d089",
+    "permission_mode": "acceptEdits",
+    "effort": {
+     "level": "medium"
+    },
+    "hook_event_name": "Stop",
+    "stop_hook_active": true,
+    "last_assistant_message": "<text>",
+    "background_tasks": [],
+    "session_crons": []
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-11",
+    "PARADEV_TERMINAL_ID": "terminal-11",
+    "CLAUDE_CODE_SESSION_ID": "session-10"
+   },
+   "ppid": 30348,
+   "pid": 31694,
+   "ppid_ps": "30348 29895 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 4.0,
+   "subdir_mtime": null
+  },
+  {
+   "event": "SessionEnd",
+   "t": 106.9,
+   "stdin": {
+    "session_id": "session-10",
+    "transcript_path": "<config>/projects/<project>/session-10.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "20b7553a-8c36-43ee-a952-814eda72d089",
+    "hook_event_name": "SessionEnd",
+    "reason": "other"
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-11",
+    "PARADEV_TERMINAL_ID": "terminal-11",
+    "CLAUDE_CODE_SESSION_ID": "session-10"
+   },
+   "ppid": 30348,
+   "pid": 47059,
+   "ppid_ps": "30348     1 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 106.8,
+   "subdir_mtime": null
+  }
+ ]
+}

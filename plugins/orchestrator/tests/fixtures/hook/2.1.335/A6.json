@@ -1,0 +1,58 @@
+{
+ "claude_version": "2.1.335",
+ "case": "A6",
+ "events": [
+  {
+   "event": "SessionStart",
+   "t": 0.0,
+   "stdin": {
+    "session_id": "session-02",
+    "transcript_path": "<config>/projects/<project>/session-02.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "hook_event_name": "SessionStart",
+    "source": "resume",
+    "seconds_since_last_response": 111,
+    "context_tokens": 61963,
+    "prompt_cache_likely_expired": false,
+    "estimated_cache_write_usd": 0.0124
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-03",
+    "PARADEV_TERMINAL_ID": "terminal-03",
+    "CLAUDE_CODE_SESSION_ID": "session-02"
+   },
+   "ppid": 24823,
+   "pid": 25022,
+   "ppid_ps": "24823 24125 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": -0.1,
+   "subdir_mtime": null
+  },
+  {
+   "event": "SessionEnd",
+   "t": 727.9,
+   "stdin": {
+    "session_id": "session-02",
+    "transcript_path": "<config>/projects/<project>/session-02.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "hook_event_name": "SessionEnd",
+    "reason": "other"
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-03",
+    "PARADEV_TERMINAL_ID": "terminal-03",
+    "CLAUDE_CODE_SESSION_ID": "session-02"
+   },
+   "ppid": 24823,
+   "pid": 91195,
+   "ppid_ps": "24823     1 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 727.8,
+   "subdir_mtime": null
+  }
+ ]
+}

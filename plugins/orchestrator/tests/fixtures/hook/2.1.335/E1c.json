@@ -1,0 +1,140 @@
+{
+ "claude_version": "2.1.335",
+ "case": "E1c",
+ "events": [
+  {
+   "event": "SessionStart",
+   "t": 0.0,
+   "stdin": {
+    "session_id": "session-09",
+    "transcript_path": "<config>/projects/<project>/session-09.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "hook_event_name": "SessionStart",
+    "source": "startup",
+    "model": "claude-haiku-5-5"
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-10",
+    "PARADEV_TERMINAL_ID": "terminal-10",
+    "CLAUDE_CODE_SESSION_ID": "session-09"
+   },
+   "ppid": 92030,
+   "pid": 92143,
+   "ppid_ps": "92030 91523 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": null,
+   "subdir_mtime": null
+  },
+  {
+   "event": "UserPromptSubmit",
+   "t": 9.7,
+   "stdin": {
+    "session_id": "session-09",
+    "transcript_path": "<config>/projects/<project>/session-09.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "ae08d537-1662-407c-bcf8-2df10fa7b245",
+    "permission_mode": "acceptEdits",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Reply with the single word OK."
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-10",
+    "PARADEV_TERMINAL_ID": "terminal-10",
+    "CLAUDE_CODE_SESSION_ID": "session-09"
+   },
+   "ppid": 92030,
+   "pid": 92826,
+   "ppid_ps": "92030 91523 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": null,
+   "subdir_mtime": null
+  },
+  {
+   "event": "Stop",
+   "t": 12.0,
+   "stdin": {
+    "session_id": "session-09",
+    "transcript_path": "<config>/projects/<project>/session-09.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "ae08d537-1662-407c-bcf8-2df10fa7b245",
+    "permission_mode": "acceptEdits",
+    "effort": {
+     "level": "medium"
+    },
+    "hook_event_name": "Stop",
+    "stop_hook_active": false,
+    "last_assistant_message": "<text>",
+    "background_tasks": [],
+    "session_crons": []
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-10",
+    "PARADEV_TERMINAL_ID": "terminal-10",
+    "CLAUDE_CODE_SESSION_ID": "session-09"
+   },
+   "ppid": 92030,
+   "pid": 93090,
+   "ppid_ps": "92030 91523 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 10.5,
+   "subdir_mtime": null
+  },
+  {
+   "event": "SessionStart",
+   "t": 33.5,
+   "stdin": {
+    "session_id": "session-09",
+    "transcript_path": "<config>/projects/<project>/session-09.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "5fe01e4b-6426-433d-bfe4-4a3aaa5edf7e",
+    "hook_event_name": "SessionStart",
+    "source": "compact",
+    "model": "claude-haiku-5-5"
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-10",
+    "PARADEV_TERMINAL_ID": "terminal-10",
+    "CLAUDE_CODE_SESSION_ID": "session-09"
+   },
+   "ppid": 92030,
+   "pid": 95238,
+   "ppid_ps": "92030 91523 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 33.4,
+   "subdir_mtime": null
+  },
+  {
+   "event": "SessionEnd",
+   "t": 761.5,
+   "stdin": {
+    "session_id": "session-09",
+    "transcript_path": "<config>/projects/<project>/session-09.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "5fe01e4b-6426-433d-bfe4-4a3aaa5edf7e",
+    "hook_event_name": "SessionEnd",
+    "reason": "other"
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-10",
+    "PARADEV_TERMINAL_ID": "terminal-10",
+    "CLAUDE_CODE_SESSION_ID": "session-09"
+   },
+   "ppid": 92030,
+   "pid": 29597,
+   "ppid_ps": "92030     1 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 761.4,
+   "subdir_mtime": null
+  }
+ ]
+}

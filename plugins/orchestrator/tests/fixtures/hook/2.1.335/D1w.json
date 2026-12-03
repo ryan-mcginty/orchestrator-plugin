@@ -1,0 +1,89 @@
+{
+ "claude_version": "2.1.335",
+ "case": "D1w",
+ "events": [
+  {
+   "event": "SessionStart",
+   "t": 0.0,
+   "stdin": {
+    "session_id": "session-11",
+    "transcript_path": "<config>/projects/<project>/session-11.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "hook_event_name": "SessionStart",
+    "source": "startup",
+    "model": "claude-haiku-5-5"
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-12",
+    "PARADEV_TERMINAL_ID": "terminal-12",
+    "CLAUDE_CODE_SESSION_ID": "session-11"
+   },
+   "ppid": 54343,
+   "pid": 54346,
+   "ppid_ps": "54343 54178 sh -c python3 \"$CLAUDE_PLUGIN_ROOT/hooks/probe.py\" SessionStart; Thu Dec  3 20:24:45 2026",
+   "transcript_mtime": null,
+   "subdir_mtime": null
+  },
+  {
+   "event": "UserPromptSubmit",
+   "t": 8.9,
+   "stdin": {
+    "session_id": "session-11",
+    "transcript_path": "<config>/projects/<project>/session-11.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "7e6c566e-91ba-4e73-aec1-4e70d2749257",
+    "permission_mode": "acceptEdits",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Reply with the single word OK."
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-12",
+    "PARADEV_TERMINAL_ID": "terminal-12",
+    "CLAUDE_CODE_SESSION_ID": "session-11"
+   },
+   "ppid": 56342,
+   "pid": 56343,
+   "ppid_ps": "56342 54178 sh -c python3 \"$CLAUDE_PLUGIN_ROOT/hooks/probe.py\" UserPromptSub Thu Dec  3 20:24:54 2026",
+   "transcript_mtime": null,
+   "subdir_mtime": null
+  },
+  {
+   "event": "Stop",
+   "t": 10.6,
+   "stdin": {
+    "session_id": "session-11",
+    "transcript_path": "<config>/projects/<project>/session-11.jsonl",
+    "cwd": "<worktree>",
+    "scratchpad_dir": "<scratchpad>",
+    "prompt_id": "7e6c566e-91ba-4e73-aec1-4e70d2749257",
+    "permission_mode": "acceptEdits",
+    "effort": {
+     "level": "medium"
+    },
+    "hook_event_name": "Stop",
+    "stop_hook_active": false,
+    "last_assistant_message": "<text>",
+    "background_tasks": [],
+    "session_crons": []
+   },
+   "has_scratchpad_dir": true,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "SUPERSET_TERMINAL_ID": "terminal-12",
+    "PARADEV_TERMINAL_ID": "terminal-12",
+    "CLAUDE_CODE_SESSION_ID": "session-11"
+   },
+   "ppid": 57334,
+   "pid": 57335,
+   "ppid_ps": "57334 54178 sh -c python3 \"$CLAUDE_PLUGIN_ROOT/hooks/probe.py\" Stop; true Thu Dec  3 20:24:55 2026",
+   "transcript_mtime": 9.7,
+   "subdir_mtime": null
+  }
+ ]
+}

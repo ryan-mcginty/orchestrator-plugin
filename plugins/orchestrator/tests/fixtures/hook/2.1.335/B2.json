@@ -1,0 +1,109 @@
+{
+ "claude_version": "2.1.335",
+ "case": "B2",
+ "events": [
+  {
+   "event": "SessionStart",
+   "t": 0.0,
+   "stdin": {
+    "session_id": "session-05",
+    "transcript_path": "<config>/projects/<project>/session-05.jsonl",
+    "cwd": "<worktree>",
+    "hook_event_name": "SessionStart",
+    "source": "startup"
+   },
+   "has_scratchpad_dir": false,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "sdk-cli",
+    "SUPERSET_TERMINAL_ID": "terminal-05",
+    "PARADEV_TERMINAL_ID": "terminal-05",
+    "CLAUDE_CODE_SESSION_ID": "session-05"
+   },
+   "ppid": 50745,
+   "pid": 51019,
+   "ppid_ps": "50745 46958 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": null,
+   "subdir_mtime": null
+  },
+  {
+   "event": "UserPromptSubmit",
+   "t": 0.8,
+   "stdin": {
+    "session_id": "session-05",
+    "transcript_path": "<config>/projects/<project>/session-05.jsonl",
+    "cwd": "<worktree>",
+    "prompt_id": "9dc1c267-8198-4618-8a9b-dde4ea568c08",
+    "permission_mode": "acceptEdits",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Reply with the single word OK."
+   },
+   "has_scratchpad_dir": false,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "sdk-cli",
+    "SUPERSET_TERMINAL_ID": "terminal-05",
+    "PARADEV_TERMINAL_ID": "terminal-05",
+    "CLAUDE_CODE_SESSION_ID": "session-05"
+   },
+   "ppid": 50745,
+   "pid": 51057,
+   "ppid_ps": "50745 46958 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": null,
+   "subdir_mtime": null
+  },
+  {
+   "event": "Stop",
+   "t": 2.0,
+   "stdin": {
+    "session_id": "session-05",
+    "transcript_path": "<config>/projects/<project>/session-05.jsonl",
+    "cwd": "<worktree>",
+    "prompt_id": "9dc1c267-8198-4618-8a9b-dde4ea568c08",
+    "permission_mode": "acceptEdits",
+    "effort": {
+     "level": "medium"
+    },
+    "hook_event_name": "Stop",
+    "stop_hook_active": false,
+    "last_assistant_message": "<text>",
+    "background_tasks": [],
+    "session_crons": []
+   },
+   "has_scratchpad_dir": false,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "sdk-cli",
+    "SUPERSET_TERMINAL_ID": "terminal-05",
+    "PARADEV_TERMINAL_ID": "terminal-05",
+    "CLAUDE_CODE_SESSION_ID": "session-05"
+   },
+   "ppid": 50745,
+   "pid": 51180,
+   "ppid_ps": "50745 46958 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 2.0,
+   "subdir_mtime": null
+  },
+  {
+   "event": "SessionEnd",
+   "t": 2.1,
+   "stdin": {
+    "session_id": "session-05",
+    "transcript_path": "<config>/projects/<project>/session-05.jsonl",
+    "cwd": "<worktree>",
+    "prompt_id": "9dc1c267-8198-4618-8a9b-dde4ea568c08",
+    "hook_event_name": "SessionEnd",
+    "reason": "other"
+   },
+   "has_scratchpad_dir": false,
+   "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "sdk-cli",
+    "SUPERSET_TERMINAL_ID": "terminal-05",
+    "PARADEV_TERMINAL_ID": "terminal-05",
+    "CLAUDE_CODE_SESSION_ID": "session-05"
+   },
+   "ppid": 50745,
+   "pid": 51184,
+   "ppid_ps": "50745 46958 <bin>/claude --model haiku --plugin-dir <plugin> ...",
+   "transcript_mtime": 2.1,
+   "subdir_mtime": null
+  }
+ ]
+}
