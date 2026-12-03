@@ -18,6 +18,8 @@ WORKFLOWS = os.path.join(REPO, ".github", "workflows")
 CI = os.path.join(WORKFLOWS, "ci.yml")
 PR_META = os.path.join(WORKFLOWS, "pr-meta.yml")
 SUITES = os.path.join(REPO, "tools", "ci-suites.sh")
+# a push to main, and not in a fork: a fork's own push has no App secret and would only fail
+RELEASE_IF = "github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork"
 
 
 def read(path):
@@ -178,7 +180,7 @@ class WorkflowRuleTests(unittest.TestCase):
             if "release" in jobs:
                 body = [l for l in jobs["release"] if re.match(r"^    if:", l)]
                 self.assertEqual([strip_comment(l.split("if:", 1)[1]) for l in body],
-                                 ["github.event_name == 'push' && github.ref == 'refs/heads/main'"], path)
+                                 [RELEASE_IF], path)
 
     def test_run_steps_start_with_set_eu(self):
         runs = 0
@@ -214,6 +216,20 @@ class WorkflowRuleTests(unittest.TestCase):
                         in_run_indent = None
                     elif re.search(UNTRUSTED, l):
                         self.fail("%s:%d interpolates PR text in run" % (path, n))
+
+
+def block_after(lines, header, indent):
+    """{key: value} of the mapping whose header line matches `header`: the `key: value` lines indented `indent` + 2."""
+    for i, line in enumerate(lines):
+        if re.match(header, line):
+            out = {}
+            for nxt in lines[i + 1:]:
+                m = re.match(r"^ {%d}([a-z-]+):\s*(.*)$" % (indent + 2), nxt)
+                if not m:
+                    break
+                out[m.group(1)] = strip_comment(m.group(2))
+            return out
+    raise AssertionError("no line matches %r" % header)
 
 
 def step_blocks(job_lines):
@@ -258,7 +274,7 @@ class ReleaseJobTests(unittest.TestCase):
 
     def test_runs_only_for_a_push_to_main(self):
         ifs = [strip_comment(l.split("if:", 1)[1]) for l in self.release if re.match(r"^    if:", l)]
-        self.assertEqual(ifs, ["github.event_name == 'push' && github.ref == 'refs/heads/main'"])
+        self.assertEqual(ifs, [RELEASE_IF])
 
     def test_environment_release_and_serial_concurrency(self):
         text = "\n".join(self.release)
@@ -296,10 +312,107 @@ class ReleaseJobTests(unittest.TestCase):
         self.assertEqual(len(gh), 1)
         self.assertFalse([l for l in gh[0] if re.match(r"^        if:", l)], "the Release step is idempotent, not conditional")
 
-    def test_the_concurrency_choice_is_documented(self):
-        text = "\n".join(l for l in read(CI) if l.lstrip().startswith("#"))
-        self.assertIn("newer tip", text)
-        self.assertIn("no fork can make", text)
+    def test_the_concurrency_blocks_have_the_keys_and_values_the_release_relies_on(self):
+        """Workflow-level: one group per ref, cancelling only for pull requests (a push to main must run to the end, as
+        the release job needs its tested commit). Release job: one serial group that never cancels a running release, so
+        a newer pending run replaces an older pending one and the newer tip's range covers both."""
+        lines = read(CI)
+        top = block_after(lines, r"^concurrency:\s*$", 0)
+        self.assertEqual(top, {"group": "ci-${{ github.ref }}",
+                               "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"})
+        job = block_after(self.release, r"^    concurrency:\s*$", 4)
+        self.assertEqual(job, {"group": "release", "cancel-in-progress": "false"})
+
+
+def step_script(step):
+    """The shell text of a step's `run: |` block, dedented."""
+    out, grab = [], False
+    for line in step:
+        if re.match(r"^        run: \|\s*$", line):
+            grab = True
+        elif grab:
+            out.append(line[10:] if line.startswith("          ") else line.strip())
+    return "\n".join(out) + "\n"
+
+
+class GithubReleaseStepTests(unittest.TestCase):
+    """Runs the release job's `GitHub Release` step script against a fake `gh` and a fake tools/release.py."""
+
+    FAKE_GH = """#!/bin/sh
+echo "gh $*" >> "$FAKE_LOG"
+case "$1 $2" in
+  "release view")
+    case "$FAKE_VIEW" in
+      found) echo "title: v1.0.1"; exit 0;;
+      notfound) echo "release not found" >&2; exit 1;;
+      *) echo "HTTP 401: Bad credentials" >&2; exit 1;;
+    esac;;
+  "release create")
+    case "$FAKE_CREATE" in
+      ok) exit 0;;
+      exists) printf 'HTTP 422: Validation Failed\\nRelease.tag_name already exists\\n' >&2; exit 1;;
+      *) echo "HTTP 500: server error" >&2; exit 1;;
+    esac;;
+esac
+exit 3
+"""
+    FAKE_RELEASE_PY = """import sys
+if sys.argv[1] == "latest-tag":
+    print("v1.0.1")
+elif sys.argv[1] == "release-notes":
+    open(sys.argv[sys.argv.index("--out") + 1], "w").write("notes\\n")
+"""
+
+    def run_step(self, view, create="ok"):
+        steps = step_blocks(job_blocks(read(CI))["release"])
+        step = [st for st in steps if any("gh release create" in l for l in st)][0]
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "bin"))
+            os.makedirs(os.path.join(tmp, "tools"))
+            gh = os.path.join(tmp, "bin", "gh")
+            with open(gh, "w") as fh:
+                fh.write(self.FAKE_GH)
+            os.chmod(gh, 0o755)
+            with open(os.path.join(tmp, "tools", "release.py"), "w") as fh:
+                fh.write(self.FAKE_RELEASE_PY)
+            with open(os.path.join(tmp, "step.sh"), "w") as fh:
+                fh.write(step_script(step))
+            log = os.path.join(tmp, "calls.log")
+            open(log, "w").close()
+            env = dict(os.environ, PATH=os.path.join(tmp, "bin") + os.pathsep + os.environ["PATH"], FAKE_LOG=log,
+                       FAKE_VIEW=view, FAKE_CREATE=create, RUNNER_TEMP=tmp, RELEASE_DRY_RUN="", GH_TOKEN="t",
+                       GH_REPO="o/r")
+            p = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "step.sh"], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               universal_newlines=True)
+            with open(log) as fh:
+                calls = fh.read()
+        return p.returncode, p.stdout, calls
+
+    def test_an_existing_release_is_left_alone(self):
+        rc, out, calls = self.run_step("found")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("release create", calls)
+
+    def test_a_missing_release_is_created(self):
+        rc, out, calls = self.run_step("notfound")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("release create v1.0.1", calls)
+
+    def test_a_view_failure_that_is_not_not_found_fails_the_step_and_creates_nothing(self):
+        rc, out, calls = self.run_step("error")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("Bad credentials", out)
+        self.assertNotIn("release create", calls)
+
+    def test_a_create_that_finds_the_release_already_there_passes(self):
+        rc, out, calls = self.run_step("notfound", "exists")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("release create", calls)
+
+    def test_any_other_create_failure_fails_the_step(self):
+        rc, out, calls = self.run_step("notfound", "error")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("server error", out)
 
 
 class PrMetaTests(unittest.TestCase):
@@ -319,6 +432,16 @@ class PrMetaTests(unittest.TestCase):
         self.assertIn("release.py check-title", code)
         self.assertIn("tools/leak-check.sh --message", code)
         self.assertIn("GITHUB_STEP_SUMMARY", code)
+
+    def test_it_fails_a_pull_request_that_hand_edits_a_version_or_a_changelog_heading(self):
+        lines = read(PR_META)
+        code = "\n".join(l for l in lines if not l.lstrip().startswith("#"))
+        # the checkout is the merge commit of the pull request into its base: two commits deep, so HEAD^1 (the base tip)
+        # is there, and the diff from it is exactly the pull request's change
+        self.assertRegex(code, r"(?m)^          fetch-depth: 2\s*$")
+        self.assertIn("tools/release.py check-hand-release --base HEAD^1", code)
+        # the leak check on the message runs first, so one failing run reports both problems' first
+        self.assertLess(code.index("tools/leak-check.sh --message"), code.index("check-hand-release"))
 
     def test_it_does_not_check_out_the_pull_requests_code_with_credentials(self):
         lines = read(PR_META)

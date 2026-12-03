@@ -11,6 +11,9 @@ Commands:
                                           write the version into every manifest and the section into CHANGELOG.md
   run --remote R --sha S --date D --repo-url U --notes-file F [--dry-run] ...
                                           plan, commit, tag and push one release (see run_release)
+  check-hand-release --base REF [--root D]
+                                          exit 1 when the diff from REF to HEAD changes a plugin manifest's top-level
+                                          version or a CHANGELOG.md version heading (the release job owns both)
   latest-tag --remote R                   print the newest v<x.y.z> tag on the remote (nothing when none)
   release-notes --root D --tag vX.Y.Z --out F
                                           write the GitHub Release notes for that tag
@@ -260,6 +263,65 @@ def changelog_section(root, version):
     rest = text[m.end():]
     n = re.search(r"^## ", rest, re.M)
     return (rest[:n.start()] if n else rest).strip("\n") + "\n"
+
+
+HEADING = re.compile(r"^## v?\d+\.\d+\.\d+\b")
+
+
+MANIFEST_PATH = re.compile(r"^plugins/[^/]+/\.claude-plugin/plugin\.json$")  # the shape manifest_paths() globs
+
+
+def _version_at(root, rev, path, strict=True):
+    """The top-level version of the manifest `path` at `rev`: None when the file is absent there, "" when it has
+    none; ReleaseError (exit 1) when the file is not valid JSON, or None when `strict` is false (the base of a diff
+    may be broken: a change that repairs it is not blamed)."""
+    proc = git(root, "show", "%s:%s" % (rev, path), check=False)
+    if proc.returncode != 0:
+        return None
+    try:
+        v = json.loads(proc.stdout).get("version")
+    except ValueError:
+        if not strict:
+            return None
+        raise ReleaseError("%s at %s is not valid JSON: the release job could not read its version" % (path, rev[:12]))
+    except AttributeError:
+        return ""
+    return v if isinstance(v, str) else ""
+
+
+def hand_release_edits(root, base, head="HEAD"):
+    """Messages, one per hand edit of what the release job owns in the diff from `base` to `head`: a changed
+    top-level `version` in a plugin manifest, a new manifest whose version differs from the others (every release run
+    would then fail on disagreeing manifests), an added or removed CHANGELOG.md version heading. ReleaseError when a
+    revision does not resolve (exit 2, so a check over nothing cannot pass) or a manifest does not parse (exit 1)."""
+    for rev in (base, head):
+        if git(root, "rev-parse", "--verify", "-q", rev + "^{commit}", check=False).returncode != 0:
+            raise ReleaseError("cannot resolve %s: the check would read an empty diff" % rev, 2)
+    guide = "CONTRIBUTING.md, Releases: the release job writes versions and CHANGELOG sections; revert this edit"
+    out = []
+    # the change is the branch's own: from where it left `base`, so a base that moved on (a release commit) is not blamed
+    base = git(root, "merge-base", base, head).stdout.strip()
+    changed = git(root, "diff", "--name-only", base, head, "--", "plugins").stdout.split()
+    for path in (p for p in changed if MANIFEST_PATH.match(p)):
+        before, after = _version_at(root, base, path, strict=False), _version_at(root, head, path)
+        if after is None or before == after:
+            continue
+        if before is None:
+            others = {v for v in (_version_at(root, base, m, strict=False) for m in git(root, "ls-tree", "-r", "--name-only", base,
+                                                                           "--", "plugins").stdout.split()
+                                  if MANIFEST_PATH.match(m)) if v}
+            if not others or after in others:
+                continue
+            out.append("%s: a new manifest carries version %r, the others carry %s. %s"
+                       % (path, after, ", ".join(sorted(others)), guide))
+        else:
+            out.append("%s: the version changed from %r to %r by hand. %s" % (path, before, after, guide))
+    diff = git(root, "diff", "-U0", base, head, "--", "CHANGELOG.md").stdout
+    for line in diff.splitlines():
+        if line[:1] in ("+", "-") and not line.startswith(("+++", "---")) and HEADING.match(line[1:]):
+            out.append("CHANGELOG.md: version heading %s by hand (%s). %s"
+                       % ("added" if line[0] == "+" else "removed", line[1:].strip(), guide))
+    return out
 
 
 def check_title(title, body):
@@ -525,6 +587,9 @@ def main(argv=None):
     rn.add_argument("--dry-run", action="store_true")
     rn.add_argument("--bot-name")
     rn.add_argument("--bot-email")
+    hr = sub.add_parser("check-hand-release")
+    hr.add_argument("--root", default=".")
+    hr.add_argument("--base", required=True)
     lt = sub.add_parser("latest-tag")
     lt.add_argument("--root", default=".")
     lt.add_argument("--remote", required=True)
@@ -557,6 +622,11 @@ def main(argv=None):
                 raise ReleaseError("the plan says %s, not %s" % (plan["version"], args.version))
             apply_release(root, args.version, plan["notes"], args.date)
             return 0
+        if args.cmd == "check-hand-release":
+            problems = hand_release_edits(root, args.base)
+            for problem in problems:
+                print("release.py: %s" % problem, file=sys.stderr)
+            return 1 if problems else 0
         if args.cmd == "run":
             return run_release(args)
         if args.cmd == "latest-tag":

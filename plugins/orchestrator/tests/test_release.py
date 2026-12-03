@@ -351,6 +351,44 @@ class CheckTitleTests(unittest.TestCase):
         r = cli("check-title", "--title", "fix: x", "--body-file", path)
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "major"))
 
+    def test_a_crlf_body_is_read_like_an_lf_body(self):
+        """GitHub's web editor submits a PR body with CRLF line ends; pr-meta writes it to a file for check-title."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cases = (("what\n\nBREAKING CHANGE: it moved\n", "major"),
+                 ("what\n\nBREAKING CHANGE: it moved\n\nCo-authored-by: A B <a" + "@" + "b.example>\n", "major"),
+                 ("```\nBREAKING CHANGE: in a fence\n```\n", "nothing"),
+                 ("BREAKING CHANGE: it moved\n\nand then more text\n", "nothing"),
+                 ("no marker\n", "nothing"))
+        for body, want in cases:
+            lf, crlf = os.path.join(tmp, "lf"), os.path.join(tmp, "crlf")
+            with open(lf, "wb") as fh:
+                fh.write(body.encode())
+            with open(crlf, "wb") as fh:
+                fh.write(body.replace("\n", "\r\n").encode())
+            for path in (lf, crlf):
+                r = cli("check-title", "--title", "docs: x", "--body-file", path)
+                self.assertEqual((r.returncode, r.stdout.strip()), (0, want), "%r via %s" % (body, os.path.basename(path)))
+        # and the function itself, for a caller that hands it the raw text (the CLI's text-mode read already folds CRLF)
+        for body, want in cases:
+            self.assertEqual(release.bump_for("docs: x", body.replace("\n", "\r\n")), release.bump_for("docs: x", body),
+                             repr(body))
+            self.assertEqual(release.bump_for("docs: x", body.replace("\n", "\r\n")) or "nothing", want, repr(body))
+
+    def test_the_leak_check_reads_a_crlf_message_like_an_lf_one(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        planted = "see " + "/Users/" + "somebody" + "/file"
+        for body, want in (("a clean body\n", 0), ("a line\n\n%s\n" % planted, 1)):
+            for name, text in (("lf", body), ("crlf", body.replace("\n", "\r\n"))):  # the title stays LF: pr-meta adds it
+                path = os.path.join(tmp, name)
+                with open(path, "wb") as fh:
+                    fh.write(("docs: title\n\n%s" % text).encode())
+                r = subprocess.run(["sh", LEAK, "--message", path], cwd=REPO, capture_output=True, text=True,
+                                   stdin=subprocess.DEVNULL, env={k: v for k, v in os.environ.items()
+                                                                 if k != "LEAK_PATTERNS_PRIVATE"})
+                self.assertEqual(r.returncode, want, "%s %r: %s" % (name, body, r.stdout + r.stderr))
+
     def test_a_release_commit_title_is_refused(self):
         for title in ("chore(release): v1.2.3", "chore(Release): v1.2.3"):
             r = cli("check-title", "--title", title)
@@ -698,6 +736,136 @@ class BumpRunTests(RunCase):
     def test_dry_run_still_applies_the_planning_exits(self):
         self.commit('Revert "feat: x"')
         self.assertEqual(self.run_release(dry=True).returncode, 1)
+
+
+class HandReleaseEditTests(RunCase):
+    """`check-hand-release`: a pull request must not change a manifest version or add a CHANGELOG version heading,
+    because the release job owns both and a hand edit makes every later release run fail."""
+
+    def setUp(self):
+        RunCase.setUp(self)
+        self.base = self.head()
+
+    def check(self):
+        return cli("check-hand-release", "--root", self.work, "--base", self.base)
+
+    def manifest(self, name, version):
+        return ("plugins/%s/.claude-plugin/plugin.json" % name,
+                '{\n  "name": "%s",\n  "version": "%s",\n  "description": "d"\n}\n' % (name, version))
+
+    def test_a_bumped_manifest_version_fails_naming_the_file_and_the_section(self):
+        path, text = self.manifest("orchestrator-nx", "1.0.1")
+        self.commit("fix: x", files={path: text}, push=False)
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(path, r.stderr)
+        self.assertIn("1.0.0", r.stderr)
+        self.assertIn("1.0.1", r.stderr)
+        self.assertIn("CONTRIBUTING.md", r.stderr)
+        self.assertIn("Releases", r.stderr)
+
+    def test_an_unrelated_manifest_edit_passes(self):
+        path = "plugins/orchestrator/.claude-plugin/plugin.json"
+        self.commit("docs: x", push=False, files={
+            path: '{\n  "name": "orchestrator",\n  "version": "1.0.0",\n  "description": "a new description"\n}\n'})
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_nested_version_key_is_not_the_manifest_version(self):
+        path = "plugins/orchestrator/.claude-plugin/plugin.json"
+        self.commit("docs: x", push=False, files={
+            path: '{\n  "name": "orchestrator",\n  "version": "1.0.0",\n  "dependencies": [{"version": "2"}]\n}\n'})
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_new_changelog_version_heading_fails(self):
+        self.commit("docs: x", push=False, files={"CHANGELOG.md": "# Changelog\n\n## 1.0.1 (2026-01-01)\n\n- hand\n"})
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("CHANGELOG.md", r.stderr)
+        self.assertIn("Releases", r.stderr)
+
+    def test_an_edited_changelog_version_heading_fails(self):
+        self.commit("chore: seed log", files={"CHANGELOG.md": "# Changelog\n\n## 1.0.0 (2026-01-01)\n\n- first\n"})
+        self.base = self.head()
+        self.commit("docs: x", push=False, files={"CHANGELOG.md": "# Changelog\n\n## 1.0.0 (2026-02-02)\n\n- first\n"})
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_a_changelog_edit_that_leaves_every_heading_alone_passes(self):
+        self.commit("chore: seed log", files={"CHANGELOG.md": "# Changelog\n\n## 1.0.0 (2026-01-01)\n\n- first\n"})
+        self.base = self.head()
+        self.commit("docs: x", push=False, files={"CHANGELOG.md": "# Changelog\n\nnew seed text\n\n## 1.0.0 (2026-01-01)\n\n- first\n"})
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_an_added_manifest_at_another_version_fails(self):
+        path, text = self.manifest("orchestrator-new", "0.1.0")
+        self.commit("feat: x", files={path: text}, push=False)
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(path, r.stderr)
+
+    def test_an_added_manifest_at_the_shared_version_passes(self):
+        path, text = self.manifest("orchestrator-new", "1.0.0")
+        self.commit("feat: x", files={path: text}, push=False)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_manifest_that_does_not_parse_is_reported_as_such(self):
+        path = "plugins/orchestrator/.claude-plugin/plugin.json"
+        self.commit("docs: x", files={path: '{\n  "name": "orchestrator",\n  "version": "1.0.0",\n}\n'}, push=False)
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("not valid JSON", r.stderr)
+
+    def test_a_nested_plugin_json_is_not_a_release_manifest(self):
+        nested = "plugins/a/b/.claude-plugin/plugin.json"
+        self.commit("chore: seed", files={nested: self.manifest("a", "1.0.0")[1]})
+        self.base = self.head()
+        self.commit("docs: x", files={nested: self.manifest("a", "9.9.9")[1]}, push=False)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_repairing_a_manifest_that_did_not_parse_at_the_base_passes(self):
+        path = "plugins/orchestrator/.claude-plugin/plugin.json"
+        self.commit("chore: break it", files={path: '{\n  "name": "orchestrator",\n  "version": "1.0.0",\n}\n'})
+        self.base = self.head()
+        self.commit("fix: repair it", files={path: '{\n  "name": "orchestrator",\n  "version": "1.0.0"\n}\n'}, push=False)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_manifest_version_that_is_not_a_string_fails(self):
+        path = "plugins/orchestrator/.claude-plugin/plugin.json"
+        self.commit("docs: x", files={path: '{\n  "name": "orchestrator",\n  "version": 2\n}\n'}, push=False)
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(path, r.stderr)
+
+    def test_a_branch_behind_its_base_is_judged_by_its_own_change_only(self):
+        # main moved on with a release commit after the branch point: a local run against main must not blame the branch
+        branch_point = self.head()
+        git(self.work, "checkout", "-q", "-b", "feature")
+        self.commit("docs: mine", push=False)
+        git(self.work, "checkout", "-q", "main")
+        path, text = self.manifest("orchestrator", "1.0.1")
+        self.commit("chore(release): v1.0.1", files={path: text}, push=False)
+        git(self.work, "checkout", "-q", "feature")
+        self.base = "main"
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotEqual(branch_point, self.head())
+
+    def test_a_bad_base_fails_rather_than_passing_over_nothing(self):
+        self.base = "0" * 40
+        r = self.check()
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+
+    def test_a_release_commit_is_a_hand_edit_by_this_check(self):
+        # the check runs on pull requests only: the release bot pushes to main and never opens one (ci.yml `release`)
+        path, text = self.manifest("orchestrator", "1.0.1")
+        self.commit("chore(release): v1.0.1", files={path: text}, push=False)
+        self.assertEqual(self.check().returncode, 1)
 
 
 class PlanCliTests(RunCase):

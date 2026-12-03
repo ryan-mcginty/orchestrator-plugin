@@ -128,7 +128,9 @@ jobs:
   # App (tools/release.py; every decision is code there, with tests). The App is the only bypass actor of the ruleset
   # holding the pull-request rule, so it can push where nobody else can.
   #
-  # `if:` admits only a push to this repo's main, which no fork can make, so there is no separate fork guard.
+  # `if:` admits only a push to main of a repository that is not itself a fork. A fork's own push to its main would
+  # otherwise reach this job, find no App secret and fail; the guard skips it without naming any account.
+  # The owner's repository must therefore not be a fork itself: a fork-flagged repository releases nothing, silently.
   # A pull request never runs this job, so no secret or write token reaches code from a pull request.
   #
   # `concurrency` queues releases one at a time without cancelling a running one. A newer pending release replaces an
@@ -138,7 +140,7 @@ jobs:
   # pushes nothing, creates no tag. It reaches release.py as the `env:` entry of the step below.
   release:
     needs: [unit-linux, unit-macos, leak, acceptance]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release
@@ -191,7 +193,18 @@ jobs:
           if [ "${RELEASE_DRY_RUN:-}" = true ]; then echo "dry run: no GitHub Release"; exit 0; fi
           tag=$(python3 tools/release.py latest-tag --remote origin)
           if [ -z "$tag" ]; then echo "no release tag yet"; exit 0; fi
-          if gh release view "$tag" > /dev/null 2>&1; then echo "$tag already has a Release"; exit 0; fi
+          # Only "release not found" means there is none; any other failure (auth, network, API) fails the step.
+          if view=$(gh release view "$tag" 2>&1); then echo "$tag already has a Release"; exit 0; fi
+          case "$view" in
+            *"release not found"*) ;;
+            *) echo "gh release view $tag failed: $view" >&2; exit 1;;
+          esac
           python3 tools/release.py release-notes --root . --tag "$tag" --out "$RUNNER_TEMP/release-notes.md" || {
             echo "no notes for $tag in this checkout: the newer run that made it creates the Release"; exit 0; }
-          gh release create "$tag" --verify-tag --title "$tag" --notes-file "$RUNNER_TEMP/release-notes.md"
+          # A parallel run may create it between the view and here: "already exists" is the state we wanted.
+          if ! created=$(gh release create "$tag" --verify-tag --title "$tag" --notes-file "$RUNNER_TEMP/release-notes.md" 2>&1); then
+            case "$created" in
+              *"already exists"*|*already_exists*) echo "$tag already has a Release (created meanwhile)";;
+              *) echo "gh release create $tag failed: $created" >&2; exit 1;;
+            esac
+          fi

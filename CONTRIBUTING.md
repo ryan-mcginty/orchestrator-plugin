@@ -41,12 +41,16 @@ says what the merge will release.
 Only a change to what an installed plugin does (its skills, hooks, commands or code under `plugins/`, not its tests)
 is a new version. Any other pull request takes a non-releasing type (`ci`, `build`, `docs`, `test`, `chore` or
 `refactor`, as fits), never `feat` or `fix`. Never edit a manifest's `version`, a `CHANGELOG.md` version section or a `v<x.y.z>` tag by hand:
-the release job writes them.
+the release job writes them. The `pr-meta` check fails a pull request whose diff changes a plugin manifest's top-level
+`version` or adds, edits or removes a `CHANGELOG.md` version heading (`## <x.y.z>`).
 
 GitHub's default title for a revert, `Revert "<title>"`, is not accepted: retitle it `revert: <the reverted title>`.
 `BREAKING CHANGE` is upper case and counts only at the start of a line in the body's last paragraph, outside a code
 fence. A release commits `chore(release): v<x.y.z>` (the version in the four manifests and a `CHANGELOG.md` section),
 tags `v<x.y.z>` and publishes a GitHub Release. Release commits are made by a bot and are unsigned.
+A release run covers every commit since the last tag, and only the run for the newest tip of `main` releases. When that newer
+run's CI fails or is cancelled, the older run's range is not released either (the older run finds `main` has moved and
+stops), and the next green push to `main` releases both.
 Changelog and release notes link commits, never pull requests.
 A mention in a title (`@user`, `@org/team`) is written into the changelog and the release notes as inline code, so
 it notifies nobody.
