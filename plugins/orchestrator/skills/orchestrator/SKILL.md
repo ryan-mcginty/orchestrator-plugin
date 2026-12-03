@@ -95,15 +95,15 @@ The default reading list is `CLAUDE.md`, every doc it marks required, and `CONTR
   link and head go in `--context` (disk) or the prose mirror (form), and no SHA in the question text. An unpinned
   merge can take a commit nobody reviewed. The options follow the policy's `merge` key. Delegated (b): "Merge it
   (recommended)" (you run the pinned merge and verify) / "I'll merge it myself" / "Hold". Otherwise (a, or no
-  policy): "I'll merge it" / "Hold" (a look first), and none in which you merge.
+  policy): "I'll merge it" / "Hold" (not now), and none in which you merge.
 - **One head per question.** If the head moves or a readiness condition fails, withdraw it (`--reason` names the new
   head or the condition; an `answered` one gets `acted` instead), re-read the bar, then ask again. Before acting on
   an answer compare the question's head with the PR's: a mismatch is a re-ask, never a re-pin. An explicit chat
   answer naming the PR at the current head is the answer: record it on the open question, act, `acted`; one given
-  before any question means ask none, act under the policy, record it. A general or earlier-head "merge it" grants
-  nothing for a later head. "Hold" and "I'll merge it myself" are answers: record them under *Carried to the
-  partner* with the head, `acted`, and don't re-ask on that head. Post-merge verification withdraws a hand-off
-  question still open for that PR.
+  before any question means ask none, record it, and act only as the policy allows (under (a) hand back the pinned
+  command; only (b) runs the merge). A general or earlier-head "merge it" grants nothing for a later head. "Hold"
+  and "I'll merge it myself" are answers: record them under *Carried to the partner* with the head, `acted`, and
+  don't re-ask on that head. Post-merge verification withdraws a hand-off question still open for that PR.
 - **After a merge, verify rather than assume:** the PR reads merged, and each ticket it should close reads closed.
   Merge output can look like failure, and a malformed closing keyword silently leaves tickets open.
 - **After every merge, read the merge state of every other open PR in the effort.** A sibling merge can turn a ready
