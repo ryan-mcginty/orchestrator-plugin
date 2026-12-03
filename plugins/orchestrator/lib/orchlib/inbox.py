@@ -234,6 +234,13 @@ def _claimed_epochs(records):
     return sorted(int(n) for n in names if n.isdigit() and os.path.isdir(os.path.join(claimed, n)))
 
 
+def item_dirs(records):
+    """Every folder an item can sit in, newest state last: the pending folder, each `claimed/<epoch>/` (numeric
+    order), then `done/`. The folders are not required to exist. An unreadable `claimed/` raises OSError."""
+    root, _, claimed, done = _dirs(records)
+    return [root] + [os.path.join(claimed, str(e)) for e in _claimed_epochs(records)] + [done]
+
+
 def list_items(records):
     """[(kind, absolute path, epoch or None)], oldest first: `pending` items in inbox/, then `reconcile` items
     still claimed under an epoch older than the current one (their holder stopped before `done`)."""

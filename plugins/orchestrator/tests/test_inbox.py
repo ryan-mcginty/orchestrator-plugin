@@ -928,5 +928,22 @@ class RefusalNextStepTests(InboxCase):
         self.assertNotIn("->", proc.stdout + proc.stderr)
 
 
+class ItemDirsTests(InboxCase):
+    def test_item_dirs_lists_pending_every_claimed_epoch_and_done(self):
+        sys.path.insert(0, LIB)
+        from orchlib import inbox
+        for sub in ("claimed/3", "claimed/12", "done"):
+            os.makedirs(os.path.join(self.inbox, sub))
+        os.makedirs(os.path.join(self.inbox, "claimed", "notanumber"))
+        self.assertEqual(inbox.item_dirs(self.records), [
+            self.inbox, os.path.join(self.inbox, "claimed", "3"), os.path.join(self.inbox, "claimed", "12"),
+            os.path.join(self.inbox, "done")])
+
+    def test_item_dirs_with_no_inbox_is_pending_and_done_only(self):
+        sys.path.insert(0, LIB)
+        from orchlib import inbox
+        self.assertEqual(inbox.item_dirs(self.records), [self.inbox, os.path.join(self.inbox, "done")])
+
+
 if __name__ == "__main__":
     unittest.main()

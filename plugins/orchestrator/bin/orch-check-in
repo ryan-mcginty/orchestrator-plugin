@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""orch-check-in --dir <records> [--full] [--data-dir <dir>] [--long-minutes 60] [--idle-minutes 10] [--quiet-minutes 20]
+
+One line per roster seat saying what the seat is really doing, read from the hook-written session state, never a
+screen; one line per roster PR. Line 1 always prints; then only the rows whose comparison key changed since the last
+run (`--full` prints every row). Detail goes to `<records>/check-in/log`. It is not read-only: each PR read rewrites
+that PR's state under the records folder.
+
+Exit 0 nothing flagged, 1 something flagged (not a failure: never chain it with `&&`), 2 usage, a roster that does not
+parse, no roster file, or no data dir found.
+"""
+import argparse
+import os
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+
+from orchlib import checkin, pointer  # noqa: E402
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="orch-check-in", description=__doc__.split("\n\n")[0])
+    p.add_argument("--dir", required=True, help="the orchestrator's records folder")
+    p.add_argument("--full", action="store_true", help="print every row, not only the changed ones")
+    p.add_argument("--data-dir", help="the plugin data dir that holds the session state files")
+    p.add_argument("--long-minutes", type=float, default=60)
+    p.add_argument("--idle-minutes", type=float, default=10)
+    p.add_argument("--quiet-minutes", type=float, default=20)
+    args = p.parse_args(argv)
+    if not os.path.isdir(args.dir):
+        print("orch-check-in: --dir is not a directory: %s" % args.dir)
+        return 2
+    data_dir = pointer.data_dir_for(args.data_dir, os.environ, os.path.realpath(__file__))
+    if not data_dir:
+        print("orch-check-in: cannot find the plugin data dir; pass --data-dir <dir>")
+        return 2
+    try:
+        lines, code = checkin.run(args.dir, data_dir, time.time(), args.full, args.long_minutes, args.idle_minutes,
+                                  args.quiet_minutes)
+    except Exception as exc:  # a crashed run must never read as exit 1 ("flagged"): that means a seat needs a look
+        print("orch-check-in: internal error (%s); nothing was checked" % exc.__class__.__name__)
+        return 2
+    for line in lines:
+        print(line)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
