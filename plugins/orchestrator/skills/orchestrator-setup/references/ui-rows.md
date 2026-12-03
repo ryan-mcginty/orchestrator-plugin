@@ -37,5 +37,5 @@ well as on the final head. Write it trigger-first like `ui-evidence`.
 Worked example:
 
 > - ui-look: **UI PRs only** (new or changed visible UI, a first mount, a flag turned on): the partner's own browser
->   pass on the final head. Hand them the head SHA, `npm run dev`, the changed screens and any screenshots, and tell
->   them in the same hand-off that a later push touching the UI voids the pass.
+>   pass, before the PR opens and again on the final head. Hand them the head SHA, `npm run dev`, the changed screens
+>   and any screenshots, and tell them in the same hand-off that a later push touching the UI voids the pass.
