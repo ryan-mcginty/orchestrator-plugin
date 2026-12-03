@@ -48,6 +48,9 @@ GitHub's default title for a revert, `Revert "<title>"`, is not accepted: retitl
 `BREAKING CHANGE` is upper case and counts only at the start of a line in the body's last paragraph, outside a code
 fence. A release commits `chore(release): v<x.y.z>` (the version in the four manifests and a `CHANGELOG.md` section),
 tags `v<x.y.z>` and publishes a GitHub Release. Release commits are made by a bot and are unsigned.
+A release run covers every commit since the last tag, and only the run for the newest tip of `main` releases. When that newer
+run's CI fails or is cancelled, the older run's range is not released either (the older run finds `main` has moved and
+stops), and the next green push to `main` releases both.
 Changelog and release notes link commits, never pull requests.
 A mention in a title (`@user`, `@org/team`) is written into the changelog and the release notes as inline code, so
 it notifies nobody.
