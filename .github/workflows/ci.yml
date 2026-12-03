@@ -128,7 +128,8 @@ jobs:
   # App (tools/release.py; every decision is code there, with tests). The App is the only bypass actor of the ruleset
   # holding the pull-request rule, so it can push where nobody else can.
   #
-  # `if:` admits only a push to this repo's main, which no fork can make, so there is no separate fork guard.
+  # `if:` admits only a push to main of a repository that is not itself a fork. A fork's own push to its main would
+  # otherwise reach this job, find no App secret and fail; the guard skips it without naming any account.
   # A pull request never runs this job, so no secret or write token reaches code from a pull request.
   #
   # `concurrency` queues releases one at a time without cancelling a running one. A newer pending release replaces an
@@ -138,7 +139,7 @@ jobs:
   # pushes nothing, creates no tag. It reaches release.py as the `env:` entry of the step below.
   release:
     needs: [unit-linux, unit-macos, leak, acceptance]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release

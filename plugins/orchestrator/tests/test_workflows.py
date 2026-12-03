@@ -18,6 +18,8 @@ WORKFLOWS = os.path.join(REPO, ".github", "workflows")
 CI = os.path.join(WORKFLOWS, "ci.yml")
 PR_META = os.path.join(WORKFLOWS, "pr-meta.yml")
 SUITES = os.path.join(REPO, "tools", "ci-suites.sh")
+# a push to main, and not in a fork: a fork's own push has no App secret and would only fail
+RELEASE_IF = "github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork"
 
 
 def read(path):
@@ -178,7 +180,7 @@ class WorkflowRuleTests(unittest.TestCase):
             if "release" in jobs:
                 body = [l for l in jobs["release"] if re.match(r"^    if:", l)]
                 self.assertEqual([strip_comment(l.split("if:", 1)[1]) for l in body],
-                                 ["github.event_name == 'push' && github.ref == 'refs/heads/main'"], path)
+                                 [RELEASE_IF], path)
 
     def test_run_steps_start_with_set_eu(self):
         runs = 0
@@ -272,7 +274,7 @@ class ReleaseJobTests(unittest.TestCase):
 
     def test_runs_only_for_a_push_to_main(self):
         ifs = [strip_comment(l.split("if:", 1)[1]) for l in self.release if re.match(r"^    if:", l)]
-        self.assertEqual(ifs, ["github.event_name == 'push' && github.ref == 'refs/heads/main'"])
+        self.assertEqual(ifs, [RELEASE_IF])
 
     def test_environment_release_and_serial_concurrency(self):
         text = "\n".join(self.release)
