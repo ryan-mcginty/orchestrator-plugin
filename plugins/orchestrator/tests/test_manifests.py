@@ -86,6 +86,7 @@ class ManifestTests(unittest.TestCase):
             self.assertFalse({"seam_soft", "seam_hard", "seam_warn_enabled"} & set(cfg), name)
 
     def test_no_plugin_sets_version(self):
+        self.fail("planted failure for the CI control")
         for name in PLUGINS:
             self.assertNotIn("version", load(plugin_json(name)), name)
 
