@@ -799,6 +799,34 @@ class HandReleaseEditTests(RunCase):
         r = self.check()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_an_added_manifest_at_another_version_fails(self):
+        path, text = self.manifest("orchestrator-new", "0.1.0")
+        self.commit("feat: x", files={path: text}, push=False)
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(path, r.stderr)
+
+    def test_an_added_manifest_at_the_shared_version_passes(self):
+        path, text = self.manifest("orchestrator-new", "1.0.0")
+        self.commit("feat: x", files={path: text}, push=False)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_manifest_that_does_not_parse_is_reported_as_such(self):
+        path = "plugins/orchestrator/.claude-plugin/plugin.json"
+        self.commit("docs: x", files={path: '{\n  "name": "orchestrator",\n  "version": "1.0.0",\n}\n'}, push=False)
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("not valid JSON", r.stderr)
+
+    def test_a_nested_plugin_json_is_not_a_release_manifest(self):
+        nested = "plugins/a/b/.claude-plugin/plugin.json"
+        self.commit("chore: seed", files={nested: self.manifest("a", "1.0.0")[1]})
+        self.base = self.head()
+        self.commit("docs: x", files={nested: self.manifest("a", "9.9.9")[1]}, push=False)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_a_bad_base_fails_rather_than_passing_over_nothing(self):
         self.base = "0" * 40
         r = self.check()

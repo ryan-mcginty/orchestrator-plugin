@@ -382,7 +382,7 @@ elif sys.argv[1] == "release-notes":
             env = dict(os.environ, PATH=os.path.join(tmp, "bin") + os.pathsep + os.environ["PATH"], FAKE_LOG=log,
                        FAKE_VIEW=view, FAKE_CREATE=create, RUNNER_TEMP=tmp, RELEASE_DRY_RUN="", GH_TOKEN="t",
                        GH_REPO="o/r")
-            p = subprocess.run(["sh", "step.sh"], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            p = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "step.sh"], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                universal_newlines=True)
             with open(log) as fh:
                 calls = fh.read()
@@ -440,6 +440,8 @@ class PrMetaTests(unittest.TestCase):
         # is there, and the diff from it is exactly the pull request's change
         self.assertRegex(code, r"(?m)^          fetch-depth: 2\s*$")
         self.assertIn("tools/release.py check-hand-release --base HEAD^1", code)
+        # the leak check on the message runs first, so one failing run reports both problems' first
+        self.assertLess(code.index("tools/leak-check.sh --message"), code.index("check-hand-release"))
 
     def test_it_does_not_check_out_the_pull_requests_code_with_credentials(self):
         lines = read(PR_META)

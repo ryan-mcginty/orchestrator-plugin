@@ -268,35 +268,52 @@ def changelog_section(root, version):
 HEADING = re.compile(r"^## v?\d+\.\d+\.\d+\b")
 
 
+MANIFEST_PATH = re.compile(r"^plugins/[^/]+/\.claude-plugin/plugin\.json$")  # the shape manifest_paths() globs
+
+
 def _version_at(root, rev, path):
-    """The top-level version of the manifest `path` at `rev`: None when the file is absent there, "" when it has none."""
+    """The top-level version of the manifest `path` at `rev`: None when the file is absent there, "" when it has
+    none; ReleaseError (exit 1) when the file is not valid JSON."""
     proc = git(root, "show", "%s:%s" % (rev, path), check=False)
     if proc.returncode != 0:
         return None
     try:
         v = json.loads(proc.stdout).get("version")
-    except (ValueError, AttributeError):
+    except ValueError:
+        raise ReleaseError("%s at %s is not valid JSON: the release job could not read its version" % (path, rev[:12]))
+    except AttributeError:
         return ""
     return v if isinstance(v, str) else ""
 
 
 def hand_release_edits(root, base, head="HEAD"):
     """Messages, one per hand edit of what the release job owns in the diff from `base` to `head`: a changed
-    top-level `version` in an existing plugin manifest, an added or removed CHANGELOG.md version heading. ReleaseError
-    (exit 2) when a revision does not resolve, so a check over nothing cannot pass."""
+    top-level `version` in a plugin manifest, a new manifest whose version differs from the others (every release run
+    would then fail on disagreeing manifests), an added or removed CHANGELOG.md version heading. ReleaseError when a
+    revision does not resolve (exit 2, so a check over nothing cannot pass) or a manifest does not parse (exit 1)."""
     for rev in (base, head):
         if git(root, "rev-parse", "--verify", "-q", rev + "^{commit}", check=False).returncode != 0:
             raise ReleaseError("cannot resolve %s: the check would read an empty diff" % rev, 2)
     guide = "CONTRIBUTING.md, Releases: the release job writes versions and CHANGELOG sections; revert this edit"
     out = []
-    names = git(root, "diff", "--name-only", base, head, "--", "plugins/*/.claude-plugin/plugin.json").stdout.split()
-    for path in names:
+    changed = git(root, "diff", "--name-only", base, head, "--", "plugins").stdout.split()
+    for path in (p for p in changed if MANIFEST_PATH.match(p)):
         before, after = _version_at(root, base, path), _version_at(root, head, path)
-        if before is not None and after is not None and before != after:
+        if after is None or before == after:
+            continue
+        if before is None:
+            others = {v for v in (_version_at(root, base, m) for m in git(root, "ls-tree", "-r", "--name-only", base,
+                                                                           "--", "plugins").stdout.split()
+                                  if MANIFEST_PATH.match(m)) if v}
+            if not others or after in others:
+                continue
+            out.append("%s: a new manifest carries version %r, the others carry %s. %s"
+                       % (path, after, ", ".join(sorted(others)), guide))
+        else:
             out.append("%s: the version changed from %r to %r by hand. %s" % (path, before, after, guide))
     diff = git(root, "diff", "-U0", base, head, "--", "CHANGELOG.md").stdout
     for line in diff.splitlines():
-        if line[:1] in "+-" and not line.startswith(("+++", "---")) and HEADING.match(line[1:]):
+        if line[:1] in ("+", "-") and not line.startswith(("+++", "---")) and HEADING.match(line[1:]):
             out.append("CHANGELOG.md: version heading %s by hand (%s). %s"
                        % ("added" if line[0] == "+" else "removed", line[1:].strip(), guide))
     return out

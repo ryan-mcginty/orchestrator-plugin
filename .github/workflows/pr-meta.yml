@@ -37,8 +37,8 @@ jobs:
           bump=$(python3 tools/release.py check-title --title "$PR_TITLE" --body-file "$RUNNER_TEMP/body.txt")
           echo "this PR will release: $bump" >> "$GITHUB_STEP_SUMMARY"
           echo "this PR will release: $bump"
+          # Public patterns only; the private patterns stay a local check.
+          tools/leak-check.sh --message "$RUNNER_TEMP/message.txt"
           # A hand edit of a manifest version or a CHANGELOG version heading merges green and then fails every release
           # run. The release job pushes to main directly and never opens a pull request, so this never sees its commits.
           python3 tools/release.py check-hand-release --base HEAD^1
-          # Public patterns only; the private patterns stay a local check.
-          tools/leak-check.sh --message "$RUNNER_TEMP/message.txt"

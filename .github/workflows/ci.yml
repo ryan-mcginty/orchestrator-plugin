@@ -130,6 +130,7 @@ jobs:
   #
   # `if:` admits only a push to main of a repository that is not itself a fork. A fork's own push to its main would
   # otherwise reach this job, find no App secret and fail; the guard skips it without naming any account.
+  # The owner's repository must therefore not be a fork itself: a fork-flagged repository releases nothing, silently.
   # A pull request never runs this job, so no secret or write token reaches code from a pull request.
   #
   # `concurrency` queues releases one at a time without cancelling a running one. A newer pending release replaces an
