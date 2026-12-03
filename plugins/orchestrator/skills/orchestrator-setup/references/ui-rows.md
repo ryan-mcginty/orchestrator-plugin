@@ -1,0 +1,42 @@
+# UI rows
+
+Reached from `orchestrator-setup` § The repo profile, step 3, when the repo ships a UI: the detector's `ui.present`
+fact reads `yes`, or it reads `no` or `unknown` and the person answered yes to "does this repo ship a UI?". It holds
+the two Readiness bar keys `ui-evidence` and `ui-look`. Both are written in the conditional shape: the trigger first,
+in bold, then the requirement, so a dispatch can tell from the row's own text when it applies.
+
+## UI rows
+
+Show the person what the detector saw before you ask: the `ui.present` fact's `source` (a file or a dependency), or
+that the answer came from them. Accept "that is not a UI we verify" as an answer: it drafts neither row, and the
+report says so. Ask one question at a time, the suggested default first. A key that already has a value in the personal
+file is not asked again.
+
+### `ui-evidence`
+
+Question: "Which change triggers a UI check, how is the evidence produced, and who runs the dev server?"
+
+Suggested trigger (the default): **UI PRs only** (new or changed visible UI, a first mount, a flag turned on). Then ask
+three things: which verification skill or tool produces the evidence (a browser skill, a screenshot script), in which
+environment (a local dev server, a preview deploy), and whether the seat or the partner starts the dev server. The row
+ends by saying that logic, test, tooling and docs PRs skip it.
+
+Worked example (placeholder command and host):
+
+> - ui-evidence: **UI PRs only** (new or changed visible UI, a first mount, a flag turned on): browser evidence of each
+>   changed screen from the seat, taken with `<browser skill>` against `npm run dev` on `localhost:3000`, which the seat
+>   starts. Logic, test, tooling and docs PRs skip it.
+
+### `ui-look`
+
+Question: "What does the partner's look at the UI hand-off contain?"
+
+Suggested content (the default): the head SHA, how to run it, the changed screens and any screenshots. State in the
+same row that a later push touching the UI voids the pass, and that the partner's look is taken before the PR opens as
+well as on the final head. Write it trigger-first like `ui-evidence`.
+
+Worked example:
+
+> - ui-look: **UI PRs only** (new or changed visible UI, a first mount, a flag turned on): the partner's own browser
+>   pass on the final head. Hand them the head SHA, `npm run dev`, the changed screens and any screenshots, and tell
+>   them in the same hand-off that a later push touching the UI voids the pass.
