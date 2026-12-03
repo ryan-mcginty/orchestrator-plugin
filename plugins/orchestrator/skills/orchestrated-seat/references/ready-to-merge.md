@@ -19,5 +19,6 @@ PR in your own session.
 - **If a reviewer raises something real or a check fails, fix it or decline it with a reason.** Don't treat the bar as
   met over a live finding.
 - **When the bar holds, report READY** with the PR link, the head SHA, one line in product terms, the reading behind
-  each condition, and a drafted merge command pinned to the head (the profile gives its form). The orchestrator
+  each condition, each conditional row's classification as re-checked on the final diff, and a
+  drafted merge command pinned to the head (the profile gives its form). The orchestrator
   verifies the readings rather than re-deriving them.
