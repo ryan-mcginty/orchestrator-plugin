@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""orch-roster --dir <records> <command>
+
+The roster file (`<records>/roster`): which seat is where. Every write runs under the records lock.
+
+  check                          roster ok: <n> seats, <m> retired, <k> prs
+  show                           the file as parsed and re-rendered
+  me --name <n> [--terminal <id>] [--workspace <id>] [--pane <id>]
+                                 write the orchestrator row (a changed terminal leaves a retired-terminal row)
+  add <name> from=<f> [key=value ...]
+  set <name> key=value ...
+  retire <name> [archived=<iso|now>]
+  purge <name>                   remove a retired row (refused while a pr row names it)
+  pr add <number> repo=<r> [seat=<name>] [ready=yes|no]
+  pr set <number> key=value ...  (repo=<r> picks the row when the number is under more than one repo)
+  pr remove <number> [repo=<r>]
+
+`dispatched` and `archived` accept the word `now`. Exit 0 ok, 2 usage or a roster that does not parse (the message
+names the line), 3 a refused edit (an unknown name, a duplicate, a row something still names).
+"""
+import argparse
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+
+from orchlib import address, roster  # noqa: E402
+
+
+class Usage(Exception):
+    pass
+
+
+def kv(tokens):
+    out = {}
+    for tok in tokens:
+        key, sep, value = tok.partition("=")
+        if not sep or not key:
+            raise Usage("expected key=value, found %r" % tok)
+        out[key] = value
+    return out
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(prog="orch-roster", allow_abbrev=False)
+    ap.add_argument("--dir", required=True, help="the records folder")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("check")
+    sub.add_parser("show")
+    me = sub.add_parser("me", allow_abbrev=False)
+    me.add_argument("--name", required=True)
+    for opt in ("terminal", "workspace", "pane"):
+        me.add_argument("--" + opt)
+    for name in ("add", "set"):
+        p = sub.add_parser(name)
+        p.add_argument("name")
+        p.add_argument("fields", nargs="*")
+    p = sub.add_parser("retire")
+    p.add_argument("name")
+    p.add_argument("fields", nargs="*")
+    p = sub.add_parser("purge")
+    p.add_argument("name")
+    pr = sub.add_parser("pr")
+    prsub = pr.add_subparsers(dest="prcmd", required=True)
+    for name in ("add", "set", "remove"):
+        p = prsub.add_parser(name)
+        p.add_argument("number")
+        p.add_argument("fields", nargs="*")
+    return ap
+
+
+def edit(records, args):
+    """Read, change and write the roster under the records lock. Returns the exit code."""
+    with address.locked(records):
+        r = roster.read(records) or roster.Roster()
+        cmd = args.cmd
+        if cmd == "me":
+            roster.me(r, args.name, args.terminal, args.workspace, args.pane)
+        elif cmd == "add":
+            roster.add(r, args.name, kv(args.fields))
+        elif cmd == "set":
+            roster.set_seat(r, args.name, kv(args.fields))
+        elif cmd == "retire":
+            fields = kv(args.fields)
+            extra = set(fields) - {"archived"}
+            if extra:
+                raise Usage("retire takes only archived=<iso>, found %s" % ", ".join(sorted(extra)))
+            roster.retire(r, args.name, fields.get("archived"))
+        elif cmd == "purge":
+            roster.purge(r, args.name)
+        else:
+            if not roster.valid_number(args.number):
+                raise Usage("pr number must be an integer, found %r" % args.number)
+            fields = kv(args.fields)
+            if args.prcmd == "add":
+                roster.pr_add(r, args.number, fields)
+            elif args.prcmd == "set":
+                roster.pr_set(r, args.number, fields)
+            else:
+                extra = set(fields) - {"repo"}
+                if extra:
+                    raise Usage("pr remove takes only repo=<owner/name>")
+                roster.pr_remove(r, args.number, fields.get("repo"))
+        roster.check_edit(r)
+        roster.write_locked(records, r)
+    return 0
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    records = args.dir
+    try:
+        if args.cmd in ("check", "show"):
+            r = roster.read(records)
+            if r is None:
+                print("orch-roster: no roster file at %s" % roster.path(records), file=sys.stderr)
+                return 2
+            if args.cmd == "check":
+                print("roster ok: %d seats, %d retired, %d prs" % (len(r.seats), len(r.retired), len(r.prs)))
+            else:
+                sys.stdout.write(roster.render(r))
+            return 0
+        return edit(records, args)
+    except (roster.RosterError, Usage) as exc:
+        print("orch-roster: %s" % exc, file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print("orch-roster: %s" % exc, file=sys.stderr)
+        return 2
+    except roster.EditRefused as exc:
+        print("orch-roster: refused: %s" % exc, file=sys.stderr)
+        return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())
