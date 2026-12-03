@@ -207,6 +207,14 @@ class CliTests(Records):
         self.assertEqual(res.returncode, 2)
         self.assertIn("roster line 1", res.stderr + res.stdout)
 
+    def test_repo_dot_components_refused(self):
+        """A `repo` of `../..` would make the PR state path leave its folder (review of the branch)."""
+        for repo in ("../..", "./x", "x/..", "./."):
+            self.put("pr number=1 repo=%s\n" % repo)
+            res = self.run_cli("check")
+            self.assertEqual(res.returncode, 2, repo)
+            self.assertIn("repo must be owner/name", res.stderr + res.stdout)
+
     def test_me_keeps_terminal_workspace_pane(self):
         res = self.run_cli("me", "--name", "orch", "--terminal", "T1", "--workspace", "W1", "--pane", "P1")
         self.assertEqual(res.returncode, 0, res.stderr)

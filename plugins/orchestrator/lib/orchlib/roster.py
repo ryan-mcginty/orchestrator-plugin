@@ -168,7 +168,7 @@ def _check_row(kind, row, n):
     if kind == "pr":
         if not _NUMBER.match(row["number"]):
             raise RosterError("number must be an integer, found %r" % row["number"], n)
-        if not _REPO.match(row["repo"]):
+        if not _REPO.match(row["repo"]) or any(part in (".", "..") for part in row["repo"].split("/")):
             raise RosterError("repo must be owner/name, found %r" % row["repo"], n)
         if row.get("ready", "no") not in ("yes", "no"):
             raise RosterError("ready must be yes or no, found %r" % row["ready"], n)
