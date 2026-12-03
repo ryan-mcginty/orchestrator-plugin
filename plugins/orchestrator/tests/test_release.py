@@ -827,6 +827,35 @@ class HandReleaseEditTests(RunCase):
         r = self.check()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_repairing_a_manifest_that_did_not_parse_at_the_base_passes(self):
+        path = "plugins/orchestrator/.claude-plugin/plugin.json"
+        self.commit("chore: break it", files={path: '{\n  "name": "orchestrator",\n  "version": "1.0.0",\n}\n'})
+        self.base = self.head()
+        self.commit("fix: repair it", files={path: '{\n  "name": "orchestrator",\n  "version": "1.0.0"\n}\n'}, push=False)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_manifest_version_that_is_not_a_string_fails(self):
+        path = "plugins/orchestrator/.claude-plugin/plugin.json"
+        self.commit("docs: x", files={path: '{\n  "name": "orchestrator",\n  "version": 2\n}\n'}, push=False)
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(path, r.stderr)
+
+    def test_a_branch_behind_its_base_is_judged_by_its_own_change_only(self):
+        # main moved on with a release commit after the branch point: a local run against main must not blame the branch
+        branch_point = self.head()
+        git(self.work, "checkout", "-q", "-b", "feature")
+        self.commit("docs: mine", push=False)
+        git(self.work, "checkout", "-q", "main")
+        path, text = self.manifest("orchestrator", "1.0.1")
+        self.commit("chore(release): v1.0.1", files={path: text}, push=False)
+        git(self.work, "checkout", "-q", "feature")
+        self.base = "main"
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotEqual(branch_point, self.head())
+
     def test_a_bad_base_fails_rather_than_passing_over_nothing(self):
         self.base = "0" * 40
         r = self.check()

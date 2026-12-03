@@ -271,15 +271,18 @@ HEADING = re.compile(r"^## v?\d+\.\d+\.\d+\b")
 MANIFEST_PATH = re.compile(r"^plugins/[^/]+/\.claude-plugin/plugin\.json$")  # the shape manifest_paths() globs
 
 
-def _version_at(root, rev, path):
+def _version_at(root, rev, path, strict=True):
     """The top-level version of the manifest `path` at `rev`: None when the file is absent there, "" when it has
-    none; ReleaseError (exit 1) when the file is not valid JSON."""
+    none; ReleaseError (exit 1) when the file is not valid JSON, or None when `strict` is false (the base of a diff
+    may be broken: a change that repairs it is not blamed)."""
     proc = git(root, "show", "%s:%s" % (rev, path), check=False)
     if proc.returncode != 0:
         return None
     try:
         v = json.loads(proc.stdout).get("version")
     except ValueError:
+        if not strict:
+            return None
         raise ReleaseError("%s at %s is not valid JSON: the release job could not read its version" % (path, rev[:12]))
     except AttributeError:
         return ""
@@ -296,13 +299,15 @@ def hand_release_edits(root, base, head="HEAD"):
             raise ReleaseError("cannot resolve %s: the check would read an empty diff" % rev, 2)
     guide = "CONTRIBUTING.md, Releases: the release job writes versions and CHANGELOG sections; revert this edit"
     out = []
+    # the change is the branch's own: from where it left `base`, so a base that moved on (a release commit) is not blamed
+    base = git(root, "merge-base", base, head).stdout.strip()
     changed = git(root, "diff", "--name-only", base, head, "--", "plugins").stdout.split()
     for path in (p for p in changed if MANIFEST_PATH.match(p)):
-        before, after = _version_at(root, base, path), _version_at(root, head, path)
+        before, after = _version_at(root, base, path, strict=False), _version_at(root, head, path)
         if after is None or before == after:
             continue
         if before is None:
-            others = {v for v in (_version_at(root, base, m) for m in git(root, "ls-tree", "-r", "--name-only", base,
+            others = {v for v in (_version_at(root, base, m, strict=False) for m in git(root, "ls-tree", "-r", "--name-only", base,
                                                                            "--", "plugins").stdout.split()
                                   if MANIFEST_PATH.match(m)) if v}
             if not others or after in others:
