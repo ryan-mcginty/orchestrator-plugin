@@ -57,7 +57,7 @@ your partner's word only.
 
 **A domain whose orchestrator is already gone** still reads `online`. On your partner's word, a new session boots onto
 it with `orch-boot` (a new token; read its WARNING lines out), runs the steps above that still apply, and sets
-`closed`. Never touch another pool's records folder without its own partner's word.
+`closed`. Never touch another pool's records folder without its own partner's word; the one exception is an inbox item written through `orch-notify`, and the only message is the doorbell line it prints, to that effort's orchestrator, never its seats. The scope file stays in the records folder; a closed address already stops deliveries.
 
 ## Renaming the domain
 
