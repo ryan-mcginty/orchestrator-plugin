@@ -109,7 +109,7 @@ def edit(records, args):
                 roster.pr_remove(r, args.number, fields.get("repo"))
         roster.check_edit(r)
         roster.write_locked(records, r)
-    if notify.is_peer_item(peer_from):
+    if peer_from and notify.is_peer_label(peer_from):
         sys.stderr.write("orch-roster: warning: from=%s starts with `%s`, the label of a peer finding in the inbox; a "
                          "seat's reports would read as a peer's. Pick another name\n" % (peer_from, notify.PEER_PREFIX))
     return 0

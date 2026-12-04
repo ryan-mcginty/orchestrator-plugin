@@ -432,6 +432,14 @@ class Match(NotifyCase):
         self.assertNotIn("own", picked)
         self.no_writes_anywhere()
 
+    def test_a_closed_top_score_does_not_empty_the_ready_line(self):
+        self.domain("shut", scope_text="repo: acme/widgets\nnow: x\nwants: y\nkeywords: widgets\n")  # closed, high
+        self.domain("c", scope_text="repo: o/r\nnow: widgets\nwants: y\n")                           # open, 1
+        proc = self.run_cli("match", "--dir", self.own, "--words", "widgets")
+        ready = [l for l in proc.stdout.splitlines() if l.startswith("orch-notify send ")]
+        self.assertEqual(len(ready), 1, proc.stdout)
+        self.assertEqual(ready[0].split(" --to ")[1].split(), ["c"])
+
     def test_ready_line_keeps_only_at_least_half_the_top_score(self):
         self.domain("a", scope_text="repo: acme/widgets\nnow: x\nwants: y\n")        # 4
         self.domain("c", scope_text="repo: o/r\nnow: widgets\nwants: y\n")           # 1

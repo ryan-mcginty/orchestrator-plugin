@@ -29,6 +29,11 @@ def is_peer_item(name):
     return os.path.basename(name or "").startswith(PEER_PREFIX)
 
 
+def is_peer_label(name):
+    """True for a seat name that would make its inbox items read as a peer's: `peer`, or `peer-` and anything."""
+    return name == PEER_PREFIX.rstrip("-") or name.startswith(PEER_PREFIX)
+
+
 def peer_label(domain_name):
     """`peer-<own domain>` fitted to inbox.SEAT_RE: other characters become `-`, at most 64 characters."""
     return (PEER_PREFIX + re.sub(r"[^A-Za-z0-9._-]", "-", domain_name))[:64]
@@ -80,7 +85,7 @@ def _header(own_name, own_dir, own_scanned, addr):
 
 
 def _doorbell(path, dom, own_name):
-    """(line_suffix, bell_line_or_None) for a receiver just written: the four outcomes of its address."""
+    """(line_suffix, bell_line_or_None, since) for a receiver just written: the four outcomes of its address."""
     try:
         addr = address.read(dom.path)
     except (address.BadInput, OSError, ValueError) as exc:
@@ -213,8 +218,9 @@ def match(own_dir, words, root_arg, env, out, now=None):
     rows.sort(key=lambda r: (-r[0], r[1].name))
     for _, _, line in rows:
         out(line)
-    top = rows[0][0] if rows else 0
-    picks = [d.name for total, d, _ in rows if total > 0 and total * 2 >= top and d.state != "closed"]
+    open_rows = [r for r in rows if r[1].state != "closed"]
+    top = open_rows[0][0] if open_rows else 0  # a closed effort's score never sets the bar for the open ones
+    picks = [d.name for total, d, _ in open_rows if total > 0 and total * 2 >= top]
     if picks:
         out("orch-notify send --dir %s --token <yours> --about <file> --to %s" % (
             shlex.quote(own_dir), " ".join(shlex.quote(x) for x in picks)))

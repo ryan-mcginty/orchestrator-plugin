@@ -155,6 +155,14 @@ class ParseTests(Records):
         res = self.run_cli("add", "m", "from=f")
         self.assertEqual(res.stderr, "")  # control: an ordinary name warns nothing
 
+    def test_add_warns_on_the_bare_peer_from(self):
+        self.put("")
+        res = self.run_cli("add", "n", "from=peer")  # its items would be named peer-<stamp>-..., a peer's label
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("warning", res.stderr)
+        res = self.run_cli("add", "m", "from=peers")
+        self.assertEqual(res.stderr, "")  # control: only `peer` and `peer-…` are the label
+
     def test_set_warns_on_a_peer_labelled_from_and_a_refused_edit_does_not(self):
         self.put("seat name=n from=f\nseat name=m from=g\n")
         res = self.run_cli("set", "n", "from=peer-x")
