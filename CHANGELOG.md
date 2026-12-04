@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.2.1 (2026-12-04)
+
+### Fixes
+
+- dispatch each seat with its own repo's standards ([c5aea98](https://github.com/ryan-mcginty/orchestrator-plugin/commit/c5aea983a9ef2998f0e031920d0cad45bb655505))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.2.0...v1.2.1
+
 ## 1.2.0 (2026-12-04)
 
 ### Features
