@@ -167,6 +167,10 @@ printf '%s %s\n' "$DECO" "$MAIL" > "$TMP/deco_real/t.py"
 commit_all "$TMP/deco_real" "test: add a line"
 run "$TMP/deco_real" --history
 expect "control: a real address after a decorator on the same line is caught" 1
+new_repo deco_msg
+(cd "$TMP/deco_msg" && git commit -q --allow-empty -m "docs: note" -m "+$DECO")
+run "$TMP/deco_msg" --history
+expect "control: a message line is not stripped, so its leading + still reads as an address" 1
 new_repo col0
 printf '%s\n' "$MAIL" > "$TMP/col0/a.txt"
 commit_all "$TMP/col0" "docs: add a file"
