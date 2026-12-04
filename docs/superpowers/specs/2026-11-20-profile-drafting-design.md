@@ -329,7 +329,7 @@ reports it as unsourced.
 - The example profile: show a few keyed items (one wrapped) and one source note; the rest stays hand-written content,
   which is valid. Drop its line about who merges (a personal-only key), and word its attribution line as the repo's
   own rule, citing its `CLAUDE.md`.
-- README § Setup and § Write a repo profile, and `docs/design.md` (the layers table and setup's decided behaviour):
+- README § Setup and `docs/reference.md` § Write a repo profile, and `docs/design.md` (the layers table and setup's decided behaviour):
   the two layers, the personal file's path, that setup never commits, that profile drafting runs per repo, and that a
   personal-only skill goes in the personal file.
 

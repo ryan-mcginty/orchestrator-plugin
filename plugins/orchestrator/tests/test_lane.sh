@@ -1414,7 +1414,7 @@ done
 
 # --- lane slots: the docs say how to set the count -----------------------------------------------------------------
 REPO="$HERE/../../.."
-for doc in "$NXHELP" "$SKILLTEXT" "$(tr '\n' ' ' < "$REPO/README.md" | tr -s ' ')"; do
+for doc in "$NXHELP" "$SKILLTEXT" "$(tr '\n' ' ' < "$REPO/docs/reference.md" | tr -s ' ')"; do
     contains "slots docs: the variable" "$doc" "ORCH_NX_LANE_SLOTS"
     contains "slots docs: where it is set" "$doc" "settings.json"
     contains "slots docs: the default" "$doc" "default 1"

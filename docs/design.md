@@ -64,7 +64,7 @@ anything the hand-tuned version did.
    injects the continuation path is the candidate for that fallback. The builder decides, with a reason.
 
    Self-re-seat is a standing authorisation, so it is a policy option that setup asks about, never on by default.
-8. **A README** covering what it is, the two tiers, install from the marketplace, setup, writing a repo profile,
+8. **A README and a reference page (`docs/reference.md`)** covering what it is, the two tiers, install from the marketplace, setup, writing a repo profile,
    policy options, the adapters, and troubleshooting.
 
 ## Non-goals
@@ -216,7 +216,7 @@ They are policy, so they become policy options or billing-conditional notes.
 - Auto-re-seat works end to end on the Superset adapter: the orchestrator replaces itself mid-effort while a seat
   reports, and no report is lost or acted on twice. Positive control: a report sent during `reseating` is processed
   exactly once by the successor.
-- The README covers everything in Goal 8.
+- The README and `docs/reference.md` cover everything in Goal 8.
 
 ## Calls made after the builder check
 
