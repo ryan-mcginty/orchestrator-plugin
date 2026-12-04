@@ -4,8 +4,9 @@
 # when any suite failed. Run from anywhere; it works at the repository root.
 #
 # A suite is `<name>|<pass-line ERE>|<command>`. It passes only when the command exits 0 AND the last non-empty line of
-# its output matches the ERE (a count in the ERE is written `[1-9][0-9]*`, so a suite that ran nothing fails). The unit
-# suite and the lane suite also get the checks below.
+# its output matches the ERE (a count in the ERE is written `[1-9][0-9]*`, so a suite that ran nothing fails). The ERE
+# field ends at the next `|`, so an alternation inside it is written `<OR>`. The unit suite, the lane suite and the
+# lint suite also get the checks below.
 #
 # CI_SUITES_ONLY      newline-separated suites in that form, replacing the default set (the tests inject fakes).
 # CI_REQUIRE_PY      a `<major>.<minor>` the python3 must be (CI sets 3.9); unset = any, the version is only printed.
@@ -14,6 +15,10 @@
 #                     the exact skip count the unit or lane suite must report on this platform; unset = not compared.
 # CI_SUITES_SKIP     space-separated suite names not to run (printed as `skipped`; tools/acceptance.sh --suites skips `lane`).
 # CI_SUITES_LOGDIR    where each suite's whole output is kept (default: a new temp dir, printed).
+# CI_REQUIRE_LINT     set: the lint suite must end `lint: ok`, so a missing or wrong-version linter fails it (CI sets 1 on
+#                     unit-linux); unset, that suite prints `suite: lint skipped (<reason>)` instead of ok.
+# LINT_RUFF, LINT_SHELLCHECK, LINT_ROOT, LINT_REQUIREMENTS
+#                     read by tools/lint.sh (the tool commands, the tree and the pin file); see its header.
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -27,7 +32,9 @@ DEFAULT_SUITES='unit|^OK( \([a-z0-9=, ]+\))?$|python3 -B -m unittest discover -s
 lane|^test_lane: [1-9][0-9]* checks, 0 failed, [0-9]+ skipped$|sh plugins/orchestrator/tests/test_lane.sh
 prereqs|^test_prereqs: [1-9][0-9]* checks, 0 failed$|sh plugins/orchestrator/tests/test_prereqs.sh
 leak-check-tests|^[1-9][0-9]* passed, 0 failed$|sh tools/test_leak_check.sh
-section-refs|^0 dangling of [1-9][0-9]* reference\(s\) checked$|python3 tools/check-section-refs.py'
+section-refs|^0 dangling of [1-9][0-9]* reference\(s\) checked$|python3 tools/check-section-refs.py
+lint|^lint: (ok \([1-9][0-9]* python files, [1-9][0-9]* shell files\)<OR>skipped \(.+\))$|sh tools/lint.sh
+lint-tests|^test_lint: [1-9][0-9]* passed, 0 failed$|sh tools/test_lint.sh'
 
 verdict() { # verdict <name> ok|FAIL [reason]
     if [ "$2" = ok ]; then
@@ -53,6 +60,10 @@ extras() {
             s=$(tail -n 1 "$2" | sed -n 's/.*skipped=\([0-9][0-9]*\).*/\1/p')
             [ "${s:-0}" = "$CI_EXPECT_UNIT_SKIPS" ] || { echo "skipped ${s:-0} unit tests, expected $CI_EXPECT_UNIT_SKIPS"; return 1; }
         fi ;;
+    lint)
+        if [ -n "${CI_REQUIRE_LINT:-}" ]; then
+            tail -n 1 "$2" | grep -q '^lint: ok' || { echo "CI_REQUIRE_LINT is set and lint did not end 'lint: ok'"; return 1; }
+        fi ;;
     lane)
         if [ -n "${CI_EXPECT_LANE_SKIPS:-}" ]; then
             s=$(tail -n 1 "$2" | sed -n 's/^.* \([0-9][0-9]*\) skipped$/\1/p')
@@ -77,7 +88,7 @@ while IFS= read -r entry; do
     [ -n "$entry" ] || continue
     name=${entry%%|*}
     rest=${entry#*|}
-    ere=${rest%%|*}
+    ere=$(printf '%s\n' "${rest%%|*}" | sed 's/<OR>/|/g')
     cmd=${rest#*|}
     case " ${CI_SUITES_SKIP:-} " in *" $name "*) printf 'suite: %s skipped (CI_SUITES_SKIP)\n' "$name"; continue ;; esac
     log=$LOGDIR/$name.log
@@ -91,6 +102,9 @@ while IFS= read -r entry; do
         verdict "$name" FAIL "last line does not match the pass line; got: $last"
     elif ! reason=$(extras "$name" "$log"); then
         verdict "$name" FAIL "$reason"
+    elif [ "$name" = lint ] && printf '%s\n' "$last" | grep -q '^lint: skipped'; then
+        # not a pass: nothing was linted, and a gate reader must be able to tell
+        printf 'suite: lint skipped (%s)\n' "$(printf '%s\n' "$last" | sed 's/^lint: skipped (\(.*\))$/\1/')"
     else
         verdict "$name" ok
         printf '  %s\n' "$last"

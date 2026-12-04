@@ -1,0 +1,11 @@
+# The pinned lint tools (dev and CI only: never imported by a plugin, never needed to run one). Install with
+#   python3 -m pip install --require-hashes -r tools/lint-requirements.txt
+# `tools/lint.sh` reads the two versions below and compares them with the installed tools. Each tool carries a hash for
+# macOS arm64 and for manylinux x86_64 (add another platform's wheel here only when someone needs it). The shellcheck
+# binary comes inside the `shellcheck-py` wheel: its version is the shellcheck release plus a packaging digit.
+ruff==0.17.6 \
+    --hash=sha256:9fbddc08577592e283c265d865e0182de6e33db185494db7b06290d989d888e5 \
+    --hash=sha256:aa3b08254a732acba246891089a152c47c5733dc36b8ecb76ce8602f8326e5e4
+shellcheck-py==0.11.0.1 \
+    --hash=sha256:6b88d0a244c82ed07e06a53e444da841f69330ca59ae15d4a66c391655dae7a0 \
+    --hash=sha256:1b274df81de5b000ff78db433e7328b87e52e3c38481c60f8e488c3095beef05

@@ -22,7 +22,9 @@ and its allow-lists from the pull request's own checkout, so review any change t
 files or `tools/leak-history-accepted.txt` by hand. The unit and lane jobs compare each suite's skip count to the one
 measured on that runner (`CI_EXPECT_UNIT_SKIPS`, `CI_EXPECT_LANE_SKIPS` in `ci.yml`): when you add a test that skips on
 one platform, update the count in the same pull request. `CI_SUITES_SKIP=lane` leaves out the lane suite when another
-session holds the lane lock on your machine.
+session holds the lane lock on your machine. The `lint` suite (`tools/lint.sh`) runs on the Linux job only, with the pinned
+ruff and shellcheck installed from `tools/lint-requirements.txt` and `CI_REQUIRE_LINT=1`, so a missing tool fails there; on a machine
+without them `sh tools/ci-suites.sh` prints `suite: lint skipped (...)`, which is not a pass.
 
 ## Releases
 

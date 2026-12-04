@@ -1,0 +1,8 @@
+# Lint for the Python the repo ships (tools/lint.sh runs it; tools/pyfiles.py names the files, bin scripts included).
+target-version = "py39"
+
+[lint]
+# F: pyflakes, E9: syntax and I/O errors, B: bugbear, RUF100: a `noqa` that suppresses nothing is itself a finding.
+select = ["F", "E9", "B", "RUF100"]
+# B904: the CLIs catch an error and print one line; the exception chain is never shown, so `raise ... from` adds nothing.
+ignore = ["B904"]
