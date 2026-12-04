@@ -191,7 +191,7 @@ run "$TMP/hdr_priv" --history
 expect "a private pattern on the line after a header-shaped message line is caught" 1
 unset LEAK_PATTERNS_PRIVATE
 # The indent that keeps message lines apart from diff lines must not disturb an empty message or a message line that
-# already starts with spaces.
+# already starts with spaces. The six-space header case guards against widening the header test to leading spaces.
 new_repo msg_empty
 printf '%s\n' "$MAIL" > "$TMP/msg_empty/e.txt"
 (cd "$TMP/msg_empty" && git add -A && git commit -q --allow-empty-message -m "")
@@ -201,10 +201,11 @@ expect "a commit with an empty message still has its diff scanned" 1 "$MSG_EMPTY
 new_repo msg_deep
 printf '%s\n' "$PRIV_WORD" > "$TMP/msg_deep.private"
 (cd "$TMP/msg_deep" && git commit -q --allow-empty --cleanup=verbatim -m "docs: note" -m "      $PRIV_WORD later")
+MSG_DEEP_SHA=$(sha12 "$TMP/msg_deep")
 LEAK_PATTERNS_PRIVATE="$TMP/msg_deep.private"
 export LEAK_PATTERNS_PRIVATE
 run "$TMP/msg_deep" --history
-expect "a message line with six leading spaces is still scanned" 1
+expect "a message line with six leading spaces is still scanned, at the message" 1 "$MSG_DEEP_SHA:message"
 unset LEAK_PATTERNS_PRIVATE
 new_repo msg_deephdr
 (cd "$TMP/msg_deephdr" && git commit -q --allow-empty --cleanup=verbatim -m "docs: note" -m "$(printf '      %s\n%s' "$HDR_EXCL" "$MAIL")")
