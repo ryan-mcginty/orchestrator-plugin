@@ -54,7 +54,7 @@ jobs:
         env:
           CI_REQUIRE_PY: "3.9"
           CI_REQUIRE_LINT: "1"
-          CI_EXPECT_UNIT_SKIPS: "6"
+          CI_EXPECT_UNIT_SKIPS: "8"
           CI_EXPECT_LANE_SKIPS: "2"
         run: |
           set -eu

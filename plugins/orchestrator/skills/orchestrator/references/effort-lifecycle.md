@@ -34,7 +34,8 @@ While `online`, in this order:
 7. **Questions:** withdraw every open one (`orch-questions withdraw <id> --dir <records> --token <yours> --reason
    "effort closed"`), act on every answered or orphan-withdrawn one (`orch-questions acted`), then run your
    backend's mark step if it has one.
-8. **Inbox:** `orch-inbox list` prints nothing, and every item you claimed is `done`.
+8. **Inbox:** `orch-inbox list` prints nothing, and every item you claimed is `done`. A peer item that lands after
+   this: claim it, mark it done, retry the close; it needs no action.
 9. **Final report,** written to the records folder and sent to your partner: what each step found, the kept seats, and
    that a session on an older plugin reads a closed address as unreadable until it restarts (every other orchestrator on
    this machine restarts, or expects that). It ends with the exact commands for your own workspace (your own branch's
@@ -57,7 +58,7 @@ your partner's word only.
 
 **A domain whose orchestrator is already gone** still reads `online`. On your partner's word, a new session boots onto
 it with `orch-boot` (a new token; read its WARNING lines out), runs the steps above that still apply, and sets
-`closed`. Never touch another pool's records folder without its own partner's word.
+`closed`. Never touch another pool's records folder without its own partner's word; the one exception is an inbox item written through `orch-notify`, and the only message is the doorbell line it prints, to that effort's orchestrator, never its seats. The scope file stays in the records folder; a closed address already stops deliveries.
 
 ## Renaming the domain
 

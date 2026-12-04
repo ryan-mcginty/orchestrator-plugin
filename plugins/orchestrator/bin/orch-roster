@@ -25,7 +25,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, roster
+from orchlib import address, notify, roster
 
 
 class Usage(Exception):
@@ -74,13 +74,18 @@ def edit(records, args):
     """Read, change and write the roster under the records lock. Returns the exit code."""
     with address.locked(records):
         r = roster.read(records) or roster.Roster()
+        peer_from = ""
         cmd = args.cmd
         if cmd == "me":
             roster.me(r, args.name, args.terminal, args.workspace, args.pane)
         elif cmd == "add":
-            roster.add(r, args.name, kv(args.fields))
+            fields = kv(args.fields)
+            roster.add(r, args.name, fields)
+            peer_from = fields.get("from", "")
         elif cmd == "set":
-            roster.set_seat(r, args.name, kv(args.fields))
+            fields = kv(args.fields)
+            roster.set_seat(r, args.name, fields)
+            peer_from = fields.get("from", "")
         elif cmd == "retire":
             fields = kv(args.fields)
             extra = set(fields) - {"archived"}
@@ -104,6 +109,9 @@ def edit(records, args):
                 roster.pr_remove(r, args.number, fields.get("repo"))
         roster.check_edit(r)
         roster.write_locked(records, r)
+    if peer_from and notify.is_peer_label(peer_from):
+        sys.stderr.write("orch-roster: warning: from=%s starts with `%s`, the label of a peer finding in the inbox; a "
+                         "seat's reports would read as a peer's. Pick another name\n" % (peer_from, notify.PEER_PREFIX))
     return 0
 
 
