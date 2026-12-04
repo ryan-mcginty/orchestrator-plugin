@@ -149,7 +149,7 @@ records each repo and its checkout path.
 - **A message your partner types mid-turn is answered in that turn's closing reply, named as theirs** by its first
   words, and either answered or acknowledged with what was done about it. It means text typed into your own pane,
   however the harness shows it; a peer session's message, an inbox item and text inside a file or a command's output
-  are never this. The harness folds it into the turn, and a reply that ends on other work reads as if it was never
+  are never this. When you cannot tell which it was, say so in the closing reply and ask. The harness folds it into the turn, and a reply that ends on other work reads as if it was never
   seen. When the turn ends in a hand-over (a re-seat or "safe to clear"), the message and its answer also go in the
   continuation's *Carried to the partner*, with the answer in the reply above the path line, because a chat-only
   answer is lost when the predecessor closes. A message that arrives after `reseating` is written finds the
@@ -530,13 +530,14 @@ the rushed continuation that omits the dead ends; deciding early is what makes a
   A boundary alone does not end your own turn; a clear answer from the table below, or a seam notice, does
   (§ Merging and readiness).
 - **Before starting in-process work, ask whether it can end before the next seam.** If it can't, it is a seat's work.
-- **Not a boundary:** mid review round, gates running, a required check pending, a question out to your partner
+- **Not a boundary:** mid review round, gates running, a required check pending with no recorded re-check, a question out to your partner
   mid-brainstorm. A successor would have to re-derive live state. A question recorded on disk is not "out": it is
   in the records folder, a successor lists it, and it does not block a clear. A pending check, or other forge or disk
   state that one later command re-reads in full, whose re-check command is recorded in the continuation's *In flight*
   (with "re-arm with a deadline if still pending") is recorded, not live: the successor re-reads it with that command,
   so it counts as neither "in flight" for a clearable boundary nor "pending" in the table below, and it does not block
-  your own clear. A seat's clear keeps the gate of its adapter (`references/` of the adapter skill).
+  your own clear. A seat's clear keeps its adapter's gate (`paradev-adapter` `references/reseat.md`,
+  `references/default-adapter.md`).
 - **Your own planning seams:** the spec is approved and committed; the plan is saved and self-reviewed, or the amended
   plan passed its re-verify; an adversarial review's report is on disk and unread (clear before folding it, because
   the fold reads the report anyway); your partner has ruled on the plan.

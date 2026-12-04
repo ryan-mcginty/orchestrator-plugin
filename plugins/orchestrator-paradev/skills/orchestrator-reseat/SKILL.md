@@ -39,22 +39,24 @@ and a blocking question is not sent until a successor is online. Nothing is lost
 3. Your continuation lints clean (`orch-continuation-lint --kind orchestrator`), written after your last `done`. `WARN`
    lines do not count: `OK` with `WARN` lines is clean.
 
-**You may not make the gate hold by force.** Any task that looks hung is still running. Stopping one that is not a
-recorded watch, killing it or declaring it absent so that you can fire hides a state your successor needs. A hung task
-that is not a recorded watch means: **hold, and tell your partner**, with what it was doing and since when. While you hold, start nothing new. If the task ends on its own
-while you still have room, the gate holds and you fire then.
+**You may not make the gate hold by force.** Any task that looks hung is still running. Stopping, killing or declaring
+absent any task that is not a recorded watch, so that you can fire, hides a state your successor needs. A hung task
+that is not a recorded watch means: **hold, and tell your partner**, with what it was doing and since when. While you
+hold, start nothing new. If the task ends on its own while you still have room, the gate holds and you fire then.
 
 **A recorded watch may be stopped before you fire, hung or alive.** A recorded watch is a task that meets (a)-(d),
 judged from the command you launched and can quote, never from how the task looks: (a) it is one whole command, with
 no step after the wait that acts (no `&& gh pr merge`, no `&& orch-notify`); (b) everything it would report is a level
 that one later command re-reads from the forge or disk, or its baseline is in a state file on disk (`orch-pr-watch
---watch` qualifies; an in-process "new since" or "flips" loop does not); (c) it changes nothing but its own state file
+--watch` qualifies; a loop that holds its baseline in memory, such as "new since" or "flips", does not); (c) it changes nothing but its own state file
 and log, takes no lane and is not a subagent; (d) before stopping it you read its output so far and record what it
-already saw. Then, in this order: stop it; in a later tool call confirm that the stop returned success and `ps` shows
-no process of its command (for `orch-pr-watch`, also that a read of the PR shows `watch=` not running); write the
+already saw. Then, in this order: stop it with `TaskStop`; in a later tool call confirm that it returned success and
+`ps` shows no process of its command (for `orch-pr-watch`, also that a read of the PR shows `watch=exited ...`, not
+`running` or `silent`; `unrecorded` proves nothing); write the
 continuation's *In flight* (what was watched, the re-check command, "re-arm with a deadline if still pending", what it
-had already reported); lint; fire. A task stopped this way sends no turn-starting exit notification
-(`docs/platform-notes.md` § Waits and wakes), so there is nothing to wait for. Your reply says it was stopped and names
+had already reported); lint; fire. A task stopped with `TaskStop` was observed to send no turn-starting exit
+notification (`docs/platform-notes.md` § Waits and wakes); if a turn starts anyway, act on nothing and say you are
+re-seated. Your reply says it was stopped and names
 the re-check. Reason: the successor re-reads the result (`orchestrator` § Planning the clear), so stopping it loses
 nothing, while holding idles the effort until it ends.
 

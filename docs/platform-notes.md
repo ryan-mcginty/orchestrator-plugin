@@ -362,9 +362,9 @@ Probed with scratch sessions (Claude Code 2.1.332, `claude-sonnet-5-5`, launched
   begins `date; sleep N` was not.
 - A session waiting on its own task shows it on screen: the done line ends "· 1 shell still running" (or "1 monitor
   still running") and the footer reads "· 1 shell · ↓ to manage" (observed).
-- A background Bash call and a Monitor stopped with `TaskStop` left no child process (`ps` empty on the next call,
+- Probed on Claude Code 2.1.337 (the bullets above are from 2.1.332): a background Bash call and a Monitor stopped with `TaskStop` left no child process (`ps` empty on the next call,
   controls shown before the stop), and neither sent an exit notification that started a turn in the next 8 minutes
-  (observed once each, Claude Code 2.1.337; a task that exits on its own does notify, above).
+  (observed once each; a task that exits on its own does notify, above).
 
 ## Archiving and the sidebar (probed and read)
 

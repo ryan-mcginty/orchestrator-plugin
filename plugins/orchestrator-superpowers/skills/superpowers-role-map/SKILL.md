@@ -36,15 +36,15 @@ yourself; here are the parts I will hold you to") and does not restate its steps
 ## Brainstorm questions
 
 Every question the brainstorm asks goes the way `orch-questions how` says (`orchestrator` § Surfacing a decision), one
-question per turn and never batched, because each builds on the last answer (the exception to the core's batching).
-With seats running, tell your partner once that `/orch-ask form` makes the brainstorm conversational, at the cost that
+question per turn and never batched, because each builds on the last answer (the exception to the core's batching of non-blocking decisions, `orchestrator` § Surfacing a decision).
+With seats running, tell your partner once (unless a `mode:` note already did) that `/orch-ask form` makes the brainstorm conversational, at the cost that
 nothing watches the seats while a form is open, and that `/orch-ask auto` switches back when the brainstorm ends; the
 mode stays theirs.
 
 An open question ("why do you want this?") still needs 2-4 options on disk and in the form. Offer the two or three
 readings you think most likely, label them as guesses, and say in the description that your partner may answer in
 their own words (the form's free-text choice; on disk the answer is recorded with `orch-questions answer --choice
-<text> --other`). This is the one place the preset overrides the brainstorm's rule against example answers: neither
+<text> --other`). This preset requires the options even where the brainstorm would give none: neither
 the form nor a question file can hold a question with no options.
 
 ## Precedence
