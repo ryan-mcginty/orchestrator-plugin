@@ -68,7 +68,7 @@ The rules are in `CLAUDE.md` § Code standards. This table says what fails when 
 | --- | --- | --- |
 | Stdlib only, 3.9 syntax | `test_stdlib_only` (the file set comes from `tools/pyfiles.py`) | 3.9 runtime behaviour (a call that exists only on a newer Python) is caught only by the unit suite under `CI_REQUIRE_PY=3.9`. Python embedded in shell (`tools/acceptance.sh`, `tools/ci-suites.sh`) is outside the walk. |
 | Python and shell lint | the `lint` suite (`tools/lint.sh`, pins in `tools/lint-requirements.txt`) | It runs where the pinned tools are installed; elsewhere it skips, and only `unit-linux` requires it. |
-| Suppressions carry a code and a reason | `tools/lint.sh` | None: the scan runs without the linters. |
+| Suppressions carry a code and a reason | `tools/lint.sh` | The scan runs without the linters, but only over the files `tools/lint.sh` names: a bash script or a shell file outside `tools/` and `plugins/*/tests/` is not scanned. |
 | Reuse before you write | review | No duplicate check in CI, by decision. |
 | Layering: logic in `lib/` | review | Known exceptions that hold logic outside `lib/`: `nx_wait.py`, `orch-own-workspace`, `orch-reseat`. |
 | Tests in the cheapest layer; a guard ships with a planted violation | review | Judgement only. |
