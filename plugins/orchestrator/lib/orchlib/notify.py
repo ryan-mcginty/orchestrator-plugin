@@ -7,6 +7,7 @@ process environment as `env`, so a test (or a caller) never resolves the real re
 import datetime
 import os
 import re
+import shlex
 import time
 
 from orchlib import address, inbox, questioncount, scope
@@ -127,10 +128,14 @@ def send(own_dir, token, about, to, all_, root_arg, env, out):
         if unknown:
             raise address.BadInput("unknown domain(s): %s; the folders under %s are: %s" % (
                 ", ".join(unknown), root, ", ".join(sorted(by_name)) or "none"))
-        if own is not None and own.name in names:
-            raise address.BadInput("%s is the sender's own effort; --to names other efforts" % own.name)
+        selves = [n for n in names if (own is not None and own.name == n) or _same(by_name[n].path, own_dir)]
+        if selves:
+            raise address.BadInput("%s is the sender's own effort; --to names other efforts" % ", ".join(selves))
         chosen = [by_name[n] for n in names]
-    own_addr = address.read(own_dir)
+    try:
+        own_addr = address.read(own_dir)
+    except (address.BadInput, ValueError) as exc:  # an unreadable address (not UTF-8, say) is bad input, not a crash
+        raise address.BadInput("the sender's own address is unreadable: %s" % _why(exc))
     address.require_holder(own_addr, token)  # read-only; refuses before any write
     body_head = _header(own_name, own_dir, own is not None, own_addr).encode("utf-8")
     data = body_head + finding
@@ -166,7 +171,8 @@ def send(own_dir, token, about, to, all_, root_arg, env, out):
             out(bell)
     if failed:
         out("retry: orch-notify send --dir %s --token <yours> --about %s%s --to %s" % (
-            own_dir, about, " --root %s" % root_arg if root_arg else "", " ".join(failed)))
+            shlex.quote(own_dir), shlex.quote(about), " --root %s" % shlex.quote(root_arg) if root_arg else "",
+            " ".join(shlex.quote(f) for f in failed)))
         return EXIT_FAILED
     return EXIT_SKIPPED if skipped else EXIT_OK
 
@@ -210,7 +216,8 @@ def match(own_dir, words, root_arg, env, out, now=None):
     top = rows[0][0] if rows else 0
     picks = [d.name for total, d, _ in rows if total > 0 and total * 2 >= top and d.state != "closed"]
     if picks:
-        out("orch-notify send --dir %s --token <yours> --about <file> --to %s" % (own_dir, " ".join(picks)))
+        out("orch-notify send --dir %s --token <yours> --about <file> --to %s" % (
+            shlex.quote(own_dir), " ".join(shlex.quote(x) for x in picks)))
     else:
         out("no effort scored above 0: nothing to confirm")
     return EXIT_OK

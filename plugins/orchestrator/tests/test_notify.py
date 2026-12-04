@@ -193,6 +193,34 @@ class Send(NotifyCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(len(self.items(self.own)), 1)
 
+    def test_to_a_symlink_of_own_is_refused(self):
+        link = os.path.join(self.root, "alias")
+        os.symlink(self.own, link)
+        proc = self.send("--to", "alias")
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertEqual(self.items(self.own), [])
+
+    def test_unreadable_own_address_is_bad_input_not_a_crash(self):
+        with open(os.path.join(self.own, "ORCHESTRATOR"), "wb") as fh:
+            fh.write(b"own-orch\nstate: online\nref: \xff\xfe\n")
+        proc = self.send("--to", "a")
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(self.items(self.a), [])
+
+    def test_retry_line_quotes_paths_with_spaces(self):
+        spaced = os.path.join(self.tmp, "a finding.md")
+        shutil.copy(self.about, spaced)
+        out = []
+
+        def boom(records, seat, data, log=None):
+            raise OSError("disk full")
+
+        with mock.patch.object(notify.inbox, "write_item", boom):
+            code = notify.send(self.own, TOKEN, spaced, ["a"], False, self.root, self.env, out.append)
+        self.assertEqual(code, 4)
+        self.assertIn("--about '%s'" % spaced, out[-1])
+
     def test_send_closed_skipped_exit_1(self):
         proc = self.send("--to", "a", "shut")
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)

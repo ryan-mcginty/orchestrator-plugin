@@ -115,6 +115,14 @@ class Read(ScopeCase):
         s = scope.read(self.tmp)
         self.assertIsNotNone(s)
 
+    def test_unfilled_template_warns_and_counts_for_nothing(self):
+        self.put(scope.template("dom"))
+        s = scope.read(self.tmp)
+        self.assertEqual(len(s.warnings), 5, s.warnings)
+        self.assertIn("placeholder", s.warnings[0])
+        self.assertEqual((s.repos, s.now, s.wants, s.keywords), ([], "", "", []))
+        self.assertEqual(scope.score(s, "none repo findings working name"), (0, []))
+
 
 class Score(ScopeCase):
     def test_spec_example(self):
@@ -143,6 +151,10 @@ class Score(ScopeCase):
         s = self.make(repos=["acme/widgets"])
         self.assertEqual(scope.score(s, "widg")[0], 1)
         self.assertEqual(scope.score(s, "wid")[0], 0)  # under 4 characters
+
+    def test_punctuation_attached_to_a_word_is_dropped(self):
+        s = self.make(now="notify broke", keywords=["widgets"])
+        self.assertEqual(scope.score(s, "(notify) broke. widgets,")[0], 1 + 1 + 2)
 
     def test_short_words_and_stopwords_score_zero(self):
         s = self.make(now="the theme for the release", wants="for the team")

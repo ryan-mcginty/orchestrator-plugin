@@ -155,6 +155,15 @@ class ParseTests(Records):
         res = self.run_cli("add", "m", "from=f")
         self.assertEqual(res.stderr, "")  # control: an ordinary name warns nothing
 
+    def test_set_warns_on_a_peer_labelled_from_and_a_refused_edit_does_not(self):
+        self.put("seat name=n from=f\nseat name=m from=g\n")
+        res = self.run_cli("set", "n", "from=peer-x")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("warning", res.stderr)
+        res = self.run_cli("set", "m", "from=peer-x")  # a clash: the edit is refused, so nothing to warn about
+        self.assertEqual(res.returncode, 3)
+        self.assertNotIn("warning", res.stderr)
+
     def test_missing_file_reads_none_and_check_exits_2(self):
         self.assertIsNone(roster.read(self.dir))
         res = self.run_cli("check")

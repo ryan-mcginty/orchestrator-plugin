@@ -123,8 +123,6 @@ session on a 200k-window model hits the wall before the soft warning fires. **If
 
 The plugins ship four hooks. None sends anything over the network, and none edits a settings file.
 
-One command writes outside the sender's own records folder: `orch-notify send` writes an inbox item into the records folder of each other effort it is told to reach, under the records root. It sends no message and nothing over the network; `orch-notify match` and `scope` only read.
-
 | Hook | Runs | Reads | Writes |
 | --- | --- | --- | --- |
 | Context seam (core) | after every tool call (`PostToolUse`) | the hook's input; the last 1 MiB of the session's transcript, only to find the newest input-token count (if that tail holds no usable entry it falls back to reading the whole transcript, and it keeps only the count); the plugin's own `plugin.json` for the thresholds; Claude Code's settings files, to see whether a hand-installed seam hook exists and whether auto-compact is on, and the first 256 KiB of any file a configured hook command names, to recognise a seam script | empty marker files under `${CLAUDE_PLUGIN_DATA}/seam` (under `$TMPDIR/orchestrator-seam`, or `/tmp/orchestrator-seam` if `TMPDIR` is unset, when the plugin data variable is unset): one per session per 20k-token tier, so a tier warns once, and one per session per configuration notice. It never stores transcript text |
@@ -136,6 +134,10 @@ The resume pointer itself is written by `orch-resume-pointer set` (a command a s
 file under `${CLAUDE_PLUGIN_DATA}/pointers`, named by a hash of the project directory. It holds the continuation file's
 path, the project directory and a creation time. Continuation files are written where the session is told to put them,
 by default outside the worktree under the plugin data directory, and are never committed.
+
+### The one command that writes into other folders
+
+`orch-notify` is a command, not a hook. `orch-notify send` writes an inbox item into the records folder of each other effort it is told to reach, under the records root. It sends no message and nothing over the network; `orch-notify match` and `scope` only read.
 
 ## Setup
 

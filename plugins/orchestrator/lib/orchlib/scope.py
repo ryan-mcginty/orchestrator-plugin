@@ -88,6 +88,10 @@ def read(records):
         if key != "repo" and key in seen:
             raise ScopeError("%s line %d: `%s` appears twice" % (SCOPE_FILE, n, key))
         seen.add(key)
+        if value.startswith("<") and value.endswith(">"):  # the template's placeholder, never filled in
+            s.warnings.append("%s line %d: `%s` is still the template's placeholder and counts for nothing" % (
+                SCOPE_FILE, n, key))
+            continue
         if key == "repo":
             if value.casefold() != NO_REPO and value:
                 s.repos.append(value)
@@ -131,6 +135,7 @@ def _tokens(text):
 def query_words(text):
     words, seen = [], set()
     for w in re.split(r"[\s,]+", text.casefold()):
+        w = w.strip(".;:!?()[]{}\"'`")  # punctuation attached to a word is not part of it
         if len(w) >= MIN_WORD and w not in seen:
             seen.add(w)
             words.append(w)
