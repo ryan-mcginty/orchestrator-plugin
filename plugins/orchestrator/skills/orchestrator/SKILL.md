@@ -175,7 +175,7 @@ way, and what each note on the `footer:` or `mode:` line asks you to tell your p
   question with `orch-questions add --dir <records> --token <yours> --file <question.json> [--blocking] --context
   "<what each answer unblocks, with pointers>"`. The file holds the form's own shape, one question per file: a
   `question` ending in `?`, a `header` of 1-12 characters, 2-4 `options` each with a `label` and a `description`, no
-  label repeated and no comma in a label of a pick list. `add` prints any refusal (exit 2) and, on success, the steps after it: keep the
+  label repeated and no comma or edge space in a label of a pick list. `add` prints any refusal (exit 2) and, on success, the steps after it: keep the
   prose mirror and **end the turn**. Never sit waiting for the answer.
 - `disk+notify`: the same, then the notify step `add` prints. It applies when the question blocks, or the footer is
   not showing.
