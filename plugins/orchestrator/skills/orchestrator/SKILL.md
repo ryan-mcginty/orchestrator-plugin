@@ -217,7 +217,10 @@ them either stalls work or hands back what is yours.
 
 - **Every hand-back is a checkpoint.** When anything waits on your partner, stop and put each item in the form, one
   question per item, each with real options. Never end a report with a prose "waiting on you" list: it is read as
-  information, not as questions.
+  information, not as questions. Before a reply ends, read it for any sentence saying your partner must approve,
+  answer or decide: each names an open question's header from `orch-questions list`, or is a form question in this
+  same reply, or is cut. A question already open is named, not re-formed, and a sentence asking whether to proceed is
+  cut, not asked.
 - **Re-check that each item is still open** before forming it. A list copied from memory or an old continuation goes
   stale.
 - **More than four items:** send a second form. The form holds at most four questions; never bundle several items
