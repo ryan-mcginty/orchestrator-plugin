@@ -1475,24 +1475,25 @@ class WatchSignalTests(WatchCase):
             self.assertEqual((w["trigger"], w["exited"] is not None), ("STOPPED", True), sig)
 
     def test_signal_handler_does_not_deadlock(self):
-        # the handler only raises; the record is written after unwinding. Hold the state lock from here so the
-        # watcher is blocked on it, then signal it: it must stop, and finish once the lock is free.
+        # Signalled while another process holds the state lock, the watcher stops and finishes once the lock is free.
+        # The first line is written after the handlers are installed, so the signal cannot land before them; the exit
+        # record needs the lock, so the watcher cannot have exited while we hold it.
         import fcntl
         self.quiet()
-        lock_path = os.path.join(self.state, "pr-watch.lock")
-        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        proc = self.spawn()
+        proc = self.spawn("--rearm")
+        self.addCleanup(lambda: (proc.kill(), proc.wait(), proc.stdout.close(), proc.stderr.close()))
+        self.assertIsNotNone(self.first_line(proc), "no first line: the handlers may not be installed")
+        fd = os.open(os.path.join(self.state, "pr-watch.lock"), os.O_RDWR | os.O_CREAT, 0o644)
         try:
-            time.sleep(1.5)
-            self.assertIsNone(proc.poll())  # blocked on our lock
+            fcntl.flock(fd, fcntl.LOCK_EX)
             proc.send_signal(signal.SIGTERM)
             time.sleep(0.5)
+            self.assertIsNone(proc.poll())  # its exit record is waiting on our lock
         finally:
             os.close(fd)  # releases the lock
         self.assertEqual(proc.wait(timeout=20), 143)
-        proc.stdout.close()
-        proc.stderr.close()
+        w = self.store().load()["watch"]
+        self.assertEqual((w["trigger"], w["exited"] is not None), ("STOPPED", True))
 
 
 # --- a permanent `gh` failure ends the watch at once -----------------------------------------------------------------
