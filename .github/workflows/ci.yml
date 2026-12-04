@@ -180,7 +180,7 @@ jobs:
       - name: Install the Claude Code CLI (pinned)
         run: |
           set -eu
-          npm install -g @anthropic-ai/claude-code@2.1.335
+          npm install -g @anthropic-ai/claude-code@2.1.337
           claude --version
       # acceptance.sh refuses a config dir that is also the exported CLAUDE_CONFIG_DIR, so none is exported.
       - name: Acceptance without a session
