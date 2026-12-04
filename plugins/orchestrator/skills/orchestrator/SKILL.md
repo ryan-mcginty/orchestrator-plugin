@@ -53,12 +53,12 @@ The default reading list is `CLAUDE.md`, every doc it marks required, and `CONTR
 
 **In an effort that spans repos,** "the profile", "the personal file", "this repo" and "the project's standards" mean
 the seat's repo, and items 1 and 3 are read once per repo, before its first dispatch and after every clear. Take
-another repo's profile from a checkout on this machine (no checkout: ask your partner): `git -C <checkout> fetch`
-(the only write there), then the `cat-file`/`show` form above with `-C <checkout>` and the remote and default branch
-`orch-profile-detect --cwd <checkout>` names, never a fixed `origin` (its `--personal-path` and `--effective` take
-`--cwd` too; `--effective` reads that working tree first, so it can differ from the default branch's copy). A
-subagent may return the review row and bar verbatim to a file. Your continuation records each repo and its checkout
-path.
+another repo's profile from a checkout on this machine (no checkout: ask your partner). `orch-profile-detect --cwd
+<checkout>` names its remote and default branch, never a fixed `origin`: run `git -C <checkout> fetch <that remote>`
+(the only write there), then the `cat-file`/`show` form above with `-C <checkout>`. The detect command's
+`--personal-path` and `--effective` take `--cwd` too; `--effective` reads that working tree first, so it can differ
+from the default branch's copy. A subagent may return the review row and bar verbatim to a file. Your continuation
+records each repo and its checkout path.
 
 ## The boundary
 
