@@ -217,7 +217,8 @@ orchestrator's window on what a path buys free.
     writes `<records>/watch/`: the one write a seat makes in the records folder outside the inbox.
 - **A pipe is a wrapper: `cmd | tail` reports `tail`'s status.** Run every gate with its output redirected to a file
   and its own status captured (`cmd > gate.log 2>&1; echo EXIT=$?`), then read the whole file and report the path. A
-  hook's or a build's real error is usually in the middle of its output, above the summary, where `tail` cuts it off.
+  hook's or a build's real error is usually in the middle of its output, above the summary, where `tail` cuts it off. **When you relay a failure, relay the first error in the log, not the loudest:** the first
+  error is the cause, and what follows it is often noise it set off.
   **The file is also the only copy of a failure that may not recur.**
 - **For every behaviour fix, revert it, run its test, watch a named test fail, then restore.** A fix with several
   parts: revert each part on its own. A part no test notices is untested or unneeded, and you can't tell which by

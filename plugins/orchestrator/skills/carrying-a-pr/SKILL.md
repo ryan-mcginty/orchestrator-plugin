@@ -211,7 +211,8 @@ merges, by its own seat.**
 
 If the repo merges through a queue, a PR that is queued is not merged.
 
-- **Only `mergedAt` means merged.** A queued PR reads open, clean and approved.
+- **Only `mergedAt` means merged.** A queued PR reads open, clean and approved, and the PRs ahead of it in the queue change the base its merge
+  lands on.
 - **What a push does to a queued PR depends on the forge and its queue settings** (some eject it, some refuse the
   push), and the profile's `merge-queue` item under *PR and tracker rules* records whether the repo uses a queue. Read
   the queue entry before you route any change to a queued PR: the change goes to the orchestrator first, and taking
