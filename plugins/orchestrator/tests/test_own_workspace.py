@@ -14,6 +14,7 @@ The `*-real.txt` fixtures are sanitised too: invented names and wording at the o
 times shifted by one constant offset. Every other screen is an edit of `finished.txt` (or of `running.txt`: `running-spinner-only.txt` has its
 footer text removed). Each carries the placeholder `@@CONTINUATION@@`, which the test replaces.
 """
+import atexit
 import calendar
 import json
 import os
@@ -161,16 +162,9 @@ class OwnCase(unittest.TestCase):
         with open(self.cont, "w", encoding="utf-8") as fh:
             fh.write(text)
 
-    def world(self, prev=PREV, panes=None, sessions=None, reads=None, me=None, name="example-orchestrator",
-              tags="example", since=SINCE, state="online", handover_since="follow"):
-        self.put("workspaces.json", [{"id": WS, "name": name, "tags": tags, "worktreePath": self.tmp}])
-        self.put("panes.json", panes if panes is not None else
-                 layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)]]))
-        self.put("terminals.json", {"sessions": sessions if sessions is not None else
-                                     [session(OWN), session(PREV)]})
-        self.put("reads.json", reads or {})
-        shutil.rmtree(self.dir)
-        os.mkdir(self.dir)
+    address_dirs = {}  # prev -> a records dir holding the address the CLI wrote for it (removed at exit)
+
+    def build_address(self, prev):
         if prev:
             # a real hand-over: a predecessor goes reseating naming its terminal, then this token goes online over it
             # (the one write that stamps handover_since)
@@ -185,6 +179,27 @@ class OwnCase(unittest.TestCase):
             argv = [sys.executable, os.path.join(CORE_BIN, "orch-inbox"), "address", "set", "--dir", self.dir,
                     "--token", "t" * 32, "--epoch", "0", "--state", "online", "--name", "example-1"]
             self.assertEqual(subprocess.run(argv, capture_output=True, text=True, env=self.env).returncode, 0)
+
+    def world(self, prev=PREV, panes=None, sessions=None, reads=None, me=None, name="example-orchestrator",
+              tags="example", since=SINCE, state="online", handover_since="follow"):
+        self.put("workspaces.json", [{"id": WS, "name": name, "tags": tags, "worktreePath": self.tmp}])
+        self.put("panes.json", panes if panes is not None else
+                 layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)]]))
+        self.put("terminals.json", {"sessions": sessions if sessions is not None else
+                                     [session(OWN), session(PREV)]})
+        self.put("reads.json", reads or {})
+        shutil.rmtree(self.dir)
+        # The address the CLI writes is the same for a given `prev` (the callers below overwrite `since:`, `state:` and
+        # `handover_since:` themselves), so the three `orch-inbox` runs happen once per `prev` and later worlds copy it.
+        cached = OwnCase.address_dirs.get(prev)
+        if cached is None:
+            os.mkdir(self.dir)
+            self.build_address(prev)
+            holder = tempfile.mkdtemp(prefix="own-address-")
+            cached = OwnCase.address_dirs[prev] = os.path.join(holder, "records")
+            shutil.copytree(self.dir, cached)
+        else:
+            shutil.copytree(cached, self.dir)
         self.set_address(since=since, state=state, handover_since=handover_since)
         try:  # the hand-over window also judges the stamp's age: pin the clock two minutes after it
             self.now = calendar.timegm(time.strptime(since, "%Y-%m-%dT%H:%M:%SZ")) + 120
@@ -1701,6 +1716,14 @@ class OwnCase(unittest.TestCase):
         lines = self.out(self.run_own("--read-gap", "0", "--session", SESS, env={"CLAUDE_CODE_SESSION_ID": OTHER_SESS}))
         self.assert_hand_closes(lines)
         self.assertTrue([l for l in lines if l.startswith("session:") and SESS in l and OTHER_SESS in l], lines)
+
+
+def _drop_cached_addresses():
+    for path in OwnCase.address_dirs.values():
+        shutil.rmtree(os.path.dirname(path), ignore_errors=True)
+
+
+atexit.register(_drop_cached_addresses)
 
 
 if __name__ == "__main__":
