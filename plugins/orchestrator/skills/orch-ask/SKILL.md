@@ -28,6 +28,6 @@ mode in one line, and ends. Ask nothing.
      question blocks or the footer is not showing.
    - `footer`: on disk with the footer row, plus one notification when the question blocks or the footer is not
      showing; the form only when no seat is running and the footer is not showing.
-   - `form`: always the form, even with seats running, so nothing watches the seats while a form is open.
+   - `form`: always the form, even with seats running, so nothing watches the seats while a form is open (a to-do of your partner's is still filed on disk).
 4. **Exit 3** from the command repeats step 1's answer (it names the session that holds the address); exit 2 says
    what it printed. Neither changes anything.

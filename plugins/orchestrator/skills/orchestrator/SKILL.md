@@ -202,7 +202,7 @@ way, and what each note on the `footer:` or `mode:` line asks you to tell your p
   asking by form. The merge hand-off, a mode switch and the footer snippet are not this case: they follow `how` or stay
   prose, and so do the commands that close out an effort. On "Later", re-file it as a new question in the same turn you
   read the answer (an answered question stays in `list` but the footer counts only open ones), then mark the old one
-  `acted`.
+  `acted`. File it before any form in the same reply, and with `--blocking` only when owned work waits on it.
 - At every boundary, withdraw the questions that are no longer open (`orch-questions withdraw <id> --dir <records>
   --token <yours> --reason <why>`), and re-check before forming. After a clear, `orch-questions list` is the list; a
   continuation names the command, not copies.
@@ -220,9 +220,9 @@ them either stalls work or hands back what is yours.
 - **Every hand-back is a checkpoint.** When anything waits on your partner, stop and put each item in the form, one
   question per item, each with real options (a to-do goes to disk, see Which path). Never end a report with a prose "waiting on you" list: it is read as
   information, not as questions. Before a reply ends, read it for any sentence saying your partner must approve,
-  answer, decide or do something: each names an open question's header from `orch-questions list`, or is a form question in this
-  same reply, or is cut. A question already open is named, not re-formed, and a sentence asking whether to proceed is
-  cut, not asked.
+  answer, decide or do something: each names an open question's header from `orch-questions list` (on the form path, an item under *Carried to the partner*), or is a form question in this
+  same reply, or is cut. A question already open on disk is named, not re-formed (outside `/orch-questions`), and a sentence asking
+  whether to proceed, whether the plan is good, or about anything already yours is cut, not asked.
 - **Re-check that each item is still open** before forming it. A list copied from memory or an old continuation goes
   stale.
 - **More than four items:** send a second form. The form holds at most four questions; never bundle several items
