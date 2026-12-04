@@ -196,11 +196,13 @@ way, and what each note on the `footer:` or `mode:` line asks you to tell your p
   those questions the form is used only when `how` says `form`: a prose question is re-pasted in report after report
   and is answered only once it is a form or a disk question.
 - **One case goes to disk in every mode, `form` included: a to-do that is your partner's to do** (an action in an app,
-  a sheet run on another machine) **and carries no decision.** File it as a question with options such as Done / Skip /
-  Later, because a to-do in chat or in a form scrolls away and leaves no record. This is the stated exception to "you
-  never choose a way to ask yourself" and to `form` always asking by form. The merge hand-off is not this case: it
-  follows `how`. On "Later", do not mark it `acted`: an answered question stays in `list`, but the footer counts only
-  open ones, so re-file it as a new question at the next checkpoint and then mark the old one `acted`.
+  a sheet run on another machine) **that your work or the record waits on, and that carries no decision.** File it as
+  a question with options such as Done / Won't do / Later, because a to-do in chat or in a form scrolls away and
+  leaves no record. This is the stated exception to "you never choose a way to ask yourself" and to `form` always
+  asking by form. The merge hand-off, a mode switch and the footer snippet are not this case: they follow `how` or stay
+  prose, and so do the commands that close out an effort. On "Later", re-file it as a new question in the same turn you
+  read the answer (an answered question stays in `list` but the footer counts only open ones), then mark the old one
+  `acted`.
 - At every boundary, withdraw the questions that are no longer open (`orch-questions withdraw <id> --dir <records>
   --token <yours> --reason <why>`), and re-check before forming. After a clear, `orch-questions list` is the list; a
   continuation names the command, not copies.
@@ -216,9 +218,9 @@ them either stalls work or hands back what is yours.
 | Nothing turns on it, or your partner has no choice to make (waiting on a bot or CI; a to-do that is theirs to do is not this row, see Which path) | Report it, or leave it in the record. Asking it turns the form into noise |
 
 - **Every hand-back is a checkpoint.** When anything waits on your partner, stop and put each item in the form, one
-  question per item, each with real options. Never end a report with a prose "waiting on you" list: it is read as
+  question per item, each with real options (a to-do goes to disk, see Which path). Never end a report with a prose "waiting on you" list: it is read as
   information, not as questions. Before a reply ends, read it for any sentence saying your partner must approve,
-  answer or decide: each names an open question's header from `orch-questions list`, or is a form question in this
+  answer, decide or do something: each names an open question's header from `orch-questions list`, or is a form question in this
   same reply, or is cut. A question already open is named, not re-formed, and a sentence asking whether to proceed is
   cut, not asked.
 - **Re-check that each item is still open** before forming it. A list copied from memory or an old continuation goes

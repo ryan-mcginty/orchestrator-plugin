@@ -30,7 +30,7 @@ the footer said questions wait. Rules and commands only; `orchestrator` § Surfa
    reply calls nothing. The question stays open, and a clarification goes back as a new question.
    After the answers are recorded, run your backend's mark step if it has one (a preset may mark your own
    workspace while questions are open). A failed mark is reported once and never blocks acting.
-4. **Act on the answers in this turn,** then `acted` each.
+4. **Act on the answers in this turn,** then `acted` each (a to-do answered "Later" is re-filed as a new question first).
 5. **Other orchestrators.** `orch-questions list --all` lists every domain with open questions (domain, address name
    and state, oldest age; the row's domain is its folder's name, and `list --dir` on that folder gives the ids). Show
    the partner the state and age. Only on their explicit word, run `orch-questions withdraw <id> --dir <that domain>
