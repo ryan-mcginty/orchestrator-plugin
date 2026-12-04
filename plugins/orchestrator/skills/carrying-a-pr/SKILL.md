@@ -192,15 +192,21 @@ merges, by its own seat.**
 - **After any trigger that isn't terminal,** reach readiness again, report, then re-arm on the new head.
 - **A re-seat or a clear ends the watcher.** Record it in the continuation's *In flight* (the PR, the head, the state file and
   the log); the successor starts `--watch` (no `--arm` on the same head) and reads the control line. A watcher that
-  exited while you were idle shows in any read as `watch=exited <TRIGGER> <age> ago`.
+  exited while you were idle shows in any read as `watch=exited <TRIGGER> <age> ago`. That holds for a harness
+  background task. Two watchers can outlive the session: one armed under another state home (without `--dir`), and one
+  the profile's own PR skill runs, which this command never sees. `--watch` already refuses a second watcher in the
+  same state home, so before the successor arms one it reads with its own reader (the default, never
+  `--reader orchestrator`, which is the orchestrator's) and looks at `watch=`, and reads the profile skill's own log.
 
 ## Merge queue
 
 If the repo merges through a queue, a PR that is queued is not merged.
 
 - **Only `mergedAt` means merged.** A queued PR reads open, clean and approved.
-- **A push takes the PR out of the queue.** Read the queue entry before you route any change to a queued PR (and say
-  so when you push to one), because re-queueing it is your partner's.
+- **What a push does to a queued PR depends on the forge and its queue settings** (some eject it, some refuse the
+  push), and the profile's `merge-queue` item under *PR and tracker rules* records whether the repo uses a queue. Read
+  the queue entry before you route any change to a queued PR: the change goes to the orchestrator first, and taking
+  the PR out of the queue is your partner's call, like putting it back.
 - **`orch-pr-watch` confirms a dequeue inside one read, with a `mergedAt` re-check.** The entry can read empty for a
   moment between leaving the queue and the merge landing, and an unsupported field in the query prints an error that a
   naive loop reads as "merged". A dequeue only counts after the baseline was armed (`EJECTED`).
@@ -278,7 +284,7 @@ Match it with `startswith`, not `==`: an exact match against the wrong spelling 
 | No checks listed | Nothing ran; say so |
 | After a rebase | Re-run the gates, then `--force-with-lease`; reviews per the profile's rebase slot |
 | A ready PR | Watch it until `mergedAt` (§ Post-readiness watch) |
-| A queued PR | Only `mergedAt` is merged; a push dequeues; re-queueing is your partner's |
+| A queued PR | Only `mergedAt` is merged; what a push does depends on the forge and queue; dequeuing and re-queueing are your partner's |
 | A conflict | Resolve only when you can say which side is right; otherwise abort and ask |
 | Overwriting the description | Non-empty file, previous body saved to disk |
 

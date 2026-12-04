@@ -143,7 +143,8 @@ records each repo and its checkout path.
   continuation's *Next step* and the turn ends on the hand-over; once a seam notice has landed, start no new
   background task as a wake source (`orchestrator-reseat`'s gate refuses while one runs). The seam notices
   carry window pressure; the rule never overrides them, nor a spend rule in the policy or `CLAUDE.md`.
-- **Before you send a seat a change for a PR, read whether the PR is queued.** A push takes it out of the merge queue
+- **Before you send a seat a change for a PR, read whether the PR is queued.** What a push does to a queued PR depends on the
+  forge and its queue settings, so the change comes to you first and dequeuing is your partner's call
   (`carrying-a-pr` § Merge queue).
 - **If a row of the readiness bar needs your partner's own pass (a UI design look, a database review), get it before
   the PR opens.** Once the change is built and local gates pass, stop the seat, hand over the evidence the row names
