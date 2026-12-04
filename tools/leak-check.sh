@@ -11,7 +11,8 @@
 # scan and in the history scan.
 #
 # --history   also scans every commit message and diff (git log --all -p).
-#             Author and committer emails are not checked. A generic hit listed
+#             Author and committer emails are not checked. A diff line is scanned
+#             without its leading diff marker. A generic hit listed
 #             in tools/leak-history-accepted.txt is dropped.
 # --message F scans only file F, as one commit message (a PR title and body), for
 #             use before a PR is handed off: squash merge writes them into main.
@@ -28,6 +29,7 @@ Scans the tracked and untracked (not ignored) files for owner-identifying conten
 
   --history      also scan every commit message and diff (git log --all -p);
                  author and committer emails are not checked;
+                 a diff line is scanned without its leading +, - or space;
                  a generic hit already on main and listed in
                  tools/leak-history-accepted.txt is dropped (see that file)
   --message FILE scan only FILE, as one commit message (line 1 the title, then the
@@ -243,12 +245,15 @@ if [ "$HISTORY" -eq 1 ]; then
             BEGIN { n = split(ENVIRON["EXCL"], a, "\n"); for (i = 1; i <= n; i++) ex[a[i]] = 1 }
             # GitHub squash-merges append " (#N)" to the subject (the first message line). That is this repo'"'"'s own
             # PR number, not a leak, so exactly one trailing one is dropped from the subject; nothing else is.
-            /^@@COMMIT / { sha = substr($2, 1, 12); where = sha ":message"; skip = 0; subj = 1; next }
+            /^@@COMMIT / { sha = substr($2, 1, 12); where = sha ":message"; skip = 0; subj = 1; indiff = 0; next }
             subj { subj = 0; if (where ~ /:message$/) sub(/ [(]#[0-9]+[)]$/, "") }
             /^diff --git / {
                 i = index($0, " b/"); path = substr($0, i + 3)
-                where = sha ":" path; skip = (path in ex); next
+                where = sha ":" path; skip = (path in ex); indiff = 1; next
             }
+            # Inside a diff the first character is the diff marker (+, - or space), not content: left on, a line
+            # that starts with a dotted decorator reads as an address. One marker is dropped; message lines are not.
+            indiff && /^[-+ ]/ { $0 = substr($0, 2) }
             !skip { print where >> wf; print $0 >> tf }'
 fi
 

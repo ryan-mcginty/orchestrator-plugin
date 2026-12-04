@@ -18,6 +18,7 @@ PRNUM="see #""4321"
 PRIV_WORD="zorb""lax"
 BAD_ID="jdoe""@corp.example"
 GOOD_ID="u+1""@users.noreply.github.com"
+DECO="@py""test.mark.skip"
 
 ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
@@ -64,6 +65,7 @@ expect() { # expect <name> <rc> [substring]
     ok "$name"
 }
 
+sha12() { (cd "$1" && git rev-parse "${2:-HEAD}" | cut -c1-12); }
 commit_all() { (cd "$1" && git add -A && git commit -q -m "$2"); }
 
 # --- 1. clean tree -----------------------------------------------------------
@@ -145,6 +147,35 @@ new_repo histmsg
 (cd "$TMP/histmsg" && git commit -q --allow-empty -m "fix: thing $PRNUM")
 run "$TMP/histmsg" --history
 expect "commit message leak caught by --history" 1
+
+# --- 5a. history: a diff line is scanned without its diff marker ---------------
+# A top-level dotted decorator line reads as an address only through the "+" or "-" the diff puts in front of it.
+new_repo deco_add
+printf '%s\ndef t():\n    pass\n' "$DECO" > "$TMP/deco_add/t.py"
+commit_all "$TMP/deco_add" "test: add a decorated test"
+run "$TMP/deco_add" --history
+expect "an added dotted decorator line passes --history" 0
+new_repo deco_del
+printf '%s\ndef t():\n    pass\n' "$DECO" > "$TMP/deco_del/t.py"
+commit_all "$TMP/deco_del" "test: add a decorated test"
+printf 'def t():\n    pass\n' > "$TMP/deco_del/t.py"
+commit_all "$TMP/deco_del" "test: drop the decorator"
+run "$TMP/deco_del" --history
+expect "a removed dotted decorator line passes --history" 0
+new_repo deco_real
+printf '%s %s\n' "$DECO" "$MAIL" > "$TMP/deco_real/t.py"
+commit_all "$TMP/deco_real" "test: add a line"
+run "$TMP/deco_real" --history
+expect "control: a real address after a decorator on the same line is caught" 1
+new_repo col0
+printf '%s\n' "$MAIL" > "$TMP/col0/a.txt"
+commit_all "$TMP/col0" "docs: add a file"
+COL0_SHA=$(sha12 "$TMP/col0")
+(cd "$TMP/col0" && git rm -q a.txt && git commit -q -m "docs: drop it")
+run "$TMP/col0"
+expect "control: a deleted whole-line address is clean in the tree scan" 0
+run "$TMP/col0" --history
+expect "control: a deleted whole-line address is caught by --history, at its adding commit" 1 "$COL0_SHA:a.txt"
 
 # --- 5b. squash-merge subjects: only a trailing "(#N)" on the subject is allowed in history ---
 SQ="(#""12)"
@@ -242,7 +273,6 @@ BODYHIT="builds on the detector merged in #""19"
 TAB=$(printf '\t')
 # accept <repo> <sha12> <location> <pattern>: append one accepted line.
 accept() { printf '%s\t%s\t%s\t%s\n' "$2" "$3" "$4" "test reason" >> "$1/tools/leak-history-accepted.txt"; }
-sha12() { (cd "$1" && git rev-parse "${2:-HEAD}" | cut -c1-12); }
 
 new_repo acc
 grep '^#' "$HERE/leak-history-accepted.txt" > "$TMP/acc/tools/leak-history-accepted.txt"
