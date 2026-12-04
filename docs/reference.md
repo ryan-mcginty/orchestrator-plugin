@@ -50,8 +50,8 @@ content.
   machine, or a teammate, doesn't have it, and the role-map row then points at nothing. Name a skill the repo commits
   or a plugin ships, or put that line in your personal file.
 - **Two layers per repo.** The committed profile is the team's. Your own overrides for one repo go in the personal file
-  (path above): `- <key>: <text>` items under the same headings, and key lines for per-repo personal choices. A personal
-  line never overrides a team `Rule`; `orch-profile-detect --effective` prints the merged view. Precedence: shared
+  (the path is in the README's [Setup](../README.md#setup)): `- <key>: <text>` items under the same headings, and key
+  lines for per-repo personal choices. `orch-profile-detect --effective` prints the merged view. Precedence: shared
   profile, then your global policy, then the personal file; the last wins, except that a personal line never
   overrides a team `Rule`.
 - Layering when several apply: a profile overrides a preset, and a preset overrides a core default. With no profile the

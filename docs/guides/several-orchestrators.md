@@ -44,7 +44,7 @@ ownership, § The inbox and the address file). A domain whose orchestrator is go
 **Get a finding to another effort.** **[plugin]** The orchestrator that holds its effort writes the finding to a file and
 runs `orch-notify send --to <domain> --about <file> --dir <own records> --token <yours>`. That writes one inbox item
 into each chosen effort's records folder, labelled `peer-<own domain>`, and prints for each receiver the `SendMessage`
-line to send; the script cannot send, so the orchestrator sends each line. The only write into another effort's records
+line to send; the script cannot send, so the orchestrator sends each line. Apart from a withdrawal you ask for (below), the only write into another effort's records
 folder is that item, and the only message is the doorbell line, sent to the other effort's orchestrator, never to its
 seats (`orchestrator` § Seat ownership; `orch-notify` usage). `--all` goes to every effort that is not closed, other than your own, and skips a folder with no address. Efforts
 outside the records root are not reached; a closed effort is skipped. Exit 1 means some receiver was skipped, not that

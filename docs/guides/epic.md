@@ -20,9 +20,9 @@ slices, show me the plan, and ask me about anything that is mine to decide."
   effort (`orchestrator` § One workspace per slice).
 - **[plugin]** It reads the repo's profile first, if there is one: the review skill, the readiness bar, the plan
   contracts and the PR rules (`orchestrator` § What this skill reads first).
-- **[practice]** Approve the slice plan once. After that, a recurring step the plan already names (for example filing
-  each slice's ticket when the slice starts) can be a standing authorisation, which the orchestrator records and uses
-  without re-asking (`orchestrator` § The boundary). Merging is never covered.
+- **[practice]** Approve the slice plan once. **[plugin]** After that, a recurring step the plan already names (for
+  example filing each slice's ticket when the slice starts) can be a standing authorisation, which the orchestrator
+  records and uses without re-asking (`orchestrator` § The boundary). Merging is never covered.
 
 ## What the orchestrator does
 

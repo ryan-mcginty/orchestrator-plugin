@@ -7,7 +7,7 @@ edit, test, push and carry their pull request to ready. You answer the questions
 What that gives you:
 
 - **Work that survives a clear.** Every session hands over through a written, validated **continuation** file, and
-  seats report through a **disk inbox**, so a replaced session or a lost message costs nothing. A hook warns before a
+  seats report through a **disk inbox**, so a replaced session or a lost message does not lose a report. A hook warns before a
   session degrades, so the handover happens on your terms instead of through an auto-compact summary.
 - **Decisions that wait for you on disk.** The orchestrator asks one question per decision, with options and a
   recommendation. A status-line footer counts what is waiting, and `/orch-questions` answers it, so you can leave the

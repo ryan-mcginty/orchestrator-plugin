@@ -57,3 +57,4 @@ Habits that apply to every pattern (the dispatch template, read-back, close-out,
 Install the plugin and run `orchestrator-setup` once (see the [README](../../README.md#first-run)). For a repo you will
 run efforts in, also run its repo-profile step, which names that repo's review skill, its readiness bar and its review
 channel (`orchestrator-setup` § The repo profile). Without a profile the orchestrator asks you what "ready" means for
+the repo and records the answer in its continuation (`orchestrator` § Dispatching).
