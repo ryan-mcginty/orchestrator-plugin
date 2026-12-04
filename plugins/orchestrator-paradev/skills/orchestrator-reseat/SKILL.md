@@ -33,15 +33,30 @@ and a blocking question is not sent until a successor is online. Nothing is lost
 `orch-reseat` fires only when all of these hold, and it checks them itself before it writes anything:
 
 1. The address holds **your** token and `state: online`.
-2. **Nothing of yours is running:** no background task, no `Monitor`, no subagent. You declare it with
-   `--no-background-tasks`; the command can't see your tasks, so the declaration has to be true.
+2. **Nothing of yours is running:** no background task, no `Monitor`, no subagent. A recorded watch is stopped first,
+   as below, so that this is true. You declare it with `--no-background-tasks`; the command can't see your tasks, so
+   the declaration has to be true.
 3. Your continuation lints clean (`orch-continuation-lint --kind orchestrator`), written after your last `done`. `WARN`
    lines do not count: `OK` with `WARN` lines is clean.
 
-**You may not make the gate hold by force.** A task that looks hung is still running. Stopping it, killing it or
-declaring it absent so that you can fire hides a state your successor needs. A hung task means: **hold, and tell your
-partner**, with what it was doing and since when. While you hold, start nothing new. If the task ends on its own
+**You may not make the gate hold by force.** Any task that looks hung is still running. Stopping one that is not a
+recorded watch, killing it or declaring it absent so that you can fire hides a state your successor needs. A hung task
+that is not a recorded watch means: **hold, and tell your partner**, with what it was doing and since when. While you hold, start nothing new. If the task ends on its own
 while you still have room, the gate holds and you fire then.
+
+**A recorded watch may be stopped before you fire, hung or alive.** A recorded watch is a task that meets (a)-(d),
+judged from the command you launched and can quote, never from how the task looks: (a) it is one whole command, with
+no step after the wait that acts (no `&& gh pr merge`, no `&& orch-notify`); (b) everything it would report is a level
+that one later command re-reads from the forge or disk, or its baseline is in a state file on disk (`orch-pr-watch
+--watch` qualifies; an in-process "new since" or "flips" loop does not); (c) it changes nothing but its own state file
+and log, takes no lane and is not a subagent; (d) before stopping it you read its output so far and record what it
+already saw. Then, in this order: stop it; in a later tool call confirm that the stop returned success and `ps` shows
+no process of its command (for `orch-pr-watch`, also that a read of the PR shows `watch=` not running); write the
+continuation's *In flight* (what was watched, the re-check command, "re-arm with a deadline if still pending", what it
+had already reported); lint; fire. A task stopped this way sends no turn-starting exit notification
+(`docs/platform-notes.md` § Waits and wakes), so there is nothing to wait for. Your reply says it was stopped and names
+the re-check. Reason: the successor re-reads the result (`orchestrator` § Planning the clear), so stopping it loses
+nothing, while holding idles the effort until it ends.
 
 ## When to fire
 
@@ -49,7 +64,7 @@ while you still have room, the gate holds and you fire then.
 | --- | --- |
 | Soft tier, authorised | Re-seat at your next boundary, once the gate holds |
 | HARD STOP tier, authorised | Write the continuation, then re-seat at the **first** moment the gate holds, even mid-stage. Don't finish the stage first: a claimed-but-not-done item resurfaces for your successor as `reconcile`, which is what that state is for |
-| HARD STOP tier, the gate can't hold (a task still running) | **Never fire.** Tell your partner why, and print your continuation's absolute path as the **last line** of your reply |
+| HARD STOP tier, the gate can't hold (a task still running that the recorded-watch exception does not cover) | **Never fire.** Tell your partner why, and print your continuation's absolute path as the **last line** of your reply |
 | A plugin update installed (the status line shows an "Update installed" notice; its wording varies by harness version) | A trigger to judge at a boundary, not to fire on at once: judge it (the `orchestrator` skill's `references/plugin-update.md` (§ A plugin update is a re-seat trigger)). When it touches your next stretch, re-seat then, once the gate holds |
 | Not authorised | The human path; never `orch-reseat` |
 
@@ -141,7 +156,7 @@ the seat tells your partner. Nobody else extends it or resets it.
 
 - "The question is easy, I'll just answer it" while `reseating` is written
 - "The read-back failed, so I'll set myself online again"
-- "The task is obviously hung, I'll stop it so the gate passes"
+- "The task is obviously hung, I'll stop it so the gate passes" (a task that is not a recorded watch)
 - "I still have headroom, one `done` won't hurt" after the successor is online
 - "The plugin ships the command, so I'm allowed to use it"
 - "Let me finish this stage before I re-seat" at the HARD STOP tier
@@ -152,6 +167,6 @@ the seat tells your partner. Nobody else extends it or resets it.
 | --- | --- |
 | "Seats are waiting; my partner would want me to re-seat" | Only a standing authorisation in the policy says so. Reports wait on disk |
 | "I'll roll back to `online` since the successor never started" | You can't know it never started. Leave `reseating`; your partner decides |
-| "Killing a hung monitor is cleanup" | It manufactures the gate. Hold and tell your partner |
+| "Killing a hung monitor is cleanup" (a monitor that is not a recorded watch) | It manufactures the gate. Hold and tell your partner |
 | "I'll message the successor about the leftover claim" | It lists it as `reconcile` itself. Your message is one more act after you stopped being the orchestrator |
 | "I'll close my own terminal to tidy up" | The successor closes it through the pane once it is online; closing it first loses your read-back |
