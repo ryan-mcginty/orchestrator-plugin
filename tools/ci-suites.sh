@@ -14,10 +14,10 @@
 # CI_EXPECT_UNIT_SKIPS, CI_EXPECT_LANE_SKIPS
 #                     the exact skip count the unit or lane suite must report on this platform; unset = not compared.
 # CI_SUITES_SKIP     space-separated suite names not to run (printed as `skipped`; tools/acceptance.sh --suites skips `lane`).
-# CI_SUITES_NAMES    space-separated suite names to run, and only those (CI sets `lane` on the lane jobs, which run that suite
-#                     beside the unit jobs); a name not in the active set is an error (exit 2, nothing runs); unset or empty
-#                     = every suite. CI_SUITES_SKIP still applies on top. The suites themselves never see it, so a
-#                     nested ci-suites.sh runs its own list.
+# CI_SUITES_NAMES    space-separated suite names to run, and only those; unset or empty = every suite. CI sets `lane` on the
+#                     lane-linux and lane-macos jobs, which run that suite beside the unit jobs (those skip it). A name not
+#                     in the active set is an error (exit 2, nothing runs). CI_SUITES_SKIP still applies on top. The suites
+#                     themselves never see it, so a nested ci-suites.sh runs its own list.
 # CI_SUITES_LOGDIR    where each suite's whole output is kept (default: a new temp dir, printed).
 # CI_REQUIRE_LINT     set: the lint suite must end `lint: ok`, so a missing or wrong-version linter fails it (CI sets 1 on
 #                     unit-linux); unset, that suite prints `suite: lint skipped (<reason>)` instead of ok.
