@@ -13,8 +13,8 @@ DETECT = os.path.join(PLUGIN, "bin", "orch-profile-detect")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
-from gitfix import GitCase, git  # noqa: E402
-from orchlib import settingsmerge as sm  # noqa: E402
+from gitfix import GitCase, git
+from orchlib import settingsmerge as sm
 
 PROFILE = ".claude/skills/orchestrator-profile/SKILL.md"
 DRAFT = "## Readiness bar\n\n- Default: ui-evidence: screenshots of the changed screens\n"

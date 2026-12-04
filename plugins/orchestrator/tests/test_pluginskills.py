@@ -15,7 +15,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
 
-from orchlib import pluginskills  # noqa: E402
+from orchlib import pluginskills
 
 ROLE_MAP = """---
 name: orchestrator-profile

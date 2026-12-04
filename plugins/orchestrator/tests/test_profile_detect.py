@@ -24,8 +24,8 @@ CLI = os.path.join(PLUGIN, "bin", "orch-profile-detect")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
-from orchlib import profiledetect, profilelines  # noqa: E402
-from gitfix import GitCase, git  # noqa: E402
+from orchlib import profiledetect, profilelines
+from gitfix import GitCase, git
 
 FIX = os.path.join(HERE, "fixtures", "gh")
 AT = "@"
@@ -297,7 +297,7 @@ class SeamAndEncodingTests(DetectCase):
 
     def test_branch_name_is_url_encoded_in_the_api_path(self):
         repo = dict(fixture("repo_admin.json"), default_branch="feat/x#1")
-        f = self.facts(self.github_repo(head=False), router(repo=repo))
+        self.facts(self.github_repo(head=False), router(repo=repo))
         paths = [c[-1] for c in self.stub.gh_calls() if c[1] == "api"]
         self.assertTrue(any(p.endswith("/branches/feat%2Fx%231") for p in paths), paths)
         self.assertTrue(any(p.endswith("/rules/branches/feat%2Fx%231") for p in paths), paths)
@@ -1018,7 +1018,6 @@ class ProfileStateTests(DetectCase):
 
     def test_a_git_timeout_in_the_ref_pass_reads_unknown(self):
         path = self.github_repo("slow")
-        real = Stub(router())
 
         def git_handler(argv):
             if "for-each-ref" in argv:

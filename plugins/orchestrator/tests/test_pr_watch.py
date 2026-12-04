@@ -4,7 +4,6 @@ Fixtures under fixtures/prwatch/ come from real reads (anonymised: example-org/e
 oids). Required checks, the merge queue and fork PRs were never probed: their fixtures are synthetic and unvalidated.
 HOME and CLAUDE_CONFIG_DIR point into scratch dirs; nothing here calls the real `gh`.
 """
-import copy
 import json
 import os
 import subprocess
@@ -18,10 +17,10 @@ CLI = os.path.join(PLUGIN, "bin", "orch-pr-watch")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
-from orchlib import ghrun, prwatch, profiledetect  # noqa: E402
-import prwatchfix as fx  # noqa: E402
-from prwatchfix import Handler, core, check_run, status_ctx  # noqa: E402
-from gitfix import git  # noqa: E402
+from orchlib import ghrun, prwatch, profiledetect
+import prwatchfix as fx
+from prwatchfix import Handler, core, check_run, status_ctx
+from gitfix import git
 
 
 def slurp(path):
@@ -56,7 +55,7 @@ class GhRunTests(unittest.TestCase):
         for exc, why in ((subprocess.TimeoutExpired("gh", 1), "timed out"), (OSError(), "gh not found"),
                          (subprocess.SubprocessError(), "gh exit 1")):
             def run(argv, **kw):
-                raise exc
+                raise exc  # noqa: B023  run() is called in the iteration that defines it
             self.assertEqual(ghrun.run_gh(run, {}, ["x"], 1), (None, why))
 
     def test_profiledetect_uses_the_shared_runner(self):
@@ -597,8 +596,8 @@ class QueueTests(unittest.TestCase):
             read_pr({"_fail": {"rc": 1, "stderr": "boom"}})
 
 
-import tempfile  # noqa: E402
-from orchlib import prwatchstate, pointer  # noqa: E402
+import tempfile
+from orchlib import prwatchstate, pointer
 
 NOW = 1795000000.0
 
@@ -805,7 +804,7 @@ def facts(*cores, **kw):
     return prwatch.read_pr(fx.REPO, 1, h, sleep=fx.Sleeper())
 
 
-def baseline(head=fx.HEAD, review_ids=(), last_comment_id=0, red=(), armed_at=prwatchstate.iso(NOW)):
+def baseline(head=fx.HEAD, review_ids=(), last_comment_id=0, red=(), armed_at=prwatchstate.iso(NOW)):  # noqa: B008  NOW is a constant, so the default is one value on every call
     return {"head": head, "armed_at": armed_at, "review_ids": list(review_ids), "last_comment_id": last_comment_id,
             "red": list(red)}
 
@@ -911,8 +910,6 @@ class EvaluateTests(unittest.TestCase):
         f["queue"]["unknown"] = True
         self.assertIn("queue=unknown", self.ev(f)["flags"])
 
-
-import shutil  # noqa: E402
 
 NOW_ISO = prwatchstate.iso(NOW)
 
@@ -1201,9 +1198,9 @@ class CliArmTests(CliCase):
         self.assertNotIn("TRIGGER CHECK", self.one()[1])
 
 
-import select  # noqa: E402
-import signal  # noqa: E402
-import time  # noqa: E402
+import select
+import signal
+import time
 
 
 class WatchCase(CliCase):
@@ -1613,7 +1610,7 @@ class GhClassifyTests(unittest.TestCase):
             gh_fail("core", 1, "", "HTTP 502")
         except prwatch.GhFail as exc:
             self.assertFalse(exc.not_installed)
-        run = lambda argv, **kw: (_ for _ in ()).throw(subprocess.SubprocessError())  # noqa: E731
+        run = lambda argv, **kw: (_ for _ in ()).throw(subprocess.SubprocessError())
         with self.assertRaises(prwatch.GhFail) as cm:
             prwatch.gh_json(ARGV["core"], run)
         self.assertEqual((cm.exception.detail, cm.exception.not_installed), ("gh exit 1", False))

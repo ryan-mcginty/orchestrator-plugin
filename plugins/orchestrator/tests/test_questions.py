@@ -19,7 +19,7 @@ CLI = os.path.join(PLUGIN, "bin", "orch-questions")
 LIB = os.path.join(PLUGIN, "lib")
 sys.path.insert(0, LIB)
 
-from orchlib import address, inbox, questions  # noqa: E402
+from orchlib import address, inbox, questions
 
 EXIT_BAD, EXIT_REFUSED = 2, 3
 
@@ -366,7 +366,8 @@ class MoveTests(QuestionsCase):
         self.assertIn("acted_at", self.load(out))
 
     def test_list_shows_answered_not_acted(self):
-        a, b = self.asked(question("One")), self.asked(question("Two"))
+        a = self.asked(question("One"))
+        self.asked(question("Two"))
         self.cli("answer", a, "--token", "tok", "--choice", "B", expect=0)
         out = self.cli("list", expect=0).stdout.splitlines()
         self.assertTrue(out[0].startswith("answered "), out)

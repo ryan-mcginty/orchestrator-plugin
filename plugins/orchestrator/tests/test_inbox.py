@@ -501,7 +501,7 @@ class ClaimTests(InboxCase):
                 print(json.dumps(wins))
         """ % stop
         results = self.run_workers(script, 7, timeout=120)
-        for code, out, err in results:
+        for code, _out, err in results:
             self.assertEqual(code, 0, err)
         self.assertEqual(results[0][1].strip(), "setter-done moved-during-reseating=0")
         import json

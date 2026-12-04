@@ -89,6 +89,7 @@ esac
 while [ ${#SLOTS} -gt 1 ] && [ "${SLOTS#0}" != "$SLOTS" ]; do SLOTS=${SLOTS#0}; done
 { [ ${#SLOTS} -le 2 ] && [ "$SLOTS" -ge 1 ] && [ "$SLOTS" -le 64 ]; } ||
     { echo "orch-nx-lane: ORCH_NX_LANE_SLOTS needs a whole number from 1 to 64, got '$ORCH_NX_LANE_SLOTS'" >&2; exit 2; }
+# shellcheck disable=SC2046 # the words are split on purpose: `nx` is added only for the run subcommand; quoting would change the argv
 set -- "$SUB" $([ "$SUB" = run ] && echo nx) --match node --slots "$SLOTS" \
     --match-regex "$NX$E" \
     --exclude-regex "$EX1" --exclude-regex "$EX2" --exclude-regex "$EX3" --exclude-regex "$EX4" "$@"

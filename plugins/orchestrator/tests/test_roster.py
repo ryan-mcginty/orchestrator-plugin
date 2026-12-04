@@ -4,7 +4,6 @@ Every test works in a temp records dir; nothing here touches a real records fold
 """
 import fcntl
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -16,7 +15,7 @@ PLUGIN = os.path.dirname(HERE)
 CLI = os.path.join(PLUGIN, "bin", "orch-roster")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import roster  # noqa: E402
+from orchlib import roster
 
 BASE = (
     "# the roster\n"

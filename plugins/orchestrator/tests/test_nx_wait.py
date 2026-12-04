@@ -21,7 +21,7 @@ REAL_LANE = os.path.join(NX, "bin", "orch-nx-lane")
 sys.path.insert(0, os.path.join(CORE, "lib"))
 sys.path.insert(0, os.path.join(NX, "hooks"))
 sys.dont_write_bytecode = True
-import nx_wait  # noqa: E402  (the pure functions: analyse, pieces)
+import nx_wait  # (the pure functions: analyse, pieces)
 
 with open(os.path.join(NX, ".claude-plugin", "plugin.json"), encoding="utf-8") as _fh:
     CFG = json.load(_fh)["userConfig"]

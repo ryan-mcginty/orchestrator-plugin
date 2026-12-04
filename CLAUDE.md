@@ -60,9 +60,31 @@ Rules for working in this repo. This file is public: it holds rules only, never 
 
 ## Testing
 
-- Python 3.9 compatible, stdlib only.
+- Python 3.9 compatible, stdlib only. `plugins/orchestrator/tests/test_stdlib_only.py` checks every Python file's syntax
+  and imports, bin scripts included.
 - The unit suite runs on macOS and on Linux (`python:3.9-slim` with `procps` and `git` installed).
 - The plugin validate gate is the one in `docs/platform-notes.md` (§ Version). Follow it; don't restate it here.
+
+## Code standards
+
+Each rule names what enforces it; "review" means judgement only. The table in `CONTRIBUTING.md` lists the gaps.
+
+- **Reuse before you write.** Search for an existing helper first. A helper copied into a second file of the same
+  plugin moves to that plugin's `lib/` in the same PR. A copy across two plugins is allowed: plugins install
+  separately. (review)
+- **Layering.** New logic goes in `lib/`. A bin script or hook that already holds logic is moved when it is next
+  changed for another reason. `lib/` has no argument parsing and no `sys.exit`, except `orchlib/cliargs.py`, which holds
+  the argument helpers the bin scripts share. (review)
+- **Tests.** A claim is tested in the cheapest layer that can fail: a unit test of a `lib/` function, then a bin
+  subprocess test, then a shell suite. A new guard ships with a planted violation that makes it fail. (review)
+- **Comments** say why the code is this shape, in the present tense, not its history. (review)
+- **Lint.** CI runs `tools/lint.sh` with the pinned tools; run it locally with the same pins before a push. A guard
+  passes on day one and is widened, not deleted. (the `lint` suite)
+- **Suppressions** (`# noqa`, `# shellcheck disable`) name a rule code and a reason. (`tools/lint.sh`)
+- **CLI errors.** Bad input is one line on stderr and exit 2; every other failure is one line and the script's
+  documented exit code; never a traceback. (review)
+- **Hooks.** A hook's own failure never blocks or breaks the session (exit 0); a hook blocks only as its documented
+  function (`nx_wait` exit 2). (review)
 
 ## Specs, plans and local files
 

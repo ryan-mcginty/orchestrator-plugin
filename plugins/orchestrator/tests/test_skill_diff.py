@@ -12,7 +12,7 @@ PLUGIN = os.path.dirname(HERE)
 CLI = os.path.join(PLUGIN, "bin", "orch-skill-diff")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import skilldiff  # noqa: E402
+from orchlib import skilldiff
 
 BASE = "---\nname: x\n---\n\n# Title\n\n## Alpha\n\nalpha line one\nalpha line two\n\n## Beta\n\nbeta line one\n\n## Gamma\n\ngamma line one\n"
 

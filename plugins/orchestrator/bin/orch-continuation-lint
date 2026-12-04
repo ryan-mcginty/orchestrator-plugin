@@ -24,7 +24,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import continuation  # noqa: E402
+from orchlib import continuation
 
 
 def main(argv):
@@ -94,7 +94,7 @@ def main(argv):
     try:
         for warning in continuation.size_warnings(text, limits):
             print(warning)
-    except Exception as err:  # noqa: BLE001 - a sizing failure is a warning, never a refused hand-over
+    except Exception as err:  # a sizing failure is a warning, never a refused hand-over
         print("WARN could not size sections: %s" % err)
     return code
 

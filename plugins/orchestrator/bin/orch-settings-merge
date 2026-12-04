@@ -26,7 +26,6 @@ to write is a managed settings file under another name, which also prints a `man
 $ORCH_MANAGED_SETTINGS overrides the managed settings path (a test seam).
 """
 import argparse
-import json
 import os
 import re
 import sys
@@ -34,7 +33,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import config, settingsmerge as sm  # noqa: E402
+from orchlib import config, settingsmerge as sm
 
 
 def main(argv):

@@ -160,6 +160,24 @@ class WorkflowRuleTests(unittest.TestCase):
             if path == CI:
                 self.assertEqual(seen_keep, 1, "the release job has exactly one checkout")
 
+    def test_unit_linux_requires_the_linters_and_installs_them_with_hashes(self):
+        # a dropped CI_REQUIRE_LINT or install step would make the lint suite skip, and every check would stay green
+        job = "\n".join(job_blocks(read(CI))["unit-linux"])
+        self.assertRegex(job, r'(?m)^\s+CI_REQUIRE_LINT:\s*"1"\s*(#.*)?$')
+        self.assertRegex(job, r"pip install --require-hashes -r tools/lint-requirements\.txt")
+
+    def test_lint_is_skipped_by_unit_macos_and_by_no_other_job(self):
+        for job, lines in job_blocks(read(CI)).items():
+            skipped = []
+            for l in lines:
+                m = re.match(r'^\s+CI_SUITES_SKIP:\s*"([^"]*)"', l)
+                if m:
+                    skipped = m.group(1).split()
+            if job == "unit-macos":
+                self.assertIn("lint", skipped, "lint runs on the Linux job only; unit-macos must say so")
+            else:
+                self.assertNotIn("lint", skipped, "%s skips the lint suite" % job)
+
     def test_ci_job_ids(self):
         jobs = job_blocks(read(CI))
         for job in ("unit-linux", "unit-macos", "leak", "acceptance"):
@@ -497,8 +515,44 @@ class CiSuitesTests(unittest.TestCase):
     def test_ci_suites_default_set_runs_every_named_suite(self):
         with open(SUITES) as fh:
             text = fh.read()
-        for name in ("unit", "lane", "prereqs", "leak-check-tests", "section-refs"):
+        for name in ("unit", "lane", "prereqs", "leak-check-tests", "section-refs", "lint", "lint-tests"):
             self.assertRegex(text, r"(\n|')%s\|" % name)
+
+    def lint_entry(self, command):
+        """The real `lint` suite entry (its pass-line ERE read from ci-suites.sh) with the command swapped for a fake."""
+        with open(SUITES) as fh:
+            m = re.search(r"(?m)^(?:DEFAULT_SUITES=')?lint\|(.*)\|sh tools/lint\.sh'?$", fh.read())
+        self.assertTrue(m, "no lint suite in ci-suites.sh")
+        return "lint|%s|%s" % (m.group(1), command)
+
+    def test_ci_suites_lint_skip_is_printed_as_a_skip_not_an_ok(self):
+        rc, out = self.run_suites(self.lint_entry('echo "lint: skipped (ruff not installed)"'))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("suite: lint skipped (ruff not installed)", out)
+        self.assertNotIn("suite: lint ok", out)
+
+    def test_ci_suites_lint_skip_fails_when_the_linters_are_required(self):
+        rc, out = self.run_suites(self.lint_entry('echo "lint: skipped (ruff not installed)"'), CI_REQUIRE_LINT="1")
+        self.assertEqual(rc, 1, out)
+        self.assertRegex(out, r"suite: lint FAIL \(CI_REQUIRE_LINT is set")
+
+    def test_ci_suites_lint_ok_passes_when_the_linters_are_required(self):
+        rc, out = self.run_suites(self.lint_entry('echo "lint: ok (3 python files, 1 shell files)"'), CI_REQUIRE_LINT="1")
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(out, r"suite: lint ok")
+
+    def test_ci_suites_lint_that_linted_nothing_fails(self):
+        for line in ("lint: ok (0 python files, 0 shell files)", "lint: ok (3 python files, 0 shell files)",
+                     "lint: FAIL (ruff exit 1)"):
+            rc, out = self.run_suites(self.lint_entry('echo "%s"' % line))
+            self.assertEqual(rc, 1, line + "\n" + out)
+            self.assertRegex(out, r"suite: lint FAIL")
+
+    def test_ci_suites_an_alternation_in_a_pass_line_is_written_or(self):
+        rc, out = self.run_suites('fake|^(a<OR>b)$|echo b')
+        self.assertEqual(rc, 0, out)
+        rc, out = self.run_suites('fake|^(a<OR>b)$|echo c')
+        self.assertEqual(rc, 1, out)
 
     def test_ci_suites_nested_run_does_not_clobber_the_outer_list(self):
         # the unit suite runs these tests while an outer ci-suites.sh holds CI_SUITES_LOGDIR: the log dir is shared

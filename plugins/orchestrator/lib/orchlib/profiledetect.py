@@ -818,7 +818,7 @@ def _in_flight(ctx, remote, default_branch):
     if proc.returncode != 0:
         return ("git exit %d" % proc.returncode,)
     answers = (proc.stdout or "").splitlines()
-    for (ref, name), line in zip(names, answers):
+    for (_ref, name), line in zip(names, answers):
         if not line.endswith(" missing") and " blob " in line:
             return name
     return ""

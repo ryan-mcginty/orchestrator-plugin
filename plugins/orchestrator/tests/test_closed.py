@@ -5,7 +5,6 @@ The real bins run under `subprocess` against a temp records dir; a few cells cal
 `CLAUDE_CONFIG_DIR` point into the temp dir: nothing here reads a real config or records folder.
 """
 import contextlib
-import fcntl
 import importlib.machinery
 import importlib.util
 import io
@@ -29,7 +28,7 @@ QUESTIONS = os.path.join(BIN, "orch-questions")
 OWN = os.path.join(os.path.dirname(os.path.dirname(CORE)), "plugins", "orchestrator-paradev", "bin",
                    "orch-own-workspace")
 sys.path.insert(0, LIB)
-from orchlib import address, inbox, questioncount, questions  # noqa: E402
+from orchlib import address, inbox, questioncount, questions
 
 EXIT_BAD = 2
 EXIT_REFUSED = 3

@@ -23,7 +23,7 @@ import time
 
 from orchlib import address, inbox
 from orchlib import questioncount
-from orchlib.questioncount import FOLDERS, ID_RE, MODE_FILE, MODES, format_age, questions_dir
+from orchlib.questioncount import ID_RE, MODE_FILE, MODES, format_age, questions_dir
 
 BadInput = address.BadInput
 Refused = address.Refused
@@ -35,7 +35,7 @@ HEADER_MAX = 12
 _LATER = {"open": ("answered", "acted", "withdrawn"), "answered": ("acted",), "withdrawn": ("acted",)}
 
 # Seam the tests replace: runs after the target is published and before the source is unlinked.
-_after_publish = lambda: None  # noqa: E731
+_after_publish = lambda: None
 
 
 def _dir(records, folder):

@@ -553,6 +553,7 @@ if [ "$(wc -l < "$LOG" | tr -d ' ')" != 4 ]; then
     fail "two runs: expected 4 log lines, got: $(cat "$LOG")"
 else
     # lines must alternate start/end: start end start end, and the second start is not before the first end
+    # shellcheck disable=SC2046 # the words are split on purpose, one start:end pair each
     set -- $(awk '{print $1":"$2}' "$LOG")
     case "$1 $2 $3 $4" in
         start:*" end:"*" start:"*" end:"*) ;;
@@ -620,11 +621,12 @@ echo "$DEAD" > "$ORCH_LANE_DIR/race.lock/pid"
 RLOG="$TMP/race.log"
 : > "$RLOG"
 rjob() { sh "$LANE" run race --timeout 60 -- sh -c "echo s >> '$RLOG'; sleep 1; echo e >> '$RLOG'"; }
-for i in 1 2 3 4 5 6; do rjob & done
+for _i in 1 2 3 4 5 6; do rjob & done
 wait
 CASES=$((CASES + 1))
 if [ "$(tr -d '\n' < "$RLOG")" != "sesesesesese" ]; then fail "racing recoveries overlapped or lost a run: $(tr '\n' ' ' < "$RLOG")"; fi
 CASES=$((CASES + 1))
+# shellcheck disable=SC2010 # the names are plain and ls -A includes the dotfiles a glob would miss
 [ -z "$(ls -A "$ORCH_LANE_DIR" | grep -E 'race|recover')" ] || fail "race left lock directories: $(ls -A "$ORCH_LANE_DIR")"
 
 # --- orch-nx-lane run uses one lane for the machine ---------------------------------------------------------------
@@ -860,6 +862,7 @@ contains "an unwritable seam marker: the command still ran" "$(cat "$TMP/bounded
 
 # No staging directory or lock is left behind by any of the runs above.
 CASES=$((CASES + 1))
+# shellcheck disable=SC2010 # the names are plain and ls -A includes the dotfiles a glob would miss
 LEFT=$(ls -A "$ORCH_LANE_DIR" | grep -E '^\.stage|^(pause|late|rr|inert)\.lock$')
 [ -z "$LEFT" ] || fail "runs left lock or staging entries: $LEFT"
 
@@ -1055,6 +1058,7 @@ contains "control: an explicit ORCH_LANE_DIR is used as given" "$OUT" "STARTED"
 # --- a killed run's staging directory is swept by a later run -----------------------------------------------------
 # A run builds its claim in .stage.<pid>.<stamp><nonce> and removes it on exit; SIGKILL skips that. A later run
 # removes a staging directory whose pid is not a live orch-lane run, and leaves a live run's and anything else alone.
+# shellcheck disable=SC2010 # the names are plain and ls -A includes the dotfiles a glob would miss
 stages() { ls -A "$ORCH_LANE_DIR" | grep -c '^\.stage\.'; }
 LOG5="$TMP/sweep.log"; : > "$LOG5"
 sh "$LANE" run sweep --timeout 40 -- sh -c "$(hold_cmd S1 "$LOG5")" >/dev/null 2>&1 &
@@ -1324,6 +1328,7 @@ OUT=$(ORCH_NX_LANE_SLOTS=2 nxlane busy 2>&1)
 contains "nx_slots_env_two: busy reports the count" "$OUT" "slots: 1 of 2 in use"
 env -u ORCH_NX_LANE_SLOTS PATH="$TMP/psbin:$PATH" ORCH_LANE_TEST_PROC="$TMP/proc" sh "$NXLANE" busy >/dev/null 2>&1
 expect "nx_slots_env_default: unset is one slot, so the job holds the lane" 0 $?
+# shellcheck disable=SC1007 # an empty value is the case under test
 ORCH_NX_LANE_SLOTS= nxlane busy >/dev/null 2>&1
 expect "nx_slots_env_default: empty is one slot" 0 $?
 ORCH_NX_LANE_SLOTS=1 nxlane busy >/dev/null 2>&1

@@ -9,8 +9,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
 sys.path.insert(0, HERE)
 
-from orchlib import repoid  # noqa: E402
-from gitfix import GitCase, git  # noqa: E402
+from orchlib import repoid
+from gitfix import GitCase, git
 
 AT = "@"
 TOKEN = "tok3n" + "secret"

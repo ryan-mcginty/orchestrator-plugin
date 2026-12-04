@@ -7,6 +7,9 @@ Thanks for helping. Changes go through pull requests, squash merged, with a conv
 
 - Python is 3.9 compatible and standard library only; shell is POSIX `sh`.
 - Run the unit suite, the shell suites and `tools/test_leak_check.sh` (see the README's Development section).
+- Run `sh tools/lint.sh` with the pinned tools: `python3 -m pip install --require-hashes -r tools/lint-requirements.txt`
+  (into a virtual environment, so nothing is installed system-wide). Without them it prints `lint: skipped (...)`, which
+  CI does not accept. A suppression carries a rule code and a reason.
 - Run `tools/leak-check.sh` before every commit. It scans for personal or private content, so keep real names, home
   paths, private repo names and credentials out of the tree.
 
@@ -22,7 +25,9 @@ and its allow-lists from the pull request's own checkout, so review any change t
 files or `tools/leak-history-accepted.txt` by hand. The unit and lane jobs compare each suite's skip count to the one
 measured on that runner (`CI_EXPECT_UNIT_SKIPS`, `CI_EXPECT_LANE_SKIPS` in `ci.yml`): when you add a test that skips on
 one platform, update the count in the same pull request. `CI_SUITES_SKIP=lane` leaves out the lane suite when another
-session holds the lane lock on your machine.
+session holds the lane lock on your machine. The `lint` suite (`tools/lint.sh`) runs on the Linux job only, with the pinned
+ruff and shellcheck installed from `tools/lint-requirements.txt` and `CI_REQUIRE_LINT=1`, so a missing tool fails there; on a machine
+without them `sh tools/ci-suites.sh` prints `suite: lint skipped (...)`, which is not a pass.
 
 ## Releases
 
@@ -54,6 +59,21 @@ stops), and the next green push to `main` releases both.
 Changelog and release notes link commits, never pull requests.
 A mention in a title (`@user`, `@org/team`) is written into the changelog and the release notes as inline code, so
 it notifies nobody.
+
+## What enforces each standard
+
+The rules are in `CLAUDE.md` § Code standards. This table says what fails when one is broken, and where nothing does.
+
+| Standard | Enforced by | Gap |
+| --- | --- | --- |
+| Stdlib only, 3.9 syntax | `test_stdlib_only` (the file set comes from `tools/pyfiles.py`) | 3.9 runtime behaviour (a call that exists only on a newer Python) is caught only by the unit suite under `CI_REQUIRE_PY=3.9`. Python embedded in shell (`tools/acceptance.sh`, `tools/ci-suites.sh`) is outside the walk. |
+| Python and shell lint | the `lint` suite (`tools/lint.sh`, pins in `tools/lint-requirements.txt`) | It runs where the pinned tools are installed; elsewhere it skips, and only `unit-linux` requires it. |
+| Suppressions carry a code and a reason | `tools/lint.sh` | The scan runs without the linters, but only over the files `tools/lint.sh` names: a bash script or a shell file outside `tools/` and `plugins/*/tests/` is not scanned. |
+| Reuse before you write | review | No duplicate check in CI, by decision. |
+| Layering: logic in `lib/` | review | Known exceptions that hold logic outside `lib/`: `nx_wait.py`, `orch-own-workspace`, `orch-reseat`. |
+| Tests in the cheapest layer; a guard ships with a planted violation | review | Judgement only. |
+| Comments say why | review | Judgement only. |
+| CLI errors and hook behaviour | review | Judgement only. |
 
 ## Use a GitHub noreply address for your commits
 

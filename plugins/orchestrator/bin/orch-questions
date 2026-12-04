@@ -51,24 +51,17 @@ if len(sys.argv) > 1 and sys.argv[1] == "count":
 
     sys.exit(questioncount.main(sys.argv[2:]))
 
-import argparse  # noqa: E402
-import os  # noqa: E402
-import time  # noqa: E402
+import argparse
+import os
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, bootrows, questioncount, questions  # noqa: E402
+from orchlib import address, bootrows, cliargs, questioncount, questions
 
 EXIT_BAD = 2
 EXIT_REFUSED = 3
-
-
-def records_dir(args):
-    path = os.path.abspath(args.dir)
-    if not os.path.isdir(path):
-        raise address.BadInput("--dir is not a directory: %s" % args.dir)
-    return path
 
 
 def cmd_add(args):
@@ -82,7 +75,7 @@ def cmd_add(args):
         question = json.loads(text)
     except ValueError as exc:
         raise address.BadInput("the question file is not JSON: %s" % exc)
-    records = records_dir(args)
+    records = cliargs.records_dir(args.dir)
     path = questions.add(records, args.token, question, blocking=args.blocking, context=args.context)
     print(path)
     root = questioncount.records_root(os.environ)
@@ -112,7 +105,7 @@ def cmd_list(args):
         return 0
     if not args.dir:
         raise address.BadInput("--dir is required (or --all)")
-    records = records_dir(args)
+    records = cliargs.records_dir(args.dir)
     if args.count:
         try:
             print(questioncount.count_open(records))
@@ -126,28 +119,28 @@ def cmd_list(args):
 
 
 def cmd_answer(args):
-    print(questions.answer(records_dir(args), args.item, args.token, args.choice, notes=args.notes, other=args.other))
+    print(questions.answer(cliargs.records_dir(args.dir), args.item, args.token, args.choice, notes=args.notes, other=args.other))
     return 0
 
 
 def cmd_acted(args):
-    print(questions.acted(records_dir(args), args.item, args.token))
+    print(questions.acted(cliargs.records_dir(args.dir), args.item, args.token))
     return 0
 
 
 def cmd_withdraw(args):
-    print(questions.withdraw(records_dir(args), args.item, args.reason, token=args.token, orphan=args.orphan))
+    print(questions.withdraw(cliargs.records_dir(args.dir), args.item, args.reason, token=args.token, orphan=args.orphan))
     sys.stderr.write(questions.MARK_STEP + "\n")
     return 0
 
 
 def cmd_notified(args):
-    questions.mark_notified(records_dir(args), args.item, args.token)
+    questions.mark_notified(cliargs.records_dir(args.dir), args.item, args.token)
     return 0
 
 
 def cmd_how(args):
-    records = records_dir(args)
+    records = cliargs.records_dir(args.dir)
     lines = questions.how(records, args.blocking, args.live_seats)
     for line in lines:
         print(line)
@@ -158,7 +151,7 @@ def cmd_how(args):
 
 
 def cmd_mode(args):
-    records = records_dir(args)
+    records = cliargs.records_dir(args.dir)
     if args.set is None and not args.toggle:
         mode, source = questioncount.ask_mode(os.environ, records)
         print("mode: %s (%s)" % (mode, source))
@@ -177,13 +170,6 @@ def cmd_snippet(args):
     from orchlib import questionsnippet
     sys.stdout.write(questionsnippet.render(payload_var=args.payload_var, leading_newline=args.leading_newline))
     return 0
-
-
-def nonneg_int(text):
-    value = int(text)
-    if value < 0:
-        raise argparse.ArgumentTypeError("must be zero or more")
-    return value
 
 
 def parser():
@@ -226,7 +212,7 @@ def parser():
             p.add_argument("--notes")
     p = add("how", cmd_how)
     p.add_argument("--blocking", action="store_true")
-    p.add_argument("--live-seats", type=nonneg_int, required=True,
+    p.add_argument("--live-seats", type=cliargs.nonneg_int, required=True,
                    help="every roster seat not retired. The footer line says `seen` only when the status line ran "
                         "in a pane whose session id matches this orchestrator's; that is not proof its row shows")
     p = add("mode", cmd_mode)

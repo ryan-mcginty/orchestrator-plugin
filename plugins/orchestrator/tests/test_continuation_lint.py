@@ -11,7 +11,7 @@ PLUGIN = os.path.dirname(HERE)
 CLI = os.path.join(PLUGIN, "bin", "orch-continuation-lint")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import continuation  # noqa: E402
+from orchlib import continuation
 
 
 def complete(kind, path_line):

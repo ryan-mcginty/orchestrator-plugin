@@ -43,10 +43,17 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The one place lint runs: ruff and shellcheck at the versions pinned (with hashes) in tools/lint-requirements.txt.
+      - name: Install the pinned lint tools
+        run: |
+          set -eu
+          python3 -m pip install --require-hashes -r tools/lint-requirements.txt
       # Skip counts measured on this runner (root user, no node): a different count fails, so a case that stops running is seen.
+      # CI_REQUIRE_LINT makes a missing or wrong-version linter fail the lint suite instead of skipping it.
       - name: Run the suites
         env:
           CI_REQUIRE_PY: "3.9"
+          CI_REQUIRE_LINT: "1"
           CI_EXPECT_UNIT_SKIPS: "6"
           CI_EXPECT_LANE_SKIPS: "2"
         run: |
@@ -65,9 +72,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.9"
+      # lint is platform-independent and runs on unit-linux, where the pinned tools are installed and required.
       - name: Run the suites
         env:
           CI_REQUIRE_PY: "3.9"
+          CI_SUITES_SKIP: "lint"
           CI_EXPECT_UNIT_SKIPS: "0"
           CI_EXPECT_LANE_SKIPS: "1"
         run: |
