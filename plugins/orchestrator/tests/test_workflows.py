@@ -180,8 +180,63 @@ class WorkflowRuleTests(unittest.TestCase):
 
     def test_ci_job_ids(self):
         jobs = job_blocks(read(CI))
-        for job in ("unit-linux", "unit-macos", "leak", "acceptance"):
+        for job in ("unit-linux", "unit-macos", "lane-linux", "lane-macos", "leak", "acceptance"):
             self.assertIn(job, jobs)
+
+    @staticmethod
+    def env_of(job_lines):
+        """{name: value} of every quoted `NAME: "value"` env line in a job."""
+        out = {}
+        for l in job_lines:
+            m = re.match(r'^\s+([A-Z][A-Z_]+):\s*"([^"]*)"', l)
+            if m:
+                out[m.group(1)] = m.group(2)
+        return out
+
+    def test_lane_jobs_run_only_the_lane_suite_and_count_its_skips(self):
+        jobs = job_blocks(read(CI))
+        for job, skips in (("lane-linux", "2"), ("lane-macos", "1")):
+            env = self.env_of(jobs[job])
+            self.assertEqual(env.get("CI_SUITES_NAMES"), "lane", job)
+            self.assertEqual(env.get("CI_REQUIRE_PY"), "3.9", job)
+            self.assertEqual(env.get("CI_EXPECT_LANE_SKIPS"), skips, job)
+            self.assertNotIn("CI_SUITES_SKIP", env, job)
+            self.assertNotIn("CI_EXPECT_UNIT_SKIPS", env, job)
+
+    def test_unit_jobs_skip_lane_and_keep_their_unit_skip_count(self):
+        jobs = job_blocks(read(CI))
+        for job in ("unit-linux", "unit-macos"):
+            env = self.env_of(jobs[job])
+            self.assertIn("lane", env.get("CI_SUITES_SKIP", "").split(), job)
+            self.assertIn("CI_EXPECT_UNIT_SKIPS", env, job)
+            self.assertNotIn("CI_EXPECT_LANE_SKIPS", env, job)
+            self.assertNotIn("CI_SUITES_NAMES", env, job)
+
+    def test_unit_and_lane_jobs_together_run_the_default_set_on_each_platform(self):
+        with open(SUITES) as fh:
+            text = fh.read()
+        block = text.split("DEFAULT_SUITES='", 1)[1].split("'\n", 1)[0]
+        default = set(l.split("|", 1)[0] for l in block.splitlines())
+        jobs = job_blocks(read(CI))
+        for plat, lint_elsewhere in (("linux", False), ("macos", True)):
+            unit = self.env_of(jobs["unit-" + plat])
+            lane = self.env_of(jobs["lane-" + plat])
+            ran = default - set(unit.get("CI_SUITES_SKIP", "").split())
+            ran |= set(lane["CI_SUITES_NAMES"].split())
+            self.assertEqual(ran, default - ({"lint"} if lint_elsewhere else set()), plat)
+
+    def test_lane_jobs_keep_the_setup_the_lane_suite_needs(self):
+        jobs = job_blocks(read(CI))
+        linux = "\n".join(jobs["lane-linux"])
+        self.assertRegex(linux, r"(?m)^    container: python:3\.9-slim\s*$")
+        self.assertIn("apt-get install -y procps git", linux)
+        self.assertIn('git config --global --add safe.directory "$GITHUB_WORKSPACE"', linux)
+        macos = "\n".join(jobs["lane-macos"])
+        self.assertRegex(macos, r"(?m)^    runs-on: macos-26\s*$")
+        self.assertIn("actions/setup-python@", macos)
+        for text in (linux, macos):
+            self.assertRegex(text, r"(?m)^          fetch-depth: 0\s*$")
+            self.assertNotIn("lint-requirements", text)
 
     def test_secrets_and_environment_only_under_release(self):
         for path in workflow_files():
@@ -505,6 +560,47 @@ class CiSuitesTests(unittest.TestCase):
         rc, out = self.run_suites('a|^ok$|echo ok\nb|^ok$|echo nope', CI_SUITES_SKIP="b")
         self.assertEqual(rc, 0, out)
         self.assertRegex(out, r"suite: b skipped")
+
+    def test_ci_suites_names_runs_only_the_named_suite(self):
+        rc, out = self.run_suites('a|^ok$|echo ok\nb|^ok$|echo nope', CI_SUITES_NAMES="a")
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(out, r"suite: a ok")
+        self.assertNotIn("suite: b", out)
+
+    def test_ci_suites_names_rejects_an_unknown_name_before_running_anything(self):
+        rc, out = self.run_suites('a|^ok$|echo PLANTED-RAN\nb|^ok$|echo ok', CI_SUITES_NAMES="a typo")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("typo", out)
+        self.assertNotIn("suite: a", out)
+        self.assertNotIn("PLANTED-RAN", out)
+
+    def test_ci_suites_names_matches_a_name_exactly_not_as_a_pattern(self):
+        for name in ("l.ne", "*", "[a", "lan"):
+            rc, out = self.run_suites('lane|^ok$|echo PLANTED-RAN', CI_SUITES_NAMES=name)
+            self.assertEqual(rc, 2, name + "\n" + out)
+            self.assertNotIn("PLANTED-RAN", out)
+
+    def test_ci_suites_names_and_skip_combine(self):
+        rc, out = self.run_suites('a|^ok$|echo ok\nb|^ok$|echo nope\nc|^ok$|echo nope', CI_SUITES_NAMES="a b",
+                                  CI_SUITES_SKIP="b")
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(out, r"suite: a ok")
+        self.assertRegex(out, r"suite: b skipped")
+        self.assertNotIn("suite: c", out)
+
+    def test_ci_suites_empty_names_runs_every_suite(self):
+        rc, out = self.run_suites('a|^ok$|echo ok\nb|^ok$|echo ok', CI_SUITES_NAMES="")
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(out, r"suite: a ok")
+        self.assertRegex(out, r"suite: b ok")
+
+    def test_ci_suites_names_does_not_reach_a_nested_run(self):
+        # the unit suite runs these tests inside a run that may hold CI_SUITES_NAMES: the filter is the outer run's alone
+        nested = ('outer|^ok$|CI_SUITES_ONLY="inner|^ok$|echo ok" sh %s | grep -q "suite: inner ok" && echo ok || echo no'
+                  % SUITES)
+        rc, out = self.run_suites(nested, CI_SUITES_NAMES="outer")
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(out, r"suite: outer ok")
 
     def test_ci_suites_a_suite_that_reads_stdin_does_not_eat_the_list(self):
         rc, out = self.run_suites('a|^ok$|cat >/dev/null; echo ok\nb|^ok$|echo nope')

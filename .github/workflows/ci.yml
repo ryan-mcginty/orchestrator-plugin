@@ -48,14 +48,15 @@ jobs:
         run: |
           set -eu
           python3 -m pip install --require-hashes -r tools/lint-requirements.txt
+      # The lane suite runs in lane-linux, beside this job, so this job's run is not lengthened by it.
       # Skip counts measured on this runner (root user, no node): a different count fails, so a case that stops running is seen.
       # CI_REQUIRE_LINT makes a missing or wrong-version linter fail the lint suite instead of skipping it.
       - name: Run the suites
         env:
           CI_REQUIRE_PY: "3.9"
           CI_REQUIRE_LINT: "1"
+          CI_SUITES_SKIP: "lane"
           CI_EXPECT_UNIT_SKIPS: "8"
-          CI_EXPECT_LANE_SKIPS: "2"
         run: |
           set -eu
           sh tools/ci-suites.sh
@@ -73,11 +74,66 @@ jobs:
         with:
           python-version: "3.9"
       # lint is platform-independent and runs on unit-linux, where the pinned tools are installed and required.
+      # The lane suite runs in lane-macos, beside this job. CI_EXPECT_UNIT_SKIPS is the skip count measured on this runner.
       - name: Run the suites
         env:
           CI_REQUIRE_PY: "3.9"
-          CI_SUITES_SKIP: "lint"
+          CI_SUITES_SKIP: "lint lane"
           CI_EXPECT_UNIT_SKIPS: "0"
+        run: |
+          set -eu
+          sh tools/ci-suites.sh
+
+  # The lane suite on its own job, so it runs beside the unit suite instead of after it, which shortens the longest
+  # job. Not a required check until the ruleset lists it.
+  lane-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: python:3.9-slim
+    steps:
+      # git must exist before checkout (otherwise checkout falls back to a download and leaves no .git).
+      - name: Install git and procps
+        run: |
+          set -eu
+          apt-get update
+          apt-get install -y procps git
+      # The workspace is owned by another user inside the container; without this git refuses it and the lane
+      # suite silently skips its old-and-new case.
+      - name: Trust the workspace
+        run: |
+          set -eu
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Skip counts measured on this runner (root user, no node): a different count fails, so a case that stops running is seen.
+      - name: Run the lane suite
+        env:
+          CI_SUITES_NAMES: "lane"
+          CI_REQUIRE_PY: "3.9"
+          CI_EXPECT_LANE_SKIPS: "2"
+        run: |
+          set -eu
+          sh tools/ci-suites.sh
+
+  # The lane suite on its own job, beside unit-macos (see lane-linux). Not a required check until the ruleset lists it.
+  lane-macos:
+    # Pinned, not macos-latest: the image moves, and setup-python's arm64 3.9 builds stop at 3.9.13.
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.9"
+      - name: Run the lane suite
+        env:
+          CI_SUITES_NAMES: "lane"
+          CI_REQUIRE_PY: "3.9"
           CI_EXPECT_LANE_SKIPS: "1"
         run: |
           set -eu
@@ -148,7 +204,7 @@ jobs:
   # RELEASE_DRY_RUN (an environment variable, set to `true` before the first landing): release.py logs the plan and
   # pushes nothing, creates no tag. It reaches release.py as the `env:` entry of the step below.
   release:
-    needs: [unit-linux, unit-macos, leak, acceptance]
+    needs: [unit-linux, unit-macos, lane-linux, lane-macos, leak, acceptance]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork
     runs-on: ubuntu-latest
     timeout-minutes: 15

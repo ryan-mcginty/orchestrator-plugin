@@ -14,6 +14,10 @@
 # CI_EXPECT_UNIT_SKIPS, CI_EXPECT_LANE_SKIPS
 #                     the exact skip count the unit or lane suite must report on this platform; unset = not compared.
 # CI_SUITES_SKIP     space-separated suite names not to run (printed as `skipped`; tools/acceptance.sh --suites skips `lane`).
+# CI_SUITES_NAMES    space-separated suite names to run, and only those; unset or empty = every suite. CI sets `lane` on the
+#                     lane-linux and lane-macos jobs, which run that suite beside the unit jobs (those skip it). A name not
+#                     in the active set is an error (exit 2, nothing runs). CI_SUITES_SKIP still applies on top. The suites
+#                     themselves never see it, so a nested ci-suites.sh runs its own list.
 # CI_SUITES_LOGDIR    where each suite's whole output is kept (default: a new temp dir, printed).
 # CI_REQUIRE_LINT     set: the lint suite must end `lint: ok`, so a missing or wrong-version linter fails it (CI sets 1 on
 #                     unit-linux); unset, that suite prints `suite: lint skipped (<reason>)` instead of ok.
@@ -83,6 +87,19 @@ SUITES=${CI_SUITES_ONLY-$DEFAULT_SUITES}   # unset = the default set; set but em
 TMPLIST=$(mktemp) || { echo "ci-suites: cannot create the suite list" >&2; exit 2; }
 trap 'rm -f "$TMPLIST"' EXIT
 printf '%s\n' "$SUITES" > "$TMPLIST" || { echo "ci-suites: cannot write the suite list" >&2; exit 2; }
+if [ -n "${CI_SUITES_NAMES:-}" ]; then
+    # checked against the active set before anything runs, so a misspelt name cannot pass over zero suites; names are
+    # compared as plain strings (no globbing of the list, no pattern match against the suite names)
+    set -f
+    for want in $CI_SUITES_NAMES; do
+        found=
+        while IFS= read -r entry; do
+            [ "${entry%%|*}" = "$want" ] && found=1
+        done < "$TMPLIST"
+        [ -n "$found" ] || { echo "ci-suites: CI_SUITES_NAMES names no suite called '$want'" >&2; exit 2; }
+    done
+    set +f
+fi
 RAN=0
 while IFS= read -r entry; do
     [ -n "$entry" ] || continue
@@ -90,10 +107,13 @@ while IFS= read -r entry; do
     rest=${entry#*|}
     ere=$(printf '%s\n' "${rest%%|*}" | sed 's/<OR>/|/g')
     cmd=${rest#*|}
+    if [ -n "${CI_SUITES_NAMES:-}" ]; then
+        case " $CI_SUITES_NAMES " in *" $name "*) ;; *) continue ;; esac
+    fi
     case " ${CI_SUITES_SKIP:-} " in *" $name "*) printf 'suite: %s skipped (CI_SUITES_SKIP)\n' "$name"; continue ;; esac
     log=$LOGDIR/$name.log
     RAN=$((RAN + 1))
-    sh -c "$cmd" > "$log" 2>&1 </dev/null
+    (unset CI_SUITES_NAMES; exec sh -c "$cmd") > "$log" 2>&1 </dev/null
     rc=$?
     last=$(grep -v '^[[:space:]]*$' "$log" | tail -n 1)
     if [ "$rc" -ne 0 ]; then
