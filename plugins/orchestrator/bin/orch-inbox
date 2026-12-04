@@ -41,19 +41,12 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, bootrows, inbox
+from orchlib import address, bootrows, cliargs, inbox
 
 EXIT_MISSING = 1
 EXIT_BAD = 2
 EXIT_REFUSED = 3
 MAX_POLL_SECONDS = 86400
-
-
-def records_dir(args):
-    path = os.path.abspath(args.dir)
-    if not os.path.isdir(path):
-        raise address.BadInput("--dir is not a directory: %s" % args.dir)
-    return path
 
 
 def cmd_write(args):
@@ -62,31 +55,31 @@ def cmd_write(args):
     else:
         with open(args.file, "rb") as fh:
             data = fh.read()
-    print(inbox.write_item(records_dir(args), args.seat, data,
+    print(inbox.write_item(cliargs.records_dir(args.dir), args.seat, data,
                            log=lambda m: sys.stderr.write("orch-inbox: %s\n" % m)))
     return 0
 
 
 def cmd_list(args):
-    for kind, path, epoch in inbox.list_items(records_dir(args)):
+    for kind, path, epoch in inbox.list_items(cliargs.records_dir(args.dir)):
         print(bootrows.inbox_row(kind, path, epoch))
     return 0
 
 
 def cmd_claim(args):
-    print(inbox.claim(records_dir(args), args.item, args.token))
+    print(inbox.claim(cliargs.records_dir(args.dir), args.item, args.token))
     return 0
 
 
 def cmd_done(args):
-    print(inbox.done(records_dir(args), args.item, args.token))
+    print(inbox.done(cliargs.records_dir(args.dir), args.item, args.token))
     return 0
 
 
 def cmd_get(args):
-    addr = address.read(records_dir(args))
+    addr = address.read(cliargs.records_dir(args.dir))
     if addr is None:
-        sys.stderr.write("orch-inbox: no address file at %s\n" % address.address_path(records_dir(args)))
+        sys.stderr.write("orch-inbox: no address file at %s\n" % address.address_path(cliargs.records_dir(args.dir)))
         return EXIT_MISSING
     print("name: %s" % addr["name"])
     print("state: %s" % (addr["state"] or "unknown"))
@@ -113,10 +106,10 @@ def cmd_set(args):
                  if value is not None]
         if given:
             raise address.BadInput("--state closed takes only --token and --epoch (not %s)" % ", ".join(given))
-        new = inbox.close_address(records_dir(args), args.token, args.epoch)
+        new = inbox.close_address(cliargs.records_dir(args.dir), args.token, args.epoch)
     else:
         new = address.set_state(
-            records_dir(args), token=args.token, expected_epoch=args.epoch, state=args.state, name=args.name,
+            cliargs.records_dir(args.dir), token=args.token, expected_epoch=args.epoch, state=args.state, name=args.name,
             bound_minutes=args.bound_minutes, prev_terminal=args.prev_terminal, ref=args.ref,
             session=args.session, reopen=args.reopen,
         )
@@ -126,7 +119,7 @@ def cmd_set(args):
 
 
 def cmd_rename(args):
-    new = address.rename(records_dir(args), args.token, args.name, ref=args.ref, session=args.session)
+    new = address.rename(cliargs.records_dir(args.dir), args.token, args.name, ref=args.ref, session=args.session)
     print("name: %s" % new["name"])
     if new.get("ref"):
         print("ref: %s" % new["ref"])
@@ -136,7 +129,7 @@ def cmd_rename(args):
 
 def cmd_wait(args):
     return address.wait_online(
-        records_dir(args), interval=args.interval, bound_minutes=args.bound_minutes,
+        cliargs.records_dir(args.dir), interval=args.interval, bound_minutes=args.bound_minutes,
         log=lambda m: sys.stderr.write("orch-inbox: %s\n" % m),
     )
 
