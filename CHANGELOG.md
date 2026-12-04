@@ -2,6 +2,18 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.3.0 (2026-12-04)
+
+### Features
+
+- deliver findings to the efforts they concern ([e5d6118](https://github.com/ryan-mcginty/orchestrator-plugin/commit/e5d6118095c6cd839ce5f0858e4e1d9b996b1ed4))
+
+### Fixes
+
+- write down practices from use: approvals, queued PRs, pick lists, close-out ([4929f56](https://github.com/ryan-mcginty/orchestrator-plugin/commit/4929f5647e3c195fade970b71581b2df7c02eeae))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.2.1...v1.3.0
+
 ## 1.2.1 (2026-12-04)
 
 ### Fixes
