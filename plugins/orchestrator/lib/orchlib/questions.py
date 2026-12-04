@@ -65,7 +65,9 @@ def _name(qid):
 
 
 def validate(question):
-    """Raise BadInput unless `question` is a form question the question tool accepts (and one `answer` can record)."""
+    """Raise BadInput unless `question` is a form question the question tool accepts (and one `answer` can record).
+    `multiSelect: true` is a pick list: independent picks answering one decision. Its labels hold no comma, so the
+    tool's joined answer splits back into labels without ambiguity."""
     if not isinstance(question, dict):
         raise BadInput("the question must be a JSON object")
     text, header, options = question.get("question"), question.get("header"), question.get("options")
@@ -86,8 +88,9 @@ def validate(question):
     multi = question.get("multiSelect", False)
     if not isinstance(multi, bool):
         raise BadInput("`multiSelect` must be a boolean")
-    if multi:
-        raise BadInput("`multiSelect: true` is refused: an answer records one choice")
+    if multi and any("," in label or label != label.strip() for label in labels):
+        raise BadInput("`multiSelect: true` needs option labels without a comma or edge spaces (the answer is split on "
+                       "commas and stripped)")
 
 
 def _dump(data):
@@ -223,8 +226,14 @@ def list_orphaned(records):
 
 
 def answer(records, qid, token, choice, notes=None, other=False, now=None):
+    """Record the answer. `choice` is a label (or free text with `other`); for a pick list (`multiSelect: true`) a
+    non-empty list of distinct labels, each validated, never with `other` (typed text goes in `notes`). The stored
+    `choice` stays a string (a pick list: the labels joined with ", " in option order) and `choices` is added only
+    for a pick list, so every reader of `choice` keeps working."""
     name = _name(qid)
-    if not isinstance(choice, str) or not choice.strip():
+    picks = [choice] if isinstance(choice, str) else choice
+    if (not isinstance(picks, list) or not picks
+            or not all(isinstance(c, str) and c.strip() for c in picks)):
         raise BadInput("--choice must be non-empty")
     ts = _now(now)
     with address.locked(records):
@@ -235,15 +244,26 @@ def answer(records, qid, token, choice, notes=None, other=False, now=None):
             where, _ = _find(records, name, ("answered", "acted", "withdrawn"))
             raise Refused("%s is not open%s" % (name, " (it is %s)" % where if where else ""))
         try:
-            labels = [o["label"] for o in _read_json(path)["question"]["options"]]
+            question = _read_json(path)["question"]
+            labels = [o["label"] for o in question["options"]]
         except (KeyError, TypeError):
             raise BadInput("%s is not a question file (no question options)" % name)
-        if not other and choice not in labels:
+        multi = question.get("multiSelect") is True
+        if len(picks) > 1 and not multi:
+            raise BadInput("more than one --choice is for a pick list (`multiSelect: true`); this question takes one")
+        if multi and other:
+            raise BadInput("--other is not for a pick list: pass the picked labels as --choice and typed text as --notes")
+        if len(set(picks)) != len(picks):
+            raise BadInput("--choice labels must be distinct")
+        if not other and any(c not in labels for c in picks):
             raise BadInput("--choice must be one of %s, or pass --other for free text" % labels)
+        ordered = [l for l in labels if l in picks] if multi else picks
 
         def mutate(data):
-            data["answer"] = {"choice": choice, "notes": notes, "at": _iso(ts), "epoch": addr["epoch"],
-                              "session_name": addr["name"], "other": bool(other)}
+            data["answer"] = {"choice": ", ".join(ordered) if multi else picks[0], "notes": notes, "at": _iso(ts),
+                              "epoch": addr["epoch"], "session_name": addr["name"], "other": bool(other)}
+            if multi:
+                data["answer"]["choices"] = ordered
 
         return _move(records, name, "open", "answered", mutate)
 

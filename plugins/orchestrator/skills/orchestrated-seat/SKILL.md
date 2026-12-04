@@ -108,7 +108,8 @@ The policy file names the model ID for each tier; without it, `haiku`, `sonnet` 
 - **Machine-wide lanes hold for subagents too.** If the `nx-lane` preset or the profile names a lane, one user at a
   time, subagents included. **Never grant the lane on another session's behalf:** when a peer asks whether it may
   start, relay the word of the session that holds the lane, or point the peer at the lane's own probe. Your guess
-  about someone else's run is not clearance.
+  about someone else's run is not clearance. **A clean script that wipes caches shared across worktrees** (any build
+  tool's) is never run: the other worktrees lose them mid-run. Reset only what is yours.
 - **Report the spend:** list each subagent with its model, and whether it ran on a cheaper tier. Unreported, nobody
   can see whether the rule held.
 
@@ -193,6 +194,9 @@ orchestrator's window on what a path buys free.
   over nothing.
 - **Never cite a command you didn't run yourself.** A command copied from a note, a skill or a past session is a claim
   until you run it; say "not run" rather than quote its expected output.
+- **A claim about another system is checked at that system's source,** its own code or live behaviour, never against
+  a local copy of its spec, because the copy is what goes stale. With no access to the source, mark the claim
+  unverified and say what would confirm it.
 - **Prove execution rather than assuming it.** Name the run your result stands on. A cache hit is evidence only when
   you can point to the original execution; a real duration and a from-scratch marker prove work happened. A wrapper's
   exit status isn't its inner command's: capture the inner status and read the detailed log.
@@ -213,7 +217,8 @@ orchestrator's window on what a path buys free.
     writes `<records>/watch/`: the one write a seat makes in the records folder outside the inbox.
 - **A pipe is a wrapper: `cmd | tail` reports `tail`'s status.** Run every gate with its output redirected to a file
   and its own status captured (`cmd > gate.log 2>&1; echo EXIT=$?`), then read the whole file and report the path. A
-  hook's or a build's real error is usually in the middle of its output, above the summary, where `tail` cuts it off.
+  hook's or a build's real error is usually in the middle of its output, above the summary, where `tail` cuts it off. **When you relay a failure, relay the first error in the log, not the loudest:** the first
+  error is the cause, and what follows it is often noise it set off.
   **The file is also the only copy of a failure that may not recur.**
 - **For every behaviour fix, revert it, run its test, watch a named test fail, then restore.** A fix with several
   parts: revert each part on its own. A part no test notices is untested or unneeded, and you can't tell which by
@@ -280,6 +285,16 @@ orchestrator's or your partner's call; ask for it rather than inventing one.
   `references/ready-to-merge.md` (§ Ready to merge): the review waits, what a push makes stale, and what a READY
   report holds.
 
+## Posting a review on someone else's PR
+
+Posting is outward-facing and cannot be recalled, so it is a gated step:
+
+- **Right before you post, re-read the PR's head and its approval state.** If either changed since the dispatch, stop
+  and report: the findings were written against a head that is gone, and what to do when a human has approved meanwhile
+  is the orchestrator's or your partner's call, never a default of yours.
+- **Post only the findings the dispatch names** (a pick list, `orchestrator` § Surfacing a decision), and re-read each
+  one at the head first: a finding that read true on an older head is often wrong on this one.
+
 ## Escalate
 
 Stop and ask for a ruling when:
@@ -287,7 +302,9 @@ Stop and ask for a ruling when:
 - the fix you can see would change the scope you were given;
 - making something pass requires changing the thing meant to verify it;
 - clearing a blocker means choosing between options with different consequences;
-- the evidence contradicts the dispatch's premise in a way that changes what should be built.
+- the evidence contradicts the dispatch's premise in a way that changes what should be built;
+- a credential fails on a shared cache or service: it goes to your partner through the orchestrator to
+  re-authenticate, and is never routed around (switching the cache off, borrowing another login).
 
 These are the orchestrator's or your partner's calls, and a guess here is expensive to undo. **Everything else the
 dispatch authorised is yours to finish.** Handing back an authorised step is as much a failure as overstepping.

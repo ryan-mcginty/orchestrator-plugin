@@ -47,17 +47,23 @@ push, and treating one as the other either waits forever or pays for reviews nob
 | Channel | What a push does | What you do |
 | --- | --- | --- |
 | Automatic (reviews every push) | Starts a new review of the new head | Wait for the review pinned to your head, then read it |
-| On demand (reviews only when requested) | Makes the last review stale; **nothing new arrives** | Request once, when the PR is otherwise ready; after a behaviour-changing push, request again, once |
+| On demand (reviews only when requested) | Makes the last review stale; **nothing new arrives** | Request once, when the PR is otherwise ready; after a behaviour-changing push, request again, once (every review spends review quota or tokens: weigh a re-request against what the change could break, and batch the behaviour-changing fixes before it) |
 
 - **Never wait on a review nobody requested.** On an on-demand channel it never comes.
 - **Skip the request when the change has no behaviour to review** (docs, prose, comments) if the profile allows it,
-  and say so where the repo's rules put such notes (by default, the PR description).
+  and say so where the repo's rules put such notes (by default, the PR description). With no profile line and a change
+  that is not plainly text-only, whether the last review carries is your partner's call at the hand-off, never yours.
+  The skip never applies on an automatic channel: the review arrives anyway, so read it.
 - **A review carries forward across text-only commits only if the profile says so.** To carry one, name the reviewed
   SHA in the description and check `git range-diff origin/<default> <reviewed-sha> HEAD`: every changed and every new
   commit must itself be text-only.
 - **Whether a review survives a rebase-only push is the profile's call** (`Review carries across a rebase-only push:
   yes|no`, in its *Review channel*), checked the same way: `git range-diff` shows an identical diff. With no slot,
   assume `no`.
+- **Whether an approval survives a push is the forge's branch-protection setting, so read it and never assume.** The
+  profile records it for the default branch (`Approval survives a push: yes|no`, in its *Review channel*); unrecorded,
+  read the base branch's rules; unreadable (classic protection, a token without the right) or a different base, ask
+  your partner. The slot covers a push only: ask your partner before re-requesting someone who already approved.
 - **A review on your head is not a review until you have read its body.** An account or quota refusal lands as a
   review with no findings, and it satisfies a poll pinned to your head SHA.
 - **If the review channel refuses (quota, account),** follow the profile's *Review channel fallback* if it names one;
@@ -144,7 +150,10 @@ mergeable.
   renamed what your branch still calls) passes every textual check. Re-run the gates on the rebased tree, then push
   with `--force-with-lease`, never a bare `--force`. Whether the reviews survive is the profile's slot (§ The review
   channel).
-- **Resolve a conflict only when you can say which side is right.** Both sides additive: keep both. The base's side
+- **Resolve a conflict only when you can say which side is right.** Both sides additive: keep both, except in a generated file, which is never resolved by merging: a clean auto-merge of
+  one is no evidence it is right, so on any conflict or rebase that touches generated output, re-run the project's
+  generator on the merged tree and commit its output (the generator command is the profile's; none named, ask rather
+  than guess). The base's side
   is already shipped: never drop it, because that reverts shipped work through your PR and the diff won't read as a
   revert. Can't tell: abort and ask, rather than `-X ours` or `-X theirs`, which is how a rebase deletes work.
 - Keep the pre-rebase SHA until you have verified the result; after the rebase completes, `--abort` no longer helps.
@@ -192,15 +201,22 @@ merges, by its own seat.**
 - **After any trigger that isn't terminal,** reach readiness again, report, then re-arm on the new head.
 - **A re-seat or a clear ends the watcher.** Record it in the continuation's *In flight* (the PR, the head, the state file and
   the log); the successor starts `--watch` (no `--arm` on the same head) and reads the control line. A watcher that
-  exited while you were idle shows in any read as `watch=exited <TRIGGER> <age> ago`.
+  exited while you were idle shows in any read as `watch=exited <TRIGGER> <age> ago`. That holds for a harness
+  background task. Two watchers can outlive the session: one armed under another state home (without `--dir`), and one
+  the profile's own PR skill runs, which this command never sees. `--watch` already refuses a second watcher in the
+  same state home, so before the successor arms one it reads with its own reader (the default, never
+  `--reader orchestrator`, which is the orchestrator's) and looks at `watch=`, and reads the profile skill's own log.
 
 ## Merge queue
 
 If the repo merges through a queue, a PR that is queued is not merged.
 
-- **Only `mergedAt` means merged.** A queued PR reads open, clean and approved.
-- **A push takes the PR out of the queue.** Read the queue entry before you route any change to a queued PR (and say
-  so when you push to one), because re-queueing it is your partner's.
+- **Only `mergedAt` means merged.** A queued PR reads open, clean and approved, and the PRs ahead of it in the queue change the base its merge
+  lands on.
+- **What a push does to a queued PR depends on the forge and its queue settings** (some eject it, some refuse the
+  push), and the profile's `merge-queue` item under *PR and tracker rules* records whether the repo uses a queue. Read
+  the queue entry before you route any change to a queued PR: the change goes to the orchestrator first, and taking
+  the PR out of the queue is your partner's call, like putting it back.
 - **`orch-pr-watch` confirms a dequeue inside one read, with a `mergedAt` re-check.** The entry can read empty for a
   moment between leaving the queue and the merge landing, and an unsupported field in the query prints an error that a
   naive loop reads as "merged". A dequeue only counts after the baseline was armed (`EJECTED`).
@@ -251,6 +267,9 @@ orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewe
 # Wait for a review you requested (needs no baseline; exits 12 on a review of the head)
 orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewer <prefix> --watch --until review
 
+# Every review with its state, author and the commit it was given on (a human approval is of that commit, not of the head)
+gh api repos/<owner>/<repo>/pulls/<N>/reviews --paginate --jq '.[] | "\(.state)\t\(.user.login)\t\(.commit_id[0:7])"'
+
 # Checks: an empty list is "nothing ran", not green
 gh pr view <N> --json statusCheckRollup --jq '[.statusCheckRollup[]? | {name: (.name // .context), status, conclusion, state}]'
 ```
@@ -273,12 +292,12 @@ Match it with `startswith`, not `==`: an exact match against the wrong spelling 
 | Several findings | One push for everything you act on |
 | Another round of nits | Act or decline; when only declines remain, stop pushing |
 | BLOCKED with green checks | Diagnose: threads, behind count, a review not requested. Never poll the state |
-| On-demand reviewer | Request once when ready; again only after a behaviour-changing push |
+| On-demand reviewer | Request once when ready; again only after a behaviour-changing push (each one costs quota or tokens) |
 | A review "landed" | Read its body: a refusal is not a review |
 | No checks listed | Nothing ran; say so |
 | After a rebase | Re-run the gates, then `--force-with-lease`; reviews per the profile's rebase slot |
 | A ready PR | Watch it until `mergedAt` (§ Post-readiness watch) |
-| A queued PR | Only `mergedAt` is merged; a push dequeues; re-queueing is your partner's |
+| A queued PR | Only `mergedAt` is merged; what a push does depends on the forge and queue; dequeuing and re-queueing are your partner's |
 | A conflict | Resolve only when you can say which side is right; otherwise abort and ask |
 | Overwriting the description | Non-empty file, previous body saved to disk |
 

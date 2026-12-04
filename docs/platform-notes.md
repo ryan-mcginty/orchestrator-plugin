@@ -375,3 +375,16 @@ Superset CLI 2.0.9 and Superset.app 2.0.9, Claude Code 2.1.333.
 - Read in the app's code, not seen: a sidebar tag folder is derived from the tags of workspaces that are not archived;
   a folder ever collapsed, renamed or recoloured becomes a stored row, which only the app's own delete removes. The CLI
   has no folder command.
+
+## The question tool's multi-select answer (documented, not probed)
+
+What the pick-list rule in `orch-questions` rests on. Read from Claude Code's Agent SDK documentation ("Handle approvals
+and user input", `https://code.claude.com/docs/en/agent-sdk/user-input.md`, read 2026-12-04), not observed in a session.
+
+- **Documented:** for a multi-select question the answer the app hands back is an array of labels, or the labels joined
+  with `", "` in one string. A free-text "Other" answer is the user's own text as the value.
+- **Not documented, so not relied on:** the exact string Claude receives in the tool result for a multi-select answer;
+  how typed text is combined with ticked labels; what an empty selection returns.
+- **So the mapping is built to be exact whatever the shape:** `orch-questions` refuses a `multiSelect: true` question
+  whose label contains a comma or an edge space, the skill splits the answer on `,`, records each part that is an exact label as a
+  pick and puts any remainder in `--notes`. A pick list never carries "none".

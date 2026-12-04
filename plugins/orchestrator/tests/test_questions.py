@@ -121,7 +121,11 @@ class AddTests(QuestionsCase):
             "five options": dict(good, options=[{"label": str(i), "description": "d"} for i in range(5)]),
             "duplicate labels": dict(good, options=[good["options"][0], dict(good["options"][0])]),
             "no question mark": dict(good, question="Which way."),
-            "multiSelect true": dict(good, multiSelect=True),
+            "multiSelect not a boolean": dict(good, multiSelect="yes"),
+            "multiSelect label with edge spaces": dict(good, multiSelect=True, options=[
+                {"label": " One", "description": "d"}, {"label": "B", "description": "d"}]),
+            "multiSelect label with a comma": dict(good, multiSelect=True, options=[
+                {"label": "Null check, line 40", "description": "d"}, {"label": "B", "description": "d"}]),
             "empty description": dict(good, options=[good["options"][0], {"label": "B", "description": " "}]),
         }
         for label, bad in cases.items():
@@ -130,6 +134,9 @@ class AddTests(QuestionsCase):
                 self.assertEqual(self.names("open"), [])
                 self.assertEqual(self.names(".tmp"), [])
         self.add_q(good, "tok", 0)  # control: the unmodified question is accepted
+        self.add_q(dict(good, multiSelect=True), "tok", 0)  # control: a pick list is accepted
+        self.add_q(dict(good, options=[{"label": "Null check, line 40", "description": "d"},
+                                       {"label": "B", "description": "d"}]), "tok", 0)  # a comma is fine single-select
 
     def test_add_wrong_token_refused(self):
         self.add_q(question(), "not-the-holder", EXIT_REFUSED)
@@ -213,6 +220,66 @@ class AddTests(QuestionsCase):
         os.makedirs(self.env["HOME"])
         proc = self.cli("add", "--token", "tok", "--file", "-", input=json.dumps(question()), expect=0)
         self.assertIn("no records root found", proc.stderr)
+
+
+def pick_list():
+    return dict(question(labels=("One", "Two", "Three")), multiSelect=True)
+
+
+class PickListTests(QuestionsCase):
+    def asked(self, q=None):
+        return self.add_q(q or pick_list())
+
+    def test_two_picks_store_choices_in_option_order_and_a_joined_choice(self):
+        path = self.asked()
+        out = self.cli("answer", path, "--token", "tok", "--choice", "Three", "--choice", "One", expect=0)
+        answer = self.load(out.stdout.strip())["answer"]
+        self.assertEqual(answer["choices"], ["One", "Three"])
+        self.assertEqual(answer["choice"], "One, Three")
+        self.assertIs(answer["other"], False)
+
+    def test_one_pick_on_a_pick_list_still_stores_choices(self):
+        out = self.cli("answer", self.asked(), "--token", "tok", "--choice", "Two", expect=0)
+        answer = self.load(out.stdout.strip())["answer"]
+        self.assertEqual((answer["choice"], answer["choices"]), ("Two", ["Two"]))
+
+    def test_refused_picks(self):
+        path = self.asked()
+        for label, args in {"duplicate": ["--choice", "One", "--choice", "One"],
+                            "unknown": ["--choice", "One", "--choice", "Nine"],
+                            "other": ["--choice", "One", "--other"]}.items():
+            with self.subTest(label):
+                self.cli("answer", path, "--token", "tok", *args, expect=EXIT_BAD)
+                self.assertEqual(self.names("answered"), [])
+        self.cli("answer", path, "--token", "tok", "--choice", "One", "--choice", "Two", expect=0)  # control
+
+    def test_empty_and_blank_picks_refused(self):
+        path = self.asked()
+        with self.assertRaises(questions.BadInput):
+            questions.answer(self.records, path, "tok", [])
+        self.cli("answer", path, "--token", "tok", "--choice", " ", expect=EXIT_BAD)
+        self.assertEqual(self.names("answered"), [])
+
+    def test_typed_text_goes_in_notes(self):
+        out = self.cli("answer", self.asked(), "--token", "tok", "--choice", "One", "--notes", "and also the typo",
+                       expect=0)
+        self.assertEqual(self.load(out.stdout.strip())["answer"]["notes"], "and also the typo")
+
+    def test_single_select_with_two_choices_refused(self):
+        path = self.add_q(question())
+        self.cli("answer", path, "--token", "tok", "--choice", "B", "--choice", "A (Recommended)", expect=EXIT_BAD)
+        self.assertEqual(self.names("answered"), [])
+        out = self.cli("answer", path, "--token", "tok", "--choice", "B", expect=0)  # control
+        self.assertNotIn("choices", self.load(out.stdout.strip())["answer"])
+
+    def test_acted_and_list_work_on_a_pick_list_answer(self):
+        path = self.asked()
+        self.cli("answer", path, "--token", "tok", "--choice", "One", "--choice", "Two", expect=0)
+        listing = self.cli("list", expect=0).stdout
+        self.assertIn("One, Two", listing)
+        self.assertEqual(len(questions.list_answered(self.records)), 1)
+        self.cli("acted", path, "--token", "tok", expect=0)
+        self.assertEqual(len(self.names("acted")), 1)
 
 
 class MoveTests(QuestionsCase):

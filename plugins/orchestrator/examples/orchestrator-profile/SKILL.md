@@ -75,8 +75,8 @@ A PR is ready to merge when all of these hold on the current head:
    never ran: read its annotations before re-pushing, since a push can't fix an account-level block.
 4. The branch is 0 behind `origin/main`.
 5. **UI PRs only** (new or changed visible UI, a first mount, a flag turned on): the partner's own browser pass on the
-   final head. Hand them the head SHA, `npm run dev`, the changed screens and any screenshots, and tell them in the
-   same hand-off that a later push touching the UI voids the pass. Logic, test, tooling and docs PRs skip it. Because
+   final head. Hand them the head SHA, `npm run dev`, the changed screens and any screenshots (a report that embeds each image
+   with a "Depicts:" line), and tell them in the same hand-off that a later push touching the UI voids the pass. Logic, test, tooling and docs PRs skip it. Because
    this bar requires a UI pass, the orchestrator also gets the partner's design look before a UI PR opens.
 
 On your own PR, reply in each thread **and** resolve it: the ruleset blocks merge on unresolved threads, and a
@@ -100,6 +100,8 @@ resolve with no reply hides the reasoning.
   origin/main <reviewed-sha> HEAD` must show only text changes after it.
 - **Review carries across a rebase-only push:** yes (checked with `git range-diff`: the diff is identical). A rebase
   still invalidates the gates, which are re-run.
+- **Approval survives a push:** yes (set from the default branch's rules, which you read, never assumed; ask the
+  partner before re-requesting someone who already approved).
 
 ## Plan contracts
 

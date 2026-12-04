@@ -21,7 +21,12 @@ the footer said questions wait. Rules and commands only; `orchestrator` § Surfa
      text go in separate forms), the file's `question` object as given. Print each one's `context` line first, so the
      partner sees what the answer unblocks.
 3. **For each answer** run `orch-questions answer <id> --dir <records> --token <yours> --choice <label>`, with
-   `--other` for free text. **Skip:** an unanswered question, a free-text answer of `skip`, or a "please clarify"
+   `--other` for free text. **A pick list** (`multiSelect: true`) comes back as an array of labels or as the labels
+   joined by `, ` (documented, not probed: `docs/platform-notes.md`): split a string on `,`, strip each part, record
+   each part that is an exact label as its own `--choice`, and put any remainder in `--notes` as the partner's typed
+   text; never `--other` on a pick list. A part that is neither a label nor plainly typed text is asked about, never
+   guessed. A reply with no label at all (typed text only) calls nothing: the question stays open, as for a skip, and
+   a clarification goes back as a new question. **Skip:** an unanswered question, a free-text answer of `skip`, or a "please clarify"
    reply calls nothing. The question stays open, and a clarification goes back as a new question.
    After the answers are recorded, run your backend's mark step if it has one (a preset may mark your own
    workspace while questions are open). A failed mark is reported once and never blocks acting.
