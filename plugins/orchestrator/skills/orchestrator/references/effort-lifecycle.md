@@ -1,6 +1,8 @@
 # Effort lifecycle: closing out an effort and renaming its domain
 
-Rare steps; reached from `orchestrator` § One workspace per slice, which holds the per-slice rules.
+Rare steps; reached from `orchestrator` § One workspace per slice, which holds the per-slice rules. An orchestrator
+that serves a standing queue of work (reviews, say) holds no backlog of its own and closes out each unit of work, one
+seat per unit; if its partner closes it, the steps below apply.
 
 ## Closing out the effort
 

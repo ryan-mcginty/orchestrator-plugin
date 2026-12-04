@@ -90,6 +90,7 @@ even when it looks idle.
 | Re-seating on the agent-state field alone | Read the screen for an empty prompt or a queued line, and decide prompt text from the turn |
 | Clearing the prompt box so the read passes | Hold and tell your partner; the clear destroys their draft |
 | Closing the predecessor before the read-back | Close it after a good read-back; until then it is your fallback |
+| Messaging a seat by terminal id | Once a seat's name and ref are on the roster, message it by `<name> [<ref>]`: a terminal id names a pane a re-seat or restart reuses, so the message lands in the wrong session or none. The one send by terminal id is the create's prompt-landing step (`references/create.md`), before any name exists |
 | Predicting a successor's name (`-02`) | Names carry a random suffix; take it from the session's own `ListAgents` line |
 | Switching a seat's model with `/model` | A fresh session with `--model` |
 | Closing a terminal because it isn't a `seat` row's terminal | Paradev records no creator: close only ids recorded in a `retired` / `retired-terminal` row, and report the rest |

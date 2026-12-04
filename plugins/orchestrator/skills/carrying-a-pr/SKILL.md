@@ -150,7 +150,10 @@ mergeable.
   renamed what your branch still calls) passes every textual check. Re-run the gates on the rebased tree, then push
   with `--force-with-lease`, never a bare `--force`. Whether the reviews survive is the profile's slot (§ The review
   channel).
-- **Resolve a conflict only when you can say which side is right.** Both sides additive: keep both. The base's side
+- **Resolve a conflict only when you can say which side is right.** Both sides additive: keep both, except in a generated file, which is never resolved by merging: a clean auto-merge of
+  one is no evidence it is right, so on any conflict or rebase that touches generated output, re-run the project's
+  generator on the merged tree and commit its output (the generator command is the profile's; none named, ask rather
+  than guess). The base's side
   is already shipped: never drop it, because that reverts shipped work through your PR and the diff won't read as a
   revert. Can't tell: abort and ask, rather than `-X ours` or `-X theirs`, which is how a rebase deletes work.
 - Keep the pre-rebase SHA until you have verified the result; after the rebase completes, `--abort` no longer helps.

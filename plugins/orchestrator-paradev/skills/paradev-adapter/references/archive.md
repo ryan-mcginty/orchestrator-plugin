@@ -11,7 +11,9 @@ uncommitted change in it:
 1. The PR has merged, read from the forge.
 2. The seat validated its continuation, or had nothing to hand over.
 3. Every only-copy in the worktree was copied out and the copy verified.
-4. `git -C <worktree> status --porcelain` is empty.
+4. `git -C <worktree> status --porcelain` is empty, and the local head equals the merged PR's head (`git -C
+   <worktree> rev-parse HEAD` against the PR's `headRefOid`).
+5. No process the seat started is still running in the worktree.
 
 Then `superset workspaces archive <workspace id> --local --json`, as a background task when the worktree holds large
 dependency trees: it deletes the folder, and a large delete blocks your session for its whole run. Check that the id

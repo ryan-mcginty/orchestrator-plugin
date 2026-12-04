@@ -75,7 +75,7 @@ records each repo and its checkout path.
 - **Ask once per instance.** An answer about one case is not a standing policy for the next; treating one yes as
   standing permission performs actions your partner never approved.
 - **A standing authorisation covers one recurring outward-facing action whose format and trigger are both fixed,**
-  never other actions and never merging. The policy file lists any your partner gave. A loosely scoped standing
+  never other actions and never merging. Before you act on one, check your partner has not already done it. The policy file lists any your partner gave. A loosely scoped standing
   authorisation grows into actions nobody approved.
 - **Record a standing authorisation where it survives a clear** (your continuation's *Standing authorisations*). One
   held only in chat is gone after a clear, so a successor either re-asks or acts without it.
@@ -281,7 +281,8 @@ Several orchestrators can share one machine, and every seat shows up in one agen
   a memory edit lands in every session.
 - **Global config is shared:** never change it to suit one seat. The in-session model switch rewrites your partner's
   global default for every later session, which is why a seat's model is set per session (§ The seat's model).
-- **Machine-wide resources** (a build tool's daemon, a dev-server port) are lanes. The `nx-lane` preset and the
+- **Machine-wide resources** (a build tool's daemon, a dev-server port) are lanes, and a clean script that wipes caches
+  shared across worktrees is never run, whatever the tool. The `nx-lane` preset and the
   profile's *Shared-resource lanes* name them and give their scripts.
 
 ## Dispatching
@@ -340,6 +341,13 @@ moment it starts. It contains:
     interfaces, for mechanical tasks against a settled spec, or when a shipped mistake is costly enough to pay for a
     reviewer between tasks. Coupled tasks stay native: a fresh implementer per task holds none of the tree, the
     failures or the dead ends the seat has built up.
+16. **Nothing the dispatch asks for is forbidden by the standing rules.** Read the dispatch against the project's
+    standing rules and `CLAUDE.md` before you send it: a seat that must pick between the two either obeys the wrong
+    one or stops.
+
+When your partner settles a ruling that a live dispatch calls pending, correct the dispatch file (one home per fact)
+and tell each running seat in one line naming the file and the changed part. Use an override file only when the
+dispatch must stay as sent, and then give the dispatch a pointer to it.
 
 **Before commissioning work, check worktrees and branches, not only open PRs.** A concurrent session's unpushed work
 is invisible to the PR list, so the same work gets started twice.
@@ -442,8 +450,10 @@ job in this repo. The rows that are the same in every repo:
   line numbers that don't exist, and drop items it should list, so grep-verify every quote and line number before you
   act on it, and spot-check the set's size against a count of your own. **So can an install:** a dependency- or
   type-level read (red, green or complete) is void unless what it rests on is installed at the lockfile's version.
-  Check that first, in one read; on a mismatch, hand the read to a seat whose dispatch has the install step (with no
+  Check that first, in one read, and in your own tree too (its base is the one most likely stale); on a mismatch, hand the read to a seat whose dispatch has the install step (with no
   seat, install in the background, output to a file, under the lane rules).
+- **A claim about another system is checked at that system's source, never against a local copy of its spec**
+  (`orchestrated-seat` § Evidence rules): the copy is what goes stale.
 - **Demand a positive control for any negative result, and an aggregate check for a set**
   (`orchestrated-seat` § Evidence rules): a control on one item doesn't validate attribution across a set.
 - **A seat's "gates running" or "shepherding" is a verdict.** Read the process it waits on and the PR itself before you
@@ -692,7 +702,8 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
 - **Don't keep a seat idle for the next slice;** the next slice gets a fresh workspace. "Idle seats cost nothing" is
   how a pool of stale seats builds up.
 - **A review seat closes out when its review is posted and verified** (the review id, its event and its comment
-  count read back), not at merge. Close it out then; don't keep it "for the next review".
+  count read back), not at merge. You read it back from the forge, filtered by the review id: the posting seat's own
+  read-back has been wrong. Close it out then; don't keep it "for the next review".
 - **Close out a workspace only when every condition holds, each re-checked right before acting,** because closing out
   deletes the folder:
   1. The PR has merged, read from the forge, not assumed. Ready-to-merge doesn't count: your partner merges, so the
@@ -700,7 +711,10 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
   2. The seat has validated its own continuation, or has nothing left to hand over. Its dead ends die with the
      session otherwise.
   3. Anything in the worktree that is the only copy has been copied out and the copy checked.
-  4. `git status --porcelain` in the worktree is empty.
+  4. `git status --porcelain` in the worktree is empty, and the local head equals the merged PR's head (`git
+     rev-parse HEAD` against the PR's `headRefOid`; "ahead of the default branch" is never zero after a squash merge).
+  5. No process the seat started is still running in the worktree (a dev server, a watcher, a test run): the archive
+     deletes the folder under it.
 - **Drop the closed-out workspace from the roster:** `orch-roster retire`. A stale entry is mistaken for a live seat.
 
 ## Writing the record
