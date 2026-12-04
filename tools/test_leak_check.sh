@@ -227,10 +227,18 @@ new_repo gitfail
 OLD_PATH=$PATH
 PATH="$TMP/failgit:$PATH"
 run "$TMP/gitfail" --history
-PATH=$OLD_PATH
-expect "a failing git log makes --history exit 2 and print git's message" 2 "planted failure"
+HIST_RC=$RC
+HIST_OUT=$OUT
 run "$TMP/gitfail"
-expect "control: the same git does not disturb a tree-only scan" 0
+PATH=$OLD_PATH
+TREE_RC=$RC
+TREE_OUT=$OUT
+RC=$HIST_RC
+OUT=$HIST_OUT
+expect "a failing git log makes --history exit 2 and print git's message" 2 "planted failure"
+RC=$TREE_RC
+OUT=$TREE_OUT
+expect "control: the same git (shim on PATH) does not disturb a tree-only scan" 0
 # Non-ASCII, a path that holds " b/", and an unusual prefix config: each hit is located by its real path.
 EACUTE=$(printf '\303\251')
 new_repo nonascii
