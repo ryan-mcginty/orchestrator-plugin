@@ -26,7 +26,7 @@ PLUGIN = os.path.dirname(HERE)
 FIX = os.path.join(HERE, "fixtures", "procs")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import procs  # noqa: E402
+from orchlib import procs
 
 WT = "/w/wt"
 SEAT = 300

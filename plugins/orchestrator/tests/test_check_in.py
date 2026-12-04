@@ -29,9 +29,9 @@ HOOK_FIX = os.path.join(HERE, "fixtures", "hook", "2.1.335")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
-from orchlib import address, checkin, inbox, prwatchstate, roster  # noqa: E402
-import prwatchfix as fx  # noqa: E402
-from prwatchfix import core, check_run  # noqa: E402
+from orchlib import address, checkin, inbox, prwatchstate
+import prwatchfix as fx
+from prwatchfix import core, check_run
 
 NOW = calendar.timegm((2026, 12, 3, 12, 0, 0))
 START = "Thu Dec  3 06:00:00 2026"
@@ -959,7 +959,7 @@ class RunningTests(World):
     def test_detached_daemon_flags_once_across_runs(self):
         info = self.seat("a")
         self.state("S1", terminal="T-a")
-        daemon = lambda pid, age, start=START: self.extra_rows.__setitem__(  # noqa: E731
+        daemon = lambda pid, age, start=START: self.extra_rows.__setitem__(
             slice(None), [{"pid": pid, "ppid": 1, "etime_s": age, "argv": "node devserver.js",
                            "cwd": info["worktree"], "start": start}])
         daemon(400, 30 * MIN)

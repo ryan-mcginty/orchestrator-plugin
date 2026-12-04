@@ -19,8 +19,8 @@ PLUGIN = os.path.dirname(HERE)
 CLI = os.path.join(PLUGIN, "bin", "orch-settings-merge")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import handhook  # noqa: E402
-import orchlib.settingsmerge  # noqa: E402,F401
+from orchlib import handhook
+import orchlib.settingsmerge  # noqa: F401  imported for its side effect of loading the module
 
 SEAM_SCRIPT = "#!/usr/bin/env python3\nSEAM_HARD_THRESHOLD = 1\nprint('[context-seam] write your continuation')\n"
 
@@ -510,7 +510,7 @@ class MergeCase(unittest.TestCase):
         user = os.path.join(home, ".claude", "settings.json")
         self.write(user, {"autoCompactEnabled": False})
         env = {"HOME": home}
-        call = lambda cwd: sm.autocompact_override(env, cwd, os.path.join(self.tmp, "none.json"), True)  # noqa: E731
+        call = lambda cwd: sm.autocompact_override(env, cwd, os.path.join(self.tmp, "none.json"), True)
         with mock.patch.dict(os.environ, {"HOME": home}):
             self.assertIsNone(call(home))  # the project file IS the user file: not a higher source
             self.write(os.path.join(self.proj, ".claude", "settings.json"), {"autoCompactEnabled": False})

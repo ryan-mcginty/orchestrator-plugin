@@ -29,7 +29,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import prwatch, prwatchstate, repoid  # noqa: E402
+from orchlib import prwatch, prwatchstate, repoid
 
 TEST_PREFIX = "ORCH_PR_WATCH_TEST_"  # test-only hooks: SPACING, QUEUE_WAIT, NOW (seconds)
 

@@ -26,7 +26,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import profiledetect, repoid  # noqa: E402
+from orchlib import profiledetect, repoid
 
 SETTLE = ("settle it once for every later run and seat: `gh repo set-default` (choose the remote the team's PRs go to), or, "
           "for a forge that is not GitHub or a machine without `gh`, `git config remote.<name>.gh-resolved base`")

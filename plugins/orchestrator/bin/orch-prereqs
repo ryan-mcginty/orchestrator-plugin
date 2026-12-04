@@ -20,7 +20,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import config, pluginskills  # noqa: E402
+from orchlib import config, pluginskills
 
 _SEAM = os.environ.get("ORCH_PREREQ_TIMEOUT", "").strip()  # a test seam; anything but whole seconds is ignored
 TIMEOUT = 90  # `claude mcp list` health-checks every server and can be slow

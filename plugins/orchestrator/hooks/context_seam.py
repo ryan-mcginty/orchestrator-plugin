@@ -30,7 +30,7 @@ PLUGIN_ROOT = os.environ.get("CLAUDE_PLUGIN_ROOT") or os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "lib"))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
 
-from orchlib import config, handhook  # noqa: E402
+from orchlib import config, handhook
 
 TIER_TOKENS = 20_000
 # Only the tail of the transcript is read: this runs after every tool call and a long session's JSONL reaches many

@@ -14,7 +14,7 @@ HOOK = os.path.join(PLUGIN, "hooks", "context_seam.py")
 FIXTURES = os.path.join(HERE, "fixtures", "transcripts")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import config, handhook  # noqa: E402
+from orchlib import config, handhook
 
 with open(os.path.join(PLUGIN, ".claude-plugin", "plugin.json"), encoding="utf-8") as _fh:
     _CFG = json.load(_fh)["userConfig"]
@@ -353,7 +353,7 @@ class AutoCompactTests(HookCase):
         env = {"CLAUDE_CONFIG_DIR": self.cfg_dir}
         managed = os.path.join(self.tmp, "managed.json")
         legacy = os.path.join(self.tmp, "legacy.json")
-        call = lambda e=env: config.autocompact_enabled(e, cwd=self.proj, managed_path=managed, legacy_path=legacy)  # noqa: E731
+        call = lambda e=env: config.autocompact_enabled(e, cwd=self.proj, managed_path=managed, legacy_path=legacy)
         self.assertIsNone(call())  # nothing says anything
         self.write_json(legacy, {"autoCompactEnabled": False})
         self.assertFalse(call())  # legacy key last
@@ -425,7 +425,7 @@ class AutoCompactTests(HookCase):
 class MalformedInputTests(HookCase):
     def test_hook_malformed_inputs(self):
         self.configure(soft=10, hard=20)  # tiny thresholds: any real usage would warn
-        fx = lambda n: os.path.join(FIXTURES, n)  # noqa: E731
+        fx = lambda n: os.path.join(FIXTURES, n)
         cases = {
             "empty stdin": dict(raw=""),
             "not json": dict(raw="{nope"),

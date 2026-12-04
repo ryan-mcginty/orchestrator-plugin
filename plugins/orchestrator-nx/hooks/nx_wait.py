@@ -479,7 +479,7 @@ def escaped(text, i):
 def redirect_targets(text):
     """The redirect targets (`>`, `>>`, `>|`, with or without a space) whose operator sits outside quotes, so an arrow in
     a quoted message (`-m "a -> [b]"`) is not read as a write."""
-    quoted, bounds, q = [], [], None
+    quoted, q = [], None
     for i, c in enumerate(text):
         if q:
             if c == q and not (q == '"' and escaped(text, i)):

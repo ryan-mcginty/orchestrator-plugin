@@ -16,7 +16,7 @@ HOOK = os.path.join(PLUGIN, "hooks", "session_state.py")
 FIXTURES = os.path.join(HERE, "fixtures", "hook", "2.1.335")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import sessionstate  # noqa: E402
+from orchlib import sessionstate
 
 T0 = float(int(time.time()))  # the real clock: file mtimes are real and the prune compares them with `now`
 SID = "sess-1"

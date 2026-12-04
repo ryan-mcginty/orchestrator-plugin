@@ -23,7 +23,7 @@ BOOT = os.path.join(BIN, "orch-boot")
 INBOX = os.path.join(BIN, "orch-inbox")
 QUESTIONS = os.path.join(BIN, "orch-questions")
 sys.path.insert(0, os.path.join(CORE, "lib"))
-from orchlib import address  # noqa: E402
+from orchlib import address
 
 HEX32 = "0123456789abcdef0123456789abcdef"
 

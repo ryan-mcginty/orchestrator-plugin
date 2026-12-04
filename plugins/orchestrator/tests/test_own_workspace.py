@@ -1138,7 +1138,7 @@ class OwnCase(unittest.TestCase):
         """Lines of 9-character words that each satisfy (e): 11 words fill 109 columns and a 12th does not fit in 120
         only when the line is long enough; pad the line with an extra word-ish tail to reach the width."""
         out = []
-        for i, line in enumerate(lines):
+        for line in lines:
             line = line.rstrip()
             out.append(line + "x" * max(0, 119 - len(line)))
         return out

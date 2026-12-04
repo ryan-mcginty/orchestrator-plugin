@@ -8,7 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import profilelines as pl  # noqa: E402
+from orchlib import profilelines as pl
 
 HANDWRITTEN = os.path.join(HERE, "fixtures", "profile_handwritten.md")
 

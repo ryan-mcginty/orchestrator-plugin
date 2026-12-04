@@ -24,7 +24,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, bootrows, inbox, questions  # noqa: E402
+from orchlib import address, bootrows, inbox, questions
 
 EXIT_STEP = 1
 EXIT_BAD = 2

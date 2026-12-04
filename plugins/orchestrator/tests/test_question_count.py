@@ -20,8 +20,8 @@ LIB = os.path.join(PLUGIN, "lib")
 sys.path.insert(0, LIB)
 sys.path.insert(0, HERE)
 
-from orchlib import address, questioncount  # noqa: E402
-from test_profile_lines import POLICY_SPELLINGS  # noqa: E402
+from orchlib import address, questioncount
+from test_profile_lines import POLICY_SPELLINGS
 
 SEP = " · "
 ROW = "ask:auto (/orch-ask)"
@@ -311,7 +311,7 @@ class FooterRowTests(CountCase):
 
     def test_two_domains_missing_since_is_unknown(self):
         a = self.at("a", "2026-11-22T00:00:00Z")
-        b = self.at("b", None)
+        self.at("b", None)
         self.assertEqual(self.seg("s1"), "ask:?")
         self.assertFalse(os.path.exists(self.stamp(a)))
 
@@ -321,7 +321,7 @@ class FooterRowTests(CountCase):
         self.assertEqual(self.seg("s1"), "ask:?")
 
     def test_unknown_here_keeps_the_question_text(self):
-        a = self.at("a", "2026-11-22T00:00:00Z")
+        self.at("a", "2026-11-22T00:00:00Z")
         self.at("b", "2026-11-22T00:00:00Z")
         self.domain("c", 3, session="s2")
         self.assertEqual(self.seg("s1"), "ask:?" + SEP + "questions: 3 across 1")
@@ -496,7 +496,7 @@ class RootTests(CountCase):
                 self.assertEqual(self.seg("s1"), want)
 
     def test_policy_table_parity_with_profilelines(self):
-        for label, text, expected in POLICY_SPELLINGS:
+        for label, text, _expected in POLICY_SPELLINGS:
             if "records-root" not in text:
                 continue
             with self.subTest(label):
@@ -554,7 +554,7 @@ class ReaderTests(CountCase):
         self.assertEqual(questioncount.KNOWN_KEYS, address.KNOWN_KEYS)
 
     def test_address_file_that_cannot_be_read_is_unreadable(self):
-        d = self.domain("a", 1, session="s1")
+        self.domain("a", 1, session="s1")
         with mock.patch("builtins.open", side_effect=PermissionError("denied")):
             (dom,) = questioncount.scan(self.root)
         self.assertTrue(dom.unreadable)

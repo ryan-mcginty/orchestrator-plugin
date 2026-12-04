@@ -35,7 +35,7 @@ PUBLISH_ATTEMPTS = 100
 # Seams the tests replace.
 _utcnow = time.time
 _pid = os.getpid
-_before_publish = lambda: None  # noqa: E731  # called inside the write's lock, just before it publishes
+_before_publish = lambda: None  # called inside the write's lock, just before it publishes
 
 
 # What `claim` and `done` print on exit 3, one line per refusal cause (`address.Refused.cause`), so the reader acts on

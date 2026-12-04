@@ -9,7 +9,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import fakegh  # noqa: E402
+import fakegh
 
 FIX = os.path.join(HERE, "fixtures", "prwatch")
 REPO = "example-org/example-repo"

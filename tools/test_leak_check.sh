@@ -426,6 +426,7 @@ exec "$REAL_GIT" "\$@"
 EOF
 chmod +x "$TMP/fakebin/git"
 # (a background job ignores SIGINT in a non-interactive sh, so only TERM can be driven here; INT shares the handler form.)
+# shellcheck disable=SC2043 # one signal is driven here; the loop keeps the shape for a second one
 for sig in TERM; do
     (cd "$TMP/sig" && PATH="$TMP/fakebin:$PATH" exec sh tools/leak-check.sh > /dev/null 2>&1) &
     pid=$!

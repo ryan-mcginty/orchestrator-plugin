@@ -14,7 +14,7 @@ CLI = os.path.join(PLUGIN, "bin", "orch-resume-pointer")
 HOOK = os.path.join(PLUGIN, "hooks", "resume_pointer.py")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import pointer  # noqa: E402
+from orchlib import pointer
 
 
 class PointerCase(unittest.TestCase):

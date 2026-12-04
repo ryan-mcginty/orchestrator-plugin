@@ -91,7 +91,7 @@ def compare_text(old, new):
                                    diff=["+" + l for l in body.split("\n")], plus=len(body.split("\n"))))
     removed = [(h, a[h]) for h, _ in split_sections(old) if h not in b]
     pairs = []
-    for ri, (rh, rb) in enumerate(removed):
+    for ri, (_rh, rb) in enumerate(removed):
         for si, sec in enumerate(results):
             if sec.kind != "added":
                 continue
@@ -102,7 +102,7 @@ def compare_text(old, new):
                 if ratio >= RENAME_RATIO:
                     pairs.append((ratio, ri, si))
     used_r, used_s = set(), set()
-    for ratio, ri, si in sorted(pairs, reverse=True):
+    for _ratio, ri, si in sorted(pairs, reverse=True):
         if ri in used_r or si in used_s:
             continue
         used_r.add(ri)
@@ -154,7 +154,7 @@ def outside_counts(old_root, new_root):
     for name in OUTSIDE:
         def tree(root):
             files = {}
-            for dirpath, dirnames, filenames in os.walk(os.path.join(root, name)):
+            for dirpath, dirnames, filenames in os.walk(os.path.join(root, name)):  # noqa: B023  tree() runs in the iteration that defines it
                 dirnames[:] = [d for d in dirnames if d != "__pycache__"]
                 for f in filenames:
                     if not f.endswith(".pyc"):
