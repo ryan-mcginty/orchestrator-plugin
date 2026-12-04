@@ -100,8 +100,8 @@ resolve with no reply hides the reasoning.
   origin/main <reviewed-sha> HEAD` must show only text changes after it.
 - **Review carries across a rebase-only push:** yes (checked with `git range-diff`: the diff is identical). A rebase
   still invalidates the gates, which are re-run.
-- **Approval survives a push:** yes (the default branch's rules do not dismiss approvals on a push; read them, and
-  ask the partner before re-requesting someone who already approved).
+- **Approval survives a push:** yes (set from the default branch's rules, which you read, never assumed; ask the
+  partner before re-requesting someone who already approved).
 
 ## Plan contracts
 

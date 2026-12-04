@@ -122,6 +122,8 @@ class AddTests(QuestionsCase):
             "duplicate labels": dict(good, options=[good["options"][0], dict(good["options"][0])]),
             "no question mark": dict(good, question="Which way."),
             "multiSelect not a boolean": dict(good, multiSelect="yes"),
+            "multiSelect label with edge spaces": dict(good, multiSelect=True, options=[
+                {"label": " One", "description": "d"}, {"label": "B", "description": "d"}]),
             "multiSelect label with a comma": dict(good, multiSelect=True, options=[
                 {"label": "Null check, line 40", "description": "d"}, {"label": "B", "description": "d"}]),
             "empty description": dict(good, options=[good["options"][0], {"label": "B", "description": " "}]),

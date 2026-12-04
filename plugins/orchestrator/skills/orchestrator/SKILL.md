@@ -207,7 +207,8 @@ them either stalls work or hands back what is yours.
   into one question with combined options. Spreading them across reports loses track of which are open.
 - **`multiSelect` is for a pick list only:** independent picks that answer ONE decision (which findings to post),
   because one decision with several picks is not the bundle the line above forbids; several decisions are still
-  several questions. A list longer than four is asked as consecutive pick-list questions of the same decision; on a
+  several questions. A list longer than four is asked as consecutive pick-list questions of the same decision, or narrowed by a
+  single-select first; on a
   pick list, label each recommended pick in place of "recommendation first"; a single item is a yes/no single-select,
   not a pick list. A pick list never carries "none": when "post nothing" is a valid answer, it is a companion
   single-select (the review event, say), and the pick list is asked only when that answer needs picks, because a
@@ -713,7 +714,8 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
      session otherwise.
   3. Anything in the worktree that is the only copy has been copied out and the copy checked.
   4. `git status --porcelain` in the worktree is empty, and the local head equals the merged PR's head (`git
-     rev-parse HEAD` against the PR's `headRefOid`; "ahead of the default branch" is never zero after a squash merge).
+     rev-parse HEAD` against the PR's `headRefOid`; "ahead of the default branch" is never zero after a squash merge;
+     if the forge advanced the branch past your head, fetch and check that every local commit is in the PR's head).
   5. No process the seat started is still running in the worktree (a dev server, a watcher, a test run): the archive
      deletes the folder under it.
 - **Drop the closed-out workspace from the roster:** `orch-roster retire`. A stale entry is mistaken for a live seat.

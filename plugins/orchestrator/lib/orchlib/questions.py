@@ -88,8 +88,9 @@ def validate(question):
     multi = question.get("multiSelect", False)
     if not isinstance(multi, bool):
         raise BadInput("`multiSelect` must be a boolean")
-    if multi and any("," in label for label in labels):
-        raise BadInput("`multiSelect: true` needs option labels without a comma (the answer is split on commas)")
+    if multi and any("," in label or label != label.strip() for label in labels):
+        raise BadInput("`multiSelect: true` needs option labels without a comma or edge spaces (the answer is split on "
+                       "commas and stripped)")
 
 
 def _dump(data):
