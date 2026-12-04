@@ -18,6 +18,7 @@ WORKFLOWS = os.path.join(REPO, ".github", "workflows")
 CI = os.path.join(WORKFLOWS, "ci.yml")
 PR_META = os.path.join(WORKFLOWS, "pr-meta.yml")
 SUITES = os.path.join(REPO, "tools", "ci-suites.sh")
+CLASSIFY = os.path.join(REPO, "tools", "ci-classify.py")
 # a push to main, and not in a fork: a fork's own push has no App secret and would only fail
 RELEASE_IF = "github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork"
 
@@ -521,6 +522,99 @@ class PrMetaTests(unittest.TestCase):
         for i, l in enumerate(lines):
             if "actions/checkout@" in l:
                 self.assertIn("persist-credentials: false", "\n".join(lines[i:i + 6]))
+
+
+class ClassifyTests(unittest.TestCase):
+    """tools/ci-classify.py: `true` only for a pull request into the default branch that changes nothing but plain
+    Markdown files at the top level or under docs/. Stdout is that one word; everything else is fail-closed `false`."""
+
+    def raw(self, *records):
+        """`git diff --raw -z --no-renames` output: each record is (old mode, new mode, status, path)."""
+        return "".join(":%s %s %s %s %s\0%s\0" % (o, n, "a" * 7, "b" * 7, st, path) for o, n, st, path in records).encode()
+
+    def classify(self, raw, base="main", default="main", event="pull_request"):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "raw")
+            with open(path, "wb") as fh:
+                fh.write(raw)
+            p = subprocess.run(["python3", "-B", CLASSIFY, path, base, default, event], stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(p.stdout, ("true\n", "false\n"), "stdout is exactly one word")
+        self.assertTrue(p.stderr.strip(), "the reason goes to stderr")
+        return p.stdout.strip() == "true"
+
+    def mod(self, path, status="M", old="100644", new="100644"):
+        return self.raw((old, new, status, path))
+
+    def test_markdown_at_the_top_level_or_under_docs_is_docs_only(self):
+        for path in ("README.md", "docs/x.md", "docs/a/b.md"):
+            self.assertTrue(self.classify(self.mod(path)), path)
+
+    def test_several_paths_all_have_to_qualify(self):
+        self.assertTrue(self.classify(self.raw(("100644", "100644", "M", "README.md"),
+                                               ("000000", "100644", "A", "docs/new.md"))))
+        self.assertFalse(self.classify(self.raw(("100644", "100644", "M", "README.md"),
+                                                ("100644", "100644", "M", "tools/x.py"))))
+
+    def test_a_deleted_top_level_markdown_file_is_docs_only(self):
+        self.assertTrue(self.classify(self.mod("OLD.md", "D", "100644", "000000")))
+
+    def test_anything_else_is_not(self):
+        for path in ("plugins/orchestrator/README.md", "plugins/x.md", "Plugins/x.md", ".github/x.md", "docs/x.py",
+                     "docs/x.MD", "x.MD", "docs", "docsx/a.md", "a/docs/b.md", "tools/ci.py", "x.md.py"):
+            self.assertFalse(self.classify(self.mod(path)), path)
+
+    def test_a_rename_out_of_markdown_is_not_docs_only(self):
+        # --no-renames lists the delete and the add; the add is a .py
+        self.assertFalse(self.classify(self.raw(("100644", "000000", "D", "NOTES.md"),
+                                                ("000000", "100644", "A", "notes.py"))))
+        # a rename record (two paths, an R status) is a shape this classifier does not read
+        raw = ":100644 100644 aaaaaaa bbbbbbb R100\0NOTES.md\0NEW.md\0".encode()
+        self.assertFalse(self.classify(raw))
+
+    def test_an_empty_change_list_is_not_docs_only(self):
+        self.assertFalse(self.classify(b""))
+
+    def test_a_symlink_a_gitlink_or_an_exec_bit_is_not_docs_only(self):
+        self.assertFalse(self.classify(self.mod("link.md", "A", "000000", "120000")))
+        self.assertFalse(self.classify(self.mod("sub.md", "A", "000000", "160000")))
+        self.assertFalse(self.classify(self.mod("run.md", "M", "100644", "100755")))
+        self.assertFalse(self.classify(self.mod("run.md", "M", "100755", "100644")))
+        self.assertFalse(self.classify(self.mod("link.md", "T", "100644", "120000")))
+
+    def test_only_a_pull_request_into_the_default_branch_is_docs_only(self):
+        raw = self.mod("README.md")
+        self.assertFalse(self.classify(raw, base="feature"))
+        self.assertFalse(self.classify(raw, base=""))
+        self.assertFalse(self.classify(raw, default=""))
+        self.assertFalse(self.classify(raw, event="push"))
+        self.assertFalse(self.classify(raw, event=""))
+
+    def test_a_path_cannot_forge_an_output_line(self):
+        out = self.classify(self.mod("x.md\ndocs_only=true"))
+        self.assertFalse(out)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "raw")
+            with open(path, "wb") as fh:
+                fh.write(self.mod("x.md\ndocs_only=true"))
+            p = subprocess.run(["python3", "-B", CLASSIFY, path, "main", "main", "pull_request"],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(p.stdout, "false\n")
+        self.assertNotIn("\ndocs_only", p.stderr, "paths reach stderr repr-escaped")
+
+    def test_malformed_input_is_false(self):
+        for raw in (b"garbage", b"README.md\0", ":100644 100644 aaaaaaa bbbbbbb M\0".encode(),
+                    ":100644 100644 aaaaaaa bbbbbbb M\0README.md".encode(), b"\xff\xfe\0", b"\0"):
+            self.assertFalse(self.classify(raw), raw)
+
+    def test_a_wrong_argument_count_or_a_missing_file_is_one_line_and_exit_2(self):
+        for argv in ([], ["only-one"], ["/no/such/file", "main", "main", "pull_request"]):
+            p = subprocess.run(["python3", "-B", CLASSIFY] + argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               universal_newlines=True)
+            self.assertEqual(p.returncode, 2, argv)
+            self.assertEqual(p.stdout, "")
+            self.assertEqual(len(p.stderr.strip().splitlines()), 1, p.stderr)
 
 
 class CiSuitesTests(unittest.TestCase):
