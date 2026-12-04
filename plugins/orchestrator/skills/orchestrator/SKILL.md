@@ -171,7 +171,7 @@ way, and what each note on the `footer:` or `mode:` line asks you to tell your p
   question with `orch-questions add --dir <records> --token <yours> --file <question.json> [--blocking] --context
   "<what each answer unblocks, with pointers>"`. The file holds the form's own shape, one question per file: a
   `question` ending in `?`, a `header` of 1-12 characters, 2-4 `options` each with a `label` and a `description`, no
-  label repeated, `multiSelect` false. `add` prints any refusal (exit 2) and, on success, the steps after it: keep the
+  label repeated and no comma in a label of a pick list. `add` prints any refusal (exit 2) and, on success, the steps after it: keep the
   prose mirror and **end the turn**. Never sit waiting for the answer.
 - `disk+notify`: the same, then the notify step `add` prints. It applies when the question blocks, or the footer is
   not showing.
@@ -201,6 +201,13 @@ them either stalls work or hands back what is yours.
   stale.
 - **More than four items:** send a second form. The form holds at most four questions; never bundle several items
   into one question with combined options. Spreading them across reports loses track of which are open.
+- **`multiSelect` is for a pick list only:** independent picks that answer ONE decision (which findings to post),
+  because one decision with several picks is not the bundle the line above forbids; several decisions are still
+  several questions. A list longer than four is asked as consecutive pick-list questions of the same decision; on a
+  pick list, label each recommended pick in place of "recommendation first"; a single item is a yes/no single-select,
+  not a pick list. A pick list never carries "none": when "post nothing" is a valid answer, it is a companion
+  single-select (the review event, say), and the pick list is asked only when that answer needs picks, because a
+  question with no pick has no recordable answer.
 - **Make each question self-contained:** name the things asked about inside it and say what prompted it. Your partner
   may see only the dialog.
 - **Each question is one decision,** in one or two plain sentences saying what is being decided. The identifier that

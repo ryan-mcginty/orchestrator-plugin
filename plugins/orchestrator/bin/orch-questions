@@ -3,14 +3,16 @@
 
   add --dir <records> --token <t> --file <json|-> [--blocking] [--context <text>]
                                             record one question (the form's own shape: question, header, options,
-                                            multiSelect false); prints the path, and on stderr its next steps (the
+                                            multiSelect true only for a pick list); prints the path, and on stderr its next steps (the
                                             notify step when it blocks or the footer is not seen). The holder only
   list --dir <records>                      open questions oldest first, then `answered` rows (act on them, then
                                             `acted`) and `orphan-withdrawn` rows (say what was taken, then `acted`)
   list --dir <records> --count              one integer: how many open questions, by the footer's own name scan (an
                                             unreadable file counts); takes no lock and writes nothing
   list --all [--root <dir>]                 one row per domain under the records root that has open questions
-  answer <id|path> --dir <records> --token <t> --choice <label> [--other] [--notes <text>]
+  answer <id|path> --dir <records> --token <t> --choice <label> [--choice <label> ...] [--other] [--notes <text>]
+                                            more than one --choice only for a pick list (`multiSelect: true`);
+                                            --other is not for a pick list: typed text goes in --notes
   acted <id|path> --dir <records> --token <t>
   withdraw <id|path> --dir <records> --reason <text> (--token <t> | --orphan)
                                             --orphan is the partner's word for an orchestrator that is gone, allowed
@@ -218,7 +220,8 @@ def parser():
         else:
             p.add_argument("--token", required=True)
         if name == "answer":
-            p.add_argument("--choice", required=True)
+            p.add_argument("--choice", required=True, action="append",
+                           help="the option label; repeat it only for a pick list (`multiSelect: true`)")
             p.add_argument("--other", action="store_true", help="the choice is free text, not an option label")
             p.add_argument("--notes")
     p = add("how", cmd_how)
