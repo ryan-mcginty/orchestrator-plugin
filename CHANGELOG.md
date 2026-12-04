@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.2.0 (2026-12-04)
+
+### Features
+
+- roster file, session-state hook, liveness and orch-check-in ([77e6f40](https://github.com/ryan-mcginty/orchestrator-plugin/commit/77e6f40757af853050ab08125e134057925f4920))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.1.0...v1.2.0
+
 ## 1.1.0 (2026-12-03)
 
 ### Features
