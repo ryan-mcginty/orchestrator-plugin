@@ -8,9 +8,12 @@ exit is 0 but whose own pass line is missing or says a failure (a suite once shi
 import glob
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
+
+from gitfix import GitCase, git
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
@@ -20,6 +23,11 @@ PR_META = os.path.join(WORKFLOWS, "pr-meta.yml")
 SUITES = os.path.join(REPO, "tools", "ci-suites.sh")
 CLASSIFY = os.path.join(REPO, "tools", "ci-classify.py")
 # a push to main, and not in a fork: a fork's own push has no App secret and would only fail
+# the heavy jobs a Markdown-only pull request skips; the Linux unit and lane jobs, leak and pr-meta always run
+HEAVY_JOBS = ("unit-macos", "lane-macos", "acceptance")
+# !cancelled() and not always(): a failed `changes` leaves docs_only empty, which is not 'true', so the heavy jobs run
+DOCS_ONLY_IF = ("${{ !cancelled() && (github.event_name != 'pull_request' || "
+                "needs.changes.outputs.docs_only != 'true') }}")
 RELEASE_IF = "github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork"
 
 
@@ -335,6 +343,165 @@ def needs_of(job_lines):
                 out.append(mm.group(1))
             return sorted(out)
     return None
+
+
+def job_if(job_lines):
+    return [strip_comment(l.split("if:", 1)[1]) for l in job_lines if re.match(r"^    if:", l)]
+
+
+class FastPathTests(unittest.TestCase):
+    """A Markdown-only pull request skips the macOS and acceptance jobs: the `changes` job decides, the heavy jobs read it."""
+
+    def setUp(self):
+        self.jobs = job_blocks(read(CI))
+        self.assertIn("changes", self.jobs, "ci.yml has no `changes` job")
+        self.changes = self.jobs["changes"]
+
+    def classify_step(self):
+        steps = [st for st in step_blocks(self.changes) if st[0].strip() == "- id: classify"]
+        self.assertEqual(len(steps), 1, "`changes` needs exactly one step with id: classify")
+        return steps[0]
+
+    def test_the_heavy_jobs_wait_for_changes_and_carry_the_exact_condition(self):
+        for job in HEAVY_JOBS:
+            self.assertEqual(needs_of(self.jobs[job]), ["changes"], job)
+            self.assertEqual(job_if(self.jobs[job]), [DOCS_ONLY_IF], job)
+
+    def test_only_the_heavy_jobs_read_docs_only_and_the_linux_jobs_run_unconditionally(self):
+        for job, lines in self.jobs.items():
+            if job in HEAVY_JOBS or job == "changes":
+                continue
+            self.assertNotIn("docs_only", "\n".join(l for l in lines if not l.lstrip().startswith("#")),
+                             "%s reads docs_only" % job)
+        for job in ("changes", "unit-linux", "lane-linux", "leak"):
+            self.assertEqual(job_if(self.jobs[job]), [], "%s must always run" % job)
+            self.assertIsNone(needs_of(self.jobs[job]), "%s must not wait for another job" % job)
+
+    def test_release_waits_for_changes_and_for_every_job(self):
+        self.assertIn("changes", needs_of(self.jobs["release"]))
+
+    def test_changes_job_shape(self):
+        text = "\n".join(self.changes)
+        self.assertRegex(text, r"(?m)^    runs-on: ubuntu-latest\s*$")
+        self.assertRegex(text, r"(?m)^    timeout-minutes: 5\s*$")
+        self.assertNotIn("container:", text)
+        self.assertNotIn("setup-python", text, "the runner's own python3 runs the script")
+        self.assertRegex(text, r"(?m)^    outputs:\n      docs_only: \$\{\{ steps\.classify\.outputs\.docs_only \}\}\s*$")
+        self.assertRegex(text, r"(?m)^          fetch-depth: 2\s*$")
+        self.assertRegex(text, r"(?m)^          persist-credentials: false\s*$")
+        self.assertEqual(len([l for l in self.changes if re.match(r"^\s*-?\s*run:", l)]), 1, "one run step")
+
+    def test_the_classify_step_takes_its_inputs_only_from_env(self):
+        step = self.classify_step()
+        env = {}
+        for l in step:
+            m = re.match(r"^          ([A-Z_]+): (.*)$", l)
+            if m:
+                env[m.group(1)] = strip_comment(m.group(2))
+        self.assertEqual(env, {"EVENT": "${{ github.event_name }}",
+                               "BASE_REF": "${{ github.event.pull_request.base.ref }}",
+                               "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
+                               "HEAD_SHA": "${{ github.event.pull_request.head.sha }}"})
+        self.assertNotIn("${{", step_script(step), "an expression inside the script is interpolated shell")
+
+    def test_the_classify_step_writes_only_the_two_literal_outputs(self):
+        script = step_script(self.classify_step())
+        writes = sorted(l.strip() for l in script.splitlines() if "GITHUB_OUTPUT" in l)
+        self.assertEqual(writes, ['*) echo "docs_only=false" >> "$GITHUB_OUTPUT" ;;',
+                                  'true) echo "docs_only=true" >> "$GITHUB_OUTPUT" ;;'])
+
+    def test_the_classify_step_keeps_its_guards(self):
+        script = step_script(self.classify_step())
+        self.assertIn("tools/ci-classify.py", script)
+        self.assertIn("HEAD^2", script)
+        self.assertIn('"$HEAD_SHA"', script)
+        self.assertIn("HEAD^1 HEAD", script)
+        self.assertIn(r"^(\.github|tools)/", script)
+
+    def test_no_job_runs_on_pull_request_target(self):
+        # the same rule as test_no_pull_request_target_and_no_workflow_run, here because the fast path trusts the event
+        self.assertNotIn("pull_request_target", "\n".join(l for l in read(CI) if not l.lstrip().startswith("#")))
+
+
+class ClassifyStepTests(GitCase):
+    """Runs the `changes` job's classify step script in a real repository holding a real merge commit."""
+
+    def build(self, files, base_files=None, head_is_merge=True):
+        """A repo whose HEAD merges a branch that changes `files` ({path: text}) into main. Returns (repo, head sha)."""
+        repo = self.repo()
+        for rel, text in (base_files or {}).items():
+            self.write(repo, rel, text)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+        git(repo, "checkout", "-q", "-b", "topic")
+        for rel, text in files.items():
+            self.write(repo, rel, text)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "topic")
+        head = git(repo, "rev-parse", "HEAD").stdout.strip()
+        git(repo, "checkout", "-q", "main")
+        self.write(repo, "main_moved.py", "1\n")  # a two-dot diff against main would list this
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "main moves")
+        if head_is_merge:
+            git(repo, "merge", "-q", "--no-ff", "-m", "merge", "topic")
+        os.makedirs(os.path.join(repo, "tools"), exist_ok=True)
+        shutil.copy(CLASSIFY, os.path.join(repo, "tools", "ci-classify.py"))
+        return repo, head
+
+    def run_step(self, repo, head, **over):
+        steps = step_blocks(job_blocks(read(CI))["changes"])
+        step = [st for st in steps if st[0].strip() == "- id: classify"][0]
+        out = os.path.join(self.tmp, "github-output")
+        open(out, "w").close()
+        env = dict(os.environ, EVENT="pull_request", BASE_REF="main", DEFAULT_BRANCH="main", HEAD_SHA=head,
+                   GITHUB_OUTPUT=out, RUNNER_TEMP=self.tmp)
+        env.update(over)
+        p = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-c", step_script(step)], cwd=repo, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        with open(out) as fh:
+            written = fh.read()
+        return p.returncode, written, p.stdout
+
+    def test_a_markdown_only_merge_is_docs_only(self):
+        repo, head = self.build({"README.md": "y\n", "docs/new.md": "z\n"})
+        rc, written, log = self.run_step(repo, head)
+        self.assertEqual((rc, written), (0, "docs_only=true\n"), log)
+
+    def test_the_diff_is_what_the_merge_brings_not_what_main_changed_since(self):
+        # main gained a .py after the branch point; the pull request itself only changes README.md
+        repo, head = self.build({"README.md": "y\n"})
+        rc, written, log = self.run_step(repo, head)
+        self.assertEqual((rc, written), (0, "docs_only=true\n"), log)
+
+    def test_code_a_workflow_a_tool_or_a_plugin_file_is_not_docs_only(self):
+        for rel in ("plugins/p/bin/x.py", "a.py", ".github/workflows/ci.yml", "tools/x.md", ".github/x.md", "plugins/p/R.md"):
+            repo, head = self.build({"README.md": "y\n", rel: "q\n"})
+            rc, written, log = self.run_step(repo, head)
+            self.assertEqual((rc, written), (0, "docs_only=false\n"), rel + "\n" + log)
+            shutil.rmtree(repo)
+
+    def test_a_head_that_is_not_the_tested_pull_request_head_is_not_docs_only(self):
+        repo, head = self.build({"README.md": "y\n"})
+        rc, written, log = self.run_step(repo, "0" * 40)
+        self.assertEqual((rc, written), (0, "docs_only=false\n"), log)
+
+    def test_a_commit_that_is_not_a_merge_is_not_docs_only(self):
+        repo, head = self.build({"README.md": "y\n"}, head_is_merge=False)
+        rc, written, log = self.run_step(repo, head)
+        self.assertEqual((rc, written), (0, "docs_only=false\n"), log)
+
+    def test_a_push_or_another_base_is_not_docs_only(self):
+        repo, head = self.build({"README.md": "y\n"})
+        for over in ({"EVENT": "push"}, {"BASE_REF": "feature"}, {"DEFAULT_BRANCH": "trunk"}):
+            rc, written, log = self.run_step(repo, head, **over)
+            self.assertEqual((rc, written), (0, "docs_only=false\n"), str(over) + "\n" + log)
+
+    def test_a_classifier_that_fails_writes_false(self):
+        repo, head = self.build({"README.md": "y\n"})
+        os.remove(os.path.join(repo, "tools", "ci-classify.py"))
+        rc, written, log = self.run_step(repo, head)
+        self.assertEqual((rc, written), (0, "docs_only=false\n"), log)
 
 
 class ReleaseJobTests(unittest.TestCase):
