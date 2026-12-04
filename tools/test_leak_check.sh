@@ -171,6 +171,25 @@ new_repo deco_msg
 (cd "$TMP/deco_msg" && git commit -q --allow-empty -m "docs: note" -m "+$DECO")
 run "$TMP/deco_msg" --history
 expect "control: a message line is not stripped, so its leading + still reads as an address" 1
+# A message line that looks like a diff header must not switch diff mode on: it would skip the rest of the message
+# (an excluded path) or hide its own line.
+HDR_EXCL="diff --""git a/tools/leak-patterns.txt b/tools/leak-patterns.txt"
+new_repo hdr_skip
+(cd "$TMP/hdr_skip" && git commit -q --allow-empty -m "docs: note" -m "$(printf '%s\n%s' "$HDR_EXCL" "$MAIL")")
+run "$TMP/hdr_skip" --history
+expect "a message line shaped like a header for an excluded path does not hide the next line" 1
+new_repo hdr_self
+(cd "$TMP/hdr_self" && git commit -q --allow-empty -m "docs: note" -m "diff --""git a/f b/f $MAIL")
+run "$TMP/hdr_self" --history
+expect "a message line shaped like a header is itself scanned" 1
+new_repo hdr_priv
+printf '%s\n' "$PRIV_WORD" > "$TMP/hdr_priv.private"
+(cd "$TMP/hdr_priv" && git commit -q --allow-empty -m "docs: note" -m "$(printf '%s\n%s' "$HDR_EXCL" "$PRIV_WORD later")")
+LEAK_PATTERNS_PRIVATE="$TMP/hdr_priv.private"
+export LEAK_PATTERNS_PRIVATE
+run "$TMP/hdr_priv" --history
+expect "a private pattern on the line after a header-shaped message line is caught" 1
+unset LEAK_PATTERNS_PRIVATE
 new_repo col0
 printf '%s\n' "$MAIL" > "$TMP/col0/a.txt"
 commit_all "$TMP/col0" "docs: add a file"

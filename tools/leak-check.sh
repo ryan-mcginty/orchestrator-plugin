@@ -240,14 +240,18 @@ else
 fi
 
 if [ "$HISTORY" -eq 1 ]; then
-    git log --all -p --format='@@COMMIT %H%n%B' 2> /dev/null |
+    git log --all -p --format='@@COMMIT %H%n%w(0,4,4)%B' 2> /dev/null |
         EXCL="$EXCL" awk -v wf="$WORK/where" -v tf="$WORK/text" '
             BEGIN { n = split(ENVIRON["EXCL"], a, "\n"); for (i = 1; i <= n; i++) ex[a[i]] = 1 }
             # GitHub squash-merges append " (#N)" to the subject (the first message line). That is this repo'"'"'s own
             # PR number, not a leak, so exactly one trailing one is dropped from the subject; nothing else is.
             /^@@COMMIT / { sha = substr($2, 1, 12); where = sha ":message"; skip = 0; subj = 1; indiff = 0; next }
+            # %w(0,4,4) indents every message line by four spaces, and a real diff header starts in column 0, so a message
+            # line cannot pass for one. The header test reads the line before the indent is dropped from message lines.
+            { hdr = ($0 ~ /^diff --git /) }
+            !indiff { sub(/^    /, "") }
             subj { subj = 0; if (where ~ /:message$/) sub(/ [(]#[0-9]+[)]$/, "") }
-            /^diff --git / {
+            hdr {
                 i = index($0, " b/"); path = substr($0, i + 3)
                 where = sha ":" path; skip = (path in ex); indiff = 1; next
             }
