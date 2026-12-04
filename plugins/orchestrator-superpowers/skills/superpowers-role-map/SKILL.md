@@ -18,7 +18,7 @@ itself: a paraphrase is lossy and goes stale the next time the skill changes.
 | Debugging a failure | `superpowers:systematic-debugging`, before any fix is proposed | the seat that owns the failing work | A fix proposed before the root cause is known gets shipped wrong. |
 | Implementing to a spec | `superpowers:test-driven-development` | the seat | Tests written after the code can't disagree with it. |
 | Writing the plan for a multi-step task | `superpowers:writing-plans` | the orchestrator | Planning is the judgement the orchestrator doesn't delegate. |
-| Exploring a design before building | `superpowers:brainstorming` | the orchestrator, with the partner | It settles what to build before any seat is briefed. Its questions (the approach pick, the design approval) are the partner's decisions: the brainstorm says what to ask, `orch-questions how` says the way (`orchestrator` § Surfacing a decision). |
+| Exploring a design before building | `superpowers:brainstorming` | the orchestrator, with the partner | It settles what to build before any seat is briefed. Its questions are the partner's decisions: the brainstorm says what to ask, `orch-questions how` says the way (`orchestrator` § Surfacing a decision), clarifying questions included; see Brainstorm questions below. |
 | Asking for a review of finished work | `superpowers:requesting-code-review` | the seat, before its PR exists | A review before the PR keeps findings out of the public thread. |
 | Responding to review feedback | `superpowers:receiving-code-review` | the seat | Feedback is adjudicated on evidence, not applied on reflex. |
 | Carrying out a written plan, one seat | `superpowers:executing-plans` | the seat | It is the plan-execution contract for one session. |
@@ -32,6 +32,20 @@ for itself.
 
 An orchestrator that briefs a seat names the row's skill in the dispatch ("read `superpowers:systematic-debugging`
 yourself; here are the parts I will hold you to") and does not restate its steps.
+
+## Brainstorm questions
+
+Every question the brainstorm asks goes the way `orch-questions how` says (`orchestrator` § Surfacing a decision), one
+question per turn and never batched, because each builds on the last answer (the exception to the core's batching).
+With seats running, tell your partner once that `/orch-ask form` makes the brainstorm conversational, at the cost that
+nothing watches the seats while a form is open, and that `/orch-ask auto` switches back when the brainstorm ends; the
+mode stays theirs.
+
+An open question ("why do you want this?") still needs 2-4 options on disk and in the form. Offer the two or three
+readings you think most likely, label them as guesses, and say in the description that your partner may answer in
+their own words (the form's free-text choice; on disk the answer is recorded with `orch-questions answer --choice
+<text> --other`). This is the one place the preset overrides the brainstorm's rule against example answers: neither
+the form nor a question file can hold a question with no options.
 
 ## Precedence
 

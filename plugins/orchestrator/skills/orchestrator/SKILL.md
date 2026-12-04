@@ -191,8 +191,10 @@ way, and what each note on the `footer:` or `mode:` line asks you to tell your p
 - **Never set the mode yourself.** It is your partner's switch. When they ask for a mode in prose, tell them to type
   `/orch-ask <mode>`, or run `orch-questions mode --dir <records> --token <yours> --set <mode>` only on their
   explicit word naming the mode.
-- Two form paths remain by design: `/orch-questions` itself (your partner asked for it), and another skill's own
-  question step (a brainstorm), which you still run through `how` first.
+- One form path remains by design: `/orch-questions` itself (your partner asked for it). Every question another
+  skill's step puts to your partner, a brainstorm's clarifying questions included, goes the way `how` says, and for
+  those questions the form is used only when `how` says `form`: a prose question is re-pasted in report after report
+  and is answered only once it is a form or a disk question.
 - At every boundary, withdraw the questions that are no longer open (`orch-questions withdraw <id> --dir <records>
   --token <yours> --reason <why>`), and re-check before forming. After a clear, `orch-questions list` is the list; a
   continuation names the command, not copies.
