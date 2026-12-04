@@ -150,7 +150,7 @@ records each repo and its checkout path.
   (`carrying-a-pr` § Merge queue).
 - **If a row of the readiness bar needs your partner's own pass (a UI design look, a database review), get it before
   the PR opens.** Once the change is built and local gates pass, stop the seat, hand over the evidence the row names
-  (for a UI: screenshots or running dev servers and the list of changed screens), and batch the feedback into the
+  (for a UI: screenshots, embedded in a report with a "Depicts:" line each, or running dev servers, and the list of changed screens), and batch the feedback into the
   slice before the first push. The final-head pass is still required, and a push after your partner's pass voids it unless the profile's row says
   which pushes do. Every push after a PR opens buys a CI run and
   new evidence, plus a new review round on an automatic review channel or a re-request on an on-demand one, and

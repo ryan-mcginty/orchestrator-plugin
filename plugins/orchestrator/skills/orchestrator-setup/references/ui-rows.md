@@ -18,7 +18,8 @@ Question: "Which change triggers a UI check, how is the evidence produced, and w
 Suggested trigger (the default): **UI PRs only** (new or changed visible UI, a first mount, a flag turned on). Then ask
 three things: which verification skill or tool produces the evidence (a browser skill, a screenshot script), in which
 environment (a local dev server, a preview deploy), and whether the seat or the partner starts the dev server. The row
-ends by saying that logic, test, tooling and docs PRs skip it.
+ends by saying that logic, test, tooling and docs PRs skip it. Screenshots the seat hands over follow the report rule
+under `ui-look`.
 
 Worked example (placeholder command and host):
 
@@ -30,12 +31,15 @@ Worked example (placeholder command and host):
 
 Question: "What does the partner's look at the UI hand-off contain?"
 
-Suggested content (the default): the head SHA, how to run it, the changed screens and any screenshots. State in the
-same row that a later push touching the UI voids the pass, and that the partner's look is taken before the PR opens as
+Suggested content (the default): the head SHA, how to run it, the changed screens and any screenshots, handed over
+as a markdown report that **embeds every image** (`![<alt text>](<path relative to the report>)`) under its own
+heading. The alt text describes the visible state (what is shown, which controls, what they say) and a one-line
+"Depicts:" follows each image, because a bare file name or route makes the partner open each file to learn what it is;
+the file name, route and viewport may stay beside it. State in the same row that a later push touching the UI voids the pass, and that the partner's look is taken before the PR opens as
 well as on the final head. Write it trigger-first like `ui-evidence`.
 
 Worked example:
 
 > - ui-look: **UI PRs only** (new or changed visible UI, a first mount, a flag turned on): the partner's own browser
 >   pass, before the PR opens and again on the final head. Hand them the head SHA, `npm run dev`, the changed screens
->   and any screenshots, and tell them in the same hand-off that a later push touching the UI voids the pass.
+>   and any screenshots (a report that embeds each image with a "Depicts:" line), and tell them in the same hand-off that a later push touching the UI voids the pass.
