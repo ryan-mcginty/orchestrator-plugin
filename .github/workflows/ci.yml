@@ -48,7 +48,8 @@ jobs:
         run: |
           set -eu
           python3 -m pip install --require-hashes -r tools/lint-requirements.txt
-      # The lane suite runs in lane-linux, beside this job, so it is the shorter pole.
+      # The lane suite runs in lane-linux, beside this job, so this job's run is not lengthened by it.
+      # Skip counts measured on this runner (root user, no node): a different count fails, so a case that stops running is seen.
       # CI_REQUIRE_LINT makes a missing or wrong-version linter fail the lint suite instead of skipping it.
       - name: Run the suites
         env:
@@ -73,7 +74,7 @@ jobs:
         with:
           python-version: "3.9"
       # lint is platform-independent and runs on unit-linux, where the pinned tools are installed and required.
-      # The lane suite runs in lane-macos, beside this job.
+      # The lane suite runs in lane-macos, beside this job. CI_EXPECT_UNIT_SKIPS is the skip count measured on this runner.
       - name: Run the suites
         env:
           CI_REQUIRE_PY: "3.9"

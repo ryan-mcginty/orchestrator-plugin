@@ -16,7 +16,8 @@ Thanks for helping. Changes go through pull requests, squash merged, with a conv
 ## Continuous integration
 
 Every pull request and every push to `main` runs the test suites on GitHub Actions (`.github/workflows/ci.yml`): the
-unit and shell suites on Linux (`python:3.9-slim`) and on macOS, and the leak check on the tree and the history. Run
+unit suite and the lane suite as separate jobs on Linux (`python:3.9-slim`) and on macOS (the other shell suites run with the
+unit suite), and the leak check on the tree and the history. Run
 `sh tools/ci-suites.sh` locally to see what it sees (set `CI_REQUIRE_PY=3.9` and the skip counts from `ci.yml` to see
 the version and skip gates too). The leak check's `--history` scans every commit on every branch of
 the clone, so one stale branch holding a hit turns every pull request red: delete the branch or fix the hit. The
@@ -25,7 +26,10 @@ and its allow-lists from the pull request's own checkout, so review any change t
 files or `tools/leak-history-accepted.txt` by hand. The unit and lane jobs compare each suite's skip count to the one
 measured on that runner (`CI_EXPECT_UNIT_SKIPS`, `CI_EXPECT_LANE_SKIPS` in `ci.yml`): when you add a test that skips on
 one platform, update the count in the same pull request. `CI_SUITES_SKIP=lane` leaves out the lane suite when another
-session holds the lane lock on your machine. CI runs the lane suite in its own jobs (`lane-linux`, `lane-macos`: `CI_SUITES_NAMES=lane`) beside the unit jobs, which skip it; with no environment `sh tools/ci-suites.sh` still runs every suite in one process. The `lint` suite (`tools/lint.sh`) runs on the Linux job only, with the pinned
+session holds the lane lock on your machine. `CI_SUITES_NAMES=lane` runs that suite alone, which is what the
+`lane-linux` and `lane-macos` jobs do beside the unit jobs (a name no suite has exits 2); with no environment
+`sh tools/ci-suites.sh` still runs every suite in one process. The `lint` suite (`tools/lint.sh`) runs on the Linux job
+only, with the pinned
 ruff and shellcheck installed from `tools/lint-requirements.txt` and `CI_REQUIRE_LINT=1`, so a missing tool fails there; on a machine
 without them `sh tools/ci-suites.sh` prints `suite: lint skipped (...)`, which is not a pass.
 

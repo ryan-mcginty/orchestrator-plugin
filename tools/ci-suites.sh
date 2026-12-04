@@ -88,10 +88,17 @@ TMPLIST=$(mktemp) || { echo "ci-suites: cannot create the suite list" >&2; exit 
 trap 'rm -f "$TMPLIST"' EXIT
 printf '%s\n' "$SUITES" > "$TMPLIST" || { echo "ci-suites: cannot write the suite list" >&2; exit 2; }
 if [ -n "${CI_SUITES_NAMES:-}" ]; then
-    # checked against the active set before anything runs, so a misspelt name cannot pass over zero suites
+    # checked against the active set before anything runs, so a misspelt name cannot pass over zero suites; names are
+    # compared as plain strings (no globbing of the list, no pattern match against the suite names)
+    set -f
     for want in $CI_SUITES_NAMES; do
-        printf '%s\n' "$SUITES" | grep -q "^$want|" || { echo "ci-suites: CI_SUITES_NAMES names no suite called '$want'" >&2; exit 2; }
+        found=
+        while IFS= read -r entry; do
+            [ "${entry%%|*}" = "$want" ] && found=1
+        done < "$TMPLIST"
+        [ -n "$found" ] || { echo "ci-suites: CI_SUITES_NAMES names no suite called '$want'" >&2; exit 2; }
     done
+    set +f
 fi
 RAN=0
 while IFS= read -r entry; do

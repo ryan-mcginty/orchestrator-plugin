@@ -574,6 +574,12 @@ class CiSuitesTests(unittest.TestCase):
         self.assertNotIn("suite: a", out)
         self.assertNotIn("PLANTED-RAN", out)
 
+    def test_ci_suites_names_matches_a_name_exactly_not_as_a_pattern(self):
+        for name in ("l.ne", "*", "[a", "lan"):
+            rc, out = self.run_suites('lane|^ok$|echo PLANTED-RAN', CI_SUITES_NAMES=name)
+            self.assertEqual(rc, 2, name + "\n" + out)
+            self.assertNotIn("PLANTED-RAN", out)
+
     def test_ci_suites_names_and_skip_combine(self):
         rc, out = self.run_suites('a|^ok$|echo ok\nb|^ok$|echo nope\nc|^ok$|echo nope', CI_SUITES_NAMES="a b",
                                   CI_SUITES_SKIP="b")
