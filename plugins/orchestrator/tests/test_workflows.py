@@ -506,6 +506,41 @@ class CiSuitesTests(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertRegex(out, r"suite: b skipped")
 
+    def test_ci_suites_names_runs_only_the_named_suite(self):
+        rc, out = self.run_suites('a|^ok$|echo ok\nb|^ok$|echo nope', CI_SUITES_NAMES="a")
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(out, r"suite: a ok")
+        self.assertNotIn("suite: b", out)
+
+    def test_ci_suites_names_rejects_an_unknown_name_before_running_anything(self):
+        rc, out = self.run_suites('a|^ok$|echo PLANTED-RAN\nb|^ok$|echo ok', CI_SUITES_NAMES="a typo")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("typo", out)
+        self.assertNotIn("suite: a", out)
+        self.assertNotIn("PLANTED-RAN", out)
+
+    def test_ci_suites_names_and_skip_combine(self):
+        rc, out = self.run_suites('a|^ok$|echo ok\nb|^ok$|echo nope\nc|^ok$|echo nope', CI_SUITES_NAMES="a b",
+                                  CI_SUITES_SKIP="b")
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(out, r"suite: a ok")
+        self.assertRegex(out, r"suite: b skipped")
+        self.assertNotIn("suite: c", out)
+
+    def test_ci_suites_empty_names_runs_every_suite(self):
+        rc, out = self.run_suites('a|^ok$|echo ok\nb|^ok$|echo ok', CI_SUITES_NAMES="")
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(out, r"suite: a ok")
+        self.assertRegex(out, r"suite: b ok")
+
+    def test_ci_suites_names_does_not_reach_a_nested_run(self):
+        # the unit suite runs these tests inside a run that may hold CI_SUITES_NAMES: the filter is the outer run's alone
+        nested = ('outer|^ok$|CI_SUITES_ONLY="inner|^ok$|echo ok" sh %s | grep -q "suite: inner ok" && echo ok || echo no'
+                  % SUITES)
+        rc, out = self.run_suites(nested, CI_SUITES_NAMES="outer")
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(out, r"suite: outer ok")
+
     def test_ci_suites_a_suite_that_reads_stdin_does_not_eat_the_list(self):
         rc, out = self.run_suites('a|^ok$|cat >/dev/null; echo ok\nb|^ok$|echo nope')
         self.assertEqual(rc, 1, out)
