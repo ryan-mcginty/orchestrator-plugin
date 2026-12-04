@@ -18,7 +18,7 @@ PLUGIN = os.path.dirname(HERE)
 CLI = os.path.join(PLUGIN, "bin", "orch-notify")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import address, inbox, notify, scope  # noqa: E402
+from orchlib import inbox, notify, scope
 
 TOKEN = "tok-own"
 SINCE = "2026-12-03T10:00:00Z"

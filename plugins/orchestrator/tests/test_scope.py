@@ -8,7 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import scope  # noqa: E402
+from orchlib import scope
 
 GOOD = (
     "# what this effort covers\n"
