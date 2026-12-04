@@ -146,6 +146,15 @@ class ParseTests(Records):
         self.assertEqual(self.get(), "seat name=n from=f session=s base=abc\n")
         self.assertEqual(roster.read(self.dir).seat("n")["session"], "s")
 
+    def test_add_warns_on_a_peer_labelled_from(self):
+        self.put("")
+        res = self.run_cli("add", "n", "from=peer-x")
+        self.assertEqual(res.returncode, 0, res.stderr)  # a warning, not a refusal
+        self.assertIn("peer-", res.stderr)
+        self.assertIn("warning", res.stderr)
+        res = self.run_cli("add", "m", "from=f")
+        self.assertEqual(res.stderr, "")  # control: an ordinary name warns nothing
+
     def test_missing_file_reads_none_and_check_exits_2(self):
         self.assertIsNone(roster.read(self.dir))
         res = self.run_cli("check")

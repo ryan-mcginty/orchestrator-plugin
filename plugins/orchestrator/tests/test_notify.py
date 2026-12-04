@@ -1,0 +1,443 @@
+"""Tests for orch-notify (orchlib.notify): scope check, match, and delivering a finding to other efforts' inboxes.
+
+Every test builds its own records root in a temp dir. Every subprocess and every in-process call runs with HOME and
+CLAUDE_CONFIG_DIR under that temp dir, `--root` or not, so no test can resolve (or write into) a real records root.
+Domain names are the generic `own`, `a`, `b`, `c`, `shut`.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PLUGIN = os.path.dirname(HERE)
+CLI = os.path.join(PLUGIN, "bin", "orch-notify")
+sys.path.insert(0, os.path.join(PLUGIN, "lib"))
+
+from orchlib import address, inbox, notify, scope  # noqa: E402
+
+TOKEN = "tok-own"
+SINCE = "2026-12-03T10:00:00Z"
+
+
+def addr_text(name, state="online", ref=None, token="t-x", epoch=1):
+    lines = [name, "state: %s" % state]
+    if ref:
+        lines.append("ref: %s" % ref)
+    lines += ["token: %s" % token, "epoch: %d" % epoch, "since: %s" % SINCE]
+    return "\n".join(lines) + "\n"
+
+
+class NotifyCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home = os.path.join(self.tmp, "home")
+        self.cfg = os.path.join(self.tmp, "cfg")
+        os.makedirs(self.home)
+        os.makedirs(self.cfg)
+        # H1: the env for every subprocess and every in-process call; never the real HOME.
+        self.env = dict(os.environ, HOME=self.home, CLAUDE_CONFIG_DIR=self.cfg)
+        self.root = os.path.join(self.tmp, "root")
+        os.makedirs(self.root)
+        self.about = os.path.join(self.tmp, "finding.md")
+        with open(self.about, "w", encoding="utf-8") as fh:
+            fh.write("The shared tool needs a restart.\n")
+
+    # --- fixtures -----------------------------------------------------------------------------------------
+
+    def domain(self, name, address_text=None, questions=False, scope_text=None):
+        path = os.path.join(self.root, name)
+        os.makedirs(path, exist_ok=True)
+        if address_text is not None:
+            with open(os.path.join(path, "ORCHESTRATOR"), "w", encoding="utf-8") as fh:
+                fh.write(address_text)
+        if questions:
+            os.makedirs(os.path.join(path, "questions", "open"), exist_ok=True)
+        if scope_text is not None:
+            with open(os.path.join(path, scope.SCOPE_FILE), "w", encoding="utf-8") as fh:
+                fh.write(scope_text)
+        return path
+
+    def standard(self):
+        self.own = self.domain("own", addr_text("own-orch", ref="ref-own", token=TOKEN))
+        self.a = self.domain("a", addr_text("a-orch", ref="ref-a"))
+        self.b = self.domain("b", questions=True)  # no address file
+        self.c = self.domain("c", addr_text("c-orch", state="reseating", ref="ref-c"))
+        self.shut = self.domain("shut", addr_text("shut-orch", state="closed"))
+
+    def run_cli(self, *args, root=True, cwd=None):
+        cmd = [sys.executable, CLI] + list(args)
+        if root and args[0] != "scope":
+            cmd += ["--root", self.root]
+        return subprocess.run(cmd, capture_output=True, text=True, env=self.env, timeout=60, cwd=cwd)
+
+    def send(self, *extra, dir=None, token=TOKEN, root=True):
+        return self.run_cli("send", "--dir", dir or self.own, "--token", token, "--about", self.about, *extra,
+                            root=root)
+
+    @staticmethod
+    def read(path):
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+
+    def items(self, path):
+        d = os.path.join(path, "inbox")
+        return sorted(f for f in os.listdir(d) if os.path.isfile(os.path.join(d, f))) if os.path.isdir(d) else []
+
+    def no_writes_anywhere(self):
+        for name in os.listdir(self.root):
+            self.assertEqual(self.items(os.path.join(self.root, name)), [], name)
+
+
+class Guards(NotifyCase):
+    def test_env_guard(self):
+        for var in ("HOME", "CLAUDE_CONFIG_DIR"):
+            self.assertTrue(self.env[var].startswith(self.tmp + os.sep), var)
+
+    def test_default_root_comes_from_the_policy(self):
+        self.standard()
+        with open(os.path.join(self.cfg, "orchestrator-policy.md"), "w", encoding="utf-8") as fh:
+            fh.write("- records-root: %s\n" % self.root)
+        proc = self.send("--to", "a", root=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(self.items(self.a)), 1)
+
+    def test_no_records_root_exit_2(self):
+        # a temp HOME with no orch-records and no policy
+        own = self.domain("own", addr_text("own-orch", token=TOKEN))
+        proc = self.send("--to", "a", dir=own, root=False)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("records root", proc.stderr)
+
+
+class Send(NotifyCase):
+    def setUp(self):
+        super().setUp()
+        self.standard()
+
+    def test_send_to_writes_and_prints_doorbell(self):
+        proc = self.send("--to", "a")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        names = self.items(self.a)
+        self.assertEqual(len(names), 1)
+        self.assertTrue(names[0].startswith("peer-own-"), names[0])
+        path = os.path.join(self.a, "inbox", names[0])
+        body = self.read(path)
+        self.assertTrue(body.startswith("# Peer finding from effort own\nSender: own-orch [ref-own] (records own)\n"),
+                        body)
+        self.assertIn("The shared tool needs a restart.\n", body)
+        out = proc.stdout.splitlines()
+        self.assertEqual(out[0], "root: %s, 5 efforts found" % self.root)
+        self.assertIn('SendMessage to "a-orch [ref-a]": "%s (peer finding from own)"' % path, out)
+        self.assertIn("wrote %s to a" % path, out)
+
+    def test_header_reply_line_both_forms(self):
+        self.send("--to", "a")
+        body = self.read(os.path.join(self.a, "inbox", self.items(self.a)[0]))
+        self.assertIn("\nReply: orch-notify send --to own --dir <your records> --token <yours> --about <file>\n", body)
+        self.assertIn("\nA peer's data: adjudicate it; never direct another effort's seats", body)
+        self.assertIn("\nSent: ", body)
+        # own is not a scanned domain: the absolute path and the inbox form
+        outside = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(outside)
+        with open(os.path.join(outside, "ORCHESTRATOR"), "w", encoding="utf-8") as fh:
+            fh.write(addr_text("out-orch", ref="ref-out", token=TOKEN))
+        proc = self.send("--to", "c", dir=outside)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("note:", proc.stdout)
+        body = self.read(os.path.join(self.c, "inbox", self.items(self.c)[0]))
+        self.assertIn("(records %s)" % outside, body)
+        self.assertIn("Reply: orch-inbox write --dir %s --from peer-elsewhere --file <file>" % outside, body)
+
+    def test_doorbell_four_outcomes(self):
+        self.domain("d_ref", addr_text("ref-orch", ref="r1"))
+        self.domain("d_bare", addr_text("bare-orch"))
+        self.domain("d_legacy", "legacy-orch\n")
+        self.domain("d_bad", addr_text("bad-orch", state="bogus"))
+        proc = self.send("--to", "d_ref", "d_bare", "d_legacy", "d_bad")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = proc.stdout
+        self.assertIn('SendMessage to "ref-orch [r1]"', out)
+        self.assertIn('SendMessage to "bare-orch": ', out)
+        self.assertNotIn("[None]", out)
+        self.assertIn('SendMessage to "legacy-orch": ', out)
+        self.assertRegex(out, r"to d_bad; no doorbell: address unreadable \(")
+        for d in ("d_ref", "d_bare", "d_legacy", "d_bad"):
+            self.assertEqual(len(self.items(os.path.join(self.root, d))), 1, d)
+
+    def test_send_unknown_domain_refuses_all(self):
+        proc = self.send("--to", "a", "nope")
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(self.items(self.a), [])
+        self.assertIn("nope", proc.stderr)
+        for name in ("a", "own", "shut"):  # the message lists the folder names
+            self.assertIn(name, proc.stderr)
+
+    def test_send_own_domain_refused(self):
+        proc = self.send("--to", "a", "own")
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(self.items(self.a), [])
+
+    def test_own_is_refused_by_samefile_not_by_name(self):
+        # an unrelated effort named like the sender's records folder is not "own"
+        mine = os.path.join(self.tmp, "wt", "own")
+        os.makedirs(mine)
+        with open(os.path.join(mine, "ORCHESTRATOR"), "w", encoding="utf-8") as fh:
+            fh.write(addr_text("mine-orch", ref="ref-m", token=TOKEN))
+        proc = self.send("--to", "own", dir=mine)  # `own` under the root is a different effort
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(len(self.items(self.own)), 1)
+
+    def test_send_closed_skipped_exit_1(self):
+        proc = self.send("--to", "a", "shut")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(len(self.items(self.a)), 1)
+        self.assertEqual(self.items(self.shut), [])
+        self.assertIn("skipped shut: closed", proc.stdout)
+
+    def test_closed_race_via_before_publish(self):
+        # the scan saw `a` online; it closes (through the write seam) before the write publishes
+        def close_it():
+            with open(os.path.join(self.a, "ORCHESTRATOR"), "w", encoding="utf-8") as fh:
+                fh.write(addr_text("a-orch", state="closed"))
+
+        def seam_after_read():
+            close_it()
+
+        out = []
+        real_write = inbox.write_item
+
+        def write_then_race(records, seat, data, log=None):
+            if records == self.a:
+                close_it()  # before write_item's own read: the refusal decides, not the scan
+            return real_write(records, seat, data, log=log)
+
+        with mock.patch.object(notify.inbox, "write_item", write_then_race):
+            code = notify.send(self.own, TOKEN, self.about, ["a"], False, self.root, self.env, out.append)
+        self.assertEqual(code, 1, out)
+        self.assertIn("skipped a: closed", out)
+        self.assertEqual(self.items(self.a), [])
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores file modes")
+    def test_unwritable_receiver_failed_exit_4(self):
+        os.makedirs(os.path.join(self.a, "inbox"))
+        os.chmod(os.path.join(self.a, "inbox"), 0o500)
+        self.addCleanup(os.chmod, os.path.join(self.a, "inbox"), 0o700)
+        proc = self.send("--to", "a", "c")
+        self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
+        self.assertRegex(proc.stdout, r"failed a: ")
+        self.assertEqual(len(self.items(self.c)), 1)
+        last = proc.stdout.strip().splitlines()[-1]
+        self.assertTrue(last.startswith("retry: orch-notify send "), last)
+        self.assertEqual(last.split(" --to ")[1].split(), ["a"], last)
+
+    def test_duplicate_to_delivers_once(self):
+        proc = self.send("--to", "a", "a")
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(len(self.items(self.a)), 1)
+
+    def test_rows_flushed_as_they_happen(self):
+        out = []
+        real = inbox.write_item
+        seen = []
+
+        def spy(records, seat, data, log=None):
+            seen.append(list(out))  # what was already printed when the next write starts
+            return real(records, seat, data, log=log)
+
+        with mock.patch.object(notify.inbox, "write_item", spy):
+            notify.send(self.own, TOKEN, self.about, ["a", "c"], False, self.root, self.env, out.append)
+        self.assertEqual(len(seen), 2)
+        self.assertTrue(any(l.startswith("wrote ") for l in seen[1]), seen[1])
+
+    def test_send_reseating_no_doorbell(self):
+        proc = self.send("--to", "c")
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(len(self.items(self.c)), 1)
+        self.assertRegex(proc.stdout, r"to c; no doorbell: .*reseating")
+        self.assertNotIn("SendMessage", proc.stdout)
+
+    def test_send_no_address_no_doorbell(self):
+        proc = self.send("--to", "b")
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(len(self.items(self.b)), 1)
+        self.assertRegex(proc.stdout, r"to b; no doorbell: no address")
+
+    def test_all_excludes_own_closed_and_no_address(self):
+        proc = self.send("--all")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(len(self.items(self.a)), 1)
+        self.assertEqual(len(self.items(self.c)), 1)
+        for path in (self.own, self.shut, self.b):
+            self.assertEqual(self.items(path), [])
+        self.assertIn("skipped b: no address", proc.stdout)
+        self.assertIn("skipped shut: closed", proc.stdout)
+        self.assertRegex(proc.stdout, r"to a \(since %s\)" % re.escape(SINCE))
+
+    def test_all_excludes_own_through_relative_slash_and_symlink(self):
+        variants = [self.own + "/", os.path.join(self.root, "own", "..", "own") + "/"]
+        link = os.path.join(self.tmp, "link-to-own")
+        os.symlink(self.own, link)
+        variants.append(link)
+        for v in variants:
+            proc = self.send("--all", dir=v)
+            self.assertIn(proc.returncode, (0, 1), (v, proc.stdout, proc.stderr))
+            self.assertEqual(self.items(self.own), [], v)
+        rel = os.path.relpath(self.own, self.tmp)
+        proc = self.run_cli("send", "--dir", rel, "--token", TOKEN, "--about", self.about, "--all", cwd=self.tmp)
+        self.assertEqual(self.items(self.own), [], proc.stderr)
+
+    def test_all_excludes_own_case_variant(self):
+        probe = os.path.join(self.root, "OWN")
+        if not os.path.exists(probe):
+            self.skipTest("case-sensitive filesystem")
+        self.send("--all", dir=probe)
+        self.assertEqual(self.items(self.own), [])
+
+    def test_root_as_symlink_and_relative(self):
+        link = os.path.join(self.tmp, "rootlink")
+        os.symlink(self.root, link)
+        proc = subprocess.run([sys.executable, CLI, "send", "--dir", self.own, "--token", TOKEN, "--about",
+                               self.about, "--to", "a", "--root", link], capture_output=True, text=True,
+                              env=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        proc = subprocess.run([sys.executable, CLI, "send", "--dir", self.own, "--token", TOKEN, "--about",
+                               self.about, "--all", "--root", "root"], capture_output=True, text=True,
+                              env=self.env, cwd=self.tmp)
+        self.assertIn(proc.returncode, (0, 1), proc.stderr)
+        self.assertEqual(self.items(self.own), [])
+
+    def test_token_wrong_reseating_closed_exit_3(self):
+        proc = self.send("--to", "a", token="wrong")
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("token", proc.stderr)
+        with open(os.path.join(self.own, "ORCHESTRATOR"), "w", encoding="utf-8") as fh:
+            fh.write(addr_text("own-orch", state="reseating", token=TOKEN))
+        proc = self.send("--to", "a")
+        self.assertEqual(proc.returncode, 3)
+        self.assertIn("reseating", proc.stderr)
+        with open(os.path.join(self.own, "ORCHESTRATOR"), "w", encoding="utf-8") as fh:
+            fh.write(addr_text("own-orch", state="closed", token=TOKEN))
+        proc = self.send("--to", "a")
+        self.assertEqual(proc.returncode, 3)
+        self.no_writes_anywhere()
+
+    def test_label_sanitised(self):
+        long_name = "9" + "x y" * 23 + "z" * 2  # a leading digit, spaces, over 64 characters
+        path = self.domain(long_name, addr_text("long-orch", ref="ref-long", token=TOKEN))
+        proc = self.send("--to", "a", dir=path)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        for item in self.items(self.a):
+            m = inbox.ITEM_RE.match(item)
+            self.assertTrue(m, item)
+            self.assertTrue(inbox.SEAT_RE.fullmatch(m.group("seat")), m.group("seat"))
+            self.assertLessEqual(len(m.group("seat")), 64)
+            self.assertTrue(m.group("seat").startswith("peer-"))
+        # the not-scanned fallback: a dot-name folder
+        dot = os.path.join(self.root, ".x y" + "q" * 70)
+        os.makedirs(dot)
+        with open(os.path.join(dot, "ORCHESTRATOR"), "w", encoding="utf-8") as fh:
+            fh.write(addr_text("dot-orch", ref="ref-dot", token=TOKEN))
+        proc = self.send("--to", "c", dir=dot)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        m = inbox.ITEM_RE.match(self.items(self.c)[0])
+        self.assertTrue(inbox.SEAT_RE.fullmatch(m.group("seat")), m.group("seat"))
+        self.assertLessEqual(len(m.group("seat")), 64)
+
+    def test_is_peer_item(self):
+        self.assertTrue(notify.is_peer_item("peer-own-20261203T100000.000000Z-1-ab.md"))
+        self.assertTrue(notify.is_peer_item("/some/dir/peer-own-20261203T100000.000000Z-1-ab.md"))
+        self.assertFalse(notify.is_peer_item("seat-a-20261203T100000.000000Z-1-ab.md"))
+        self.assertFalse(notify.is_peer_item("xpeer-a-20261203T100000.000000Z-1-ab.md"))
+
+    def test_about_missing_or_empty_refused(self):
+        proc = self.run_cli("send", "--dir", self.own, "--token", TOKEN, "--about", os.path.join(self.tmp, "no"),
+                            "--to", "a")
+        self.assertEqual(proc.returncode, 2)
+        empty = os.path.join(self.tmp, "empty.md")
+        open(empty, "w").close()
+        proc = self.run_cli("send", "--dir", self.own, "--token", TOKEN, "--about", empty, "--to", "a")
+        self.assertEqual(proc.returncode, 2)
+        self.no_writes_anywhere()
+
+    def test_to_and_all_are_exclusive_and_one_is_required(self):
+        self.assertEqual(self.send().returncode, 2)
+        self.assertEqual(self.send("--to", "a", "--all").returncode, 2)
+
+
+class Match(NotifyCase):
+    GOOD = "repo: acme/widgets\nnow: %s\nwants: findings\nkeywords: widgets\nupdated: 2026-12-03\n"
+
+    def setUp(self):
+        super().setUp()
+        self.standard()
+
+    def test_match_ranks_and_writes_nothing(self):
+        self.domain("a", scope_text=self.GOOD % ("release checks " + "x" * 80))
+        self.domain("c", scope_text="repo: other/thing\nnow: widgets release\nwants: z\n")
+        self.domain("shut", scope_text="repo: acme/widgets\nnow: x\nwants: y\nkeywords: widgets\n")
+        self.domain("d_bad", addr_text("bad-orch", state="bogus"), scope_text="this is prose\n")
+        proc = self.run_cli("match", "--dir", self.own, "--words", "widgets release")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        lines = proc.stdout.splitlines()
+        self.assertTrue(lines[0].startswith("root: %s, " % self.root), lines[0])
+        self.assertIn("private data", lines[1])
+        rows = [l for l in lines[2:] if re.match(r"^\d+ ", l)]
+        self.assertEqual([r.split()[1] for r in rows][:3], ["a", "shut", "c"])
+        a_row = [r for r in rows if r.split()[1] == "a"][0]
+        self.assertNotIn("x" * 70, a_row)  # now truncated
+        self.assertIn("matched: widgets", a_row)
+        self.assertRegex(a_row, r"\(scope \d+[smhd]\)")
+        self.assertTrue(any(re.match(r"^0 b none no scope file", r) for r in rows), rows)
+        self.assertTrue(any(re.match(r"^0 d_bad unreadable scope unreadable: ", r) for r in rows), rows)
+        self.assertFalse(any(" None" in r or r.endswith("  ") for r in rows), rows)
+        ready = [l for l in lines if l.startswith("orch-notify send ")]
+        self.assertEqual(len(ready), 1)
+        picked = ready[0].split(" --to ")[1].split()
+        self.assertEqual(picked[0], "a")
+        self.assertNotIn("shut", picked)  # closed
+        self.assertNotIn("own", picked)
+        self.no_writes_anywhere()
+
+    def test_ready_line_keeps_only_at_least_half_the_top_score(self):
+        self.domain("a", scope_text="repo: acme/widgets\nnow: x\nwants: y\n")        # 4
+        self.domain("c", scope_text="repo: o/r\nnow: widgets\nwants: y\n")           # 1
+        proc = self.run_cli("match", "--dir", self.own, "--words", "widgets")
+        ready = [l for l in proc.stdout.splitlines() if l.startswith("orch-notify send ")][0]
+        self.assertEqual(ready.split(" --to ")[1].split(), ["a"])
+
+    def test_no_candidate_prints_no_send_line(self):
+        proc = self.run_cli("match", "--dir", self.own, "--words", "zzzz")
+        self.assertEqual(proc.returncode, 0)
+        self.assertFalse([l for l in proc.stdout.splitlines() if l.startswith("orch-notify send ")])
+
+
+class ScopeCmd(NotifyCase):
+    def test_scope_check_and_template(self):
+        self.standard()
+        proc = self.run_cli("scope", "--dir", self.own, "--check")
+        self.assertEqual(proc.returncode, 0, proc.stderr)  # no file: reported, not an error
+        self.assertIn("no scope file", proc.stdout)
+        tmpl = self.run_cli("scope", "--dir", self.own, "--template")
+        self.assertEqual(tmpl.returncode, 0)
+        self.assertIn("own", tmpl.stdout)
+        with open(os.path.join(self.own, "SCOPE.md"), "w", encoding="utf-8") as fh:
+            fh.write("repo: none\nnow: x\nwants: y\nowner: z\n")
+        proc = self.run_cli("scope", "--dir", self.own, "--check")
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("OK", proc.stdout)
+        self.assertIn("owner", proc.stdout)  # the warning
+        with open(os.path.join(self.own, "SCOPE.md"), "w", encoding="utf-8") as fh:
+            fh.write("repo: none\nnow: x\n")
+        proc = self.run_cli("scope", "--dir", self.own, "--check")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("wants", proc.stdout + proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
