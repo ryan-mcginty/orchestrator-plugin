@@ -392,10 +392,11 @@ The policy file names the model ID for each tier. Without it: top tier `opus`, m
 - **Use a fork when the material is your own context.** A fork always runs at your model and effort; a model override
   on it is silently ignored.
 - **If the policy says your usage is a subscription with a shared window:** headless batches draw on the same window as
-  every seat and you. Budget the window, not just a session count; cap parallelism and check headroom before launching.
-  Parallel heavy runs can exhaust a shared window and void more than half a batch. **A headless run that dies on
-  the usage limit is an environment void, not a result:** re-run it after the reset, and never count it as a pass or a
-  fail.
+  every seat and you. Before launching a batch of headless runs, check the window's headroom and size the batch to it
+  (or wait for the reset): parallel headless runs can exhaust the window and void more than half the batch. **A
+  headless run that dies on the usage limit is an environment void, not a result:** re-run it after the reset, and
+  never count it as a pass or a fail. The number of seats is chosen by the work, not by the window, unless your
+  partner's policy or a current ruling sets a limit.
 
 ## The seat's model
 
