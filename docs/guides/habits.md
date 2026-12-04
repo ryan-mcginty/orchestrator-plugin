@@ -8,7 +8,7 @@ not a plugin rule.
 ## A dispatch template
 
 A dispatch is a file at an absolute path, written completely before the seat starts, because the seat reads it the moment
-it starts (`orchestrator` § Dispatching). **[plugin]** It holds:
+it starts (`orchestrator` § Dispatching). **[plugin]** It holds these, among others (the skill's full list is the authority):
 
 1. **The task**, with every step enumerated, and "complete all of these in one turn, report once at the end".
 2. **The rulings that apply**, as evidence and not conclusions: paths, `file:line`, each marked verified or assumed. A
@@ -38,7 +38,6 @@ Verify what was posted, merged or filed from the source of record, not from a re
 - **[plugin]** After a merge, the PR reads merged and each ticket it should close reads closed; only the forge's merged
   timestamp counts (`orchestrator` § Merging and readiness; `carrying-a-pr` § Merge queue).
 - **[plugin]** A review on the head is not a review until its body is read (`carrying-a-pr` § The review channel).
-- **[practice]** Read back what was posted, merged or filed from the source of record.
 
 ## Close-out
 
