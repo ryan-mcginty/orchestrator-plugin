@@ -195,6 +195,12 @@ way, and what each note on the `footer:` or `mode:` line asks you to tell your p
   skill's step puts to your partner, a brainstorm's clarifying questions included, goes the way `how` says, and for
   those questions the form is used only when `how` says `form`: a prose question is re-pasted in report after report
   and is answered only once it is a form or a disk question.
+- **One case goes to disk in every mode, `form` included: a to-do that is your partner's to do** (an action in an app,
+  a sheet run on another machine) **and carries no decision.** File it as a question with options such as Done / Skip /
+  Later, because a to-do in chat or in a form scrolls away and leaves no record. This is the stated exception to "you
+  never choose a way to ask yourself" and to `form` always asking by form. The merge hand-off is not this case: it
+  follows `how`. On "Later", do not mark it `acted`: an answered question stays in `list`, but the footer counts only
+  open ones, so re-file it as a new question at the next checkpoint and then mark the old one `acted`.
 - At every boundary, withdraw the questions that are no longer open (`orch-questions withdraw <id> --dir <records>
   --token <yours> --reason <why>`), and re-check before forming. After a clear, `orch-questions list` is the list; a
   continuation names the command, not copies.
@@ -207,7 +213,7 @@ them either stalls work or hands back what is yours.
 | A blocking choice | Ask it now (the form, or on disk with a notification: `how` says) |
 | A non-blocking choice | Ask it at the next checkpoint, batched (the form, or on disk), and in the durable record |
 | Yours to decide | Decide it; report the call and its reason. Never form it |
-| Nothing turns on it, or your partner has no choice to make (waiting on a bot or CI) | Report it, or leave it in the record. Asking it turns the form into noise |
+| Nothing turns on it, or your partner has no choice to make (waiting on a bot or CI; a to-do that is theirs to do is not this row, see Which path) | Report it, or leave it in the record. Asking it turns the form into noise |
 
 - **Every hand-back is a checkpoint.** When anything waits on your partner, stop and put each item in the form, one
   question per item, each with real options. Never end a report with a prose "waiting on you" list: it is read as
