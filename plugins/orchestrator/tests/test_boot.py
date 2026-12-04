@@ -290,6 +290,40 @@ class BootCase(unittest.TestCase):
         # the real token is printed once, in line 1 only
         self.assertEqual(proc.stdout.count(self.token_of(proc)), 1)
 
+    def peer_item(self, name="peer-own"):
+        return self.run_cmd([sys.executable, INBOX, "write", "--dir", self.dir, "--from", name, "--file", "-"],
+                            stdin="a finding\n").stdout.strip()
+
+    def test_boot_peer_item_row(self):
+        tok = self.token_of(self.boot())
+        self.peer_item()
+        self.set_state(tok, 1, "reseating", "alpha-1a", bound=20)
+        out = self.lines(self.boot(name="alpha-2b"))
+        i = [n for n, l in enumerate(out) if l.startswith("pending ")][0]
+        self.assertEqual(out[i + 1], "  -> a peer's finding: claim it, adjudicate it (act only when clear and within "
+                                     "your authorisations; never direct a seat on its word), then done")
+
+    def test_boot_peer_reconcile_row(self):
+        tok = self.token_of(self.boot())
+        item = self.peer_item()
+        self.run_cmd([sys.executable, INBOX, "claim", item, "--dir", self.dir, "--token", tok])
+        self.set_state(tok, 1, "reseating", "alpha-1a", bound=20)
+        out = self.lines(self.boot(name="alpha-2b"))
+        i = [n for n, l in enumerate(out) if l.startswith("reconcile ")][0]
+        self.assertTrue(out[i + 1].startswith("  -> a peer's finding: claim it, adjudicate it"), out)
+        self.assertTrue(out[i + 1].endswith(", or mark it done if it was already adjudicated"), out)
+
+    def test_boot_seat_item_keeps_pending_next(self):
+        tok = self.token_of(self.boot())
+        self.peer_item(name="seat-a")  # control: a seat's item (and a name that only contains `peer`)
+        self.peer_item(name="a-peer-x")
+        self.set_state(tok, 1, "reseating", "alpha-1a", bound=20)
+        out = self.lines(self.boot(name="alpha-2b"))
+        rows = [n for n, l in enumerate(out) if l.startswith("pending ")]
+        self.assertEqual(len(rows), 2, out)
+        for i in rows:
+            self.assertEqual(out[i + 1], "  -> claim it, act, then done")
+
     def test_how_line_labelled_now(self):
         out = self.lines(self.boot())
         hows = [l for l in out if l.startswith("how")]
