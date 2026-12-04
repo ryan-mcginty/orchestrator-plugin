@@ -22,7 +22,8 @@ def tracked(root):
                        stderr=subprocess.PIPE)
     if p.returncode != 0:
         raise RuntimeError("git ls-files failed in %s: %s" % (root, p.stderr.decode("utf-8", "replace").strip()))
-    return sorted(f for f in p.stdout.decode("utf-8").split("\0") if f)
+    # an entry deleted in the worktree but still in the index has no file to lint
+    return sorted(f for f in p.stdout.decode("utf-8").split("\0") if f and os.path.lexists(os.path.join(root, f)))
 
 
 def is_python(root, rel):

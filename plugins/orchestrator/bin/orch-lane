@@ -390,7 +390,7 @@ lock_root() {
         return
     fi
     [ -e "$LOCK_ROOT" ] || [ -L "$LOCK_ROOT" ] || mkdir -m 700 "$LOCK_ROOT" 2>/dev/null
-    # shellcheck disable=SC3067 # test -O is the owner check; every sh that runs this has it (a portable form is a follow-up fix)
+    # shellcheck disable=SC3067 # test -O is the owner check; every sh that runs this has it
     if [ -L "$LOCK_ROOT" ] || [ ! -d "$LOCK_ROOT" ] || [ ! -O "$LOCK_ROOT" ]; then
         echo "orch-lane: $LOCK_ROOT is not a directory of yours (it is a symlink, a file, or another user's), so it can't hold your locks; remove it, or set ORCH_LANE_DIR" >&2
         return 1

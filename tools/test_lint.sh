@@ -99,6 +99,7 @@ run_lint "$T" "$WORK/ruff" "$WORK/shellcheck"
 expect "both tools ok" 0 '^lint: ok \(2 python files, 1 shell files\)$'
 expect_in_log "the extensionless python bin script is passed to ruff" "plugins/p/bin/orch-a"
 expect_in_log "ruff runs without a cache" "--no-cache"
+expect_in_log "ruff is given the repo config" "--config"
 expect_in_log "shellcheck runs as POSIX sh at warning level" "-s sh -S warning"
 expect_in_log "shellcheck gets the shell file" "tools/a.sh"
 

@@ -74,7 +74,7 @@ Each rule names what enforces it; "review" means judgement only. The table in `C
   separately. (review)
 - **Layering.** New logic goes in `lib/`. A bin script or hook that already holds logic is moved when it is next
   changed for another reason. `lib/` has no argument parsing and no `sys.exit`, except `orchlib/cliargs.py`, which holds
-  the argparse `type=` callables the bin scripts share. (review)
+  the argument helpers the bin scripts share. (review)
 - **Tests.** A claim is tested in the cheapest layer that can fail: a unit test of a `lib/` function, then a bin
   subprocess test, then a shell suite. A new guard ships with a planted violation that makes it fail. (review)
 - **Comments** say why the code is this shape, in the present tense, not its history. (review)

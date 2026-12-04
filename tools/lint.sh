@@ -2,6 +2,9 @@
 # The one lint command: ruff on every Python file (extensionless bin scripts included), shellcheck on every shell
 # script, and a scan that every suppression names a rule code and a reason. Run locally and by CI's `lint` suite.
 #
+# Shell scope: tools/*.sh, plugins/*/tests/*.sh and the bin files whose shebang is sh or dash; a bash script elsewhere
+# is not linted.
+#
 # The LAST line is the verdict (tools/ci-suites.sh reads it):
 #   lint: ok (<n> python files, <m> shell files)     exit 0
 #   lint: skipped (<why>)                            exit 0  (a tool missing or not the pinned version, locally)

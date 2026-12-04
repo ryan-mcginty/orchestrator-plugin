@@ -26,7 +26,7 @@ KNOWN_BIN_SCRIPT = "plugins/orchestrator/bin/orch-boot"
 # against 3.9.6: set(sys.builtin_module_names) | {m.name for m in pkgutil.iter_modules([stdlib, stdlib/lib-dynload])}
 # (the differences left are 3.9 private test and platform modules nobody imports).
 STDLIB_39 = frozenset("""
-__future__ _abc _aix_support _ast _asyncio _bisect _blake2 _bz2 _codecs _codecs_cn _codecs_hk _codecs_iso2022
+__future__ __main__ _abc _aix_support _ast _asyncio _bisect _blake2 _bz2 _codecs _codecs_cn _codecs_hk _codecs_iso2022
 _codecs_jp _codecs_kr _codecs_tw _collections _collections_abc _compat_pickle _compression _contextvars _crypt _csv
 _ctypes _curses _curses_panel _datetime _dbm _decimal _elementtree _frozen_importlib _frozen_importlib_external
 _functools _gdbm _hashlib _heapq _imp _io _json _locale _lsprof _lzma _markupbase _md5 _msi _multibytecodec

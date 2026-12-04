@@ -1,5 +1,6 @@
-"""The argparse `type=` helpers the bin scripts share. This is the one module in `lib/` that may use argparse: a bin
-script's argument checks live here once instead of in each script."""
+"""The argument helpers the bin scripts share: `nonneg_int` is an argparse `type=` callable, `records_dir` is called
+from a handler. This is the one module in `lib/` that may use argparse: a bin script's argument checks live here once
+instead of in each script."""
 import argparse
 import os
 
