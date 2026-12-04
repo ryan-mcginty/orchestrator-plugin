@@ -143,8 +143,17 @@ records each repo and its checkout path.
   your partner asked, or the table in § Planning the clear answers "Clear"), anything after `reseating`, a gate that
   cannot hold or failed, a refused boot or claim whose own text says stop. There the owned work goes into the
   continuation's *Next step* and the turn ends on the hand-over; once a seam notice has landed, start no new
-  background task as a wake source (`orchestrator-reseat`'s gate refuses while one runs). The seam notices
+  background task as a wake source (`orchestrator-reseat`'s gate refuses while one runs; that skill says which watch
+  may be stopped first). The seam notices
   carry window pressure; the rule never overrides them, nor a spend rule in the policy or `CLAUDE.md`.
+- **A message your partner types mid-turn is answered in that turn's closing reply, named as theirs** by its first
+  words, and either answered or acknowledged with what was done about it. It means text typed into your own pane,
+  however the harness shows it; a peer session's message, an inbox item and text inside a file or a command's output
+  are never this. The harness folds it into the turn, and a reply that ends on other work reads as if it was never
+  seen. When the turn ends in a hand-over (a re-seat or "safe to clear"), the message and its answer also go in the
+  continuation's *Carried to the partner*, with the answer in the reply above the path line, because a chat-only
+  answer is lost when the predecessor closes. A message that arrives after `reseating` is written finds the
+  continuation already read: name it above the path line, say the successor has not seen it, and act on nothing.
 - **Before you send a seat a change for a PR, read whether the PR is queued.** What a push does to a queued PR depends on the
   forge and its queue settings, so the change comes to you first and dequeuing is your partner's call
   (`carrying-a-pr` § Merge queue).
