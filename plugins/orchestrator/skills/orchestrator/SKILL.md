@@ -99,7 +99,9 @@ records each repo and its checkout path.
 - **Merge authority, when the policy delegates it to you, is never passed down to a seat, and each PR needs its own
   grant.** A seat holding merge authority merges without your partner seeing the final state.
 - **The hand-off is a question, never prose:** "Merge PR <n>: <one product line>?" with header "PR <n>", asked as
-  § Surfacing a decision says. The first option's description holds the head SHA, and the paste-ready merge command
+  § Surfacing a decision says. The first option's description holds the head SHA and the count of human approvals that predate it (the commits and
+  files changed since go in `--context` or the mirror; whether such an approval still counts is your partner's call,
+  never yours), and the paste-ready merge command
   pinned to the head (the profile gives its form) sits in the description of the option your partner runs; the PR
   link and head go in `--context` (disk) or the prose mirror (form), and no SHA in the question text. An unpinned
   merge can take a commit nobody reviewed. The options follow the policy's `merge` key. Delegated (b): "Merge it

@@ -47,17 +47,23 @@ push, and treating one as the other either waits forever or pays for reviews nob
 | Channel | What a push does | What you do |
 | --- | --- | --- |
 | Automatic (reviews every push) | Starts a new review of the new head | Wait for the review pinned to your head, then read it |
-| On demand (reviews only when requested) | Makes the last review stale; **nothing new arrives** | Request once, when the PR is otherwise ready; after a behaviour-changing push, request again, once |
+| On demand (reviews only when requested) | Makes the last review stale; **nothing new arrives** | Request once, when the PR is otherwise ready; after a behaviour-changing push, request again, once (every review spends review quota or tokens: weigh a re-request against what the change could break, and batch the behaviour-changing fixes before it) |
 
 - **Never wait on a review nobody requested.** On an on-demand channel it never comes.
 - **Skip the request when the change has no behaviour to review** (docs, prose, comments) if the profile allows it,
-  and say so where the repo's rules put such notes (by default, the PR description).
+  and say so where the repo's rules put such notes (by default, the PR description). With no profile line and a change
+  that is not plainly text-only, whether the last review carries is your partner's call at the hand-off, never yours.
+  The skip never applies on an automatic channel: the review arrives anyway, so read it.
 - **A review carries forward across text-only commits only if the profile says so.** To carry one, name the reviewed
   SHA in the description and check `git range-diff origin/<default> <reviewed-sha> HEAD`: every changed and every new
   commit must itself be text-only.
 - **Whether a review survives a rebase-only push is the profile's call** (`Review carries across a rebase-only push:
   yes|no`, in its *Review channel*), checked the same way: `git range-diff` shows an identical diff. With no slot,
   assume `no`.
+- **Whether an approval survives a push is the forge's branch-protection setting, so read it and never assume.** The
+  profile records it for the default branch (`Approval survives a push: yes|no`, in its *Review channel*); unrecorded,
+  read the base branch's rules; unreadable (classic protection, a token without the right) or a different base, ask
+  your partner. The slot covers a push only: ask your partner before re-requesting someone who already approved.
 - **A review on your head is not a review until you have read its body.** An account or quota refusal lands as a
   review with no findings, and it satisfies a poll pinned to your head SHA.
 - **If the review channel refuses (quota, account),** follow the profile's *Review channel fallback* if it names one;
@@ -257,6 +263,9 @@ orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewe
 # Wait for a review you requested (needs no baseline; exits 12 on a review of the head)
 orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewer <prefix> --watch --until review
 
+# Every review with its state, author and the commit it was given on (a human approval is of that commit, not of the head)
+gh api repos/<owner>/<repo>/pulls/<N>/reviews --paginate --jq '.[] | "\(.state)\t\(.user.login)\t\(.commit_id[0:7])"'
+
 # Checks: an empty list is "nothing ran", not green
 gh pr view <N> --json statusCheckRollup --jq '[.statusCheckRollup[]? | {name: (.name // .context), status, conclusion, state}]'
 ```
@@ -279,7 +288,7 @@ Match it with `startswith`, not `==`: an exact match against the wrong spelling 
 | Several findings | One push for everything you act on |
 | Another round of nits | Act or decline; when only declines remain, stop pushing |
 | BLOCKED with green checks | Diagnose: threads, behind count, a review not requested. Never poll the state |
-| On-demand reviewer | Request once when ready; again only after a behaviour-changing push |
+| On-demand reviewer | Request once when ready; again only after a behaviour-changing push (each one costs quota or tokens) |
 | A review "landed" | Read its body: a refusal is not a review |
 | No checks listed | Nothing ran; say so |
 | After a rebase | Re-run the gates, then `--force-with-lease`; reviews per the profile's rebase slot |
