@@ -240,7 +240,9 @@ else
 fi
 
 if [ "$HISTORY" -eq 1 ]; then
-    git log --all -p --format='@@COMMIT %H%n%w(0,4,4)%B' 2> /dev/null |
+    # The prefixes are pinned because the awk reads each path from the " b/" in the diff header, and a repo that sets
+    # diff.noprefix or diff.mnemonicPrefix would otherwise write headers without it.
+    git log --all -p --src-prefix=a/ --dst-prefix=b/ --format='@@COMMIT %H%n%w(0,4,4)%B' 2> /dev/null |
         EXCL="$EXCL" awk -v wf="$WORK/where" -v tf="$WORK/text" '
             BEGIN { n = split(ENVIRON["EXCL"], a, "\n"); for (i = 1; i <= n; i++) ex[a[i]] = 1 }
             # GitHub squash-merges append " (#N)" to the subject (the first message line). That is this repo'"'"'s own
