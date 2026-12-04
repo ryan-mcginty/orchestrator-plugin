@@ -59,7 +59,7 @@ jobs:
             echo "classify: false: HEAD^2 is not the pull request head" >&2
           elif ! git diff --raw -z --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/raw-diff"; then
             echo "classify: false: git diff failed" >&2
-          elif ! git diff -z --name-only HEAD^1 HEAD > "$RUNNER_TEMP/names"; then
+          elif ! git diff -z --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/names"; then
             echo "classify: false: git diff failed" >&2
           else
             guard=0

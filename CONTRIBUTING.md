@@ -17,8 +17,8 @@ Thanks for helping. Changes go through pull requests, squash merged, with a conv
 
 Every pull request and every push to `main` runs the test suites on GitHub Actions (`.github/workflows/ci.yml`): the
 unit suite and the lane suite as separate jobs on Linux (`python:3.9-slim`) and on macOS (the other shell suites run with the
-unit suite), and the leak check on the tree and the history. A pull request into `main` that changes only top-level `*.md`
-files or files under `docs/` skips the macOS and acceptance jobs; the Linux unit and lane jobs still run. Run
+unit suite), and the leak check on the tree and the history. A pull request into `main` that changes only `*.md` files at the top
+level or under `docs/` skips the macOS and acceptance jobs; the Linux unit and lane jobs still run. Run
 `sh tools/ci-suites.sh` locally to see what it sees (set `CI_REQUIRE_PY=3.9` and the skip counts from `ci.yml` to see
 the version and skip gates too). The leak check's `--history` scans every commit on every branch of
 the clone, so one stale branch holding a hit turns every pull request red: delete the branch or fix the hit. The
