@@ -51,6 +51,15 @@ work without one.
 The default reading list is `CLAUDE.md`, every doc it marks required, and `CONTRIBUTING.md`, `AGENTS.md` or
 `docs/conventions.md` if present. A profile may override the list. Dispatches cite these; they never restate them.
 
+**In an effort that spans repos,** "the profile", "the personal file", "this repo" and "the project's standards" mean
+the seat's repo, and items 1 and 3 are read once per repo, before its first dispatch and after every clear. Take
+another repo's profile from a checkout on this machine (no checkout: ask your partner). `orch-profile-detect --cwd
+<checkout>` names its remote and default branch, never a fixed `origin`: run `git -C <checkout> fetch <that remote>`
+(the only write there), then the `cat-file`/`show` form above with `-C <checkout>`. The detect command's
+`--personal-path` and `--effective` take `--cwd` too; `--effective` reads that working tree first, so it can differ
+from the default branch's copy. A subagent may return the review row and bar verbatim to a file. Your continuation
+records each repo and its checkout path.
+
 ## The boundary
 
 | Work | Who |
@@ -96,6 +105,9 @@ The default reading list is `CLAUDE.md`, every doc it marks required, and `CONTR
   merge can take a commit nobody reviewed. The options follow the policy's `merge` key. Delegated (b): "Merge it
   (recommended)" (you run the pinned merge and verify) / "I'll merge it myself" / "Hold". Otherwise (a, or no
   policy): "I'll merge it" / "Hold" (not now), and none in which you merge.
+- **Readiness is per repo, and so is the question.** Verify each PR against its own repo's bar; the question names
+  the repo and the merge command names it (`--repo` for `gh`). If one PR must merge first, the option your partner
+  runs says so; delegated, merge in that order. Either way, hand off a dependent PR only once the first reads merged.
 - **One head per question.** If the head moves or a readiness condition fails, withdraw it (`--reason` names the new
   head or the condition; an `answered` one gets `acted` instead), re-read the bar, then ask again. Before acting on
   an answer compare the question's head with the PR's: a mismatch is a re-ask, never a re-pin. An explicit chat
@@ -300,8 +312,9 @@ moment it starts. It contains:
     names none. With no profile, derive each of the four slots from the project's own review skill and `CLAUDE.md`,
     and mark each "derived from <file:line>, not copied"; a slot you can't source gets "ask your partner", never a
     guess or a memory. The readiness bar has the same gap: take it from your partner once (§ Merging and readiness)
-    and record the answer in your continuation, so a successor neither re-asks nor guesses. Docs-only work
-    skips the review. An unnamed gate gets skipped, and a review after the PR opens costs extra rounds.
+    and record the answer in your continuation, so a successor neither re-asks nor guesses. The slots, the bar
+    and the plan contracts are the seat's repo's, never your own repo's. Docs-only work skips the review. An unnamed
+    gate gets skipped, and a review after the PR opens costs extra rounds.
 13. **Conditional readiness rows, classified.** For each row of the readiness bar that says when it applies, state
     *applies* (and what the row requires of this slice) or *does not apply: <why this change cannot trigger it>*,
     judged from what the slice will change, not what it is called: a refactor that ends up changing what users see
@@ -655,6 +668,8 @@ exited 0, 4 or 5), you act on nothing, token or not (`orchestrator-reseat`).
 pool member you keep re-briefing. Each slice starts fresh from the default branch; long-lived pool seats carry stale
 context and stale bases. **Re-seat only when one slice outgrows one session, and then in the same workspace.**
 
+- **A slice is one repo's branch and one PR.** A change landing in two repos is one slice per repo, each in a
+  workspace cut from its own repo; a seat reads other repos freely and commits or pushes only to its own.
 - **Without a workspace backend, create a worktree only when your partner asks, or a standing authorisation in the
   policy covers it.** Unasked worktrees pile up in a layout your partner manages. With a backend, the backend owns
   worktrees.
