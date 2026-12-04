@@ -217,6 +217,40 @@ new_repo noprefix
 NOPREFIX_SHA=$(sha12 "$TMP/noprefix")
 run "$TMP/noprefix" --history
 expect "diff.noprefix does not change the path the history scan reports" 1 "$NOPREFIX_SHA:sub/n.txt"
+# A git failure in the history scan must fail the check (exit 2) with git's message, never read as a clean scan. The
+# seam is a git on PATH that fails only for `log` and hands every other call to the real git.
+REAL_GIT=$(command -v git)
+mkdir -p "$TMP/failgit"
+printf '#!/bin/sh\nfor a in "$@"; do\n    if [ "$a" = log ]; then echo "fatal: planted failure" >&2; exit 128; fi\ndone\nexec "%s" "$@"\n' "$REAL_GIT" > "$TMP/failgit/git"
+chmod +x "$TMP/failgit/git"
+new_repo gitfail
+OLD_PATH=$PATH
+PATH="$TMP/failgit:$PATH"
+run "$TMP/gitfail" --history
+PATH=$OLD_PATH
+expect "a failing git log makes --history exit 2 and print git's message" 2 "planted failure"
+run "$TMP/gitfail"
+expect "control: the same git does not disturb a tree-only scan" 0
+# Non-ASCII, a path that holds " b/", and an unusual prefix config: each hit is located by its real path.
+EACUTE=$(printf '\303\251')
+new_repo nonascii
+printf '%s\n' "$MAIL" > "$TMP/nonascii/$EACUTE.txt"
+(cd "$TMP/nonascii" && git add -A && git commit -q -m "docs: add")
+NONASCII_SHA=$(sha12 "$TMP/nonascii")
+run "$TMP/nonascii" --history
+expect "a non-ASCII path is located by its real name" 1 "$NONASCII_SHA:$EACUTE.txt"
+new_repo spaceb
+mkdir "$TMP/spaceb/x b"
+printf '%s\n' "$MAIL" > "$TMP/spaceb/x b/y.txt"
+(cd "$TMP/spaceb" && git add -A && git commit -q -m "docs: add")
+SPACEB_SHA=$(sha12 "$TMP/spaceb")
+run "$TMP/spaceb" --history
+expect "a path that contains ' b/' is located by its real name" 1 "$SPACEB_SHA:x b/y.txt"
+new_repo srcdst
+(cd "$TMP/srcdst" && git config diff.srcPrefix S/ && git config diff.dstPrefix D/ && mkdir sub && printf '%s\n' "$MAIL" > sub/n.txt && git add -A && git commit -q -m "docs: add")
+SRCDST_SHA=$(sha12 "$TMP/srcdst")
+run "$TMP/srcdst" --history
+expect "diff.srcPrefix and diff.dstPrefix do not change the path the scan reports" 1 "$SRCDST_SHA:sub/n.txt"
 new_repo col0
 printf '%s\n' "$MAIL" > "$TMP/col0/a.txt"
 commit_all "$TMP/col0" "docs: add a file"

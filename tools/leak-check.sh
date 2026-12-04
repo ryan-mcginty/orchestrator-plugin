@@ -242,8 +242,11 @@ fi
 if [ "$HISTORY" -eq 1 ]; then
     # The prefixes are pinned because the awk reads each path from the " b/" in the diff header, and a repo that sets
     # diff.noprefix, diff.srcPrefix or diff.dstPrefix would otherwise write headers without it.
-    git log --all -p --src-prefix=a/ --dst-prefix=b/ --format='@@COMMIT %H%n%w(0,4,4)%B' 2> /dev/null |
-        EXCL="$EXCL" awk -v wf="$WORK/where" -v tf="$WORK/text" '
+    # core.quotePath=false keeps a non-ASCII path out of the header's C-quoting. The log goes to a file, not a pipe, so
+    # git's own exit status is read: a failure ends the check (exit 2) instead of scanning nothing and passing.
+    git -c core.quotePath=false log --all -p --src-prefix=a/ --dst-prefix=b/ --format='@@COMMIT %H%n%w(0,4,4)%B' \
+        > "$WORK/gitlog" 2> "$WORK/giterr" || fail_guard "git log failed: $(tr '\n' ' ' < "$WORK/giterr")"
+    EXCL="$EXCL" awk -v wf="$WORK/where" -v tf="$WORK/text" '
             BEGIN { n = split(ENVIRON["EXCL"], a, "\n"); for (i = 1; i <= n; i++) ex[a[i]] = 1 }
             # GitHub squash-merges append " (#N)" to the subject (the first message line). That is this repo'"'"'s own
             # PR number, not a leak, so exactly one trailing one is dropped from the subject; nothing else is.
@@ -253,14 +256,21 @@ if [ "$HISTORY" -eq 1 ]; then
             { hdr = ($0 ~ /^diff --git /) }
             !indiff { sub(/^    /, "") }
             subj { subj = 0; if (where ~ /:message$/) sub(/ [(]#[0-9]+[)]$/, "") }
+            # A header is "diff --git a/P b/P" for a change in place, so P is taken by its known length (a path may itself
+            # hold " b/"). A rename or copy has two different paths: the first " b/" is then the split.
             hdr {
-                i = index($0, " b/"); path = substr($0, i + 3)
+                rest = substr($0, 12); n = length(rest); path = ""
+                if (n % 2 == 1) {
+                    l = (n - 5) / 2
+                    if (substr(rest, 1, 2) == "a/" && substr(rest, l + 3, 3) == " b/" && substr(rest, 3, l) == substr(rest, l + 6, l)) path = substr(rest, 3, l)
+                }
+                if (path == "") { i = index($0, " b/"); path = substr($0, i + 3) }
                 where = sha ":" path; skip = (path in ex); indiff = 1; next
             }
             # Inside a diff the first character is the diff marker (+, - or space), not content: left on, a line
             # that starts with a dotted decorator reads as an address. One marker is dropped; message lines are not.
             indiff && /^[-+ ]/ { $0 = substr($0, 2) }
-            !skip { print where >> wf; print $0 >> tf }'
+            !skip { print where >> wf; print $0 >> tf }' "$WORK/gitlog"
 fi
 
 # --- scan ---------------------------------------------------------------------
