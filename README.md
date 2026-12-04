@@ -48,6 +48,7 @@ Each guide is a walk-through of one way of working, with what the plugin does ma
 - [An epic](docs/guides/epic.md): a planned multi-slice effort, run for days or weeks.
 - [A bug-fix batch](docs/guides/bug-fix.md): triage first, then one fix slice per root cause.
 - [One effort across several repos](docs/guides/multi-repo.md): the same patterns with a seat per repo.
+- [Several orchestrators on one machine](docs/guides/several-orchestrators.md): what efforts share, and how one hands a finding to another.
 - [Habits](docs/guides/habits.md): the dispatch template, read-back, close-out, context discipline and spend.
 
 The details behind this page (what each hook stores, writing a repo profile, adapters and presets, troubleshooting,

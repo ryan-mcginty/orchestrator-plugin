@@ -1,7 +1,8 @@
 # Choosing a pattern
 
 Four ways of working with an orchestrator have settled out in use: a standing review queue, a planned epic, a
-triage-first bug batch, and any of those spread across several repos. This page helps you pick one and lists what all
+triage-first bug batch, and any of those spread across several repos. A separate page covers running several
+orchestrators at once. This page helps you pick one and lists what all
 of them share. It is the index of the guides in this folder.
 
 ## What the labels mean
@@ -25,6 +26,7 @@ name and section instead of restating them.
 | A planned body of work you can split into slices, running for days or weeks | [An epic](epic.md) | A slice plan, 2-4 seats at a time, each slice carried to a merge |
 | A batch of related bugs | [A bug-fix batch](bug-fix.md) | A triage seat first, then one fix slice per root cause |
 | Any of the above across more than one repo | [Several repos](multi-repo.md) | The same orchestrator, one seat per repo, each under its own repo's rules |
+| More than one effort running at once on a machine | [Several orchestrators](several-orchestrators.md) | One orchestrator per effort; findings pass between their inboxes |
 
 **[practice]** If you are unsure, start with an epic of one slice: its plan is cheap to change, and the pattern
 shows itself as the work comes in.
@@ -42,8 +44,7 @@ shows itself as the work comes in.
   never buried in a report. **[plugin]** `orchestrator` § Surfacing a decision. Before it asks, the orchestrator
   re-derives the single claim the decision rests on (`orchestrator` § Adjudicating).
 - **Standing authorisations are narrow.** One recurring outward-facing action with a fixed trigger and format can be
-  authorised in advance, for example re-seating its own seats, or posting a review request once a PR is ready. Merging
-  is never one. **[plugin]** `orchestrator` § The boundary; your policy file records them
+  authorised in advance. Merging is never one. **[plugin]** `orchestrator` § The boundary; your policy file records them
   ([Policy options](../../README.md#policy-options)).
 - **Merged is read from the forge, never inferred.** A queued PR can look open, clean and approved. **[plugin]**
   `orchestrator` § Merging and readiness; `carrying-a-pr` § Merge queue.
@@ -56,4 +57,3 @@ Habits that apply to every pattern (the dispatch template, read-back, close-out,
 Install the plugin and run `orchestrator-setup` once (see the [README](../../README.md#first-run)). For a repo you will
 run efforts in, also run its repo-profile step, which names that repo's review skill, its readiness bar and its review
 channel (`orchestrator-setup` § The repo profile). Without a profile the orchestrator asks you what "ready" means for
-the repo, once, and records the answer.

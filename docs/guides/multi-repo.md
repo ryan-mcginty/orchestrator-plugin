@@ -10,8 +10,9 @@ rules. Read [Choosing a pattern](choosing-a-pattern.md) first for what the label
 - One change needs a PR in each of two or more repos, and their merge order matters.
 - The repos have different review skills, review bots and required reviewers.
 
-There is no separate multi-repo mode: nothing tracks cross-repo order for you, and the plugin has no repo field in the
-roster or the dispatch. What follows is how today's pieces fit.
+There is no separate multi-repo mode: nothing tracks cross-repo order for you. The roster's PR rows carry a repo
+(`orch-roster pr add <number> repo=<r>`), but its seat rows and the dispatch have no repo field. What follows is how
+today's pieces fit.
 
 ## What you say to start
 
@@ -21,8 +22,8 @@ repo, each under its own repo's rules."
 
 - **[plugin]** One orchestrator, one domain, one records folder for the whole effort, whatever the number of repos
   (`orchestrator` § One workspace per slice, § The inbox and the address file).
-- **[plugin]** Run `orchestrator-setup` in each repo, so each has its own profile; your personal file is keyed by each
-  repo's remote (`orchestrator-setup` § The repo profile).
+- **[plugin]** Run the repo-profile step of `orchestrator-setup` in each repo, so each has its own profile
+  (`orchestrator-setup` § The repo profile); a repo's personal file is keyed by its remote.
 - **[practice]** With the `orchestrator-paradev` preset (`paradev-adapter` § Operations), create a seat's workspace in the
   project of the repo it works in. Without a backend, a seat in another repo gets its own worktree of that repo.
 
@@ -30,8 +31,9 @@ repo, each under its own repo's rules."
 
 **Each seat runs under its own repo's rules.** A seat gets that repo's house rules by running in that repo's checkout:
 Claude Code loads its `CLAUDE.md`, and `orchestrated-seat` reads its reading list and profile (`orchestrated-seat`
-§ Project standards). **[plugin]** The orchestrator reads each target repo's profile before writing that repo's first
-dispatch, and checks that repo's readiness bar before a merge question; it does not apply its own repo's house rules to
+§ Project standards). **[plugin]** The orchestrator reads each target repo's profile, from a checkout on the machine, before writing that
+repo's first dispatch and again after every clear (`orchestrator` § What this skill reads first); it records each repo and
+its checkout path in its continuation. It also checks that repo's readiness bar before a merge question; it does not apply its own repo's house rules to
 another repo's seat. A repo with no profile takes the core's no-profile path: the orchestrator derives each gate from
 that repo's own skills and `CLAUDE.md`, marked as derived, or asks you (`orchestrator` § Dispatching).
 
@@ -58,9 +60,9 @@ orchestrator reads each repo's profile for its bar rather than carrying one bar 
 
 ## What you see and answer
 
-- **One merge question per PR.** **[plugin]** When one PR must merge before another, the question's context says so
-  (`orchestrator` § Merging and readiness). Nothing enforces the order; the orchestrator's judgement states it, and you
-  merge in that order.
+- **One merge question per PR.** **[plugin]** When one PR must merge before another, the option you run says so,
+  and a dependent PR is handed off only once the first reads merged (`orchestrator` § Merging and readiness). Merge in the
+  order the question states.
 - Scope and design rulings as questions, as in the other patterns (`orchestrator` § Surfacing a decision).
 
 ## How it ends
