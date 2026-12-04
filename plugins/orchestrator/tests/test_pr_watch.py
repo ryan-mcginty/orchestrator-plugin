@@ -796,6 +796,7 @@ class WatchViewTests(unittest.TestCase):
         with mock.patch("os.kill", side_effect=PermissionError):
             self.assertTrue(prwatchstate.pid_alive(1))
         self.assertFalse(prwatchstate.pid_alive(0))
+        self.assertFalse(prwatchstate.pid_alive(2 ** 80))  # a corrupt pid is a not-alive pid, never an OverflowError
 
 
 def facts(*cores, **kw):

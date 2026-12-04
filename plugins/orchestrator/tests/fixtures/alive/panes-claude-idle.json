@@ -1,0 +1,29 @@
+{
+  "activeTabId": "tab-a0000001",
+  "tabs": [
+    {
+      "id": "tab-a0000001",
+      "title": null,
+      "active": true,
+      "activePaneId": "pane-a0000001",
+      "layout": {
+        "type": "pane",
+        "paneId": "pane-a0000001"
+      },
+      "panes": [
+        {
+          "id": "pane-a0000001",
+          "kind": "terminal",
+          "title": null,
+          "terminalId": "cccccccc-0000-4000-8000-0000000000a1",
+          "active": true,
+          "terminalTitle": "Example title",
+          "agent": {
+            "id": "claude",
+            "state": "idle"
+          }
+        }
+      ]
+    }
+  ]
+}

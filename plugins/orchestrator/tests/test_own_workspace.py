@@ -527,6 +527,82 @@ class OwnCase(unittest.TestCase):
                       "eeeeeeee-0000-4000-8000-000000000003", "ffffffff-0000-4000-8000-000000000004"):
             self.assertFalse([l for l in lines if l.startswith("predecessor ") and other in l])
 
+    # --- the roster file's rows are the predecessor candidates (the Me line is the fallback) ---
+
+    def roster(self, *cmd):
+        argv = [sys.executable, os.path.join(CORE_BIN, "orch-roster"), "--dir", self.dir] + list(cmd)
+        proc = subprocess.run(argv, capture_output=True, text=True, env=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def heads(self, lines):
+        return [l for l in lines if l.startswith("predecessor ")]
+
+    def test_roster_row_is_candidate(self):
+        self.world(prev=None, sessions=[session(OWN), session(ME)], reads={ME: [self.screen("running.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
+        self.roster("me", "--name", "o", "--terminal", ME)
+        heads = self.heads(self.out(self.run_own()))
+        self.assertEqual(len(heads), 1, heads)
+        self.assertIn("(roster orchestrator row)", heads[0])
+
+    def test_retired_terminal_row_is_candidate(self):
+        self.world(prev=None, sessions=[session(OWN), session(ME), session(PREV)],
+                   reads={PREV: [self.screen("finished.txt")], ME: [self.screen("running.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)], [(PANE_PREV, PREV)]]))
+        self.roster("me", "--name", "o", "--terminal", PREV)
+        self.roster("me", "--name", "o", "--terminal", ME)
+        heads = self.heads(self.out(self.run_own()))
+        self.assertEqual(len(heads), 2, heads)
+        self.assertTrue(any(PREV in h and "(roster retired-terminal row)" in h for h in heads), heads)
+        self.assertTrue(any(ME in h and "(roster orchestrator row)" in h for h in heads), heads)
+
+    def test_me_line_ignored_with_usable_roster_row(self):
+        other = "bbbbbbbb-0000-4000-8000-0000000000aa"
+        self.world(prev=None, me=other, sessions=[session(OWN), session(ME), session(other)],
+                   reads={ME: [self.screen("running.txt")]}, panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
+        self.roster("me", "--name", "o", "--terminal", ME)
+        heads = self.heads(self.out(self.run_own()))
+        self.assertEqual(len(heads), 1, heads)
+        self.assertNotIn(other, heads[0])
+
+    def test_me_line_fallback_no_orchestrator_row(self):
+        self.world(prev=None, me=ME, sessions=[session(OWN), session(ME)], reads={ME: [self.screen("running.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
+        self.roster("pr", "add", "1", "repo=o/r")  # a file without an orchestrator row
+        heads = self.heads(self.out(self.run_own()))
+        self.assertEqual(len(heads), 1, heads)
+        self.assertIn("(continuation Me line)", heads[0])
+
+    def test_me_line_fallback_row_without_terminal(self):
+        self.world(prev=None, me=ME, sessions=[session(OWN), session(ME)], reads={ME: [self.screen("running.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
+        self.roster("me", "--name", "o")
+        heads = self.heads(self.out(self.run_own()))
+        self.assertEqual(len(heads), 1, heads)
+        self.assertIn("(continuation Me line)", heads[0])
+
+    def test_me_line_fallback_unparseable_prints_note_not_exit_1(self):
+        self.world(prev=None, me=ME, sessions=[session(OWN), session(ME)], reads={ME: [self.screen("running.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
+        with open(os.path.join(self.dir, "roster"), "w", encoding="utf-8") as fh:
+            fh.write("orchestrator name=o\nbogus row\n")
+        lines = self.out(self.run_own())
+        self.assertTrue([l for l in lines if l.startswith("note:") and "roster line 2" in l], lines)
+        heads = self.heads(lines)
+        self.assertEqual(len(heads), 1, heads)
+        self.assertIn("(continuation Me line)", heads[0])
+
+    def test_candidates_before_and_after_roster_me(self):
+        self.world(prev=None, sessions=[session(OWN), session(ME), session(PREV)],
+                   reads={PREV: [self.screen("finished.txt")], ME: [self.screen("running.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)]]))
+        self.roster("me", "--name", "o", "--terminal", PREV)
+        before = self.heads(self.out(self.run_own()))
+        self.assertTrue(any(PREV in h for h in before), before)
+        self.roster("me", "--name", "o", "--terminal", OWN)  # the successor writes its own row
+        after = self.heads(self.out(self.run_own()))
+        self.assertTrue(any(PREV in h and "retired-terminal" in h for h in after), after)
+
     def test_no_me_line_no_candidate(self):
         self.world(prev=None)
         lines = self.out(self.run_own())

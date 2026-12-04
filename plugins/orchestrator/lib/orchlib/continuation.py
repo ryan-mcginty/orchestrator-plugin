@@ -28,7 +28,7 @@ SEAT_SECTIONS = [
     ("Carried to the partner", "What waits on your partner, and what is deliberately left unfiled. (Orchestrator only: name the questions on disk with the command `orch-questions list --dir <records>`, not copies; a seat has no questions folder.)"),
 ]
 ORCHESTRATOR_SECTIONS = SEAT_SECTIONS + [
-    ("Roster", "First line: your own terminal id and session name (set on every boot). Then the domain, and each seat you own: name, workspace or worktree, session or terminal id, current slice."),
+    ("Roster", "`- Roster file: <records>/roster` (the only home of the roster; edit it with `orch-roster`), then the domain. Retired seats' history stays in the history file."),
     ("Standing authorisations", "Each standing authorisation in force, with its scope and where it was given."),
 ]
 KINDS = ("seat", "orchestrator")
@@ -206,6 +206,29 @@ def snapshot(path, by, now):
     return hist, "archived", sizes[0], sizes[1]
 
 
+_ROSTER_FILE = re.compile(r"^- Roster file:\s*`?([^`\s]+)`?\s*$", re.M)
+
+
+def _roster_file_problems(bodies):
+    """Parse the file a `- Roster file: <absolute path>` line in the Roster section names; none when the line is absent
+    (an older continuation) or the path is not absolute (the path check owns that)."""
+    from orchlib import roster
+    out = []
+    for _, body in matching_sections(bodies, "Roster"):
+        for match in _ROSTER_FILE.finditer(_strip_comments(body)):
+            path = match.group(1)
+            if not os.path.isabs(path):
+                continue
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    roster.parse(fh.read())
+            except roster.RosterError as exc:
+                out.append("Roster file: %s" % exc)
+            except (OSError, UnicodeDecodeError):
+                pass  # a missing file is already a `missing path:` problem
+    return out
+
+
 def lint(text, kind="seat", exists=os.path.exists):
     """Problems with a continuation, as lines; an empty list means it passes."""
     if not text.strip():
@@ -219,6 +242,7 @@ def lint(text, kind="seat", exists=os.path.exists):
             continue
         if any(not _strip_comments(b).strip() for _, b in hit):
             problems.append("empty section: %s" % heading)
+    problems.extend(_roster_file_problems(bodies))
     for path in absolute_paths(_strip_comments(text)):
         if not exists(path):
             problems.append("missing path: %s" % path)

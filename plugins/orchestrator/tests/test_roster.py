@@ -1,0 +1,371 @@
+"""Tests for the roster file (orchlib.roster) and its CLI (orch-roster).
+
+Every test works in a temp records dir; nothing here touches a real records folder.
+"""
+import fcntl
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PLUGIN = os.path.dirname(HERE)
+CLI = os.path.join(PLUGIN, "bin", "orch-roster")
+sys.path.insert(0, os.path.join(PLUGIN, "lib"))
+
+from orchlib import roster  # noqa: E402
+
+BASE = (
+    "# the roster\n"
+    "orchestrator name=orch terminal=T1 workspace=W1 pane=P1\n"
+    "seat name=a from=a-from session=a-sess workspace=Wa terminal=Ta worktree=/a/wt branch=b1 base=abc123 "
+    "dispatch=/a/d.md dispatched=2026-12-01T10:00:00Z model=big slice=one\n"
+    "seat name=b from=b-from\n"
+    "retired name=old workspace=Wo terminal=To archived=2026-11-30T09:00:00Z\n"
+    "retired-terminal terminal=Tx of=prev\n"
+    "pr number=7 repo=o/r seat=a ready=no\n"
+)
+
+
+def line_of(text, needle):
+    for n, line in enumerate(text.splitlines(), 1):
+        if needle in line:
+            return n
+    raise AssertionError(needle)
+
+
+class Records(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = self._tmp.name
+
+    def put(self, text):
+        with open(os.path.join(self.dir, "roster"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def get(self):
+        with open(os.path.join(self.dir, "roster"), encoding="utf-8") as fh:
+            return fh.read()
+
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, CLI, "--dir", self.dir] + list(args), capture_output=True,
+                              text=True)
+
+
+class ParseTests(Records):
+    def test_round_trip_keeps_unknown_keys(self):
+        text = BASE + "seat name=c from=c-from colour=red\n"
+        self.assertEqual(roster.render(roster.parse(text)), text)
+        self.assertEqual(roster.parse(text).seat("c")["colour"], "red")
+
+    def test_equals_sign_allowed_in_value(self):
+        r = roster.parse("seat name=a from=x=y\n")
+        self.assertEqual(r.seat("a")["from"], "x=y")
+
+    def test_accessors(self):
+        r = roster.parse(BASE)
+        self.assertEqual(r.orchestrator["name"], "orch")
+        self.assertEqual([s["name"] for s in r.seats], ["a", "b"])
+        self.assertEqual([s["name"] for s in r.retired], ["old"])
+        self.assertEqual(r.retired_terminals[0]["terminal"], "Tx")
+        self.assertEqual(r.pr("o/r", 7)["seat"], "a")
+        self.assertIsNone(r.pr("o/r", 8))
+        self.assertIsNone(r.seat("zzz"))
+
+    def test_parse_errors_name_the_line(self):
+        cases = [
+            ("seat name=a from=f\nseat name=a from=g\n", 2, "seat name 'a' is used twice"),
+            ("seat name=a from=f\nseat name=b from=f\n", 2, "seat from 'f' is used twice"),
+            ("# c\n\nseat name=a from=f slice=5%zz\n", 3, "not followed by two hex digits"),
+            ("seat name=a from=f\nsea name=b\n", 2, "unknown row kind 'sea'"),
+            ("seat name=a\n", 1, "seat row needs from"),
+            ("orchestrator name=o\norchestrator name=p\n", 2, "a second orchestrator row"),
+            ("seat name=a from=f\norchestrator name=o\n", 2, "orchestrator must be the first row"),
+            ("seat name=a from=f dispatched=yesterday\n", 1, "dispatched must be"),
+            ("seat name=a from=f\npr number=x repo=o/r\n", 2, "number must be an integer"),
+            ("seat name=a from=f\npr number=08 repo=o/r\n", 2, "number must be an integer"),
+            ("pr number=1 repo=o/r\nseat name=a from=f\npr number=1 repo=o/r\n", 3, "listed twice"),
+            ("seat name=a from=f worktree=rel/wt\n", 1, "worktree must be an absolute path"),
+            ("seat name=a from=f dispatched=2026-1-1T1:1:1Z\n", 1, "dispatched must be"),
+        ]
+        for text, line, why in cases:
+            with self.subTest(text=text):
+                with self.assertRaises(roster.RosterError) as cm:
+                    roster.parse(text)
+                self.assertEqual(cm.exception.line, line)
+                self.assertIn("roster line %d" % line, str(cm.exception))
+                self.assertIn(why, cm.exception.why)
+
+    def test_non_utf8_file_is_a_roster_error_exit_2(self):
+        with open(os.path.join(self.dir, "roster"), "wb") as fh:
+            fh.write(b"seat name=a from=\xff\n")
+        with self.assertRaises(roster.RosterError):
+            roster.read(self.dir)
+        for cmd in ("check", "show"):
+            res = self.run_cli(cmd)
+            self.assertEqual(res.returncode, 2)
+            self.assertNotIn("Traceback", res.stderr)
+
+    def test_unreadable_roster_path_exits_2_without_traceback(self):
+        os.mkdir(os.path.join(self.dir, "roster"))
+        res = self.run_cli("check")
+        self.assertEqual(res.returncode, 2)
+        self.assertNotIn("Traceback", res.stderr)
+
+    def test_control_characters_are_encoded_on_write(self):
+        r = roster.parse("seat name=a from=f slice=x%00y%7Fz\n")
+        self.assertEqual(r.seat("a")["slice"], "x\x00y\x7fz")
+        self.assertEqual(roster.render(r), "seat name=a from=f slice=x%00y%7Fz\n")
+
+    def test_values_with_spaces_round_trip(self):
+        text = "seat name=a from=f worktree=/a/my%20wt slice=100%25\n"
+        r = roster.parse(text)
+        self.assertEqual(r.seat("a")["worktree"], "/a/my wt")
+        self.assertEqual(r.seat("a")["slice"], "100%")
+        self.assertEqual(roster.render(r), text)
+
+    def test_set_with_a_space_writes_percent_20(self):
+        self.put("seat name=a from=f\n")
+        res = self.run_cli("set", "a", "worktree=/a/my wt")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("worktree=/a/my%20wt", self.get())
+
+    def test_pr_seat_may_name_a_retired_row(self):
+        roster.parse("retired name=old\npr number=1 repo=o/r seat=old\n")
+        with self.assertRaises(roster.RosterError) as cm:
+            roster.parse("seat name=a from=f\npr number=1 repo=o/r seat=nobody\n")
+        self.assertEqual(cm.exception.line, 2)
+
+    def test_seat_row_keys_session_base(self):
+        self.put("")
+        res = self.run_cli("add", "n", "from=f", "session=s", "base=abc")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.get(), "seat name=n from=f session=s base=abc\n")
+        self.assertEqual(roster.read(self.dir).seat("n")["session"], "s")
+
+    def test_missing_file_reads_none_and_check_exits_2(self):
+        self.assertIsNone(roster.read(self.dir))
+        res = self.run_cli("check")
+        self.assertEqual(res.returncode, 2)
+
+
+class WriteTests(Records):
+    def test_write_is_atomic_under_lock(self):
+        roster.write(self.dir, roster.parse(BASE))
+        self.assertEqual(sorted(os.listdir(self.dir)), ["ORCHESTRATOR.lock", "roster"])
+        self.assertEqual(self.get(), BASE)
+
+    def test_write_holds_the_records_lock_at_replace_time(self):
+        real = os.replace
+        seen = []
+
+        def probe(src, dst):
+            fd = os.open(os.path.join(self.dir, "ORCHESTRATOR.lock"), os.O_RDWR)
+            try:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    seen.append("free")
+                except BlockingIOError:
+                    seen.append("held")
+            finally:
+                os.close(fd)
+            real(src, dst)
+
+        with mock.patch("os.replace", probe):
+            roster.write(self.dir, roster.parse(BASE))
+        self.assertEqual(seen, ["held"])
+
+    def test_failed_replace_leaves_no_temp_and_the_old_file(self):
+        self.put("seat name=old from=f\n")
+        with mock.patch("os.replace", side_effect=OSError("boom")):
+            with self.assertRaises(OSError):
+                roster.write(self.dir, roster.parse(BASE))
+        self.assertEqual(self.get(), "seat name=old from=f\n")
+        self.assertEqual([n for n in os.listdir(self.dir) if "tmp" in n], [])
+
+    def test_dispatched_now_resolves_to_the_clock(self):
+        r = roster.Roster()
+        with mock.patch.object(roster, "now_iso", return_value="2026-12-03T01:02:03Z"):
+            roster.add(r, "n", {"from": "f", "dispatched": "now"})
+        self.assertEqual(r.seat("n")["dispatched"], "2026-12-03T01:02:03Z")
+
+
+class CliTests(Records):
+    def test_check_and_show(self):
+        self.put(BASE)
+        res = self.run_cli("check")
+        self.assertEqual((res.returncode, res.stdout.strip()), (0, "roster ok: 2 seats, 1 retired, 1 prs"))
+        self.assertEqual(self.run_cli("show").stdout, BASE)
+
+    def test_check_reports_parse_error_exit_2(self):
+        self.put("seat name=a\n")
+        res = self.run_cli("check")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("roster line 1", res.stderr + res.stdout)
+
+    def test_number_with_trailing_newline_is_not_valid(self):
+        self.assertFalse(roster.valid_number("5\n"))
+        self.assertTrue(roster.valid_number("5"))
+
+    def test_repo_dot_components_refused(self):
+        """A `repo` of `../..` would make the PR state path leave its folder (review of the branch)."""
+        for repo in ("../..", "./x", "x/..", "./."):
+            self.put("pr number=1 repo=%s\n" % repo)
+            res = self.run_cli("check")
+            self.assertEqual(res.returncode, 2, repo)
+            self.assertIn("repo must be owner/name", res.stderr + res.stdout)
+
+    def test_me_keeps_terminal_workspace_pane(self):
+        res = self.run_cli("me", "--name", "orch", "--terminal", "T1", "--workspace", "W1", "--pane", "P1")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.get(), "orchestrator name=orch terminal=T1 workspace=W1 pane=P1\n")
+        row = roster.read(self.dir).orchestrator
+        self.assertNotIn("ref", row)
+        self.assertNotIn("session", row)
+        res = self.run_cli("me", "--name", "orch", "--ref", "x")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("--ref", res.stderr)
+        self.assertEqual(self.get(), "orchestrator name=orch terminal=T1 workspace=W1 pane=P1\n")
+
+    def test_me_merges_over_the_previous_row(self):
+        self.put("orchestrator name=o terminal=T1 workspace=W colour=red\n")
+        self.assertEqual(self.run_cli("me", "--name", "o", "--pane", "P").returncode, 0)
+        self.assertEqual(self.get(), "orchestrator name=o terminal=T1 workspace=W colour=red pane=P\n")
+        self.assertEqual(self.run_cli("me", "--name", "p", "--terminal", "T2").returncode, 0)
+        r = roster.read(self.dir)
+        self.assertEqual(r.orchestrator, {"name": "p", "terminal": "T2", "workspace": "W", "colour": "red",
+                                          "pane": "P"})
+        self.assertEqual(r.retired_terminals, [{"terminal": "T1", "of": "o"}])
+
+    def test_me_retires_previous_terminal(self):
+        self.put("orchestrator name=old terminal=T1\nseat name=a from=f\n")
+        res = self.run_cli("me", "--name", "new", "--terminal", "T2")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        r = roster.read(self.dir)
+        self.assertEqual(r.orchestrator["terminal"], "T2")
+        self.assertEqual(r.orchestrator["name"], "new")
+        self.assertEqual(r.retired_terminals, [{"terminal": "T1", "of": "old"}])
+        # `orchestrator` stays the first row, so the retired-terminal row follows it
+        self.assertEqual(self.get().splitlines()[1], "retired-terminal terminal=T1 of=old")
+
+    def test_me_same_terminal_adds_no_retired_terminal(self):
+        self.put("orchestrator name=old terminal=T1\n")
+        self.assertEqual(self.run_cli("me", "--name", "new", "--terminal", "T1").returncode, 0)
+        self.assertEqual(roster.read(self.dir).retired_terminals, [])
+
+    def test_me_on_a_file_without_orchestrator_row_puts_it_first(self):
+        self.put("# c\nseat name=a from=f\n")
+        self.assertEqual(self.run_cli("me", "--name", "o", "--terminal", "T").returncode, 0)
+        self.assertEqual(self.get().splitlines()[:2], ["# c", "orchestrator name=o terminal=T"])
+
+    def test_retire_moves_row(self):
+        self.put(BASE)
+        res = self.run_cli("retire", "a")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        r = roster.read(self.dir)
+        self.assertIsNone(r.seat("a"))
+        row = [x for x in r.retired if x["name"] == "a"][0]
+        self.assertEqual((row["workspace"], row["terminal"]), ("Wa", "Ta"))
+        self.assertNotIn("worktree", row)
+
+    def test_retire_leaves_pr_rows(self):
+        self.put(BASE)
+        self.assertEqual(self.run_cli("retire", "a").returncode, 0)
+        self.assertEqual(roster.read(self.dir).pr("o/r", 7)["seat"], "a")
+        self.assertEqual(self.run_cli("check").returncode, 0)
+
+    def test_retire_with_archived(self):
+        self.put(BASE)
+        self.assertEqual(self.run_cli("retire", "b", "archived=2026-12-02T00:00:00Z").returncode, 0)
+        row = [x for x in roster.read(self.dir).retired if x["name"] == "b"][0]
+        self.assertEqual(row["archived"], "2026-12-02T00:00:00Z")
+
+    def test_set_unknown_name_exits_3(self):
+        self.put(BASE)
+        res = self.run_cli("set", "nobody", "model=x")
+        self.assertEqual(res.returncode, 3)
+        self.assertEqual(self.get(), BASE)
+
+    def test_add_duplicate_exits_3(self):
+        self.put(BASE)
+        self.assertEqual(self.run_cli("add", "a", "from=zz").returncode, 3)
+        self.assertEqual(self.run_cli("add", "z", "from=a-from").returncode, 3)
+        self.assertEqual(self.get(), BASE)
+
+    def test_set_changes_a_key(self):
+        self.put(BASE)
+        self.assertEqual(self.run_cli("set", "b", "model=small", "branch=x").returncode, 0)
+        self.assertEqual(roster.read(self.dir).seat("b")["model"], "small")
+
+    def test_purge_refuses_while_pr_names_row(self):
+        self.put(BASE + "pr number=9 repo=o/r seat=old\n")
+        before = self.get()
+        self.assertEqual(self.run_cli("purge", "old").returncode, 3)
+        self.assertEqual(self.get(), before)
+        self.assertEqual(self.run_cli("pr", "remove", "9").returncode, 0)
+        self.assertEqual(self.run_cli("purge", "old").returncode, 0)
+        self.assertEqual(self.run_cli("check").returncode, 0)
+        self.assertEqual(roster.read(self.dir).retired, [])
+
+    def test_purge_non_retired_exits_3(self):
+        self.put(BASE)
+        self.assertEqual(self.run_cli("purge", "a").returncode, 3)
+        self.assertEqual(self.run_cli("purge", "nobody").returncode, 3)
+
+    def test_dispatched_now_through_the_cli_is_iso(self):
+        self.put("")
+        self.assertEqual(self.run_cli("add", "n", "from=f", "dispatched=now").returncode, 0)
+        self.assertRegex(roster.read(self.dir).seat("n")["dispatched"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(self.run_cli("set", "n", "dispatched=now").returncode, 0)
+
+    def test_set_rename_of_a_row_a_pr_names_exits_3(self):
+        self.put(BASE)
+        res = self.run_cli("set", "a", "name=z")
+        self.assertEqual(res.returncode, 3)
+        self.assertEqual(self.get(), BASE)
+        self.assertEqual(self.run_cli("set", "b", "name=z").returncode, 0)
+
+    def test_pr_number_is_ascii_digits_without_leading_zero(self):
+        self.put(BASE)
+        self.assertEqual(self.run_cli("pr", "add", "8", "repo=o/r").returncode, 0)
+        for bad in ("08", "\u0663", "x"):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.run_cli("pr", "add", bad, "repo=o/r").returncode, 2)
+        self.assertEqual(len(roster.read(self.dir).prs), 2)
+
+    def test_dispatched_must_be_padded_iso(self):
+        self.put("")
+        self.assertEqual(self.run_cli("add", "q", "from=f", "dispatched=2026-1-1T1:1:1Z").returncode, 2)
+
+    def test_bad_value_on_add_exits_2(self):
+        self.put("")
+        self.assertEqual(self.run_cli("add", "n", "from=f", "worktree=rel").returncode, 2)
+
+    def test_pr_add_set_remove(self):
+        self.put(BASE)
+        self.assertEqual(self.run_cli("pr", "add", "8", "repo=o/r", "seat=b").returncode, 0)
+        self.assertEqual(roster.read(self.dir).pr("o/r", 8)["seat"], "b")
+        self.assertEqual(self.run_cli("pr", "add", "8", "repo=o/r").returncode, 3)
+        self.assertEqual(self.run_cli("pr", "add", "9", "repo=o/r", "seat=nobody").returncode, 3)
+        self.assertEqual(self.run_cli("pr", "set", "8", "ready=yes").returncode, 0)
+        self.assertEqual(roster.read(self.dir).pr("o/r", 8)["ready"], "yes")
+        self.assertEqual(self.run_cli("pr", "remove", "8").returncode, 0)
+        self.assertIsNone(roster.read(self.dir).pr("o/r", 8))
+        self.assertEqual(self.run_cli("pr", "remove", "8").returncode, 3)
+
+    def test_pr_number_under_two_repos_needs_repo(self):
+        self.put("pr number=5 repo=o/r\npr number=5 repo=o/s\n")
+        self.assertEqual(self.run_cli("pr", "set", "5", "ready=yes").returncode, 2)
+        self.assertEqual(self.run_cli("pr", "set", "5", "repo=o/s", "ready=yes").returncode, 0)
+        self.assertEqual(roster.read(self.dir).pr("o/s", 5)["ready"], "yes")
+        self.assertIsNone(roster.read(self.dir).pr("o/r", 5).get("ready"))
+        self.assertEqual(self.run_cli("pr", "remove", "5").returncode, 2)
+        self.assertEqual(self.run_cli("pr", "remove", "5", "repo=o/r").returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

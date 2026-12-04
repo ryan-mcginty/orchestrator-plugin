@@ -86,6 +86,50 @@ shell-form commands. Other env the hook did receive: `CLAUDE_PLUGIN_ROOT`, `CLAU
   receive `model`, and "Claude Code doesn't always include it". `additionalContext` goes in
   `hookSpecificOutput`; strings over 10,000 characters are saved to a file and truncated to a preview.
 
+### Hook inputs for the session-state hook (probed on Claude Code 2.1.335)
+
+Probed with the hook registered in the shipped form (`hooks.json` `command` + `args`), scratch sessions in an isolated
+config, haiku via `--model`. The raw lines are in `plugins/orchestrator/tests/fixtures/hook/2.1.335/`.
+
+| Case | Result |
+| --- | --- |
+| Interactive, typed turn | `SessionStart`, `UserPromptSubmit`, `Stop` fire. `scratchpad_dir` is in stdin of every interactive event; `CLAUDE_CODE_ENTRYPOINT` is `cli`. `model` is on the interactive `SessionStart` only |
+| Headless (`claude -p`, `--resume`, `stream-json`, and one started from an interactive session's own Bash tool) | `scratchpad_dir` absent from every event; `CLAUDE_CODE_ENTRYPOINT` is `sdk-cli`; `SessionEnd` `reason` is `other`. The hook inherits the parent environment, so the launching terminal's backend terminal id is in a headless child's hook |
+| Marker | `scratchpad_dir` separates every interactive event from every headless one on this version, so the hook uses it. The entrypoint also separates them here, but an IDE or desktop entrypoint was not probed |
+| Turn starts | `UserPromptSubmit` fires for a launch-time positional prompt, a peer message (`<cross-session-message ...>`), a session timer fire and a background task's exit (`<task-notification>`) |
+| `--resume <id>` | `SessionStart` `source: resume`, the same session id, a NEW backend terminal id, and a transcript touch at `SessionStart`; extra stdin keys `seconds_since_last_response`, `context_tokens`, `prompt_cache_likely_expired`, `estimated_cache_write_usd` |
+| `/clear` | `SessionEnd` (`reason: clear`) fires for the OLD session id, then `SessionStart` `source: clear` with a new session id; same process and terminal |
+| `Stop` stdin | includes `background_tasks` (a list of `{id, type, status, description, command}`; empty when none), `session_crons`, `stop_hook_active`, `last_assistant_message` |
+| A second `Stop` hook that blocks once | two `Stop` events for the turn (`stop_hook_active` false, then true) and no `UserPromptSubmit` between them |
+| Hook's parent process | `os.getppid()` is the `claude` process (first token of its `ps` args; a hook wrapped in `sh -c` has the shell as parent, so the pid is read from the nearest `claude` ancestor then) |
+| `ps -o lstart=` | under `LC_ALL=C TZ=UTC` it is stable across reads and across another `TZ` in the environment; an unset `TZ` reads differently |
+| Transcript writes after a `Stop` | idle for 700 s after a `Stop`: none. A `--resume` with no turn, idle 700 s: only the resume's own touch at `SessionStart`. A second `Stop` hook sleeping 10 s: the transcript was written 10.1 s after the `stop` write. A manual `/compact` at rest: written 21.6 s after the last `stop` and 0.1 s after the `SessionStart` `source: compact` write (no `Stop` fires for it) |
+| A silent background subagent (a `sleep`) | `Stop` fires at once with one background task; neither the transcript nor the subagent directory moved for about 194 s while it ran |
+
+`working?` compares against the state file's last write, with a 120 s margin for slow Stop hooks.
+
+### The session-state file
+
+The hook (`hooks/session_state.py`, registered on `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure` and
+`SessionEnd`) writes `<plugin data dir>/sessions/<session id>.json`. Its `event` is `start`, `resume`, `clear`,
+`compact`, `fork` (the `SessionStart` sources), `prompt`, `stop`, `stop-failure` or `end`. Fields: `session`, `event`, `at`
+(the last write, any event), `turn` (`open` or `closed`), `turn_at` (the last turn event), `prompt_at`, `error`
+(`StopFailure` only; a later `stop` clears it), `reason` (`end` only), `last` (the latest `Stop`'s first line),
+`background_tasks` and `session_crons` (counts from the latest `Stop`), `transcript_path`, `cwd`, `terminal` and
+`terminals_before` (the backend's terminal id, from `SUPERSET_TERMINAL_ID` in the hook's environment, and the earlier ones
+with when each was left), `pid` and `pid_start` (the Claude process, read from `ps` under `LC_ALL=C TZ=UTC`), and `marker`
+(`scratchpad`, `entrypoint`). `SUPERSET_TERMINAL_ID` is present in a hook's environment, and a resumed session's terminal
+id is new (§ *Hook stdin (probed)* above and § *Sessions and the Superset CLI (probed)*; the earlier hook-environment probe
+used the string command form, § Real-harness check of the seam hook, whole). A resume starts a new process, so
+`SessionStart` rewrites `pid`. The directory is `0700`, each file `0600`, and a file untouched for 14 days is deleted.
+
+`Notification`: unvalidated, not hooked. `StopFailure` for a real usage limit: unvalidated (it never fired in the probe
+sessions).
+
+Unvalidated: a session launched by a backend's agent command (`agents create`) was not probed, because it cannot carry
+the probe plugin; it is checked after install by reading a real seat's state file `marker`. `Notification`:
+unvalidated, not hooked. `StopFailure` for a real usage limit: unvalidated (it never fired in the probe sessions).
+
 ## 200k guard
 
 **Gap, documented; no guard shipped.** No reliable window signal was found:

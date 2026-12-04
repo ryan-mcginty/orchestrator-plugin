@@ -20,7 +20,7 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    that is already there is the one to use: don't make a second. Then check the unfiltered list's `branch` fields: a
    workspace under any tag that holds your branch is one a create reuses (observed; whether anything else also
    triggers reuse isn't probed, so step 5's check stays the authority).
-4. `superset workspaces create --local --project <project id> --name <domain>-<slice> --branch <branch>
+4. **Add the seat's row first** (so its first turn's state file is not older than `dispatched`): `orch-roster --dir <records> add <name> from=<the exact --from the dispatch names> dispatched=now`. Then `superset workspaces create --local --project <project id> --name <domain>-<slice> --branch <branch>
    --skip-branch-prefix --tag <domain> --agent <preset> --model <a model name the launcher accepts> --prompt "Read <dispatch path> and
    follow it." --json`. A new branch starts from `--base-branch` (default: the project's default branch). The model is
    the one the core's seat-model rule chose for the next stretch. `--skip-branch-prefix` makes `--branch` be used
@@ -28,8 +28,8 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    and the dispatch, the roster and the PR all name the branch you gave. **Assert the new workspace's base:** a create
    has cut from an old default branch before. Run `git -C <new worktree> fetch origin`, then check that
    `git -C <new worktree> merge-base --is-ancestor origin/<base> HEAD` holds (`<base>` is the `--base-branch` you
-   passed, else the default branch), and record the base SHA (`git -C <new worktree> rev-parse HEAD`) in the roster
-   and the dispatch. If it fails, tell your partner; don't reset a seat's tree yourself.
+   passed, else the default branch), and record the base SHA (`git -C <new worktree> rev-parse HEAD`) as `base=<sha>` on the `seat` row
+   (`orch-roster set`) and in the dispatch. If it fails, tell your partner; don't reset a seat's tree yourself.
 5. Read the result before anything else. **`alreadyExists: true` means the create reused the existing workspace that
    holds that branch, and still started your agent in it with your prompt.** Observed: the result carries the
    existing workspace's id and name (your `--name` is dropped) and a new `agents[0].sessionId`, and that session runs
@@ -38,14 +38,13 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    (`agents[0].sessionId`; no pane shows it yet, so `terminals close`, § Close through the pane in `SKILL.md`), check that tree's
    `git status --porcelain`, and tell your partner. **One that isn't on your roster isn't yours,** whatever its name: don't dispatch into it, add it or close
    anything else in it. To give a seat a branch already in progress, create a new branch based on it (`--branch
-   <new> --base-branch <existing>`, still with `--skip-branch-prefix`). If it is this slice's workspace and the roster
-   shows its seat still live, the create started a second session beside that seat: close the new one
+   <new> --base-branch <existing>`, still with `--skip-branch-prefix`). If it is this slice's workspace and `orch-roster show` lists a live `seat` row for it, the create started a second session beside that seat: close the new one
    (`agents[0].sessionId`) the same way and record nothing. Otherwise keep `workspace.id` and `agents[0].sessionId`
-   (the seat's terminal id) for step 6, which gates the roster.
+   (the seat's terminal id) for step 6, which gates `orch-roster set <name> terminal=<id> workspace=<id>`.
 6. Once step 5 leaves the new session standing, read it back as `references/reseat.md` § *Re-seat a seat* step 3 does (`terminals wait` for
    the banner, then read the screen, with `--workspace <workspace.id> --local --terminal
-   <agents[0].sessionId>`): the banner names the model you passed. Record the seat on the roster only once it
-   matches. If it doesn't, close the new session as in step 5 and tell your partner. **Then check that the prompt
+   <agents[0].sessionId>`): the banner names the model you passed. Set the row's `terminal=` only once it
+   matches (a mismatch retires the row). If it doesn't, close the new session as in step 5 and tell your partner. **Then check that the prompt
    landed:** read the screen (`terminals read`): a seat that is working shows a running turn and a token count. If it
    shows neither a few minutes after the banner, the prompt didn't land. Send it once, and only then, with
    `superset terminals send --workspace <id> --local --terminal <tid> --text "Read <dispatch path> and follow it."

@@ -1,0 +1,1480 @@
+"""Tests for orch-check-in (orchlib.checkin and bin/orch-check-in).
+
+A `World` builds a temp records folder (roster, inbox), a temp data dir (session state files), and a fake runner that
+stands in for every child process: `ps`, `lsof`, `git`, `orch-session-alive` and the unarmed `gh pr view` are answered in
+process; the real `bin/orch-pr-watch` runs against `tests/fakegh.py` exactly as test_pr_watch.py does. Every fake `ps`
+prints the caller's own pid row (the `ps_ok` control). Times are seconds BEFORE the world's `now`, and `advance` moves
+the clock and re-writes every state file, transcript and process row so that ages stay as they were. Every pid, id,
+path and name is invented. The state-file shapes follow tests/fixtures/hook/2.1.335 (the probed hook inputs); the
+process rows follow tests/fixtures/procs (hand-built, shaped on a real capture).
+"""
+import calendar
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+H = chr(35)  # the line prefix `pr <hash><n>`, built here so no literal hash-digit sits in the file
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PLUGIN = os.path.dirname(HERE)
+CLI = os.path.join(PLUGIN, "bin", "orch-check-in")
+PRWATCH = os.path.join(PLUGIN, "bin", "orch-pr-watch")
+HOOK_FIX = os.path.join(HERE, "fixtures", "hook", "2.1.335")
+sys.path.insert(0, os.path.join(PLUGIN, "lib"))
+sys.path.insert(0, HERE)
+
+from orchlib import address, checkin, inbox, prwatchstate, roster  # noqa: E402
+import prwatchfix as fx  # noqa: E402
+from prwatchfix import core, check_run  # noqa: E402
+
+NOW = calendar.timegm((2026, 12, 3, 12, 0, 0))
+START = "Thu Dec  3 06:00:00 2026"
+START2 = "Thu Dec  3 06:00:09 2026"
+WRAP = ("/bin/zsh -c source /w/cfg/shell-snapshots/snapshot-zsh-1700000000000-abc123.sh 2>/dev/null || true && "
+        "\\builtin setopt NO_EXTENDED_GLOB NO_EQUALS 2>/dev/null || true && "
+        "eval '%s' < /dev/null && pwd -P >| /tmp/claude-ab12-cwd")
+MIN = 60
+AUTO = object()
+
+
+def iso(ts):
+    return prwatchstate.iso(ts)
+
+
+def ps_text(rows):
+    lines = []
+    for r in rows:
+        age = r["etime_s"]
+        lines.append("%5d %5d %02d:%02d:%02d %s %s" % (r["pid"], r["ppid"], age // 3600, age % 3600 // 60, age % 60,
+                                                       r.get("start", START), r["argv"]))
+    return "\n".join(lines) + "\n"
+
+
+def flags_of(line):
+    for token in line.split():
+        if token.startswith("flags="):
+            return set(token[len("flags="):].split(","))
+    return set()
+
+
+class Runner(object):
+    """The `runner` seam: subprocess.run's signature, answered by the world."""
+
+    def __init__(self, world):
+        self.w = world
+        self.lock = threading.Lock()
+        self.calls = []
+
+    def __call__(self, argv, **kw):
+        w = self.w
+        with self.lock:
+            self.calls.append((list(argv), kw))
+        name = os.path.basename(argv[0])
+        if name == "ps":
+            env = kw.get("env") or {}
+            w.ps_env = {"LC_ALL": env.get("LC_ALL"), "TZ": env.get("TZ")}
+            if w.ps_fail:
+                return subprocess.CompletedProcess(argv, 1, "", "")
+            return subprocess.CompletedProcess(argv, 0, ps_text(w.ps_rows()), "")
+        if name == "lsof":
+            if w.lsof_fail:
+                return subprocess.CompletedProcess(argv, 1, "", "")
+            out = "".join("p%d\nfcwd\nn%s\n" % (r["pid"], r["cwd"]) for r in w.ps_rows() if r.get("cwd"))
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        if name == "git":
+            path = argv[2]
+            info = w.git.get(path, {})
+            if not os.path.isdir(path) or info.get("fail"):
+                return subprocess.CompletedProcess(argv, 128, "", "fatal")
+            if argv[3] == "rev-parse":
+                return subprocess.CompletedProcess(argv, 0, info.get("head", "abc1234") + "\n", "")
+            return subprocess.CompletedProcess(argv, 1 if info.get("detached") else 0, "refs/heads/x\n", "")
+        if name == "orch-session-alive":
+            ws, term = argv[2], argv[4]
+            with self.lock:
+                w.liveness_calls.append((ws, term))
+            value = w.alive.get((ws, term), w.alive.get("default", "alive agent=idle"))
+            if isinstance(value, BaseException):
+                raise value
+            return subprocess.CompletedProcess(argv, 0, value + "\n", "")
+        if name == "gh":
+            if w.gh_head is None:
+                return subprocess.CompletedProcess(argv, 1, "", "boom")
+            return subprocess.CompletedProcess(argv, 0, w.gh_head + "\n", "")
+        if argv[0] == sys.executable and "orch-pr-watch" in argv[1]:
+            with self.lock:
+                w.pr_calls.append(list(argv))
+            fd = os.open(os.path.join(w.records, address.LOCK_NAME), os.O_RDWR | os.O_CREAT, 0o644)
+            try:
+                import fcntl
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    w.lock_probe.append(True)
+                except OSError:
+                    w.lock_probe.append(False)
+            finally:
+                os.close(fd)
+            mode = w.pr_mode
+            if mode == "timeout":
+                raise subprocess.TimeoutExpired(argv, kw.get("timeout", 0))
+            if isinstance(mode, tuple):
+                return subprocess.CompletedProcess(argv, mode[0], mode[1], "")
+            return subprocess.run(argv, **kw)
+        raise AssertionError("unexpected call %r" % (argv,))
+
+
+class World(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.records = os.path.join(self.tmp, "rec")
+        self.data = os.path.join(self.tmp, "data")
+        os.makedirs(self.records)
+        os.makedirs(os.path.join(self.data, "sessions"))
+        self.now = NOW
+        self.roster_lines = []
+        self.specs = {}
+        self.pids = {}
+        self.next_pid = 1000
+        self.extra_rows = []
+        self.alive = {}
+        self.git = {}
+        self.ps_fail = False
+        self.ps_no_own = False
+        self.lsof_fail = False
+        self.ps_env = None
+        self.liveness_calls = []
+        self.pr_calls = []
+        self.lock_probe = []
+        self.pr_mode = None
+        self.gh_head = fx.HEAD
+        self.report_seq = 0
+        self.runner = Runner(self)
+        bindir = os.path.join(self.tmp, "bin")
+        os.makedirs(bindir)
+        gh = os.path.join(bindir, "gh")
+        with open(gh, "w") as fh:
+            fh.write("#!%s\nimport sys\nsys.path.insert(0, %r)\nimport fakegh\nfakegh.main()\n" % (sys.executable, HERE))
+        os.chmod(gh, 0o755)
+        self.fake = os.path.join(self.tmp, "fake")
+        os.makedirs(self.fake)
+        self.set_gh(None)
+        env = {"PATH": bindir + os.pathsep + os.environ["PATH"], "HOME": os.path.join(self.tmp, "h"),
+               "CLAUDE_CONFIG_DIR": os.path.join(self.tmp, "cfg"), "FAKE_GH_DIR": self.fake,
+               "ORCH_PR_WATCH_TEST_SPACING": "0", "ORCH_PR_WATCH_TEST_QUEUE_WAIT": "0"}
+        patch = mock.patch.dict(os.environ, env)
+        patch.start()
+        self.addCleanup(patch.stop)
+        proc_root = mock.patch.object(checkin, "PROC_ROOT", "/nonexistent-proc")
+        proc_root.start()
+        self.addCleanup(proc_root.stop)
+
+    # ---- the gh script for the real orch-pr-watch
+    def set_gh(self, script):
+        script = script or fx.default_script()
+        if script is not None and "core" in script:
+            pass
+        for f in os.listdir(self.fake):
+            os.unlink(os.path.join(self.fake, f))
+        with open(os.path.join(self.fake, "script.json"), "w") as fh:
+            json.dump(script, fh)
+
+    def gh_core(self, **kw):
+        script = fx.default_script()
+        script["core"] = [core(**kw)]
+        self.set_gh(script)
+
+    # ---- the roster
+    def seat(self, name, from_=None, terminal=AUTO, workspace=AUTO, dispatched=3600, report=50, worktree=True,
+             extra=""):
+        wt = os.path.join(self.tmp, "wt", name)
+        os.makedirs(wt, exist_ok=True)
+        terminal = "T-" + name if terminal is AUTO else terminal
+        workspace = "W-" + name if workspace is AUTO else workspace
+        parts = ["seat", "name=" + name, "from=" + (from_ or name), "session=" + name]
+        if workspace:
+            parts.append("workspace=" + workspace)
+        if terminal:
+            parts.append("terminal=" + terminal)
+        if worktree:
+            parts.append("worktree=" + wt)
+        if dispatched is not None:
+            parts.append("dispatched=" + iso(self.now - dispatched))
+        if extra:
+            parts.append(extra)
+        self.roster_lines.append(" ".join(parts))
+        self.write_roster()
+        if report is not None:
+            self.report(from_ or name, report)
+        return {"name": name, "terminal": terminal, "worktree": wt, "workspace": workspace}
+
+    def row(self, text):
+        self.roster_lines.append(text)
+        self.write_roster()
+
+    def write_roster(self):
+        with open(os.path.join(self.records, "roster"), "w") as fh:
+            fh.write("\n".join(self.roster_lines) + "\n")
+
+    def pr(self, number, seat="a", ready="no", repo=fx.REPO):
+        self.row("pr number=%d repo=%s seat=%s ready=%s" % (number, repo, seat, ready))
+
+    def arm(self, number=1, head=fx.HEAD, repo=fx.REPO):
+        prwatchstate.Store(os.path.join(self.records, "watch"), self.records, repo, number).arm(
+            head, [], 0, [], self.now)
+
+    def report(self, from_, ago, where=""):
+        self.report_seq += 1
+        directory = os.path.join(self.records, "inbox", where) if where else os.path.join(self.records, "inbox")
+        os.makedirs(directory, exist_ok=True)
+        name = "%s-%s-%d-%08x.md" % (from_, inbox.format_stamp(self.now - ago), 100 + self.report_seq, self.report_seq)
+        with open(os.path.join(directory, name), "w") as fh:
+            fh.write("x\n")
+        return name
+
+    # ---- session state files
+    def state(self, sid, **kw):
+        self.specs[sid] = kw
+        self.write_state(sid, kw)
+
+    def write_state(self, sid, kw):
+        kw = dict(kw)
+        now = self.now
+        event = kw.pop("event", "stop")
+        at = kw.pop("at", 100)
+        default_turn = "open" if event == "prompt" else "closed"
+        turn = kw.pop("turn", default_turn)
+        d = {"v": 1, "session": sid, "event": event, "at": iso(now - at), "turn": turn}
+        turn_at = kw.pop("turn_at", at if event in ("prompt", "stop", "stop-failure", "end") else None)
+        if turn_at is not None:
+            d["turn_at"] = iso(now - turn_at)
+        prompt_at = kw.pop("prompt_at", None)
+        if prompt_at is not None:
+            d["prompt_at"] = iso(now - prompt_at)
+        terminal = kw.pop("terminal", "T-a")
+        if terminal:
+            d["terminal"] = terminal
+        before = kw.pop("before", None)
+        if before:
+            d["terminals_before"] = [{"id": i, "until": iso(now - u)} for i, u in before]
+        proc = kw.pop("proc", "alive")
+        if proc != "none":
+            d["pid"] = self.pids.setdefault(sid, self._alloc())
+            d["pid_start"] = START
+        self.proc_kind = getattr(self, "proc_kind", {})
+        self.proc_kind[sid] = proc
+        scratch = kw.pop("scratchpad", True)
+        if scratch is not None:
+            d["marker"] = {"scratchpad": scratch, "entrypoint": "cli"}
+        for key, field in (("bg", "background_tasks"), ("crons", "session_crons")):
+            value = kw.pop(key, None)
+            if value is not None:
+                d[field] = value
+        for key in ("error", "reason", "last", "cwd"):
+            value = kw.pop(key, None)
+            if value is not None:
+                d[key] = value
+        tr = kw.pop("transcript", None)
+        sub = kw.pop("sub", None)
+        tr_missing = kw.pop("tr_missing", False)
+        if tr is not None or tr_missing:
+            path = os.path.join(self.tmp, "tr", sid + ".jsonl")
+            d["transcript_path"] = path
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            if not tr_missing:
+                with open(path, "w") as fh:
+                    fh.write("{}\n")
+                os.utime(path, (now - tr, now - tr))
+            if sub is not None:
+                sdir = os.path.join(self.tmp, "tr", sid, "subagents")
+                os.makedirs(sdir, exist_ok=True)
+                spath = os.path.join(sdir, "agent-1.jsonl")
+                with open(spath, "w") as fh:
+                    fh.write("{}\n")
+                os.utime(spath, (now - sub, now - sub))
+        assert not kw, kw
+        with open(os.path.join(self.data, "sessions", sid + ".json"), "w") as fh:
+            json.dump(d, fh)
+
+    def _alloc(self):
+        self.next_pid += 1
+        return self.next_pid
+
+    def advance(self, secs):
+        self.now += secs
+        for sid, kw in self.specs.items():
+            self.write_state(sid, kw)
+
+    # ---- the process table
+    def ps_rows(self):
+        rows = []
+        if not self.ps_no_own:
+            rows.append({"pid": os.getpid(), "ppid": 1, "etime_s": 5, "argv": "python3 -I check-in.py", "cwd": None})
+        for sid, pid in self.pids.items():
+            kind = getattr(self, "proc_kind", {}).get(sid)
+            if kind == "alive":
+                rows.append({"pid": pid, "ppid": 1, "etime_s": 5 * 3600, "start": START, "cwd": None,
+                             "argv": "/opt/bin/claude --permission-mode acceptEdits"})
+            elif kind == "other-start":
+                rows.append({"pid": pid, "ppid": 1, "etime_s": 9, "start": START2, "cwd": None,
+                             "argv": "/opt/bin/claude --permission-mode acceptEdits"})
+        return rows + self.extra_rows
+
+    def child(self, sid, pid, argv, age, ppid=None, cwd=None, start=START):
+        """A process under the seat of state `sid` (its `claude` pid unless `ppid` is given)."""
+        self.extra_rows.append({"pid": pid, "ppid": ppid or self.pids[sid], "etime_s": age, "argv": argv, "cwd": cwd,
+                                "start": start})
+
+    def loose(self, pid, ppid, argv, age, cwd, start=START):
+        self.extra_rows.append({"pid": pid, "ppid": ppid, "etime_s": age, "argv": argv, "cwd": cwd, "start": start})
+
+    # ---- running it
+    def run_check(self, full=True, long=60, idle=10, quiet=20):
+        with mock.patch.dict(os.environ, {"ORCH_PR_WATCH_TEST_NOW": str(self.now)}):
+            return checkin.run(self.records, self.data, self.now, full, long, idle, quiet, self.runner)
+
+    def line(self, lines, name):
+        found = [l for l in lines[1:] if l.startswith(name + " ") or l.startswith("! " + name + " ")]
+        self.assertEqual(len(found), 1, "%r in %r" % (name, lines))
+        return found[0]
+
+    def basic(self, name="a", **state):
+        """A seat and one idle state file on its terminal: unflagged by default."""
+        info = self.seat(name)
+        kw = {"terminal": info["terminal"], "worktree": info["worktree"]}
+        kw.pop("worktree")
+        kw.update(state)
+        self.state("S-" + name, **kw)
+        return info
+
+
+# ----------------------------------------------------------------------------------------------------------------
+class SessionChoiceTests(World):
+    def test_newest_interactive_file_wins_after_clear(self):
+        self.seat("a")
+        self.state("S-old", terminal="T-a", at=3000, last="old-last-line")
+        self.state("S-new", terminal="T-a", at=100, last="new-last-line")
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("new-last-line", line)
+        self.assertNotIn("old-last-line", line)
+        self.assertIn("idle 1m", line)
+
+    def test_left_session_does_not_beat_holder(self):
+        self.seat("a")
+        self.state("S-old", terminal="T9", before=[("T-a", 500)], at=100, last="old-last")
+        self.state("S-new", terminal="T-a", at=300, last="new-last")
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("new-last", line)
+        self.assertNotIn("moved", "\n".join(lines))
+        self.assertNotIn("orch-roster", "\n".join(lines))
+
+    def test_ended_holder_does_not_beat_moved_session(self):
+        self.seat("a", dispatched=8 * 3600)
+        self.state("S1", terminal="T-a", event="end", reason="exit", at=4 * 3600)
+        self.state("S2", terminal="T9", before=[("T-a", 2 * 3600)], at=100, last="s2-last")
+        lines, _ = self.run_check()
+        text = "\n".join(lines)
+        self.assertIn("s2-last", text)
+        self.assertIn("moved T-a -> T9", text)
+        self.assertIn("-> orch-roster --dir %s set a terminal=T9" % self.records, text)
+        self.assertIn(("W-a", "T9"), self.liveness_calls)
+        self.assertNotIn(("W-a", "T-a"), self.liveness_calls)
+        self.assertNotIn("ended", text)
+
+    def test_dead_holder_ranks_left(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", at=1000, proc="gone", last="s1-last")
+        self.state("S2", terminal="T9", before=[("T-a", 300)], at=100, last="s2-last")
+        lines, _ = self.run_check()
+        text = "\n".join(lines)
+        self.assertIn("s2-last", text)
+        self.assertNotIn("s1-last", text)
+        self.assertIn("moved T-a -> T9", text)
+
+    def test_only_ended_file_reads_ended(self):
+        self.seat("a", dispatched=8 * 3600)
+        self.state("S1", terminal="T-a", event="end", reason="exit", at=3 * 3600)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("ended exit 3h", line)
+        self.assertNotIn("activity=working", line)
+        self.assertNotIn("activity=idle", line)
+
+    def test_cleared_then_exited_reads_ended(self):
+        self.seat("a", dispatched=8 * 3600)
+        self.state("S1", terminal="T-a", proc="gone", at=4 * 3600, last="stale-idle-line")
+        self.state("S2", terminal="T-a", event="end", reason="exit", at=3600, proc="gone")
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("ended exit 1h", line)
+        self.assertNotIn("stale-idle-line", line)
+        self.assertNotIn("activity=idle", line)
+
+    def test_same_second_holders_tie_is_ambiguous(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", at=100)
+        self.state("S2", terminal="T-a", at=100)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("activity=ambiguous(2)", line)
+
+    def test_same_second_leavers_tie_is_ambiguous(self):
+        self.seat("a")
+        self.state("S1", terminal="T9", before=[("T-a", 300)], at=100)
+        self.state("S2", terminal="T8", before=[("T-a", 300)], at=200)
+        lines, _ = self.run_check()
+        self.assertIn("activity=ambiguous(2)", self.line(lines, "a"))
+
+    def test_headless_child_never_counts(self):
+        """The marker inputs are the probed `has_scratchpad_dir` of the A1 (interactive) and B1 (headless) runs."""
+        def first(case):
+            with open(os.path.join(HOOK_FIX, case + ".json")) as fh:
+                return json.load(fh)["events"][0]["has_scratchpad_dir"]
+        self.assertTrue(first("A1"))
+        self.assertFalse(first("B1"))
+        self.seat("a")
+        self.state("S-int", terminal="T-a", at=900, scratchpad=first("A1"), last="interactive-line")
+        self.state("S-head", terminal="T-a", at=10, scratchpad=first("B1"), last="headless-line")
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("interactive-line", line)
+        self.assertNotIn("headless-line", line)
+
+    def test_non_interactive_only_file_reads_unknown_and_flagged(self):
+        self.seat("a")
+        self.state("S-head", terminal="T-a", at=10, scratchpad=False)
+        lines, code = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("activity=unknown", line)
+        self.assertTrue(line.startswith("! "))
+        self.assertIn("activity-unknown", flags_of(line))
+        self.assertEqual(code, 1)
+
+    def test_unproven_marker_two_files_is_ambiguous(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", at=100, scratchpad=None)
+        self.state("S2", terminal="T-a", at=200, scratchpad=None)
+        lines, _ = self.run_check()
+        self.assertIn("activity=ambiguous(2)", self.line(lines, "a"))
+
+    def test_mixed_marker_two_files_is_ambiguous(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", at=100, scratchpad=True, last="true-line")
+        self.state("S2", terminal="T-a", at=200, scratchpad=None)
+        lines, _ = self.run_check()
+        self.assertIn("activity=ambiguous(2)", self.line(lines, "a"))
+        self.state("S2", terminal="T-a", at=200, scratchpad=False)
+        lines, _ = self.run_check()
+        self.assertIn("true-line", self.line(lines, "a"))
+
+    def test_no_terminal_cwd_fallback_two_files_ambiguous(self):
+        info = self.seat("a", terminal=False)
+        self.state("S1", terminal=None, cwd=info["worktree"] + "/sub", at=100)
+        self.state("S2", terminal=None, cwd=info["worktree"], at=200)
+        lines, _ = self.run_check()
+        self.assertIn("activity=ambiguous(2)", self.line(lines, "a"))
+
+    def test_no_terminal_cwd_fallback_single_file(self):
+        info = self.seat("a", terminal=False)
+        self.state("S1", terminal=None, cwd=info["worktree"] + "/sub", at=100, last="cwd-line")
+        self.state("S2", terminal=None, cwd=info["worktree"] + "2", at=50, last="neighbour-line")
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("cwd-line", line)
+        self.assertNotIn("neighbour-line", line)
+
+    def test_moved_terminal_reads_liveness_on_new_id(self):
+        self.seat("a")
+        self.state("S2", terminal="T9", before=[("T-a", 600)], at=100)
+        lines, _ = self.run_check()
+        self.assertEqual(self.liveness_calls, [("W-a", "T9")])
+        text = "\n".join(lines)
+        self.assertIn("  -> orch-roster --dir %s set a terminal=T9" % self.records, text)
+        self.assertIn("moved", flags_of(self.line(lines, "a")))
+
+
+class UnknownAndFirstTurnTests(World):
+    def test_file_before_dispatch_is_unknown(self):
+        self.seat("a", dispatched=3600)
+        self.state("S1", terminal="T-a", at=2 * 3600)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("activity=unknown", line)
+        self.assertTrue(line.startswith("! "))
+
+    def test_unknown_within_grace_not_flagged(self):
+        self.seat("a", dispatched=4 * MIN)
+        lines, code = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("activity=unknown", line)
+        self.assertFalse(line.startswith("! "), line)
+        self.assertEqual(code, 0)
+        self.now += 2 * MIN  # dispatched 6 minutes ago
+        lines, code = self.run_check()
+        self.assertTrue(self.line(lines, "a").startswith("! "))
+        self.assertEqual(code, 1)
+
+    def test_unknown_beside_alive_is_flagged(self):
+        self.alive["default"] = "alive agent=idle"
+        self.seat("a", dispatched=3600)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("session=alive agent=idle", line)
+        self.assertTrue(line.startswith("! "))
+        self.assertIn("activity-unknown", flags_of(line))
+
+    def test_unknown_with_no_dispatched_has_no_grace(self):
+        self.seat("a", dispatched=None)
+        lines, _ = self.run_check()
+        self.assertTrue(self.line(lines, "a").startswith("! "))
+
+    def test_first_turn_before_roster_row_is_working(self):
+        self.seat("a", dispatched=600)
+        self.state("S1", terminal="T-a", event="prompt", at=599, turn="open", turn_at=599, transcript=5)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("activity=working", line)
+        self.assertNotIn("unknown", line)
+
+    def test_no_data_dir_exits_2(self):
+        env = dict(os.environ)
+        env.pop("CLAUDE_PLUGIN_DATA", None)
+        proc = subprocess.run([sys.executable, CLI, "--dir", self.records], capture_output=True, text=True, env=env,
+                              cwd=self.tmp, timeout=60)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("pass --data-dir", proc.stdout + proc.stderr)
+
+    def test_line1_names_data_dir_and_count(self):
+        self.basic("a")
+        with open(os.path.join(self.data, "sessions", "bad.json"), "w") as fh:
+            fh.write("{not json")
+        lines, _ = self.run_check()
+        self.assertTrue(lines[0].startswith("CHECK-IN 12:00Z data=%s files=1 unreadable=1 seats=1 " % self.data), lines[0])
+        self.assertIn("log %s" % os.path.join(self.records, "check-in", "log"), lines[0])
+        os.unlink(os.path.join(self.data, "sessions", "bad.json"))
+        lines, _ = self.run_check()
+        self.assertIn(" files=1 seats=1 ", lines[0])
+        self.assertNotIn("unreadable", lines[0])
+
+
+class OpenTurnTests(World):
+    def test_open_turn_quiet_flags(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", event="prompt", turn="open", at=40 * MIN, transcript=30 * MIN)
+        lines, code = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("quiet=30m", line)
+        self.assertTrue(line.startswith("! "))
+        self.assertIn("quiet", flags_of(line))
+        self.assertEqual(code, 1)
+
+    def test_subagent_dir_mtime_counts(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", event="prompt", turn="open", at=40 * MIN, transcript=30 * MIN, sub=60)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("quiet=1m", line)
+        self.assertFalse(line.startswith("! "), line)
+
+    def test_working_q_renders(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", at=600, transcript=600 - 130)  # transcript 130 s newer than `at`
+        lines, _ = self.run_check()
+        self.assertIn("working? quiet=", self.line(lines, "a"))
+
+    def test_transcript_10s_after_stop_is_idle(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", at=600, transcript=590)  # a slow Stop hook
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("idle", line)
+        self.assertNotIn("working?", line)
+
+    def test_compact_after_stop_transcript_just_after_is_idle(self):
+        self.seat("a")
+        # a stop at -630, then SessionStart `compact` 30 s later: `at` moves, `turn_at` does not
+        self.state("S1", terminal="T-a", event="compact", at=600, turn_at=630, transcript=600 - 0.1)
+        lines, _ = self.run_check()
+        self.assertNotIn("working?", self.line(lines, "a"))
+        self.state("S1", terminal="T-a", event="resume", at=600, turn_at=630, transcript=600 - 0.1)
+        lines, _ = self.run_check()
+        self.assertNotIn("working?", self.line(lines, "a"))
+
+    def test_start_only_file_working_uses_at(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", event="start", at=600, turn_at=None, transcript=600 - 130)
+        lines, _ = self.run_check()
+        self.assertIn("working? quiet=", self.line(lines, "a"))
+        self.state("S1", terminal="T-a", event="start", at=600, turn_at=None, transcript=600 - 10)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertNotIn("working?", line)
+        self.assertIn("idle", line)
+
+    def test_working_q_quiet_flags(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", at=40 * MIN, transcript=30 * MIN)  # 10 minutes newer than `at`
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("working? quiet=30m", line)
+        self.assertIn("quiet", flags_of(line))
+
+    def test_working_q_quiet_counts_as_idle(self):
+        self.seat("a", report=None)
+        self.state("S1", terminal="T-a", at=40 * MIN, transcript=30 * MIN, bg=0, crons=0)
+        lines, _ = self.run_check()
+        self.assertIn("idle-no-report", flags_of(self.line(lines, "a")))
+        self.state("S1", terminal="T-a", at=40 * MIN, transcript=2 * MIN, bg=0, crons=0)
+        lines, _ = self.run_check()
+        self.assertNotIn("idle-no-report", flags_of(self.line(lines, "a")))
+        # timed from the transcript's mtime, not from `at`: quiet 25 m is past --quiet-minutes 20 but not --idle-minutes 28
+        self.state("S1", terminal="T-a", at=40 * MIN, transcript=25 * MIN, bg=0, crons=0)
+        lines, _ = self.run_check(idle=28)
+        self.assertNotIn("idle-no-report", flags_of(self.line(lines, "a")))
+
+    def test_open_turn_agent_idle_flags_only_when_transcript_quiet(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", event="prompt", turn="open", at=10 * MIN, transcript=30)
+        lines, _ = self.run_check()
+        self.assertFalse(self.line(lines, "a").startswith("! "))
+        self.state("S1", terminal="T-a", event="prompt", turn="open", at=10 * MIN, transcript=3 * MIN)
+        lines, _ = self.run_check()
+        self.assertTrue(self.line(lines, "a").startswith("! "))
+
+    def test_quiet_unknown_open_turn_flags(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", event="prompt", turn="open", at=5 * MIN)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("quiet=unknown", line)
+        self.assertFalse(line.startswith("! "), line)
+        self.state("S1", terminal="T-a", event="prompt", turn="open", at=25 * MIN)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("quiet=unknown", line)
+        self.assertTrue(line.startswith("! "))
+
+    def test_unreadable_transcript_is_quiet_unknown(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", event="prompt", turn="open", at=25 * MIN, tr_missing=True)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("quiet=unknown", line)
+        self.assertTrue(line.startswith("! "))
+
+
+class IdleNoReportTests(World):
+    def test_idle_after_report_before_prompt_flags(self):
+        self.seat("a", report=120 * MIN)
+        self.state("S1", terminal="T-a", at=40 * MIN, turn_at=40 * MIN, prompt_at=60 * MIN, bg=0, crons=0)
+        lines, _ = self.run_check()
+        self.assertIn("idle-no-report", flags_of(self.line(lines, "a")))
+
+    def test_idle_flags_when_no_prompt_event_fired(self):
+        self.seat("a", report=100 * MIN)
+        self.state("S1", terminal="T-a", event="stop", at=30 * MIN, prompt_at=50 * MIN, bg=0, crons=0)
+        lines, _ = self.run_check()
+        self.assertIn("idle-no-report", flags_of(self.line(lines, "a")))
+
+    def test_idle_with_report_after_prompt_not_flagged(self):
+        self.seat("a", report=20 * MIN)
+        self.state("S1", terminal="T-a", at=40 * MIN, prompt_at=60 * MIN, bg=0, crons=0)
+        lines, _ = self.run_check()
+        self.assertNotIn("idle-no-report", flags_of(self.line(lines, "a")))
+
+    def test_idle_no_prompt_at_uses_dispatched(self):
+        self.seat("a", report=100 * MIN, dispatched=90 * MIN)
+        self.state("S1", terminal="T-a", at=40 * MIN, bg=0, crons=0)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("idle-no-report", flags_of(line))
+        self.assertIn("before-dispatch", line)
+        self.report("a", 30 * MIN)
+        lines, _ = self.run_check()
+        self.assertNotIn("idle-no-report", flags_of(self.line(lines, "a")))
+
+    def test_idle_no_report_flags_only_without_background(self):
+        self.seat("a", report=None)
+        self.state("S1", terminal="T-a", at=40 * MIN, prompt_at=60 * MIN, bg=1, crons=0)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertNotIn("idle-no-report", flags_of(line))
+        self.assertIn("bg=1", line)
+        self.state("S1", terminal="T-a", at=40 * MIN, prompt_at=60 * MIN, bg=0, crons=0)
+        lines, _ = self.run_check()
+        self.assertIn("idle-no-report", flags_of(self.line(lines, "a")))
+
+    def test_idle_within_idle_minutes_not_flagged(self):
+        self.seat("a", report=None)
+        self.state("S1", terminal="T-a", at=5 * MIN, prompt_at=60 * MIN, bg=0, crons=0)
+        lines, _ = self.run_check()
+        self.assertNotIn("idle-no-report", flags_of(self.line(lines, "a")))
+
+
+class LivenessTests(World):
+    def test_proc_alive_gone_unknown(self):
+        self.seat("a")
+        self.seat("b")
+        self.seat("c")
+        self.state("Sa", terminal="T-a")
+        self.state("Sb", terminal="T-b", proc="other-start")
+        self.state("Sc", terminal="T-c", proc="none")
+        lines, _ = self.run_check()
+        a, b, c = (self.line(lines, n) for n in "abc")
+        self.assertIn("proc=alive", a)
+        self.assertFalse(a.startswith("! "))
+        self.assertIn("proc=gone", b)
+        self.assertIn("proc-gone", flags_of(b))
+        self.assertIn("proc=unknown no pid", c)
+
+    def test_proc_start_uses_c_utc_env(self):
+        self.basic("a")
+        self.run_check()
+        self.assertEqual(self.ps_env, {"LC_ALL": "C", "TZ": "UTC"})
+
+    def test_failed_ps_is_proc_unknown_not_gone(self):
+        self.basic("a")
+        self.ps_fail = True
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("proc=unknown ps failed", line)
+        self.assertNotIn("proc=gone", line)
+        self.ps_fail = False
+        self.ps_no_own = True
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("proc=unknown ps failed", line)
+        self.assertNotIn("proc=gone", line)
+
+    def test_proc_unknown_flags_unless_session_alive_agent(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", proc="none")  # proc=unknown through "no pid" (N2)
+        self.alive["default"] = "alive-unshown terminal present, not exited (no pane shows it)"
+        lines, _ = self.run_check()
+        self.assertIn("proc-unknown", flags_of(self.line(lines, "a")))
+        self.alive["default"] = FileNotFoundError("no such command")
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("session=n/a", line)
+        self.assertIn("proc-unknown", flags_of(line))
+        self.alive["default"] = "alive agent=idle"
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("proc=unknown no pid", line)
+        self.assertNotIn("proc-unknown", flags_of(line))
+        self.assertFalse(line.startswith("! "))
+
+    def test_session_unknown_unflagged_when_proc_alive(self):
+        self.basic("a")
+        self.alive["default"] = "unknown superset failed"
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("session=unknown superset failed", line)
+        self.assertFalse(line.startswith("! "), line)
+
+    def test_session_unknown_flags_when_proc_not_alive(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", proc="none")
+        self.alive["default"] = "unknown superset failed"
+        lines, _ = self.run_check()
+        self.assertIn("session-unknown", flags_of(self.line(lines, "a")))
+
+    def test_no_session_flags(self):
+        self.basic("a")
+        self.alive["default"] = "no-session terminal gone"
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("no-session", flags_of(line))
+        self.assertIn("session=no-session terminal gone", line)
+
+    def test_alive_unshown_never_flags(self):
+        self.basic("a")
+        self.alive["default"] = "alive-unshown terminal present, not exited (no pane shows it)"
+        lines, code = self.run_check()
+        self.assertFalse(self.line(lines, "a").startswith("! "))
+        self.assertEqual(code, 0)
+
+    def test_ended_flags(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", event="end", reason="exit", at=300)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("ended exit", line)
+        self.assertIn("ended", flags_of(line))
+
+    def test_grace_does_not_cover_proc_unknown_without_backend(self):
+        """Pins the plan's flag 5 as written: the 5 min grace covers only `activity=unknown`. A seat dispatched a minute
+        ago with no state file and no backend reads `proc=unknown no pid` beside `session=n/a`, and that is flagged."""
+        self.seat("a", dispatched=60)
+        self.alive["default"] = FileNotFoundError("no such command")
+        lines, code = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("activity=unknown", line)
+        self.assertNotIn("activity-unknown", flags_of(line))
+        self.assertIn("proc-unknown", flags_of(line))
+        self.assertEqual(code, 1)
+
+    def test_internal_error_exits_2_not_1(self):
+        """A crashed run must not read as exit 1 (flagged)."""
+        import importlib.machinery, importlib.util
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "orch-check-in")
+        loader = importlib.machinery.SourceFileLoader("orch_check_in_under_test", path)
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        with mock.patch.object(mod.checkin, "run", side_effect=KeyError("x")):
+            with mock.patch("builtins.print") as shown:
+                code = mod.main(["--dir", self.tmp, "--data-dir", self.tmp])
+        self.assertEqual(code, 2)
+        self.assertIn("internal error", shown.call_args[0][0])
+
+    def test_no_backend_is_na_and_unknown_activity_flags(self):
+        self.seat("a", dispatched=3600)
+        self.alive["default"] = FileNotFoundError("no such command")
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("session=n/a", line)
+        self.assertIn("activity-unknown", flags_of(line))
+        self.seat("b", workspace=False, terminal="T-b", dispatched=3600)
+        lines, _ = self.run_check()
+        self.assertIn("session=n/a", self.line(lines, "b"))
+        self.assertNotIn("W-b", [c[0] for c in self.liveness_calls])
+
+    def test_liveness_timeout_prints_unknown_timeout(self):
+        self.basic("a")
+        self.alive["default"] = subprocess.TimeoutExpired("orch-session-alive", 40)
+        lines, _ = self.run_check()
+        self.assertIn("session=unknown timeout", self.line(lines, "a"))
+        timeouts = [kw.get("timeout") for argv, kw in self.runner.calls if argv[0] == "orch-session-alive"]
+        self.assertEqual(timeouts, [40])
+
+    def test_local_unknown_flags(self):
+        info = self.basic("a")
+        shutil.rmtree(info["worktree"])
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("local=unknown", line)
+        self.assertIn("local-unknown", flags_of(line))
+
+    def test_unlistable_inbox_prints_report_unknown_and_flags(self):
+        self.seat("a", report=None)
+        self.state("S1", terminal="T-a")
+        with open(os.path.join(self.records, "inbox"), "w") as fh:  # a file where the folder should be
+            fh.write("x")
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("report=unknown", line)
+        self.assertIn("report-unknown", flags_of(line))
+
+
+class ReportAndFailureTests(World):
+    def test_report_matches_from_by_equality(self):
+        self.seat("a", from_="pr-b", report=None)
+        self.state("S1", terminal="T-a")
+        self.report("pr-b-ui", 50)
+        self.report("pr-b", 200, where="claimed/3")
+        self.report("pr-b", 900, where="done")
+        lines, _ = self.run_check()
+        self.assertIn("report=3m", self.line(lines, "a"))
+        self.seat("c", from_="pr-b-ui", report=None)
+        self.state("S2", terminal="T-c")
+        lines, _ = self.run_check()
+        self.assertIn("report=50s", self.line(lines, "c"))
+
+    def test_report_none(self):
+        self.seat("a", report=None)
+        self.state("S1", terminal="T-a")
+        lines, _ = self.run_check()
+        self.assertIn("report=none", self.line(lines, "a"))
+
+    def test_failed_flags(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", event="stop-failure", error="rate_limit", at=180)
+        lines, code = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn('failed:"rate_limit" 3m', line)
+        self.assertIn("failed", flags_of(line))
+        self.assertEqual(code, 1)
+
+    def test_detached_head_flags(self):
+        info = self.basic("a")
+        lines, _ = self.run_check()
+        self.assertIn("local=abc1234", self.line(lines, "a"))
+        self.git[info["worktree"]] = {"detached": True}
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("local=abc1234 detached", line)
+        self.assertIn("local-detached", flags_of(line))
+
+
+class RunningTests(World):
+    def seat_with_state(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a")
+        return self.pids["S1"]
+
+    def test_mcp_children_never_flag(self):
+        self.seat_with_state()
+        self.child("S1", 2001, "node /opt/bin/pnpm dlx @example/mcp-one", 5 * 3600)
+        self.child("S1", 2002, "node /w/cfg/dlx/aa11/server.js", 5 * 3600, ppid=2001)
+        self.child("S1", 2003, "mcp-one serve", 5 * 3600, ppid=2002)
+        lines, code = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("running=none", line)
+        self.assertFalse(line.startswith("! "), line)
+        self.assertEqual(code, 0)
+
+    def test_long_tool_call_flags(self):
+        self.seat_with_state()
+        self.child("S1", 2001, WRAP % "while true; do sleep 60; done", 2 * 3600)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn('running=2h "while true; do sleep 60; done"', line)
+        self.assertIn("long-tool", flags_of(line))
+
+    def test_short_tool_call_not_flagged(self):
+        self.seat_with_state()
+        self.child("S1", 2001, WRAP % "git status", 20)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn('running=20s "git status"', line)
+        self.assertFalse(line.startswith("! "))
+
+    def test_tool_call_with_cwd_outside_tree_flags_when_long(self):
+        self.seat_with_state()
+        self.child("S1", 2001, WRAP % "make all", 90 * MIN, cwd="/elsewhere/else")
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn('"make all"', line)
+        self.assertIn("long-tool", flags_of(line))
+
+    def test_detached_daemon_flags_once_across_runs(self):
+        info = self.seat("a")
+        self.state("S1", terminal="T-a")
+        daemon = lambda pid, age, start=START: self.extra_rows.__setitem__(  # noqa: E731
+            slice(None), [{"pid": pid, "ppid": 1, "etime_s": age, "argv": "node devserver.js",
+                           "cwd": info["worktree"], "start": start}])
+        daemon(400, 30 * MIN)
+        lines, _ = self.run_check(full=True)
+        line = self.line(lines, "a")
+        self.assertFalse(line.startswith("! "), line)
+        self.assertIn("devserver.js", line)
+        self.advance(50 * MIN)
+        daemon(400, 80 * MIN)
+        lines, _ = self.run_check(full=True)
+        line = self.line(lines, "a")
+        self.assertIn("long-detached", flags_of(line))
+        self.advance(MIN)
+        daemon(400, 81 * MIN)
+        lines, _ = self.run_check(full=True)
+        line = self.line(lines, "a")
+        self.assertIn("(listed)", line)
+        self.assertFalse(line.startswith("! "), line)
+        self.advance(MIN)
+        daemon(401, 82 * MIN, start=START2)
+        lines, _ = self.run_check(full=True)
+        self.assertIn("long-detached", flags_of(self.line(lines, "a")))
+
+    def test_detached_identity_kept_across_failed_snapshot(self):
+        info = self.seat("a")
+        self.state("S1", terminal="T-a")
+        self.loose(400, 1, "node devserver.js", 80 * MIN, info["worktree"])
+        lines, _ = self.run_check(full=True)
+        self.assertIn("long-detached", flags_of(self.line(lines, "a")))
+        self.ps_fail = True
+        lines, _ = self.run_check(full=True)
+        self.assertIn("running=unknown ps failed", self.line(lines, "a"))
+        self.ps_fail = False
+        lines, _ = self.run_check(full=True)
+        line = self.line(lines, "a")
+        self.assertNotIn("long-detached", flags_of(line))
+        self.assertIn("(listed)", line)
+
+    def test_detached_identity_dropped_when_process_leaves(self):
+        info = self.seat("a")
+        self.state("S1", terminal="T-a")
+        self.loose(400, 1, "node devserver.js", 80 * MIN, info["worktree"])
+        self.run_check(full=True)
+        self.extra_rows = []
+        self.run_check(full=True)  # gone, snapshot fine: identity forgotten
+        self.loose(400, 1, "node devserver.js", 85 * MIN, info["worktree"])
+        lines, _ = self.run_check(full=True)
+        self.assertIn("long-detached", flags_of(self.line(lines, "a")))
+
+    def test_detached_young_not_in_key(self):
+        info = self.seat("a")
+        self.state("S1", terminal="T-a")
+        self.loose(400, 1, "node devserver.js", 10 * MIN, info["worktree"])
+        lines, _ = self.run_check(full=False)
+        self.assertEqual(len(lines), 2)
+        self.extra_rows[0]["etime_s"] = 20 * MIN
+        lines, _ = self.run_check(full=False)
+        self.assertEqual(len(lines), 1, lines)
+
+    def test_failed_ps_prints_running_unknown_flags(self):
+        self.seat_with_state()
+        self.alive["default"] = "alive agent=idle"
+        self.ps_fail = True
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("running=unknown ps failed", line)
+        self.assertNotIn("running=none", line)
+        self.assertIn("running-unknown", flags_of(line))
+
+    def test_no_pid_running_unclassified_no_flag(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", proc="none")
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("running=unclassified (no pid)", line)
+        self.assertNotIn("running-unknown", flags_of(line))
+
+    def test_lsof_failure_prints_running_unknown_and_flags(self):
+        self.seat_with_state()
+        self.lsof_fail = True
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("running=unknown", line)
+        self.assertNotIn("ps failed", line)
+        self.assertIn("running-unknown", flags_of(line))
+
+    def test_other_session_count_in_line_not_key(self):
+        info = self.seat("a")
+        self.state("S1", terminal="T-a")
+        self.loose(600, 1, "/opt/bin/claude --model other", 3 * 3600, "/elsewhere")
+        self.loose(601, 600, "node tool.js", 100, info["worktree"])
+        lines, _ = self.run_check()
+        self.assertIn("other=1", self.line(lines, "a"))
+        self.loose(602, 600, "node tool2.js", 100, info["worktree"])
+        lines, _ = self.run_check(full=True)
+        self.assertIn("other=2", self.line(lines, "a"))
+        lines, _ = self.run_check(full=False)
+        self.assertEqual(len(lines), 1, lines)
+
+    def test_watcher_shows_and_wrapped_watcher_counts_once(self):
+        """Addendum 5 (1): a `<shell> -c` wrapper is never a watcher, its child watcher counts exactly once."""
+        self.seat_with_state()
+        self.child("S1", 2001, WRAP % "orch-pr-watch 7 --watch --head abc", 3 * MIN)
+        self.child("S1", 2002, "python3 /opt/bin/orch-pr-watch 7 --watch --head abc", 3 * MIN, ppid=2001)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertEqual(line.count("watch="), 1, line)
+        self.assertIn("watch=3m", line)
+        self.assertIn('running=3m "orch-pr-watch 7 --watch --head abc"', line)  # the wrapper, a tool call
+        self.assertNotIn("(+", line)
+
+
+class DeltaTests(World):
+    def run_check(self, full=False, **kw):
+        return World.run_check(self, full=full, **kw)
+
+    def three_seats(self):
+        self.seat("a")
+        self.seat("b")
+        self.seat("w")
+        self.state("Sa", terminal="T-a", prompt_at=3000, at=100)
+        self.state("Sb", terminal="T-b", prompt_at=3000, at=200)
+        self.state("Sw", terminal="T-w", event="prompt", turn="open", at=5 * MIN, transcript=10)
+        self.alive[("W-w", "T-w")] = "alive agent=working"
+        self.pr(1, seat="a")
+        self.gh_core(contexts=[check_run("ok")])
+        self.arm()
+
+    def test_quiet_run_is_one_line(self):
+        self.three_seats()
+        self.child("Sw", 2001, WRAP % "ls one", 5)
+        lines, code = self.run_check()
+        self.assertGreater(len(lines), 1)
+        self.assertEqual(code, 0, lines)
+        self.advance(20 * MIN)
+        self.extra_rows = []
+        self.child("Sw", 2002, WRAP % "git log two", 7)
+        lines, code = self.run_check()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertEqual(code, 0)
+        self.assertIn("flagged=0", lines[0])
+        self.assertIn("calm=4", lines[0])
+
+    def test_silent_watcher_across_clock_advance_is_quiet(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a")
+        self.pr(1, seat="a")
+        self.gh_core(contexts=[check_run("ok")])
+        self.arm()
+        store = prwatchstate.Store(os.path.join(self.records, "watch"), self.records, fx.REPO, 1)
+        store.watch_started(os.getpid(), fx.HEAD, self.now - 3600, self.now - 1800)  # next_due long past: silent
+        lines, code = self.run_check()
+        pr = [l for l in lines if "pr " + H + "1" in l][0]
+        self.assertTrue(pr.startswith("! "))
+        self.assertIn("watch=silent", pr)
+        self.assertEqual(code, 1)
+        self.advance(10 * MIN)
+        lines, code = self.run_check()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertEqual(code, 1)
+        self.assertIn("still=1", lines[0])
+
+    def test_key_change_prints(self):
+        self.seat("a")
+        self.seat("b")
+        self.state("Sa", terminal="T-a")
+        self.state("Sb", terminal="T-b")
+        lines, _ = self.run_check()
+        self.assertEqual(len(lines), 3)
+        self.report("a", 5)
+        lines, _ = self.run_check()
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[1].startswith("a "))
+
+    def test_long_tool_identity_in_key(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a")
+        self.child("S1", 2001, WRAP % "make slow", 2 * 3600)
+        lines, _ = self.run_check()
+        self.assertEqual(len(lines), 2)
+        lines, _ = self.run_check()
+        self.assertEqual(len(lines), 1)
+        self.extra_rows = []
+        self.child("S1", 2001, WRAP % "make other", 2 * 3600)
+        lines, _ = self.run_check()
+        self.assertEqual(len(lines), 2)
+        self.assertIn("make other", lines[1])
+
+    def test_short_tool_not_in_key(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a")
+        self.child("S1", 2001, WRAP % "ls", 3)
+        self.run_check()
+        self.extra_rows = []
+        self.child("S1", 2002, WRAP % "pwd", 4)
+        lines, _ = self.run_check()
+        self.assertEqual(len(lines), 1)
+
+    def test_still_flagged_counts(self):
+        self.seat("a")
+        self.state("S1", terminal="T-a", event="stop-failure", error="boom")
+        lines, code = self.run_check()
+        self.assertEqual(len(lines), 2)
+        self.assertIn("flagged=1 new=1 still=0 calm=0", lines[0])
+        lines, code = self.run_check()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("flagged=1 new=0 still=1 calm=0", lines[0])
+        self.assertEqual(code, 1)
+
+    def test_full_prints_all(self):
+        self.seat("a")
+        self.seat("b")
+        self.state("Sa", terminal="T-a")
+        self.state("Sb", terminal="T-b")
+        self.run_check()
+        lines, _ = self.run_check()
+        self.assertEqual(len(lines), 1)
+        lines, _ = self.run_check(full=True)
+        self.assertEqual(len(lines), 3)
+
+    def test_log_rotates_past_its_cap(self):
+        """The log keeps one older generation and starts again past the cap (it holds session text and argv)."""
+        self.basic("a")
+        self.run_check()
+        log = os.path.join(self.records, "check-in", "log")
+        with open(log, "a") as fh:
+            fh.write("x" * (checkin.LOG_MAX_BYTES + 1))
+        self.advance(60)
+        self.run_check()
+        self.assertTrue(os.path.exists(log + ".1"))
+        self.assertLess(os.path.getsize(log), checkin.LOG_MAX_BYTES)
+
+    def test_full_rewrites_last_json(self):
+        self.basic("a")
+        self.run_check()
+        path = os.path.join(self.records, "check-in", "last.json")
+        with open(path) as fh:
+            first = json.load(fh)
+        self.advance(300)
+        self.run_check(full=True)
+        with open(path) as fh:
+            second = json.load(fh)
+        self.assertEqual(first["at"], iso(NOW))
+        self.assertEqual(second["at"], iso(NOW + 300))
+        self.assertIn("a", second["rows"])
+        log = os.path.join(self.records, "check-in", "log")
+        with open(log) as fh:
+            text = fh.read()
+        self.assertEqual(text.count("CHECK-IN"), 0)
+        self.assertGreaterEqual(text.count("idle 1m"), 2)
+        self.assertEqual(os.listdir(os.path.join(self.records, "check-in")).count("last.json"), 1)
+
+    def test_exit_codes(self):
+        self.basic("a")
+        self.assertEqual(self.run_check()[1], 0)
+        self.state("S-a", terminal="T-a", event="stop-failure", error="x")
+        self.assertEqual(self.run_check()[1], 1)
+
+
+class PrTests(World):
+    def setUp(self):
+        World.setUp(self)
+        self.seat("a")
+        self.state("S1", terminal="T-a")
+        self.gh_core(contexts=[check_run("ok")])
+
+    def pr_line(self, lines):
+        found = [l for l in lines if l.startswith("pr #") or l.startswith("! pr #")]
+        self.assertEqual(len(found), 1, lines)
+        return found[0]
+
+    def test_pr_ok_line(self):
+        self.pr(1)
+        self.arm()
+        lines, code = self.run_check()
+        line = self.pr_line(lines)
+        self.assertTrue(line.startswith("pr " + H + "1 armed=aaaaaaa ok watch=unrecorded"), line)
+        self.assertEqual(code, 0)
+
+    def test_pr_unarmed_ready_flags(self):
+        self.pr(1, ready="yes")
+        lines, code = self.run_check()
+        line = self.pr_line(lines)
+        self.assertIn("unarmed", line)
+        self.assertTrue(line.startswith("! "))
+        self.assertIn("ready-unwatched", flags_of(line))
+        self.assertEqual(code, 1)
+        gh = [argv for argv, _ in self.runner.calls if argv[0] == "gh"]
+        self.assertEqual(len(gh), 1)
+        self.assertEqual(gh[0][:3], ["gh", "pr", "view"])
+
+    def test_pr_trigger_flags(self):
+        self.gh_core(contexts=[check_run("ok")], reviewDecision="CHANGES_REQUESTED")
+        self.pr(1)
+        self.arm()
+        lines, _ = self.run_check()
+        line = self.pr_line(lines)
+        self.assertIn("REVIEW", line)
+        self.assertIn("trigger", flags_of(line))
+
+    def test_pr_bang_line_flags(self):
+        self.gh_core(contexts=None)  # `! checks=none`
+        self.pr(1)
+        self.arm()
+        lines, _ = self.run_check()
+        line = self.pr_line(lines)
+        self.assertIn("checks=none", line)
+        self.assertIn("bang", flags_of(line))
+
+    def test_pr_baseline_none_flags_only_when_ready(self):
+        self.pr(1, ready="no")
+        lines, code = self.run_check()
+        line = self.pr_line(lines)
+        self.assertIn("unarmed", line)
+        self.assertIn("baseline=none", line)
+        self.assertFalse(line.startswith("! "), line)
+        self.assertEqual(code, 0)
+        self.roster_lines[-1] = self.roster_lines[-1].replace("ready=no", "ready=yes")
+        self.write_roster()
+        lines, code = self.run_check()
+        self.assertTrue(self.pr_line(lines).startswith("! "))
+        self.assertIn("bang", flags_of(self.pr_line(lines)))
+
+    def test_pr_baseline_other_head_flags(self):
+        self.pr(1)
+        self.arm(head=fx.OLD)
+        lines, _ = self.run_check()
+        line = self.pr_line(lines)
+        self.assertIn("baseline=other-head", line)
+        self.assertIn("armed=bbbbbbb", line)
+        self.assertIn("HEAD", line)
+        self.assertTrue(line.startswith("! "))
+
+    def test_pr_timeout_prints_unknown(self):
+        self.pr(1)
+        self.arm()
+        self.pr_mode = "timeout"
+        lines, _ = self.run_check()
+        line = self.pr_line(lines)
+        self.assertIn("pr " + H + "1 unknown timeout", line)
+        self.assertTrue(line.startswith("! "))
+        self.assertIn("pr-unknown", flags_of(line))
+        timeouts = [kw.get("timeout") for argv, kw in self.runner.calls if "orch-pr-watch" in " ".join(argv)]
+        self.assertEqual(timeouts, [100])
+
+    def test_pr_other_exit_prints_unknown(self):
+        self.pr(1)
+        self.arm()
+        for code in (2, 3):
+            self.pr_mode = (code, "something\n")
+            lines, _ = self.run_check()
+            self.assertIn("pr " + H + "1 unknown exit %d" % code, self.pr_line(lines))
+
+    def test_pr_empty_stdout_prints_unknown(self):
+        self.pr(1)
+        self.arm()
+        self.pr_mode = (0, "")
+        lines, _ = self.run_check()
+        line = self.pr_line(lines)
+        self.assertIn("pr " + H + "1 unknown empty", line)
+        self.assertIn("pr-unknown", flags_of(line))
+
+    def test_pr_state_unreadable_prints_unknown(self):
+        self.pr(1)
+        folder = os.path.join(self.records, "watch", "example-org", "example-repo")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "pr-1.json"), "w") as fh:
+            fh.write("{not json")
+        lines, _ = self.run_check()
+        line = self.pr_line(lines)
+        self.assertIn("pr " + H + "1 unknown state unreadable", line)
+        self.assertTrue(line.startswith("! "))
+
+    def test_pr_unarmed_gh_failure_prints_unknown(self):
+        self.pr(1)
+        self.gh_head = None
+        lines, _ = self.run_check()
+        line = self.pr_line(lines)
+        self.assertIn("pr " + H + "1 unknown gh failed", line)
+        self.assertTrue(line.startswith("! "))
+
+    def test_pr_gh_fail_carried(self):
+        script = fx.default_script()
+        script["core"] = [{"_fail": {"rc": 1, "stderr": "boom"}}]
+        self.set_gh(script)
+        self.pr(1)
+        self.arm()
+        lines, _ = self.run_check()
+        line = self.pr_line(lines)
+        self.assertIn("GH-FAIL", line)
+        self.assertTrue(line.startswith("! "))
+        self.assertIn("pr-fail", flags_of(line))
+
+    def test_pr_uses_state_home_tuple(self):
+        self.pr(1)
+        self.arm()
+        with mock.patch.object(prwatchstate, "state_home", wraps=prwatchstate.state_home) as home, \
+                mock.patch.object(prwatchstate, "Store", wraps=prwatchstate.Store) as store:
+            lines, _ = self.run_check()
+        args = home.call_args[0]
+        self.assertEqual(args[:3], (self.records, None, None))
+        self.assertTrue(args[4].endswith("orch-pr-watch") or args[4].endswith("checkin.py"), args[4])
+        build = store.call_args_list[0][0]
+        self.assertEqual(build, (os.path.join(self.records, "watch"), self.records, fx.REPO, 1))
+        line = self.pr_line(lines)
+        self.assertNotIn("head=", line)
+        argv = self.pr_calls[0]
+        self.assertEqual(argv[argv.index("--head") + 1], fx.HEAD)  # the armed head, from the baseline
+        self.assertEqual(argv[argv.index("--reader") + 1], "check-in")
+        self.assertEqual(argv[argv.index("--dir") + 1], self.records)
+        self.assertEqual(argv[argv.index("--repo") + 1], fx.REPO)
+
+    def test_pr_watch_view_arguments(self):
+        self.pr(1)
+        self.arm()
+        store = prwatchstate.Store(os.path.join(self.records, "watch"), self.records, fx.REPO, 1)
+        store.watch_started(os.getpid(), fx.HEAD, self.now - 60, self.now + 600)
+        with mock.patch.object(prwatchstate, "watch_view", return_value=("running 1m", None)) as view:
+            lines, _ = self.run_check()
+        record = store.load()["watch"]
+        view.assert_called_once_with(record, self.now, True)
+        self.assertIn("watch=running 1m", self.pr_line(lines))
+
+    def test_pr_read_writes_state_file(self):
+        self.pr(1)
+        self.arm()
+        self.run_check()
+        store = prwatchstate.Store(os.path.join(self.records, "watch"), self.records, fx.REPO, 1)
+        self.assertIn("check-in", store.load()["readers"])
+        self.assertTrue(os.path.exists(store.log_path))
+
+    def test_check_in_holds_no_lock_during_child(self):
+        self.pr(1)
+        self.arm()
+        self.run_check()
+        self.assertTrue(self.lock_probe)
+        self.assertTrue(all(self.lock_probe), self.lock_probe)
+
+    def test_behind_never_flags(self):
+        self.gh_core(contexts=[check_run("ok")], mergeStateStatus="BEHIND")
+        self.pr(1)
+        self.arm()
+        lines, code = self.run_check()
+        line = self.pr_line(lines)
+        self.assertFalse(line.startswith("! "), line)
+        self.assertEqual(code, 0)
+
+    def test_retired_seat_pr_prints_under_it(self):
+        self.row("retired name=old workspace=W-old terminal=T-old")
+        self.pr(2, seat="old")
+        self.arm(2)
+        lines, _ = self.run_check()
+        line = self.pr_line(lines)
+        self.assertIn("pr " + H + "2", line)
+        self.assertIn("seat=old", line)
+
+    def test_pr_without_seat_prints_alone(self):
+        self.row("pr number=3 repo=%s seat=- ready=no" % fx.REPO)
+        self.arm(3)
+        lines, _ = self.run_check()
+        self.assertIn("pr " + H + "3 armed=aaaaaaa ok", self.pr_line(lines))
+
+    def test_pr_number_text_is_int(self):
+        self.pr(7)
+        self.arm(7)
+        lines, _ = self.run_check()
+        self.assertIn("pr " + H + "7 ", self.pr_line(lines))
+
+
+class ErrorAndTextTests(World):
+    def test_bad_roster_exits_2(self):
+        with open(os.path.join(self.records, "roster"), "w") as fh:
+            fh.write("sea name=x\n")
+        lines, code = self.run_check()
+        self.assertEqual(code, 2)
+        self.assertIn("roster line 1", "\n".join(lines))
+
+    def test_no_roster_file_exits_2_with_commands(self):
+        lines, code = self.run_check()
+        self.assertEqual(code, 2)
+        text = "\n".join(lines)
+        self.assertIn("orch-roster --dir %s me" % self.records, text)
+        self.assertIn("orch-roster --dir %s add" % self.records, text)
+
+    def test_cli_runs_end_to_end(self):
+        self.basic("a")
+        env = dict(os.environ)
+        env["CLAUDE_PLUGIN_DATA"] = self.data
+        proc = subprocess.run([sys.executable, CLI, "--dir", self.records, "--data-dir", self.data],
+                              capture_output=True, text=True, env=env, cwd=self.tmp, timeout=120)
+        self.assertIn(proc.returncode, (0, 1), proc.stderr)
+        self.assertTrue(proc.stdout.startswith("CHECK-IN "), proc.stdout)
+        self.assertTrue(os.access(CLI, os.X_OK))
+
+    def test_sanitised_fields(self):
+        self.seat("a")
+        raw_last = "first \x1b[31mred\x1b[0m line " + "y" * 200 + "\nsecond"
+        raw_error = "\x1b[31mbad\nerror " + "z" * 100
+        self.state("S1", terminal="T-a", event="stop-failure", error=raw_error, last=raw_last, at=120)
+        self.child("S1", 2001, WRAP % ("echo \x1b[31mred\x1b[0m " + "q" * 200), 90 * MIN)
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        for l in lines:
+            self.assertNotIn("\x1b", l)
+            self.assertNotIn("\n", l)
+        import re
+        last = re.search(r'last="([^"]*)"', line).group(1)
+        self.assertLessEqual(len(last), 80)
+        self.assertTrue(last.endswith("…"))
+        error = re.search(r'failed:"([^"]*)"', line).group(1)
+        self.assertLessEqual(len(error), 30)
+        argv = re.search(r'running=\S+ "([^"]*)"', line).group(1)
+        self.assertLessEqual(len(argv), 60)
+        self.assertTrue(argv.startswith("echo red"))
+
+
+if __name__ == "__main__":
+    unittest.main()

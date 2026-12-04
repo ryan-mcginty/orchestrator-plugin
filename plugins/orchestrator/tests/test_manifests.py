@@ -117,6 +117,17 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(manifest["name"], name)
             self.assertTrue(manifest.get("description"), name)
 
+    def test_session_state_hook_registered_on_five_events(self):
+        hooks = load(os.path.join(ROOT, "plugins", "orchestrator", "hooks", "hooks.json"))["hooks"]
+        script = "${CLAUDE_PLUGIN_ROOT}/hooks/session_state.py"
+        for event in ("SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "SessionEnd"):
+            entries = [h for group in hooks[event] for h in group["hooks"]
+                       if h.get("command") == "python3" and h.get("args") == [script]]
+            self.assertEqual(len(entries), 1, event)
+            self.assertEqual(entries[0].get("timeout"), 15, event)
+        groups = [g for g in hooks["SessionStart"] if g.get("matcher") == "clear"]
+        self.assertEqual(len(groups), 1)  # the resume-pointer entry stays
+
     def test_thresholds_single_place(self):
         hits = literal_hits(ROOT)
         core = os.path.join("plugins", "orchestrator", ".claude-plugin", "plugin.json")

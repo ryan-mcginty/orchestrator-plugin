@@ -125,7 +125,10 @@ needs no `paradev-adapter` text for it:
    partner to close. Accepted risk: an owner who resumes the predecessor and leaves it idle at the prompt within the
    hour of the hand-over (`handover_since`, which no later write moves) has it closed. An address
    with a `prev_terminal` and no `handover_since` (written before the field) gets the screen path only.
-3. `orch-workspace-mark --dir <records> --token <yours>`, after applying any name or tag fix it printed.
+3. `orch-roster --dir <records> me --name <name> [--terminal ...]`, after step 2 has read the predecessor's terminal, so the
+   `retired-terminal` row it writes keeps the predecessor a candidate. The continuation's *Roster* has a `Roster file:` line naming
+   the file, which the lint reads.
+4. `orch-workspace-mark --dir <records> --token <yours>`, after applying any name or tag fix it printed.
 
 ## The bound
 

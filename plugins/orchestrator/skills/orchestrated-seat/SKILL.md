@@ -126,7 +126,8 @@ Deliver the report like this:
 
 1. **Write it to disk first.** If the dispatch names a records folder (`<records>`, the folder holding the
    `ORCHESTRATOR` address file and `inbox/`), publish the report there:
-   `orch-inbox write --dir <records> --from <your seat name> --file <report>`. It prints the item's absolute path.
+   `orch-inbox write --dir <records> --from <your seat name> --file <report>`, with exactly the `--from` your dispatch names, on every
+   report. It prints the item's absolute path.
    Otherwise write it at the path the dispatch gives. The file is the source of truth; the message is a doorbell.
    A send can report success and still never reach the orchestrator's model: a session in a different permission
    mode holds the message for its human, who may let it expire, and a session can refuse peer messages outright.
