@@ -50,6 +50,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -eu
+          exit 1
           verdict=false
           if [ "$EVENT" != pull_request ]; then
             echo "classify: false: not a pull request" >&2
