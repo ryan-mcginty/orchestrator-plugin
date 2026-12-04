@@ -22,12 +22,12 @@ CI = os.path.join(WORKFLOWS, "ci.yml")
 PR_META = os.path.join(WORKFLOWS, "pr-meta.yml")
 SUITES = os.path.join(REPO, "tools", "ci-suites.sh")
 CLASSIFY = os.path.join(REPO, "tools", "ci-classify.py")
-# a push to main, and not in a fork: a fork's own push has no App secret and would only fail
 # the heavy jobs a Markdown-only pull request skips; the Linux unit and lane jobs, leak and pr-meta always run
 HEAVY_JOBS = ("unit-macos", "lane-macos", "acceptance")
 # !cancelled() and not always(): a failed `changes` leaves docs_only empty, which is not 'true', so the heavy jobs run
 DOCS_ONLY_IF = ("${{ !cancelled() && (github.event_name != 'pull_request' || "
                 "needs.changes.outputs.docs_only != 'true') }}")
+# a push to main, and not in a fork: a fork's own push has no App secret and would only fail
 RELEASE_IF = "github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork"
 
 
@@ -378,7 +378,9 @@ class FastPathTests(unittest.TestCase):
             self.assertIsNone(needs_of(self.jobs[job]), "%s must not wait for another job" % job)
 
     def test_release_waits_for_changes_and_for_every_job(self):
-        self.assertIn("changes", needs_of(self.jobs["release"]))
+        # on a push the heavy jobs are never skipped, so release's implicit success() still means every suite passed
+        self.assertEqual(needs_of(self.jobs["release"]),
+                         sorted(["changes", "unit-linux", "unit-macos", "lane-linux", "lane-macos", "leak", "acceptance"]))
 
     def test_changes_job_shape(self):
         text = "\n".join(self.changes)
@@ -416,6 +418,7 @@ class FastPathTests(unittest.TestCase):
         self.assertIn("HEAD^2", script)
         self.assertIn('"$HEAD_SHA"', script)
         self.assertIn("HEAD^1 HEAD", script)
+        self.assertIn("--name-only --no-renames", script, "the guard must see both sides of a rename")
         self.assertIn(r"^(\.github|tools)/", script)
 
     def test_no_job_runs_on_pull_request_target(self):
@@ -446,7 +449,8 @@ class ClassifyStepTests(GitCase):
         if head_is_merge:
             git(repo, "merge", "-q", "--no-ff", "-m", "merge", "topic")
         os.makedirs(os.path.join(repo, "tools"), exist_ok=True)
-        shutil.copy(CLASSIFY, os.path.join(repo, "tools", "ci-classify.py"))
+        if "tools/ci-classify.py" not in files:
+            shutil.copy(CLASSIFY, os.path.join(repo, "tools", "ci-classify.py"))
         return repo, head
 
     def run_step(self, repo, head, **over):
@@ -496,6 +500,14 @@ class ClassifyStepTests(GitCase):
         for over in ({"EVENT": "push"}, {"BASE_REF": "feature"}, {"DEFAULT_BRANCH": "trunk"}):
             rc, written, log = self.run_step(repo, head, **over)
             self.assertEqual((rc, written), (0, "docs_only=false\n"), str(over) + "\n" + log)
+
+    def test_a_pull_request_that_replaces_the_classifier_takes_the_full_path(self):
+        # planted violation: the branch's own classifier says `true` for everything; only the guard can catch it
+        repo, head = self.build({"README.md": "y\n", "tools/ci-classify.py": "print('true')\n"})
+        self.assertIn("print('true')", open(os.path.join(repo, "tools", "ci-classify.py")).read())
+        rc, written, log = self.run_step(repo, head)
+        self.assertEqual((rc, written), (0, "docs_only=false\n"), log)
+        self.assertIn("the change touches .github/ or tools/", log)
 
     def test_a_classifier_that_fails_writes_false(self):
         repo, head = self.build({"README.md": "y\n"})
@@ -759,16 +771,16 @@ class ClassifyTests(unittest.TestCase):
         self.assertFalse(self.classify(raw, event=""))
 
     def test_a_path_cannot_forge_an_output_line(self):
-        out = self.classify(self.mod("x.md\ndocs_only=true"))
-        self.assertFalse(out)
+        # a qualifying top-level .md whose name holds a newline and a forged output line
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "raw")
             with open(path, "wb") as fh:
-                fh.write(self.mod("x.md\ndocs_only=true"))
+                fh.write(self.mod("docs_only=false\nx.md"))
             p = subprocess.run(["python3", "-B", CLASSIFY, path, "main", "main", "pull_request"],
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
-        self.assertEqual(p.stdout, "false\n")
-        self.assertNotIn("\ndocs_only", p.stderr, "paths reach stderr repr-escaped")
+        self.assertEqual(p.stdout, "true\n")
+        self.assertFalse([l for l in p.stderr.splitlines() if l.startswith("docs_only")], p.stderr)
+        self.assertIn(r"docs_only=false\nx.md", p.stderr, "the path is repr-escaped")
 
     def test_malformed_input_is_false(self):
         for raw in (b"garbage", b"README.md\0", ":100644 100644 aaaaaaa bbbbbbb M\0".encode(),
