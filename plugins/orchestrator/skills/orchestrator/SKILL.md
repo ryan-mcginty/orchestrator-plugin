@@ -726,6 +726,9 @@ exited 0, 4 or 5), you act on nothing, token or not (`orchestrator-reseat`).
   - When `orch-boot` is not on `PATH` (an install that predates it), boot by hand:
     `references/inbox-by-hand.md` (§ Booting by hand), which also holds the address file's own lines.
   - **With a backend preset present,** run its own-workspace step next (`paradev-adapter` § Boot: your own workspace).
+    `orch-boot` prints it as one standalone `->` line after the `previous:` lines when it sees the preset installed at
+    user scope; a missing line does not cancel the step. On exit 1 the line is already printed: finish the by-hand step
+    the `stopped` line names, then run it.
 - **When an effort ends, withdraw its open questions** (`orch-questions withdraw <id> --dir <records> --token
   <yours> --reason "effort closed"`): the footer counts them in every pane until someone does.
 - **Adopting the inbox mid-effort** (seats already run on message-only reports): create the folder, run `orch-boot`

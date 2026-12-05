@@ -124,7 +124,7 @@ needs no `paradev-adapter` text for it:
    `ListAgents` (`This session is <name> [<ref>]`). It mints the token, goes online and reads the inbox and the
    questions; process what it prints as `orchestrator` § *The inbox and the address file* says (`reconcile` rows
    included; `answered` and `orphan-withdrawn` question rows are acted on like `reconcile` items). Exit 3: re-read and
-   stop.
+   stop. (When it prints a standalone `->` line about the workspace backend's own-workspace step, that is step 2.)
 2. `orch-own-workspace --dir <records> --continuation <your continuation's path> --domain <domain> --wait 240`, with
    the Bash call's timeout above the wait (300000 ms). It reads your own workspace and classifies your predecessor's
    terminal. Act on each `->` and `close:` line: it prints the close command, never runs it, and the close is done
