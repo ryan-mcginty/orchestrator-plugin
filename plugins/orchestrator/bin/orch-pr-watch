@@ -201,10 +201,6 @@ def watch_line(ctx, name, detail, now):
     return "PR-WATCH %s#%d %s %s at=%s" % (ctx.repo, ctx.n, name, detail, prwatchstate.iso(now))
 
 
-def nz(value, default):
-    return default if value is None else value
-
-
 def watch(ctx):
     args, store = ctx.args, ctx.store
     reader = args.reader or "watch"
@@ -223,9 +219,7 @@ def watch(ctx):
     for sig, code in ((signal.SIGTERM, 143), (signal.SIGINT, 130), (signal.SIGHUP, 129)):
         signal.signal(sig, _stop(code))
     deadline = now + args.max_minutes * 60
-    cfg = {"settle": nz(hook("SETTLE"), prwatch.SETTLE), "blocked_hold": nz(hook("BLOCKED_HOLD"), prwatch.BLOCKED_HOLD),
-           "no_checks_wait": nz(hook("NO_CHECKS_WAIT"), prwatch.NO_CHECKS_WAIT), "min_checks": args.min_checks or 1,
-           "head_catchup": prwatch.HEAD_CATCHUP_READS}
+    cfg = prwatch.wait_config(args.min_checks, hook("SETTLE"), hook("BLOCKED_HOLD"), hook("NO_CHECKS_WAIT"))
     wait_state = prwatch.new_wait_state()
     max_reads = hook("MAX_READS", int)
     code, trigger = 2, "STOPPED"
@@ -259,7 +253,7 @@ def watch(ctx):
                                           % prwatch.clean(exc.detail, 200), clock())], clock())
                     trigger, code = "TIMEOUT", EXIT["TIMEOUT"]
                     break
-                wait = prwatch.retry_wait(args.interval, fails, perm)
+                wait = prwatch.retry_wait(args.interval, fails, perm, deadline - clock())
                 emit(ctx, ["PR-WATCH %s#%d RETRY %d/%d %s%s in %ds" % (ctx.repo, ctx.n, fails, args.max_gh_fails,
                                                                       "confirm " if perm else "",
                                                                       prwatch.clean(exc.detail, 200), wait)], clock())
@@ -281,8 +275,9 @@ def watch(ctx):
             facts, ev = out["facts"], out["ev"]
             mergeable_at = out["now"] if facts["mergeable_read"] == "MERGEABLE" else None
             end = prwatch.watch_end(args.until, facts, ev, ctx.head, wait_state, out["now"], cfg)
-            if first and args.until == "any" and facts["checks"]["all_pending"] > 0:
-                out["lines"].append("! this watch does not end on green; the CI wait is --watch --until green")
+            note = prwatch.any_start_note(args.until, facts) if first else None
+            if note:
+                out["lines"].append(note)
             shown = out["lines"] if first or end else [l for l in out["lines"] if l.startswith("CHANGE")]
             if end:
                 shown = shown + [watch_line(ctx, end[0], end[1], out["now"])]
@@ -293,8 +288,8 @@ def watch(ctx):
                 code = 2 if end[0] == "CANNOT-PIN" else EXIT[end[0]]
                 break
             if clock() >= deadline or (max_reads is not None and reads >= max_reads):
-                emit(ctx, [watch_line(ctx, "TIMEOUT", prwatch.timeout_detail(args.until, facts, wait_state, ctx.head, reads),
-                                      clock())], clock())
+                emit(ctx, [watch_line(ctx, "TIMEOUT", prwatch.timeout_detail(args.until, facts, wait_state, ctx.head, reads,
+                                                                    cfg["min_checks"]), clock())], clock())
                 trigger, code = "TIMEOUT", EXIT["TIMEOUT"]
                 break
             store.heartbeat(pid, clock(), clock() + args.interval + GRACE)

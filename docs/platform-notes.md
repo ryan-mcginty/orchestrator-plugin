@@ -290,7 +290,8 @@ throwaway PR for the mergeability sequence; the raw runs are not kept in this re
   check that did not report is absent from the rollup) and then ends GREEN with a note; **not probed:** other causes
   of BLOCKED that set neither field (a draft, a rule this tool does not read) hold GREEN the same 300 s. Zero contexts
   for 600 s ends NO-CHECKS. The `gh` retry wait is capped at 300 s, so at the default interval a watcher survives about
-  43 minutes of outage (79 before), and a deadline passed while `gh` fails ends TIMEOUT, not GH-FAIL.
+  43 minutes of outage; past the deadline a retrying watcher ends TIMEOUT, while a permanent failure or the
+  allowed number of failures still ends GH-FAIL.
 - **A reply in a review thread is a review** by the replier (`state COMMENTED`, an empty body, `commit_id` the then
   current head), so the newest review can be the author's own: the tool never shows the PR author's review as line 2.
 - A review request is a `ReviewRequestedEvent` whose reviewer is a `Bot` node for an on-demand bot; its REST login

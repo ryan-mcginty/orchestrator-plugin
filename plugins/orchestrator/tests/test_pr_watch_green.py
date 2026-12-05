@@ -44,7 +44,7 @@ class DedupeTests(unittest.TestCase):
                    check_run("a", status="QUEUED", conclusion=None, started=None))
         self.assertEqual((k["pending"], k["passing"]), (1, 0))
 
-    def test_settled_null_start_is_oldest(self):  # ruling N12: a run cancelled before it started
+    def test_settled_null_start_is_oldest(self):  # a run cancelled before it started never ran
         k = checks(check_run("a", conclusion="CANCELLED", started=None),
                    check_run("a", conclusion="SUCCESS", started="2026-12-01T00:00:01Z"))
         self.assertEqual((k["failing"], k["passing"]), (0, 1))
@@ -153,14 +153,14 @@ class GreenEndTests(unittest.TestCase):
         self.assertIn("all-total=8 all-passing=8", end[1])
         self.assertIn("names=", end[1])
 
-    def test_one_passing_then_eight_with_pending_does_not_end(self):  # F1: only pr-meta existed for a few seconds
+    def test_one_passing_then_eight_with_pending_does_not_end(self):  # only pr-meta existed for a few seconds
         w = Wait()
         self.assertIsNone(w.read(0, facts_of(check_run("pr-meta"))))
         later = PASS8[:-1] + [check_run("pr-meta"), check_run("slow", status="IN_PROGRESS", conclusion=None)]
         self.assertIsNone(w.read(61, facts_of(*later)))
         self.assertIsNone(w.read(62, facts_of(*later)))
 
-    def test_late_needs_job_restarts_the_clock(self):  # F14: seven passing, then eight
+    def test_late_needs_job_restarts_the_clock(self):  # a late `needs:` job: seven passing, then eight
         w = Wait()
         seven, eight = facts_of(*PASS8[:7]), facts_of(*PASS8[:7], check_run("release", conclusion="SKIPPED"))
         self.assertIsNone(w.read(0, seven))
@@ -168,7 +168,7 @@ class GreenEndTests(unittest.TestCase):
         self.assertIsNone(w.read(119, eight))
         self.assertEqual(w.read(120, eight)[0], "GREEN")
 
-    def test_required_red_while_others_pend_does_not_end(self):  # F5
+    def test_required_red_while_others_pend_does_not_end(self):  # a failed run can still be re-run
         w = Wait()
         f = facts_of(check_run("req", conclusion="FAILURE", required=True), check_run("x", status="IN_PROGRESS", conclusion=None))
         self.assertIsNone(w.read(0, f))
@@ -255,11 +255,43 @@ class GreenEndTests(unittest.TestCase):
         f = facts_of(check_run("a"), headRefOid=fx.OLD, commits=[fx.HEAD, fx.OLD])
         self.assertEqual(w.read(0, f)[0], "HEAD")
 
-    def test_wanted_head_absent_waits_three_reads_then_head(self):  # F10
+    def test_wanted_head_absent_waits_three_reads_then_head(self):  # the PR lags the push
         w = Wait()
         f = facts_of(check_run("a"), headRefOid=fx.OLD, commits=[fx.OLD])
         self.assertEqual([w.read(i, f) for i in range(3)], [None, None, None])
         self.assertEqual(w.read(3, f)[0], "HEAD")
+
+    def test_conflict_waits_out_the_head_catch_up(self):
+        w = Wait()
+        f = facts_of(check_run("a"), headRefOid=fx.OLD, commits=[fx.OLD], mergeable="CONFLICTING")
+        f["mergeable_read"] = "CONFLICTING"
+        self.assertEqual([w.read(i, f) for i in range(3)], [None, None, None])
+        self.assertIn(w.read(3, f)[0], ("HEAD", "CONFLICT"))
+
+    def test_conflict_on_the_wanted_head_ends_at_once(self):
+        f = facts_of(check_run("a"))
+        f["mergeable_read"] = "CONFLICTING"
+        self.assertEqual(Wait().read(0, f)[0], "CONFLICT")
+
+    def test_merged_ends_at_once_even_while_the_head_lags(self):
+        f = facts_of(check_run("a"), headRefOid=fx.OLD, commits=[fx.OLD], state="MERGED", mergedAt="2026-12-01T00:00:00Z")
+        self.assertEqual(Wait().read(0, f)[0], "MERGED")
+
+    def test_vanished_context_set_restarts_the_settle_clock(self):
+        w = Wait()
+        f = facts_of(check_run("a"))
+        w.read(0, f)
+        w.read(30, facts_of())  # the rollup read empty
+        self.assertIsNone(w.st["seen_key"])
+        self.assertIsNone(w.read(61, f))  # the clock restarted at 61, not 0
+        self.assertEqual(w.read(121, f)[0], "GREEN")
+
+    def test_head_catch_up_restarts_the_settle_clock(self):
+        w = Wait()
+        f = facts_of(check_run("a"))
+        w.read(0, f)
+        w.read(30, facts_of(check_run("a"), headRefOid=fx.OLD, commits=[fx.OLD]))
+        self.assertIsNone(w.st["seen_key"])
 
     def test_absent_counter_resets_once_listed(self):
         w = Wait()
@@ -295,6 +327,10 @@ class TimeoutDetailTests(unittest.TestCase):
         self.assertIn("BLOCKED held", self.detail(facts_of(check_run("a")), st))
         self.assertIn("waiting for head", self.detail(facts_of(check_run("a"), headRefOid=fx.OLD, commits=[fx.OLD])))
 
+    def test_names_the_unmet_min_checks(self):
+        self.assertEqual(prwatch.timeout_detail("green", facts_of(check_run("a")), prwatch.new_wait_state(), fx.HEAD, 5, 3),
+                         "1 of 3 checks seen")
+
     def test_other_modes_keep_the_old_text(self):
         self.assertEqual(prwatch.timeout_detail("any", facts_of(), {}, fx.HEAD, 7), "no trigger in 7 reads")
 
@@ -307,6 +343,11 @@ class RetryWaitTests(unittest.TestCase):
         self.assertEqual(prwatch.retry_wait(90, 5, False), 300)
         self.assertEqual(prwatch.retry_wait(1000, 1, False), 300)
 
+    def test_never_sleeps_past_the_deadline(self):
+        self.assertEqual(prwatch.retry_wait(90, 5, False, 40), 40)
+        self.assertEqual(prwatch.retry_wait(90, 5, False, -5), 0)
+        self.assertEqual(prwatch.retry_wait(90, 1, False, 10000), 180)
+
     def test_permanent_waits_one_doubling(self):
         self.assertEqual(prwatch.retry_wait(90, 7, True), 180)
 
@@ -315,6 +356,19 @@ class RetryWaitTests(unittest.TestCase):
 
     def test_default_max_minutes(self):  # planted: 720 for green would pass a looser test
         self.assertEqual([prwatch.default_max_minutes(m) for m in ("any", "review", "green")], [720, 720, 60])
+
+
+class ConfigTests(unittest.TestCase):
+    def test_wait_config_defaults_and_overrides(self):
+        self.assertEqual(prwatch.wait_config(None), CFG)
+        c = prwatch.wait_config(4, settle=0, blocked_hold=0, no_checks_wait=0)
+        self.assertEqual((c["settle"], c["blocked_hold"], c["no_checks_wait"], c["min_checks"]), (0, 0, 0, 4))
+
+    def test_any_start_note(self):
+        pending = facts_of(check_run("a", status="IN_PROGRESS", conclusion=None))
+        self.assertIn("--watch --until green", prwatch.any_start_note("any", pending))
+        self.assertIsNone(prwatch.any_start_note("green", pending))
+        self.assertIsNone(prwatch.any_start_note("any", facts_of(check_run("a"))))
 
 
 class ViewTests(unittest.TestCase):

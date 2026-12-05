@@ -656,16 +656,33 @@ def default_max_minutes(mode):
     return DEFAULT_MAX_MINUTES[mode]
 
 
-def retry_wait(interval, fails, permanent):
+def retry_wait(interval, fails, permanent, left=None):
     """Seconds to wait before the next read after a failed `gh` call: doubling from `interval` (a permanent failure waits
     one doubling, for its confirm read), capped at RETRY_CAP. At interval 90 and 10 allowed failures a watcher gives up
-    after 180 + 8 x 300 s = 43 minutes of outage (the cap was 600: 79 minutes), then a seat is woken by GH-FAIL."""
-    return min(interval * 2 ** (1 if permanent else min(fails, 5)), RETRY_CAP)
+    after 180 + 8 x 300 s = 43 minutes of outage, then a seat is woken by GH-FAIL. Past the deadline a retrying watcher
+    ends TIMEOUT instead. `left`, when given, is the seconds to the deadline: the wait never sleeps past it."""
+    wait = min(interval * 2 ** (1 if permanent else min(fails, 5)), RETRY_CAP)
+    return wait if left is None else max(0, min(wait, int(left)))
 
 
 def review_end(facts):
     rf = facts["review"]
     return "review %s@%s submitted=%s" % (clean(rf["login"]), rf["commit"], rf["submitted"])
+
+
+def wait_config(min_checks, settle=None, blocked_hold=None, no_checks_wait=None):
+    """The CI wait's tuning: the module defaults, any of the three waits overridden (tests shorten them)."""
+    return {"settle": SETTLE if settle is None else settle,
+            "blocked_hold": BLOCKED_HOLD if blocked_hold is None else blocked_hold,
+            "no_checks_wait": NO_CHECKS_WAIT if no_checks_wait is None else no_checks_wait,
+            "min_checks": min_checks or 1, "head_catchup": HEAD_CATCHUP_READS}
+
+
+def any_start_note(mode, facts):
+    """The first-read note of a watch that does not end on green while a check is pending, else None."""
+    if mode == "any" and facts["checks"]["all_pending"] > 0:
+        return "! this watch does not end on green; the CI wait is --watch --until green"
+    return None
 
 
 def new_wait_state():
@@ -688,17 +705,23 @@ def green_end(facts, ev, want_head, st, now, cfg):
     another is pending, so a failed run can be re-run), then the same context set on two reads `settle` apart, then red
     (CHECK) or all passing (GREEN)."""
     ends = [t for t in ev["triggers"] if t[0] in GREEN_GATES]
+    # While the PR has not caught up with the push, the conflict and the head are both read off the old head: only a
+    # merge or a close is real at once.
+    catching_up = (any(t[0] == "HEAD" for t in ends) and not _wanted_listed(facts, want_head)
+                   and st["absent"] < cfg["head_catchup"])
     for name, detail in ends:
-        if name != "HEAD":
+        if name in ("MERGED", "CLOSED") or (name == "CONFLICT" and not catching_up):
             return (name, detail)
     k = facts["checks"]
     if ends:
-        if _wanted_listed(facts, want_head) or st["absent"] >= cfg["head_catchup"]:
+        if not catching_up:
             return ends[0]
-        st["absent"] += 1  # the PR has not caught up with the push: the checks belong to another head
+        st["absent"] += 1  # the checks belong to another head
+        st["seen_key"] = st["seen_since"] = st["blocked_since"] = None
         return None
     st["absent"] = 0
     if k["kind"] == "none":
+        st["seen_key"] = st["seen_since"] = st["blocked_since"] = None  # a context set that vanished is not settled
         st["zero_since"] = now if st["zero_since"] is None else st["zero_since"]
         if now - st["zero_since"] >= cfg["no_checks_wait"]:
             return ("NO-CHECKS", "no check context on %s for %s" % (want_head[:7], age_text(now - st["zero_since"])))
@@ -746,7 +769,7 @@ def watch_end(mode, facts, ev, want_head, st, now, cfg):
     return ev["triggers"][0] if ev["triggers"] else None
 
 
-def timeout_detail(mode, facts, st, want_head, reads):
+def timeout_detail(mode, facts, st, want_head, reads, min_checks=1):
     """What a deadline names: for a CI wait, what it was still waiting for."""
     if mode != "green":
         return "no trigger in %d reads" % reads
@@ -759,4 +782,6 @@ def timeout_detail(mode, facts, st, want_head, reads):
         return "pending: %s" % _names(k["all_pend"])
     if st.get("blocked_since") is not None:
         return "mss=BLOCKED held (no red check, no unresolved thread)"
+    if k["all_total"] < min_checks:
+        return "%d of %d checks seen" % (k["all_total"], min_checks)
     return "settling (%d reads)" % reads
