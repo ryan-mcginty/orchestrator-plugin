@@ -687,26 +687,20 @@ def file_form(records, session, call, items, now=None):
 def map_reply(question, reply):
     """(picks, notes, other) for the form's reply to `question`, or (None, why) when it records nothing. A
     single-select: an exact label, else `skip` (any case) leaves it open, else the typed text with `other`. A pick
-    list: the parts that are labels, in option order, with the rest in `notes`; no label leaves it open. The tool joins
-    a pick list's labels with ", ", and a form may hold a label with a comma (`add` refuses one, the tool does not), so
-    such a label is matched whole, longest first, before the rest is split."""
+    list: the parts that are labels, in option order, with the rest in `notes`; no label leaves it open. A pick list
+    with a comma in a label records nothing, because the tool joins labels with ", " and the reply cannot be split
+    back reliably (`add` refuses such a label, so only a form built against the rule reaches this)."""
     if reply is None or (isinstance(reply, str) and not reply.strip()):
         return None, "unanswered"
     if not isinstance(reply, str):
         return None, "the reply is not text"
     labels = [o["label"] for o in question["options"]]
     if question.get("multiSelect") is True:
-        joined, found = ", %s, " % reply.strip(), set()
-        for label in sorted((l for l in labels if "," in l), key=len, reverse=True):
-            if ", %s, " % label in joined:
-                found.add(label)
-                joined = joined.replace(", %s, " % label, ", ", 1)
-        parts = [p.strip() for p in joined.split(",")]
-        for label in found:  # the same reply also splits into this label's parts, each an option: not decidable here
-            if all(p.strip() in labels for p in label.split(",")):
-                return None, 'ambiguous: "%s" is the option "%s" or the options %s' % (
-                    reply.strip(), label, " and ".join('"%s"' % p.strip() for p in label.split(",")))
-        picks = [l for l in labels if l in found or ("," not in l and l in parts)]
+        comma = next((l for l in labels if "," in l), None)
+        if comma is not None:
+            return None, 'ambiguous: a pick list with a comma in a label ("%s") cannot be split reliably' % comma
+        parts = [p.strip() for p in reply.strip().split(",")]
+        picks = [l for l in labels if l in parts]
         if not picks:
             return None, "no option picked"
         rest = [p for p in parts if p and p not in labels]

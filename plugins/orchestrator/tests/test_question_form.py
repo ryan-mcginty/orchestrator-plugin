@@ -195,13 +195,13 @@ class RecordFormTests(FormCase):
         self.assertEqual(data["answer"]["choices"], ["Apple", "Plum"])
         self.assertEqual(data["answer"]["notes"], "kiwi")
 
-    def test_pick_list_label_with_a_comma(self):  # the form allows it; the joined reply must not split it
+    def test_pick_list_label_with_a_comma_is_left_open(self):  # the joined reply cannot be split reliably
         q = item("Which plan?", "Plan", ("Yes, but later", "Yes", "No"), multi=True)
-        rows = self.file([q])
-        self.record([q], {"Which plan?": "Yes, but later, No, after the freeze"})
-        data = self.load("answered", rows[0]["id"])
-        self.assertEqual(data["answer"]["choices"], ["Yes, but later", "No"])
-        self.assertEqual(data["answer"]["notes"], "after the freeze")
+        self.file([q])
+        out = self.record([q], {"Which plan?": "Yes, but later, No, after the freeze"})
+        self.assertEqual(out[0]["status"], "left open")
+        self.assertIn('("Yes, but later")', out[0]["why"])
+        self.assertEqual(self.names("answered"), [])
 
     def test_typed_text_found_answered_is_still_typed(self):  # the other plugin's hook recorded it first
         self.file([item()])
@@ -428,8 +428,15 @@ class CopilotRoundTests(FormCase):
         self.assertIn('"A, B"', line)
         self.assertIn("orch-questions answer %s" % rows[0]["id"], line)
 
-    def test_1_unambiguous_comma_label_still_matches_whole(self):  # control: no split parts are labels
-        q = item("Which plan?", "Plan", ("Yes, but later", "Yes", "No"), multi=True)
+    def test_1_overlapping_comma_labels_are_left_open(self):  # Copilot's case: `A, B, C` / `A, B` / `C`
+        q = item("Which plan?", "Plan", ("A, B, C", "A, B", "C"), multi=True)
+        self.file([q])
+        out = self.record([q], {"Which plan?": "A, B, C"})
+        self.assertEqual(out[0]["status"], "left open")
+        self.assertEqual(self.names("answered"), [])
+
+    def test_1_a_single_select_comma_label_still_matches_exactly(self):  # control: single-select is unchanged
+        q = item("Which plan?", "Plan", ("Yes, but later", "No"))
         self.assertEqual(questions.map_reply(q, "Yes, but later")[0][0], ["Yes, but later"])
 
     def test_2_a_hook_that_lost_the_address_writes_no_stamp_and_syncs_nothing(self):
