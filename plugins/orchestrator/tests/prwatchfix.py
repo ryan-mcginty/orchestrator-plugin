@@ -36,6 +36,19 @@ def check_run(name="build", status="COMPLETED", conclusion="SUCCESS", required=F
             "startedAt": started, "checkSuite": {"workflowRun": run}}
 
 
+def superseded_pr_meta():
+    """A head's rollup as read live on 2026-12-05: a title edit and a body edit seconds apart cancelled two runs of the
+    PR-metadata check before a third passed. Times are `startedAt` (the runs completed seconds later)."""
+    day = "2026-12-05T"
+    rows = [("pr-meta", "CANCELLED", "04:33:06Z", "PR meta", True), ("pr-meta", "CANCELLED", "04:33:10Z", "PR meta", True),
+            ("changes", "SUCCESS", "04:33:08Z", "CI", False), ("pr-meta", "SUCCESS", "04:33:15Z", "PR meta", True),
+            ("unit-linux", "SUCCESS", "04:33:08Z", "CI", True), ("lane-linux", "SUCCESS", "04:33:08Z", "CI", True),
+            ("leak", "SUCCESS", "04:33:08Z", "CI", True), ("unit-macos", "SUCCESS", "04:33:16Z", "CI", True),
+            ("lane-macos", "SUCCESS", "04:33:16Z", "CI", True), ("acceptance", "SUCCESS", "04:33:16Z", "CI", False),
+            ("release", "SKIPPED", "04:41:27Z", "CI", False)]
+    return [check_run(n, conclusion=c, started=day + t, workflow=w, required=r) for n, c, t, w, r in rows]
+
+
 def status_ctx(name="ci/x", state="SUCCESS", required=False, created="2026-12-01T00:00:00Z"):
     return {"__typename": "StatusContext", "context": name, "state": state, "isRequired": required, "createdAt": created}
 
