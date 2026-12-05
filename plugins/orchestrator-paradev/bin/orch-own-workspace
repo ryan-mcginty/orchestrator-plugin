@@ -6,7 +6,7 @@
                      [--domain <domain>] [--wait <seconds>] [--wait-interval <seconds>] [--session <id>]
                      [--read-gap <seconds>]
 
-Candidates: the address file's `prev_terminal`, the roster file's `orchestrator` and newest `retired-terminal` rows, and,
+Candidates: the address file's `prev_terminal`, the roster file's `orchestrator` row and, beside it, its newest `retired-terminal` row, and,
 with `--continuation` and no usable roster row, the terminal named on the continuation's `- Me:` line under
 `## Roster`. Each prints `predecessor <id> (<sources>): <class>`; class is `yours`, `gone`, `exited`, `finished`,
 `running` or `other`, and each class line carries its `->` instruction. `finished` is reached by one of two

@@ -392,7 +392,6 @@ class BootCase(unittest.TestCase):
         self.assertFalse([l for l in out if l.startswith("questions:")], out)  # nothing runs after the failure
         self.assertEqual(address.read(self.dir)["state"], "online")
 
-
     # --- the workspace backend's own-workspace step ---
 
     NAMED = ("-> run the workspace backend's own-workspace step now, before any dispatch: paradev-adapter § Boot: "

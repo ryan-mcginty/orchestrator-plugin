@@ -1735,7 +1735,7 @@ class OwnCase(unittest.TestCase):
         self.world(**kw)
 
     def test_first_boot_with_nothing_to_read_exits_0_without_a_traceback(self):
-        self.only_own(prev=None)  # no roster file, no prev_terminal: the Me-line read would have run `open(None)`
+        self.only_own(prev=None)  # no roster file and no prev_terminal: the Me-line fallback is the only reader left
         proc = self.first()
         lines = self.out(proc)
         self.assertEqual(proc.stderr, "")
@@ -1764,11 +1764,9 @@ class OwnCase(unittest.TestCase):
                   "still running then")
 
     def test_first_boot_roster_row_idle_at_the_prompt_reads_other_and_prints_no_close(self):
-        def build():
-            self.world(prev=None, sessions=[session(OWN), session(ME)], reads={ME: [self.screen("finished.txt")]},
-                       panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
-            self.roster("me", "--name", "o", "--terminal", ME)
-        build()
+        self.world(prev=None, sessions=[session(OWN), session(ME)], reads={ME: [self.screen("finished.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
+        self.roster("me", "--name", "o", "--terminal", ME)
         block = self.pred_lines(self.out(self.first()), ME)
         self.assertTrue(block[0].endswith(": other"), block)
         self.assertFalse([l for l in block if l.strip().startswith("close:")], block)
@@ -1783,7 +1781,7 @@ class OwnCase(unittest.TestCase):
         self.world(prev=None, sessions=[session(OWN), session(ME)], reads={ME: [self.screen("running.txt")]},
                    panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]), me=ME)
         lines = self.out(self.first())
-        self.assertFalse([l for l in lines if l.startswith("predecessor ")], lines)  # a pin: test 1's route
+        self.assertFalse([l for l in lines if l.startswith("predecessor ")], lines)  # the flag is what feeds a Me line
         control = self.out(self.run_own())  # with the flag the Me line is a candidate
         self.assertTrue([l for l in control if l.startswith("predecessor %s (continuation Me line)" % ME)], control)
 
@@ -1841,7 +1839,6 @@ def _drop_cached_addresses():
 
 
 atexit.register(_drop_cached_addresses)
-
 
 
 if __name__ == "__main__":

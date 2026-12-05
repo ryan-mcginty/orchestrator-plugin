@@ -5,7 +5,8 @@ import datetime
 
 from orchlib import pluginskills, questioncount, questions
 
-# The backend adapter skill whose § Boot holds the own-workspace step: the same pair `orch-prereqs` looks for.
+# The backend adapter skill whose § Boot holds the own-workspace step. `orch-prereqs` names the same plugin; it tests
+# the plugin only, and this lookup needs the skill too.
 BACKEND_SKILL = ("orchestrator-paradev", "paradev-adapter")
 BACKEND_STEP = ("-> run the workspace backend's own-workspace step now, before any dispatch: paradev-adapter § Boot: "
                 "your own workspace")
