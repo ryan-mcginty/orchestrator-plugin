@@ -386,13 +386,13 @@ class OwnCase(unittest.TestCase):
         self.assertIn("2. No", text)
         self.assert_other_text(text)
 
-    def test_wait_ignores_a_me_only_candidate(self):
+    def test_wait_covers_a_me_only_candidate(self):
         self.world(prev=None, me=ME, sessions=[session(OWN), session(ME)], reads={ME: [self.screen("running.txt")]},
                    panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
         lines = self.out(self.run_own("--wait", "0.4", "--wait-interval", "0.05"))
         self.assertTrue(self.pred_lines(lines, ME)[0].endswith(": running"))
-        self.assertFalse([l for l in lines if l.startswith("waiting:")], lines)
-        self.assertEqual(len([c for c in self.calls() if c[:2] == ["terminals", "read"]]), 1)
+        self.assertTrue([l for l in lines if l.startswith("waiting: predecessor %s running" % ME)], lines)
+        self.assertGreaterEqual(len([c for c in self.calls() if c[:2] == ["terminals", "read"]]), 2)
 
     def test_esc_footer_without_a_spinner_is_running(self):
         text = self.screen("running.txt").replace("· Nesting… (6m 45s · ↓ 25.7k tokens)", "")
@@ -570,6 +570,23 @@ class OwnCase(unittest.TestCase):
         self.assertEqual(len(heads), 2, heads)
         self.assertTrue(any(PREV in h and "(roster retired-terminal row)" in h for h in heads), heads)
         self.assertTrue(any(ME in h and "(roster orchestrator row)" in h for h in heads), heads)
+
+    def test_wait_covers_a_running_roster_candidate(self):
+        self.world(prev=None, sessions=[session(OWN), session(ME)], reads={ME: [self.screen("running.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
+        self.roster("me", "--name", "o", "--terminal", ME)
+        lines = self.out(self.run_own("--wait", "0.4", "--wait-interval", "0.05"))
+        self.assertTrue([l for l in lines if l.startswith("waiting: predecessor %s running" % ME)], lines)
+        self.assertTrue(self.pred_lines(lines, ME)[0].endswith(": running"))  # still running at the deadline
+        self.assertGreaterEqual(len([c for c in self.calls() if c[:2] == ["terminals", "read"]]), 2)
+
+    def test_wait_turns_a_roster_candidate_finished(self):
+        self.world(prev=None, sessions=[session(OWN), session(ME)],
+                   reads={ME: [self.screen("running.txt"), self.screen("finished.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
+        self.roster("me", "--name", "o", "--terminal", ME)
+        lines = self.out(self.run_own("--wait", "5", "--wait-interval", "0.05"))
+        self.assertTrue(self.pred_lines(lines, ME)[0].endswith(": finished"), lines)
 
     def test_me_line_ignored_with_usable_roster_row(self):
         other = "bbbbbbbb-0000-4000-8000-0000000000aa"

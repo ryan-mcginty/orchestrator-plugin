@@ -41,8 +41,8 @@ then off (a screen the hand-over path does not close reads `other`, with a `reas
 `note:` line says so when a predecessor candidate or a hand-over time exists. Pass the flag whenever this session was
 started from a continuation. An empty value is bad input (exit 2), never the first-boot form.
 
-Anything unmatched by both paths is `other`, which is reported, never closed. With `--wait`, a `prev_terminal`
-candidate that reads `running` is re-read every `--wait-interval` seconds (default 10) up to the bound: right after a
+Anything unmatched by both paths is `other`, which is reported, never closed. With `--wait`, every candidate
+that reads `running` is re-read every `--wait-interval` seconds (default 10) up to the bound: right after a
 re-seat the predecessor is usually still inside its `orch-reseat` call.
 
 Exit codes: 0 printed; 1 a `superset` or `orch-inbox` read failed; 2 bad input.
@@ -74,7 +74,7 @@ def main(argv):
     p.add_argument("--terminal", help="this session's own terminal id (default: $SUPERSET_TERMINAL_ID)")
     p.add_argument("--domain", help="the repo's domain, to check the workspace's name and tag")
     p.add_argument("--wait", type=nonneg_float, default=0.0,
-                   help="seconds to wait for a running prev_terminal predecessor to finish (default 0)")
+                   help="seconds to wait for a running predecessor to finish (default 0)")
     p.add_argument("--wait-interval", type=nonneg_float, default=10.0, help="seconds between re-reads (default 10)")
     p.add_argument("--session", help="this session's id, for the hand-over path (default: $CLAUDE_CODE_SESSION_ID)")
     p.add_argument("--read-gap", type=nonneg_float, default=3.0,

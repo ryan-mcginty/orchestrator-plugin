@@ -339,7 +339,7 @@ def run(args):
         return sess, dict((tid, reader.classify(tid, sess)) for tid, _ in candidates)
 
     results = dict((tid, reader.classify(tid, sessions)) for tid, _ in candidates)
-    waited_for = [tid for tid, srcs in candidates if "address prev_terminal" in srcs]
+    waited_for = [tid for tid, _ in candidates]
     if args.wait > 0:
         start = time.monotonic()
         while any(results[t][0] == "running" for t in waited_for):
