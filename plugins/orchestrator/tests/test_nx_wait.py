@@ -20,8 +20,9 @@ NX = os.path.join(os.path.dirname(CORE), "orchestrator-nx")
 REAL_LANE = os.path.join(NX, "bin", "orch-nx-lane")
 sys.path.insert(0, os.path.join(CORE, "lib"))
 sys.path.insert(0, os.path.join(NX, "hooks"))
+sys.path.insert(0, os.path.join(NX, "lib"))
 sys.dont_write_bytecode = True
-import nx_wait  # (the pure functions: analyse, pieces)
+import nxmatch  # (the pure functions: analyse, pieces)
 
 with open(os.path.join(NX, ".claude-plugin", "plugin.json"), encoding="utf-8") as _fh:
     CFG = json.load(_fh)["userConfig"]
@@ -401,7 +402,7 @@ class DataSkip(HookCase):
         return self.run_hook(cmd).returncode == 2
 
     def kept(self, cmd):
-        return nx_wait.analyse(cmd)[0]
+        return nxmatch.analyse(cmd)[0]
 
     def passes(self, cmd, control, kept=()):
         self.assertFalse(self.waits(cmd), "should pass: %r" % cmd)
@@ -599,14 +600,14 @@ class DataSkip(HookCase):
             self.assertFalse(self.waits(control), control)
 
     def test_every_listed_convention_name_matches_and_only_by_name(self):
-        for name in sorted(nx_wait.CONVENTION):
+        for name in sorted(nxmatch.CONVENTION):
             for target in (name, "sub/dir/" + name.upper() if name.isalpha() else "sub/" + name):
-                self.assertTrue(nx_wait.runs_by_convention(target, ""), target)
-            self.assertFalse(nx_wait.runs_by_convention(name + ".bak", ""), name)  # a different file
+                self.assertTrue(nxmatch.runs_by_convention(target, ""), target)
+            self.assertFalse(nxmatch.runs_by_convention(name + ".bak", ""), name)  # a different file
         for target in ("a.mk", "vite.config.ts", "x.config.mjs"):
-            self.assertTrue(nx_wait.runs_by_convention(target, ""), target)
-        self.assertFalse(nx_wait.runs_by_convention("config.ts", ""))
-        self.assertGreaterEqual(len(nx_wait.CONVENTION), 50)
+            self.assertTrue(nxmatch.runs_by_convention(target, ""), target)
+        self.assertFalse(nxmatch.runs_by_convention("config.ts", ""))
+        self.assertGreaterEqual(len(nxmatch.CONVENTION), 50)
 
     def test_routine_write_then_run_passes(self):
         cmd = doc("cat > /tmp/msg <<'EOF'", "ran " + RUN) + "\ntools/leak-check.sh && git commit -F /tmp/msg"
@@ -783,7 +784,7 @@ class DataSkip(HookCase):
         self.assertTrue(self.waits("echo start # dont skip\npnpm nx build web # its slow"))  # control
         # a raw fallback keeps the ORIGINAL text, comment and all
         raw = "echo '%s' | bash # run it" % RUN
-        self.assertEqual(self.kept(raw), nx_wait.pieces(raw))
+        self.assertEqual(self.kept(raw), nxmatch.pieces(raw))
         self.assertIn("# run it", self.kept(raw)[-1])
 
     def test_continuation_before_quoted_terminator(self):
@@ -866,7 +867,8 @@ class DataSkip(HookCase):
         with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", io.StringIO(payload)), \
                 contextlib.redirect_stderr(io.StringIO()):
             if scan:
-                mod.scan = scan
+                with mock.patch.object(mod.nxmatch, "scan", scan):
+                    return mod.main()
             return mod.main()
 
     def test_prepass_exception_falls_back_to_raw(self):
