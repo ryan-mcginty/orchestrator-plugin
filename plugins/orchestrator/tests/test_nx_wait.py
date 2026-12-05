@@ -1042,6 +1042,26 @@ class ScopeCheckAfterWrite(HookCase):
         self.assertFalse(self.waits(self.a("orch-notify scope --dir $(pwd) --check")))  # control: a harmless substitution
 
 
+class BrokenInstall(HookCase):
+    """A plugin copy without lib/ is a broken install: the hook's own failure never blocks, so the call runs and a note says why."""
+
+    def test_missing_lib_allows_with_a_note(self):
+        self.on()
+        self.env["STUB_WAIT"] = "held"
+        control = self.run_hook(RUN)  # control: with lib/ present the same call waits and is refused
+        self.assertEqual(control.returncode, 2)
+        shutil.rmtree(os.path.join(self.root, "lib"))
+        res = self.run_hook(RUN)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("nxmatch", json.loads(res.stdout)["systemMessage"])
+        self.assertNotIn("Traceback", res.stderr)
+
+    def test_missing_lib_with_the_switch_off_is_silent(self):
+        shutil.rmtree(os.path.join(self.root, "lib"))
+        res = self.run_hook(RUN)
+        self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""))
+
+
 class RefusalText(HookCase):
     def test_misread_sentence_before_the_run_advice(self):
         self.on()

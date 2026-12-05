@@ -44,7 +44,10 @@ MARGIN = 10  # seconds kept between the wait and the hooks.json timeout, for the
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "lib"))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
 
-import nxmatch  # noqa: E402  # the path above must be set first
+try:
+    import nxmatch  # after the sys.path lines above, which make it importable
+except ImportError:  # a broken install: main says so and allows the call; a hook's own failure never blocks
+    nxmatch = None
 
 
 class Note(Exception):
@@ -186,6 +189,8 @@ def main():
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str) or not command.strip():
         return 0
+    if nxmatch is None:
+        raise Note("lib/nxmatch.py cannot be imported from %s" % PLUGIN_ROOT)
     kept, every, why = nxmatch.analyse_why(command, payload.get("cwd") if isinstance(payload.get("cwd"), str) else None)
     if not every:
         return 0
