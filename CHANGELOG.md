@@ -2,6 +2,16 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.3.3 (2026-12-05)
+
+### Fixes
+
+- stamp and re-check access claims, size research stretches as two ([b16bb63](https://github.com/ryan-mcginty/orchestrator-plugin/commit/b16bb63faed6934527f0100273de9a10c7658d58))
+- tell a booting orchestrator to run the backend's own-workspace step, and make orch-own-workspace's --continuation optional ([2fbbea5](https://github.com/ryan-mcginty/orchestrator-plugin/commit/2fbbea5f58c2b37a7c28664ba5e8980799cee431))
+- say why the wait hook matched a call raw and close the gap after a substitution opener or a quote ([475615f](https://github.com/ryan-mcginty/orchestrator-plugin/commit/475615ff09b8baca625e9597b4281f5888d9a774))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.3.2...v1.3.3
+
 ## 1.3.2 (2026-12-05)
 
 ### Fixes
