@@ -72,6 +72,9 @@ DATA = frozenset("cat tee echo printf grep rg ls cd pwd mkdir touch cp mv rm hea
 # `gh` runs an extension or an alias named by its first argument, so only the built-in command groups are data
 GH_DATA = frozenset("pr issue repo run workflow release api auth browse codespace gist label ruleset search secret variable "
                     "status project cache org ssh-key gpg-key completion alias config".split())
+# `orch-notify scope` and `match` only read records; `send` copies a file the call may have written into another folder,
+# so it stays off the list (the written-file link keeps judging it).
+NOTIFY_DATA = frozenset("scope match".split())
 GIT_DATA = frozenset("status add commit log diff show push pull fetch branch switch checkout tag stash rev-parse remote".split())
 # A word that can run what it is given. Matched by basename on every word outside heredoc bodies, quoted or not.
 EXECUTORS = frozenset("bash sh zsh dash ksh fish source eval xargs parallel node ruby perl".split())
@@ -219,6 +222,8 @@ def is_data(toks):
     nxt = rest[0] if rest else ""
     if toks[0] == "gh":
         return nxt in GH_DATA
+    if toks[0] == "orch-notify":
+        return nxt in NOTIFY_DATA
     return toks[0] in DATA or (toks[0] == "command" and nxt in ("-v", "-V")) or (toks[0] == "git" and nxt in GIT_DATA)
 
 

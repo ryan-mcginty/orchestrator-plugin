@@ -987,6 +987,61 @@ class OpenLeadIn(HookCase):
         self.assertEqual(nxmatch.name_lines(["echo $(nx x)"])[1], "echo $( nx x)")
 
 
+class ScopeCheckAfterWrite(HookCase):
+    """A records-file write followed by `orch-notify scope|match --dir <the folder>`: the only route was the written-file
+    link (the later piece names the folder the file went into). `orch-notify` reads there, so those two subcommands are
+    data; `send` copies a file the call wrote and stays linked, and every other program naming the folder still waits."""
+
+    A_BODY = "# Scope of the effort. Generic text only,\nkeywords: nx, cache, remote cache, nx cloud\nnow: the Nx Cloud remote cache"
+
+    def setUp(self):
+        super().setUp()
+        self.on()
+        self.env["STUB_WAIT"] = "held"
+
+    def waits(self, cmd):
+        return self.run_hook(cmd).returncode == 2
+
+    def a(self, tail="orch-notify scope --dir /abs/records/some-effort --check; echo EXIT=$?", body=None, target="/abs/records/some-effort/SCOPE.md"):
+        return doc("cat > %s <<'EOF'" % target, body or self.A_BODY) + "\n" + tail
+
+    def test_shape_a_passes_and_names_no_route(self):
+        cmd = self.a()
+        self.assertFalse(self.waits(cmd))
+        self.assertEqual(nxmatch.analyse_why(cmd), ([], ["cat > /abs/records/some-effort/SCOPE.md <<HD0",
+                                                          "orch-notify scope --dir /abs/records/some-effort --check", "echo EXIT=$?"], None))
+
+    def test_match_is_read_only_too(self):
+        self.assertFalse(self.waits(self.a("orch-notify match --dir /abs/records/some-effort --words cache")))
+
+    def test_the_same_shape_with_another_program_still_waits(self):
+        cmd = self.a("sometool --dir /abs/records/some-effort --check")  # control: only orch-notify's reading is data
+        self.assertTrue(self.waits(cmd))
+        self.assertEqual(nxmatch.analyse_why(cmd)[2], "a later piece names a file or folder the call writes: some-effort")
+        self.assertTrue(self.waits(self.a("orch-notify --dir /abs/records/some-effort")))  # no subcommand: not data
+
+    def test_send_copies_the_written_file_so_it_stays_linked(self):
+        cmd = self.a("orch-notify send --dir /abs/records/some-effort --token T --about /abs/records/some-effort/SCOPE.md --root /abs --to d")
+        self.assertTrue(self.waits(cmd))
+        self.assertEqual(nxmatch.analyse_why(cmd)[2], "a later piece names a file or folder the call writes: SCOPE.md")
+
+    def test_a_written_script_run_afterwards_still_waits(self):
+        run_body = "pnpm nx build web"
+        self.assertTrue(self.waits(self.a("orch-notify scope --dir . --check; ./t.sh", run_body, "t.sh")))
+        self.assertFalse(self.waits(self.a("orch-notify scope --dir . --check", run_body, "t.sh")))  # control: not run
+        self.assertTrue(self.waits(self.a("orch-notify scope --dir d --check; bash d/x", run_body, "d/x")))
+        self.assertTrue(self.waits(self.a("orch-notify scope --dir d --check; sometool d", run_body, "d/x")))
+
+    def test_a_write_into_a_hooks_folder_still_waits(self):
+        self.assertTrue(self.waits(self.a("orch-notify scope --dir .husky --check", "pnpm nx build web", ".husky/pre-commit")))
+        self.assertEqual(nxmatch.analyse_why(self.a("orch-notify scope --dir .husky --check", "x", ".husky/pre-commit"))[2],
+                         "a write to a file a tool runs by convention: .husky/pre-commit")
+
+    def test_a_substitution_in_its_arguments_is_still_judged(self):
+        self.assertTrue(self.waits(self.a("orch-notify scope --dir $(pnpm nx build web) --check")))
+        self.assertFalse(self.waits(self.a("orch-notify scope --dir $(pwd) --check")))  # control: a harmless substitution
+
+
 class RefusalText(HookCase):
     def test_misread_sentence_before_the_run_advice(self):
         self.on()
