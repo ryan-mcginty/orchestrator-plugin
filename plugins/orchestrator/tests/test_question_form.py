@@ -518,6 +518,16 @@ class CopilotRound2Tests(FormCase):
         self.assertIn("ambiguous", out[0]["why"])
         self.assertEqual(self.names("answered"), [])
 
+    def test_b_an_unbound_item_still_shares_the_answer_key(self):
+        questions.add(self.records, "tok", item(), context="one")
+        questions.add(self.records, "tok", item(), context="two")  # the first item below matches both: bound to none
+        other = item(labels=("X", "Y"))  # same text, other options: files new, gets an id
+        rows = self.file([item(), other])
+        self.assertEqual((rows[0]["status"], rows[1]["status"]), ("ambiguous", "filed"))
+        out = self.record([item(), other], {"Which way?": "X"})
+        self.assertEqual([r["status"] for r in out], ["left open", "left open"])
+        self.assertEqual(self.names("answered"), [])
+
     def test_c_a_failed_publish_names_the_ids_already_filed(self):
         three = [item("One?", "One"), item("Two?", "Two"), item("Three?", "Three")]
         real, calls = questions._publish_new, []

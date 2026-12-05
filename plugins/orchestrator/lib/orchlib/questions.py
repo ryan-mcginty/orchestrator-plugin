@@ -740,9 +740,8 @@ def record_form(records, session, call, items, answers, now=None):
         rows = []
         bound_items = _read_json(path).get("items") or []
         counts = {}
-        for bound in bound_items:
-            if bound.get("id"):
-                counts[bound.get("text")] = counts.get(bound.get("text"), 0) + 1
+        for bound in bound_items:  # every item with the text counts, bound or not: the answer key is shared
+            counts[bound.get("text")] = counts.get(bound.get("text"), 0) + 1
         for index, bound in enumerate(bound_items):
             row = {"text": bound.get("text"), "header": bound.get("header"), "id": bound.get("id"), "status": None,
                    "choice": None, "notes": None, "why": None, "where": None}
@@ -751,9 +750,9 @@ def record_form(records, session, call, items, answers, now=None):
                 row.update(status="left open" if bound.get("status") == "ambiguous" else "skipped",
                            why=bound.get("reason"))
                 continue
-            if counts.get(row["text"], 0) > 1:  # the tool keys answers by text: one reply cannot tell these apart
+            if row["text"] is not None and counts.get(row["text"], 0) > 1:  # the tool keys answers by text: one
                 row.update(status="left open", why="ambiguous: %d items in this form share this text, and the tool "
-                           "returns one answer for it" % counts[row["text"]])
+                           "returns one answer for it" % counts[row["text"]])  # reply cannot tell these apart
                 continue
             given = items[index] if index < len(items) else None
             if not isinstance(given, dict) or given.get("question") != row["text"]:
