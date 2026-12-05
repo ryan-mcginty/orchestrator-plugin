@@ -70,13 +70,13 @@ pending output look written. Under each heading:
 
 | Section | What goes in it | Why |
 | --- | --- | --- |
-| State | What is true **now**, not a log of stretches. Each identifier re-derivable and stamped (branch, head SHA, PR, absolute paths) with when it was last read, and what moves on its own (a remote branch, a bot, a review in progress). Carry forward every identifier that is still true; drop a line only when it is superseded or finished. Keep one boot line, your own: your predecessor's goes to the history file. Past stretches live in `<this file's name without .md>-history.md` beside it: read on demand, **never at boot** | Unstamped state can't be told from stale state, and a State that logs every stretch grows until a boot pays for all of them |
+| State | What is true **now**, not a log of stretches. Each identifier re-derivable and stamped (branch, head SHA, PR, absolute paths) with when it was last read, and what moves on its own (a remote branch, a bot, a review in progress). A claim about access or permission is stamped with four things: the principal the check ran as, the exact resource, the read-only command and when it ran; a "no access" claim also carries its positive control (the same command succeeding on something that principal can reach, which separates "denied" from "not logged in"), and any access or permission claim with no stamp is written as unverified. Carry forward every identifier that is still true; drop a line only when it is superseded or finished. Keep one boot line, your own: your predecessor's goes to the history file. Past stretches live in `<this file's name without .md>-history.md` beside it: read on demand, **never at boot** | Unstamped state can't be told from stale state, and a State that logs every stretch grows until a boot pays for all of them |
 | Next step | The stop point, the next step, and the model **tier** the next stretch needs, with a reason about the work. Not an ID: it is resolved from the personal policy at launch, and the policy wins on a conflict | A successor otherwise starts on the wrong step or the wrong model, and a recorded ID goes stale when the policy changes |
 | Done and proven | Each finished item with its evidence, marked do-not-redo | Successors redo proven work |
 | Blocked | What, on what, and who owns the unblock; `None` if nothing | A block with no owner stays blocked |
 | Rulings settled | Each ruling with its reason, marked do-not-reopen | A ruling without its reason gets re-litigated |
 | Dead ends | Dead ends and disproved premises, your own and anyone else's, attributed | The successor re-tries them, and needs to know which earlier claims to distrust |
-| Traps | Each trap keyed to the trigger that should make someone read it; a tool's undocumented behaviour; the trap that cost you an hour | A trap list with no triggers is never read at the right moment, and the successor pays the hour again |
+| Traps | Each trap keyed to the trigger that should make someone read it; a tool's undocumented behaviour; the trap that cost you an hour. A trap that asserts a fact that can change (access, a quota, a version) is stamped like State (the command that read it and when, plus the access stamp for an access claim); a mechanism is not | A trap list with no triggers is never read at the right moment, and the successor pays the hour again; an unstamped changeable fact is inherited as a trap long after it stopped being true |
 | Canonical sources | Absolute paths to what to read, noting which copies are stale | Successors read the stale copy |
 | Only copies | What in the workspace is the only copy, where you copied it, and how you checked the copy | Untracked scratch, logs, measurements and generated evidence don't survive a clear or an archive, and version control can't bring them back |
 | In flight | Anything running or pending that a successor would have to re-derive; `None` if nothing | In-flight work is invisible from outside the session |
@@ -141,8 +141,12 @@ costs less to finish than to re-derive, so finish it. Then:
 path as the **last line** of your reply, so your human can `/clear` and paste it without scrolling back.
 
 **After a `/clear`:** if the session starts with "Read <path> and continue from it", read that file in full and
-continue from its *Next step*. Re-check anything its *State* says moves on its own before acting on it. A seat
-replaced by its orchestrator starts the same way, from a one-line prompt naming the file.
+continue from its *Next step*. Re-check anything its *State* says moves on its own, and any claim about access or
+permission in any section, before acting on it or asking about it. Re-check any other stamped fact that can change
+(a quota, a version) only when you are about to act on it or put it in a question. Re-run the stamped command only when
+it is a single read command (no write, no login) and your session already runs as the stamped principal; never switch
+login or profile to do it. With no stamp, or when you cannot re-run it, treat the claim as unverified. A seat replaced
+by its orchestrator starts the same way, from a one-line prompt naming the file.
 
 **If your model's window is smaller than the tiers assume,** the soft notice may never fire before the window fills.
 The hook cannot see the window size, so lower the soft and hard tiers for that model with `/plugin configure`.

@@ -381,6 +381,15 @@ moment it starts. It contains:
 16. **Nothing the dispatch asks for is forbidden by the standing rules.** Read the dispatch against the project's
     standing rules and `CLAUDE.md` before you send it: a seat that must pick between the two either obeys the wrong
     one or stops.
+17. **For research, where the evidence goes and how it is gathered.** Name one absolute evidence directory outside
+    the worktree and the records folder, somewhere that survives a reboot (a worktree copy dies at archive). The seat
+    writes evidence to it as it is gathered, not at the end: each command's output is redirected to a file, and each
+    inventory is written by the subagent that made it, so the seat's window holds paths and counts. Each evidence file
+    carries its deriving command, the tree and SHA (or the account and principal) and when it ran. Before it reports
+    paths and counts, the seat re-greps each quoted line and line number against the tree at the recorded SHA, the
+    seat's own copy of the rule that a subagent's data is verified before it is used (`orchestrated-seat` § Subagent
+    selection). Item 10 is about your window; this one is about the seat's, and it is what lets a successor write the
+    deliverable from files without re-reading the trees (§ Planning the clear).
 
 When your partner settles a ruling that a live dispatch calls pending, correct the dispatch file (one home per fact)
 and tell each running seat in one line naming the file and the changed part. Use an override file only when the
@@ -492,6 +501,13 @@ job in this repo. The rows that are the same in every repo:
   seat, install in the background, output to a file, under the lane rules).
 - **A claim about another system is checked at that system's source, never against a local copy of its spec**
   (`orchestrated-seat` § Evidence rules): the copy is what goes stale.
+- **The re-derivation rule has two extensions.** The source can be your own continuation, not only a seat's report, and
+  a premise of a question to your partner counts as acting on it. An access claim ("your partner cannot reach X") is
+  the usual case, and a quota or a "not live yet" fails the same way. Run the one cheap read-only re-check first, from
+  the record's stamp command where there is one (otherwise the cheapest read of the source), and only when your
+  session already runs as the principal the stamp names; never switch login or profile to do it. A "no access" result
+  stands only with its positive control. When the re-check cannot run from your session, the question states the
+  premise as unverified and names what would confirm it (in an option description or `--context`), never as fact.
 - **Demand a positive control for any negative result, and an aggregate check for a set**
   (`orchestrated-seat` § Evidence rules): a control on one item doesn't validate attribution across a set.
 - **A seat's "gates running" or "shepherding" is a verdict.** Read the process it waits on and the PR itself before you
@@ -538,7 +554,8 @@ the rushed continuation that omits the dead ends; deciding early is what makes a
 - **Every dispatch names where the slice ends, and the seat model up to that point.** Use a scope cap ("finish only
   X, then stop"): the cap is what makes a clear planned rather than lucky.
 - **Clearable boundaries:** a push landed and nothing is in flight; the change merged; gates green and the
-  continuation validated; scope widened, which is also the prompt to ask whether the widened part belongs to a fresh
+  continuation validated; evidence on disk, its paths and counts reported, the continuation validated (a research
+  stretch's end); scope widened, which is also the prompt to ask whether the widened part belongs to a fresh
   seat. Each is recognisable from outside the seat, and a successor resumes from it without re-deriving live state.
   A boundary alone does not end your own turn; a clear answer from the table below, or a seam notice, does
   (§ Merging and readiness).
@@ -591,6 +608,19 @@ the rushed continuation that omits the dead ends; deciding early is what makes a
   cost. Startup is its fixed startup plus its required reading; measure it on your machine rather than assuming a
   number. Every re-seat costs a continuation, a dispatch, startup again and a round-trip, so a stretch cut too small
   spends more on re-seating than on work.
+- **Research that spans several repos or accounts is sized as two stretches,** because its reading is wide, its
+  evidence bulky and an adversarial review's report adds one more thing to fold. The first dispatch caps at "evidence on
+  disk; report paths and counts and whether a seam notice has fired; stop" (§ Dispatching, item 17). That boundary is
+  clearable, not required: the seam notice decides. At that report, continue the same session when no seam notice has
+  fired in it, and re-seat when one has (the normal protocol: the continuation carries the dead ends and negative
+  results with their controls). Either way the second stretch has its own dispatch (an override on the continuation
+  when the seat was re-seated, § Retiring a seat). It produces a written analysis, and a plan draft or plan edits you
+  adjudicate; planning judgement stays yours (§ The boundary). Size the second stretch's working room to hold the
+  analysis, the draft and the report of the adversarial review of that draft, which the seat or a subagent runs there.
+  A notice that fires before that review runs is the normal protocol at the next boundary, and the successor launches
+  the review; one that fires with the review's report on disk and unread replaces the seat before the fold, as with your
+  own seams (§ Planning the clear, Your own planning seams). A single-repo stretch that fits the working room stays one
+  stretch: a cut too small costs more than it saves.
 - **When a seat stops, read why before calling it a seam.** Look at its terminal for a usage-limit banner. A seat
   stopped by the usage limit keeps its context and resumes at the reset; it needs no re-seat. Calling a usage stop a
   seam throws away a loaded context. **A usage-limit banner can be stale:** confirm with recent activity (new output,

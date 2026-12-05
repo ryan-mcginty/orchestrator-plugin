@@ -76,6 +76,20 @@ class TemplateTests(LintCase):
         self.assertEqual(out.returncode, 1, out.stdout)
         self.assertIn("empty section", out.stdout)
 
+    def test_template_hints_stamp_access_claims(self):
+        for kind in continuation.KINDS:
+            hint = dict(continuation.sections(kind))
+            state = hint["State"]
+            for word in ("principal", "resource", "read-only command", "when", "positive control", "unverified"):
+                self.assertIn(word, state)
+            self.assertIn("stamped like State", hint["Traps"])
+            for text in hint.values():
+                # A newline or "-->" would break the one-line comment wrapper; a ">" would leave a tail after the acceptance sed fill.
+                self.assertNotIn("\n", text)
+                self.assertNotIn("-->", text)
+                self.assertEqual(continuation.absolute_paths(text), [])
+                self.assertNotIn(">", text.replace("<records>", ""))
+
 
 class LintTests(LintCase):
     def test_complete_fixture_passes_both_kinds(self):
