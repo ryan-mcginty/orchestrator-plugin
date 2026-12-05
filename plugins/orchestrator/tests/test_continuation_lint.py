@@ -377,6 +377,15 @@ class SizeWarningTests(LintCase):
             self.assertEqual(mod.main([self.cont]), 0)
         self.assertNotIn("could not size", buf.getvalue())
 
+    def test_template_hints_stamp_access_claims(self):
+        for kind in continuation.KINDS:
+            hint = dict(continuation.sections(kind))
+            self.assertIn("any access or permission claim: principal, resource, read-only command, when", hint["State"])
+            self.assertIn("positive control for a no-access claim", hint["State"])
+            self.assertIn("stamped like State", hint["Traps"])
+            for text in hint.values():
+                self.assertNotIn(">", text.replace("<records>", ""))
+
     def test_template_hints_name_history(self):
         orch = continuation.template("orchestrator")
         self.assertIn("-history.md", orch)

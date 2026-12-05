@@ -492,6 +492,12 @@ job in this repo. The rows that are the same in every repo:
   seat, install in the background, output to a file, under the lane rules).
 - **A claim about another system is checked at that system's source, never against a local copy of its spec**
   (`orchestrated-seat` § Evidence rules): the copy is what goes stale.
+- **The re-derivation rule has two extensions.** The source can be your own continuation, not only a seat's report, and
+  a premise of a question to your partner counts as acting on it. An access claim ("your partner cannot reach X") is
+  the usual case, and a quota or a "not live yet" fails the same way. Run the one cheap read-only re-check first, from
+  the record's stamp command where there is one, as the principal it names. A "no access" result stands only with its
+  positive control. When the re-check cannot run from your session, the question states the premise as unverified and
+  names what would confirm it (in an option description or `--context`), never as fact.
 - **Demand a positive control for any negative result, and an aggregate check for a set**
   (`orchestrated-seat` § Evidence rules): a control on one item doesn't validate attribution across a set.
 - **A seat's "gates running" or "shepherding" is a verdict.** Read the process it waits on and the PR itself before you
