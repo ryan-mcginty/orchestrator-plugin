@@ -482,13 +482,9 @@ class BootCase(unittest.TestCase):
             pluginskills.installed_skills = real
 
     def test_backend_line_present_once_on_exit_1_before_the_stop(self):
-        if hasattr(os, "geteuid") and os.geteuid() == 0:
-            self.skipTest("root ignores a mode-000 folder")
         self.install()
-        inbox_dir = os.path.join(self.dir, "inbox")
-        os.makedirs(inbox_dir, exist_ok=True)
-        os.chmod(inbox_dir, 0)
-        self.addCleanup(os.chmod, inbox_dir, 0o755)
+        with open(os.path.join(self.dir, "inbox"), "w") as fh:  # a file where the folder belongs: unreadable even as root
+            fh.write("x")
         proc = self.boot()
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         out = self.lines(proc)
