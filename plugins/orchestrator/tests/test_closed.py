@@ -25,8 +25,7 @@ LIB = os.path.join(CORE, "lib")
 INBOX = os.path.join(BIN, "orch-inbox")
 BOOT = os.path.join(BIN, "orch-boot")
 QUESTIONS = os.path.join(BIN, "orch-questions")
-OWN = os.path.join(os.path.dirname(os.path.dirname(CORE)), "plugins", "orchestrator-paradev", "bin",
-                   "orch-own-workspace")
+OWN_LIB = os.path.join(os.path.dirname(os.path.dirname(CORE)), "plugins", "orchestrator-paradev", "lib")
 sys.path.insert(0, LIB)
 from orchlib import address, inbox, questioncount, questions
 
@@ -555,12 +554,11 @@ class ClosedConsumerTests(ClosedCase):
         self.assertIn("paused", proc.stderr)
 
     def test_own_workspace_reason_on_closed(self):
-        import importlib.machinery
-        import importlib.util
-        loader = importlib.machinery.SourceFileLoader("own_ws_closed", OWN)
-        spec = importlib.util.spec_from_loader("own_ws_closed", loader)
-        mod = importlib.util.module_from_spec(spec)
-        loader.exec_module(mod)
+        sys.path.insert(0, OWN_LIB)
+        try:
+            import ownworkspace as mod
+        finally:
+            sys.path.remove(OWN_LIB)
         stamp, why = mod.since_epoch({"state": "closed", "since": "2026-11-30T00:00:00Z"})
         self.assertIsNone(stamp)
         self.assertIn("closed", why)
