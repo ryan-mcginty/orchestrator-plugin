@@ -135,11 +135,11 @@ class Store:
             return prev
         return self._update(change)
 
-    def watch_started(self, pid, head, now, next_due):
+    def watch_started(self, pid, head, now, next_due, until="any"):
         def change(st):
             prev = st["watch"]
             st["watch"] = {"pid": pid, "head": head, "started": iso(now), "last_read": iso(now),
-                           "next_due": iso(next_due), "exited": None, "trigger": None}
+                           "next_due": iso(next_due), "exited": None, "trigger": None, "until": until}
             return prev
         return self._update(change)
 
@@ -164,6 +164,13 @@ class Store:
                     fh.write("%s %s\n" % (iso(now), line))
 
 
+def is_post_readiness(view):
+    """True for a live `--until any` watcher (`running 3m`); a CI or review wait (`running green 3m`) watches nothing
+    after readiness."""
+    words = view.split()
+    return bool(words) and words[0] == "running" and not (len(words) > 2 and words[1] in ("green", "review"))
+
+
 def watch_view(record, now, alive):
     """(text, flag or None) for line 1's `watch=` field. `running` needs a live pid AND a fresh heartbeat: a pid alone
     survives a reboot (reused) and a hung loop. No record reads `unrecorded`, not `none`: it means no `orch-pr-watch
@@ -176,6 +183,7 @@ def watch_view(record, now, alive):
     if not alive:
         return "exited UNKNOWN %s ago" % age(now - epoch(record["last_read"])), None
     if now <= epoch(record["next_due"]):
-        return "running %s" % age(now - epoch(record["started"])), None
+        mode = record.get("until") or "any"  # a record from before the modes were recorded is a post-readiness watch
+        return "running %s%s" % ("" if mode == "any" else mode + " ", age(now - epoch(record["started"]))), None
     text = "silent %s" % age(now - epoch(record["last_read"]))
     return text, "watch=" + text

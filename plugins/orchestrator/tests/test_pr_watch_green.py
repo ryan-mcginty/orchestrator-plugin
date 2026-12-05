@@ -11,7 +11,9 @@ PLUGIN = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
-from orchlib import prwatch
+import subprocess
+
+from orchlib import prwatch, prwatchstate
 import prwatchfix as fx
 from prwatchfix import Handler, core, check_run, status_ctx
 
@@ -313,6 +315,144 @@ class RetryWaitTests(unittest.TestCase):
 
     def test_default_max_minutes(self):  # planted: 720 for green would pass a looser test
         self.assertEqual([prwatch.default_max_minutes(m) for m in ("any", "review", "green")], [720, 720, 60])
+
+
+class ViewTests(unittest.TestCase):
+    def rec(self, **kw):
+        r = {"pid": 1, "head": fx.HEAD, "started": "2026-12-01T00:00:00Z", "last_read": "2026-12-01T00:02:00Z",
+             "next_due": "2026-12-01T00:10:00Z", "exited": None, "trigger": None}
+        r.update(kw)
+        return r
+
+    def view(self, **kw):
+        return prwatchstate.watch_view(self.rec(**kw), prwatchstate.epoch("2026-12-01T00:03:00Z"), True)[0]
+
+    def test_mode_in_the_view(self):
+        self.assertEqual(self.view(), "running 3m")  # a record without a mode is a post-readiness watch
+        self.assertEqual(self.view(until="any"), "running 3m")
+        self.assertEqual(self.view(until="green"), "running green 3m")
+        self.assertEqual(self.view(until="review"), "running review 3m")
+
+    def test_only_an_any_watcher_is_post_readiness(self):
+        for text, want in (("running 3m", True), ("running green 3m", False), ("running review 3m", False),
+                           ("silent 5m", False), ("unrecorded", False), ("exited GREEN 1m ago", False), ("", False)):
+            self.assertEqual(prwatchstate.is_post_readiness(text), want, text)
+
+
+from test_pr_watch import WatchCase, NOW  # noqa: E402  (the shared bin-test harness)
+
+PEND = check_run("slow", status="IN_PROGRESS", conclusion=None)
+
+
+class WatchGreenTests(WatchCase):
+    def green(self, *extra, **env):
+        env.setdefault("ORCH_PR_WATCH_TEST_SETTLE", "0")
+        return self.watch("--until", "green", *extra, **env)
+
+    def test_green_exit_17_needs_no_baseline(self):
+        self.script_core(core(contexts=[check_run("a"), check_run("b")]))
+        code, out, err = self.green()
+        self.assertEqual(code, 17, err)
+        self.assertRegex(self.final(out)[0], r"^PR-WATCH example-org/example-repo#1 GREEN checks=all all-total=2 all-passing=2 "
+                                             r"mss=CLEAN mergeable=\S+ names=a,b at=")
+        self.assertEqual(out.splitlines()[-1], self.final(out)[0])
+        self.assertEqual(self.store().load()["watch"]["trigger"], "GREEN")
+
+    def test_does_not_end_on_the_first_read_with_the_default_settle(self):
+        self.script_core(core(contexts=[check_run("a")]))
+        code, out, _ = self.watch("--until", "green", ORCH_PR_WATCH_TEST_MAX_READS="3")  # SETTLE 60 s, the clock is frozen
+        self.assertEqual(code, 20)
+        self.assertIn("settling", self.final(out)[-1])
+
+    def test_non_required_red_settled_is_check(self):
+        self.script_core(core(contexts=[check_run("req", required=True), check_run("acceptance", conclusion="FAILURE")]))
+        code, out, _ = self.green()
+        self.assertEqual(code, 13)
+        self.assertIn(" CHECK red: acceptance at=", self.final(out)[0])
+
+    def test_pending_non_required_is_not_green(self):
+        self.script_core(core(contexts=[check_run("req", required=True), PEND]))
+        code, out, _ = self.green(ORCH_PR_WATCH_TEST_MAX_READS="3")
+        self.assertEqual(code, 20)
+        self.assertIn(" TIMEOUT pending: slow at=", self.final(out)[0])
+
+    def test_no_checks_ends_18(self):
+        self.script_core(core(contexts=[]))
+        code, out, _ = self.green(ORCH_PR_WATCH_TEST_NO_CHECKS_WAIT="0")
+        self.assertEqual(code, 18)
+        self.assertIn(" NO-CHECKS no check context on aaaaaaa for 0s at=", self.final(out)[0])
+
+    def test_min_checks(self):
+        self.script_core(core(contexts=[check_run("a"), check_run("b")]))
+        self.assertEqual(self.green("--min-checks", "3", ORCH_PR_WATCH_TEST_MAX_READS="3")[0], 20)
+        self.assertEqual(self.green("--min-checks", "2")[0], 17)
+
+    def test_merged_and_conflict_end_the_wait(self):
+        self.script_core(core(state="MERGED", mergedAt="2026-11-23T01:00:00Z", contexts=[PEND]))
+        self.assertEqual(self.green()[0], 10)
+        self.script_core(core(mergeable="CONFLICTING", contexts=[PEND]))
+        self.assertEqual(self.green()[0], 11)
+
+    def test_wanted_head_absent_is_head_after_three_reads(self):
+        self.script_core(core(headRefOid=fx.OLD, commits=[fx.OLD], contexts=[check_run("a")]))
+        code, out, _ = self.green()
+        self.assertEqual(code, 16)
+        # the first read and the ending one print whole; the three waited reads in between print only changes
+        self.assertEqual(len([l for l in out.splitlines() if l.startswith("PR example-org")]), 2)
+        self.assertIn("HEAD head=bbbbbbb wanted=aaaaaaa", self.final(out)[0])
+
+    def test_explicit_deadline_zero_times_out_naming_pending(self):
+        self.script_core(core(contexts=[PEND]))
+        code, out, _ = self.green("--max-minutes", "0")
+        self.assertEqual(code, 20)
+        self.assertIn(" TIMEOUT pending: slow at=", self.final(out)[0])
+
+    def test_green_record_names_its_mode_and_blocks_a_second_watcher_with_it(self):
+        other = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(lambda: (other.kill(), other.wait()))
+        self.store().watch_started(other.pid, fx.HEAD, NOW - 60, NOW + 600, "green")
+        self.script_core(core(contexts=[check_run("a")]))
+        code, _, err = self.green()
+        self.assertEqual(code, 2)
+        self.assertIn("(pid %d, head aaaaaaa, mode green)" % other.pid, err)
+
+    def test_any_watch_says_it_does_not_end_on_green(self):
+        self.armed()
+        self.script_core(core(contexts=[PEND], threads=[]))
+        code, out, _ = self.watch(ORCH_PR_WATCH_TEST_MAX_READS="1")
+        self.assertEqual(code, 20)
+        self.assertIn("! this watch does not end on green; the CI wait is --watch --until green", out)
+        self.script_core(core(contexts=[check_run("a")], threads=[]))
+        self.assertNotIn("does not end on green", self.watch(ORCH_PR_WATCH_TEST_MAX_READS="1")[1])
+
+    def test_usage_errors_exit_2(self):
+        for args, word in ((("--until", "green", "--arm"), "--arm"), (("--until", "review", "--rearm"), "--arm"),
+                           (("--min-checks", "2"), "--min-checks"), (("--until", "green", "--min-checks", "0"), "--min-checks")):
+            code, out, err = self.watch(*args)
+            self.assertEqual((code, out), (2, ""), args)
+            self.assertIn(word, err)
+            self.assertEqual(len(err.strip().splitlines()), 1)
+        code, out, err = self.cli("1", "--head", fx.HEAD, "--repo", fx.REPO, "--state-dir", self.state, "--until", "green")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("--until needs --watch", err)
+        self.assertEqual(self.calls(), [])
+
+    def test_retry_past_the_deadline_is_timeout_not_gh_fail(self):
+        s = fx.default_script()
+        s["core"] = [{"_fail": {"rc": 1, "stdout": "", "stderr": "gh: boom"}}]
+        self.set_script(s)
+        code, out, _ = self.green("--max-minutes", "0")
+        self.assertEqual(code, 20)
+        self.assertIn("TIMEOUT deadline passed while gh was failing: gh:_boom", self.final(out)[0])
+        self.assertNotIn("RETRY", out)
+
+    def test_retry_inside_the_deadline_still_retries_then_gh_fails(self):
+        s = fx.default_script()
+        s["core"] = [{"_fail": {"rc": 1, "stdout": "", "stderr": "gh: boom"}}]
+        self.set_script(s)
+        code, out, _ = self.watch("--until", "green", "--max-gh-fails", "2", ORCH_PR_WATCH_TEST_SETTLE="0")
+        self.assertEqual(code, 31)
+        self.assertIn("RETRY 1/2", out)
 
 
 if __name__ == "__main__":
