@@ -447,6 +447,24 @@ def _pr_unknown(number, why):
             "key": {"unknown": why, "f": ["pr-unknown"]}}
 
 
+def _int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _green_unreported(store, head):
+    """True when this reader's stored read of `head` shows every check context settled green: the structured fields, not
+    line 1's text. A missing record or field, or one that does not parse, is "no"."""
+    try:
+        fields = store.load()["readers"]["check-in"]["fields"]
+        total, pending, failing = (_int(fields.get(k)) for k in ("all-total", "all-pending", "all-failing"))
+        return (fields.get("head") == head[:7] and total is not None and total > 0 and pending == 0 and failing == 0)
+    except (ValueError, KeyError, TypeError, OSError, AttributeError):
+        return False
+
+
 def read_pr(records, row, now, runner):
     number = int(row["number"])
     repo = row["repo"]
@@ -507,9 +525,15 @@ def read_pr(records, row, now, runner):
         flags.append("bang")
     if fails:
         flags.append("pr-fail")
-    if ready and (armed is None or not view.startswith("running")):
+    if ready and (armed is None or not prwatchstate.is_post_readiness(view)):
         flags.append("ready-unwatched")
-    items = triggers + fails + ["[%s]" % b for b in bangs] or ["ok"]
+    # green with nobody waiting on it: not reported ready (no baseline armed on the head: arming is the ready report), no
+    # trigger, no live watcher of any mode, and this very read completed (a failed read leaves the previous fields stored)
+    if (not ready and armed is None and proc.returncode == 0 and not triggers and not view.startswith("running")
+            and _green_unreported(store, head)):
+        flags.append("green-unreported")
+    items = triggers + fails + ["[%s]" % b for b in bangs] + (["[green-unreported]"] if "green-unreported" in flags else [])
+    items = items or ["ok"]
     text = "pr #%d %s %s watch=%s" % (number, "armed=" + armed[:7] if armed else "unarmed", " ".join(items),
                                       _clean(view, 40))
     flags = sorted(set(flags))
