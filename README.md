@@ -31,7 +31,7 @@ Platforms: macOS and Linux. Windows is not supported yet.
    slice each". It picks a short name for the effort, creates a records folder for it, writes a dispatch file per slice
    and hands each to a seat.
 4. **Answer its first question.** When the orchestrator needs a decision it asks it, as a form in its own pane or as a
-   question on disk; with a status-line footer set up, the footer shows `questions: N here (/orch-questions)`. Answer
+   question on disk, and either way it is on disk; with a status-line footer set up, the footer shows `questions: N here (/orch-questions)`. Answer
    with `/orch-questions`.
 5. **See a seat report.** A seat writes its report into the records folder's inbox and sends a short message pointing at
    it. The orchestrator reads the report, checks the one claim a decision rests on, and either rules or asks you.
@@ -120,7 +120,7 @@ claude plugin install orchestrator-superpowers@orchestrator-marketplace  # optio
 ```
 
 Each plugin carries a `version` (all four share it), and `claude plugin update` picks up a new release when the version moves; see Versions and releases below.
-Installing writes only Claude Code's own plugin records (the enabled plugin and the marketplace entry in `settings.json`) and edits no other config file. Enabling the plugin is the opt-in: it turns on the warning hook.
+Installing writes only Claude Code's own plugin records (the enabled plugin and the marketplace entry in `settings.json`) and edits no other config file. Enabling the plugin is the opt-in: it turns on the warning hook. It also turns on the question hooks, which file each form question on disk and record its reply (`docs/reference.md` § What each hook reads and stores).
 
 ### Updating
 

@@ -21,6 +21,9 @@ environment (a local dev server, a preview deploy), and whether the seat or the 
 ends by saying that logic, test, tooling and docs PRs skip it. Screenshots the seat hands over follow the report rule
 under `ui-look`.
 
+A drafted row never names a running server as evidence a seat keeps up while the partner is away: a live look is an
+option the orchestrator offers with a stated bound (`orchestrator` § Seat ownership).
+
 Worked example (placeholder command and host):
 
 > - ui-evidence: **UI PRs only** (new or changed visible UI, a first mount, a flag turned on): browser evidence of each

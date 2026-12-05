@@ -43,7 +43,7 @@ mode stays theirs.
 
 An open question ("why do you want this?") still needs 2-4 options on disk and in the form. Offer the two or three
 readings you think most likely, label them as guesses, and say in the description that your partner may answer in
-their own words (the form's free-text choice; on disk the answer is recorded with `orch-questions answer --choice
+their own words (the form's free-text choice, recorded by the plugin's hooks; for a disk question `orch-questions answer --choice
 <text> --other`). This preset requires the options even where the brainstorm would give none: neither
 the form nor a question file can hold a question with no options.
 

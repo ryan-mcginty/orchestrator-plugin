@@ -46,7 +46,7 @@ it. Read every file the row names.
 | Reconcile after a restart | `references/reconcile.md`, plus `references/reseat.md` | The app or Paradev restarted or updated; a re-seat left a second tab |
 | Archive a workspace | `references/archive.md` | The close-out conditions in `orchestrator` § *One workspace per slice* hold |
 | Close out the effort | `references/archive.md` (§ Closing out the effort) | The core's effort close-out reaches its archive steps |
-| Mark open questions on your row | `references/mark.md` | At boot and after each `orch-questions add`, `answer` and `withdraw` |
+| Mark open questions on your row | `references/mark.md` | At boot by hand; the preset's hooks run it at the question tool, after each `orch-questions` call and at every turn end |
 | Close a terminal | this file, § Close through the pane | Every operation above ends in it |
 
 ## Close through the pane
@@ -72,7 +72,7 @@ even when it looks idle.
 | Step | Command (all `--json`) | Read first |
 | --- | --- | --- |
 | Name and tag your own workspace | `superset workspaces update <id> --local --name <domain>-orchestrator --tag <domain>`, then the mark (never type a `? ` yourself) | `references/create.md` (step 1), `references/mark.md` |
-| Mark your row while questions are open | `orch-workspace-mark --dir <records> --token <yours>` (boot; after `add`, `answer`, `withdraw`) | `references/mark.md` |
+| Mark your row while questions are open | `orch-workspace-mark --dir <records> --token <yours>` (by hand at boot, after a name or tag fix, or when a hook printed that it failed; the hooks run it otherwise) | `references/mark.md` |
 | Find an existing workspace | `superset workspaces list --local --tag <domain>` | `references/create.md` |
 | Create | `superset workspaces create --local --project <p> --name <domain>-<slice> --branch <b> --skip-branch-prefix --tag <domain> --agent <preset> --model <id> --prompt "Read <path> and follow it."` | `references/create.md`, `references/reseat.md` |
 | New session in a workspace | `superset agents create --workspace <id> --local --agent <preset> --model <id> --prompt "Read <path> and follow it."` | `references/reseat.md` |

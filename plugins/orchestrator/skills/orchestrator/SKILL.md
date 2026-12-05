@@ -133,7 +133,7 @@ records each repo and its checkout path.
   background task of your own (a background subagent, a `run_in_background` call, a Monitor). A wake can be lost, so
   say what you will re-check and when, and read `orch-inbox list` at every boundary and wake (§ The inbox and the
   address file; § Planning the clear, "When a seat stops, read why" and "A seat that looks idle mid-shepherd").
-  (b) a question that is your partner's by § Surfacing a decision (the gate) is on disk or in the form; "whether to
+  (b) a question that is your partner's by § Surfacing a decision (the gate) is on disk (a form question is filed by the hooks); "whether to
   proceed" is not one. Record a blocking question first (`orch-questions add` returns without waiting; its "end the
   turn" means "don't wait for the answer"), then do owned work that no open question turns on.
   (c) the hand-off question is asked (or a report is out), or your partner has said they hold the
@@ -159,7 +159,8 @@ records each repo and its checkout path.
   (`carrying-a-pr` § Merge queue).
 - **If a row of the readiness bar needs your partner's own pass (a UI design look, a database review), get it before
   the PR opens.** Once the change is built and local gates pass, stop the seat, hand over the evidence the row names
-  (for a UI: screenshots, embedded in a report with a "Depicts:" line each, or running dev servers, and the list of changed screens), and batch the feedback into the
+  (for a UI: screenshots, embedded in a report with a "Depicts:" line each, and the list of changed screens; a live
+  look is an option of the question, § Seat ownership), and batch the feedback into the
   slice before the first push. The final-head pass is still required, and a push after your partner's pass voids it unless the profile's row says
   which pushes do. Every push after a PR opens buys a CI run and
   new evidence, plus a new review round on an automatic review channel or a re-request on an on-demand one, and
@@ -168,7 +169,10 @@ records each repo and its checkout path.
 ## Surfacing a decision
 
 **A decision that needs your partner is asked, not reported:** as the structured question form (the question tool,
-e.g. `AskUserQuestion`) or as a question on disk, whichever `orch-questions how` says. Prose questions scroll past
+e.g. `AskUserQuestion`) or as a question on disk, whichever `orch-questions how` says, and in both ways it lands on
+disk: `orch-questions add` files a disk question, and the plugin's hooks file each form question before the form shows
+and record its reply when it returns, so the footer counts it and a backend's sidebar mark shows it. Prose questions
+scroll past
 and arrive mid-report; the same question gets re-raised in successive reports, looks new each time, and stays
 unanswered.
 
@@ -179,7 +183,12 @@ already follows it, so you never choose a way to ask yourself. Then do what its 
 way, and what each note on the `footer:` or `mode:` line asks you to tell your partner.
 
 - `form`: your partner is at your pane (no seat is running, or they chose `form`). Put up the form as the rules
-  below say, with the one-line prose mirror.
+  below say, with the one-line prose mirror. The hooks file and record it (the asking pane's own footer is hidden while
+  a form is up; the sidebar mark and the other panes' footers count it: `docs/platform-notes.md` § The question tool's
+  hooks). The result carries an `orch-questions:` line: act on each recorded answer, then `acted` it; a question left
+  open stays on disk for `/orch-questions`. When `how`'s step says the hooks will not file (it names why), `add` each
+  question first, then put up the form with the same question object, and record each reply with `answer`. With no
+  `on disk before the form showed` line before the form, nothing was filed: `add` each question still open.
 - `disk`: seats are running and the partner may be away, or the mode is `footer` and the footer is showing. Record each
   question with `orch-questions add --dir <records> --token <yours> --file <question.json> [--blocking] --context
   "<what each answer unblocks, with pointers>"`. The file holds the form's own shape, one question per file: a
@@ -187,32 +196,37 @@ way, and what each note on the `footer:` or `mode:` line asks you to tell your p
   label repeated and no comma or edge space in a label of a pick list. `add` prints any refusal (exit 2) and, on success, the steps after it: keep the
   prose mirror and **end the turn**. Never sit waiting for the answer.
 - `disk+notify`: the same, then the notify step `add` prints. It applies when the question blocks, or the footer is
-  not showing.
+    not showing.
+- **Before you are `online`, or with no records folder,** nothing can go on disk: the form with its prose mirror is the
+  only way, and the hooks file nothing. `add` the question after boot if it is still open.
 - **Never set the mode yourself.** It is your partner's switch. When they ask for a mode in prose, tell them to type
   `/orch-ask <mode>`, or run `orch-questions mode --dir <records> --token <yours> --set <mode>` only on their
   explicit word naming the mode.
-- One form path remains by design: `/orch-questions` itself (your partner asked for it). Every question another
-  skill's step puts to your partner, a brainstorm's clarifying questions included, goes the way `how` says, and for
-  those questions the form is used only when `how` says `form`: a prose question is re-pasted in report after report
-  and is answered only once it is a form or a disk question.
+- **`/orch-questions` puts up questions that are already on disk** (your partner asked for it). Every question another
+  skill's step puts to your partner, a brainstorm's clarifying questions included, goes the way `how` says: a prose
+  question is re-pasted in report after report and is answered only once it is a form or a disk question.
 - **One case goes to disk in every mode, `form` included: a to-do that is your partner's to do** (an action in an app,
-  a sheet run on another machine) **that your work or the record waits on, and that carries no decision.** File it as
-  a question with options such as Done / Won't do / Later, because a to-do in chat or in a form scrolls away and
-  leaves no record. This is the stated exception to "you never choose a way to ask yourself" and to `form` always
-  asking by form. The merge hand-off, a mode switch and the footer snippet are not this case: they follow `how` or stay
+  a sheet run on another machine) **that your work or the record waits on, and that carries no decision.** File it with
+  `add` as a question with options such as Done / Won't do / Later, because your partner does it later, away from the
+  form, and answers with `/orch-questions` once it is done. This is the stated exception to "you never choose a way to
+  ask yourself" and to `form` always putting up the form. The merge hand-off, a mode switch and the footer snippet are not this case: they follow `how` or stay
   prose, and so do the commands that close out an effort. On "Later", re-file it as a new question in the same turn you
   read the answer (an answered question stays in `list` but the footer counts only open ones), then mark the old one
   `acted`. File it before any form in the same reply, and with `--blocking` only when owned work waits on it.
 - At every boundary, withdraw the questions that are no longer open (`orch-questions withdraw <id> --dir <records>
-  --token <yours> --reason <why>`), and re-check before forming. After a clear, `orch-questions list` is the list; a
+    --token <yours> --reason <why>`), and re-check before forming. After a clear, `orch-questions list` is the list; a
   continuation names the command, not copies.
+- **An answer given in chat is recorded like a form reply.** When your partner's message names an open question and an
+  option (or answers it in their own words), run `orch-questions answer <id> --dir <records> --token <yours> --choice
+  <label>` (`--other` for their own words), act on it, then `acted`. On a pick list a reply with no label records
+  nothing; on a single-select, typed text is the answer (`--other`) unless it is `skip` or a request to clarify.
 
 The gate: **does the answer change what you do next?** Each shape below costs your partner differently, and mixing
 them either stalls work or hands back what is yours.
 
 | The item is | Do |
 | --- | --- |
-| A blocking choice | Ask it now (the form, or on disk with a notification: `how` says) |
+| A blocking choice | Ask it now (the form or on disk, with a notification when `how` says: either way it is on disk) |
 | A non-blocking choice | Ask it at the next checkpoint, batched (the form, or on disk), and in the durable record |
 | Yours to decide | Decide it; report the call and its reason. Never form it |
 | Nothing turns on it, or your partner has no choice to make (waiting on a bot or CI; a to-do that is theirs to do is not this row, see Which path) | Report it, or leave it in the record. Asking it turns the form into noise |
@@ -220,8 +234,8 @@ them either stalls work or hands back what is yours.
 - **Every hand-back is a checkpoint.** When anything waits on your partner, stop and put each item in the form, one
   question per item, each with real options (a to-do goes to disk, see Which path). Never end a report with a prose "waiting on you" list: it is read as
   information, not as questions. Before a reply ends, read it for any sentence saying your partner must approve,
-  answer, decide or do something: each names an open question's header from `orch-questions list` (on the form path, an item under *Carried to the partner*), or is a form question in this
-  same reply, or is cut. A question already open on disk is named, not re-formed (outside `/orch-questions`), and a sentence asking
+  answer, decide or do something: each names an open question's header from `orch-questions list` (a form question in this same reply is on disk too, filed by the hooks), or is cut. A question already open on disk is put up again only with the same question object (the hooks reuse its
+  file); a changed one is a new question: withdraw the old one. A sentence asking
   whether to proceed, whether the plan is good, or about anything already yours is cut, not asked.
 - **Re-check that each item is still open** before forming it. A list copied from memory or an old continuation goes
   stale.
@@ -239,27 +253,29 @@ them either stalls work or hands back what is yours.
   may see only the dialog.
 - **Each question is one decision,** in one or two plain sentences saying what is being decided. The identifier that
   names what is decided (a PR number, a file) stays in the question. Each option's description carries its trade-off
-  and the one fact that matters. Evidence and how-to (paths, commands, SHAs, logs) go in the option descriptions, in
-  `--context` (on disk) or in the prose mirror, never in the question text.
+  and the one fact that matters. Evidence and how-to (paths, commands, SHAs, logs) go in the option descriptions, in `--context` (a disk question) or in the prose mirror (a form question), never in the question text.
 - **Give the options real trade-offs, including cost; put a recommendation first and label it.** Options without
   costs make your partner re-derive them.
 - **Batch non-blocking decisions.** One form with several choices is one interruption; five forms is five.
 - **Never use the form to ask whether to proceed, whether the plan is good, or for anything already yours.** That
   stalls the pipeline just as badly.
-- **Anything carried also goes in your continuation's *Carried to the partner*,** because a clear loses whatever
-  lived only in a form. A question on disk is carried by the command `orch-questions list --dir <records>`, not by
-  copies.
+- **Every question is carried by the command `orch-questions list --dir <records>`, not by copies,** a form question
+  included once the hooks filed it; anything else that waits on your partner goes in your continuation's *Carried to
+  the partner*.
   A ready PR waiting on your partner is carried the same way, by its hand-off question, never only as *Next step* text.
   A successor asks the hand-off when no question in `open` or `answered` names the PR at its current head (`list`
   shows header and context; read an answered row's file for its head) and the continuation records no answer for it,
   after re-reading the bar; this yields to the stops the turn-end rule's last paragraph lists (§ Merging and
-  readiness). Ask the way `how` says; on the form path, record an unanswered hand-off under *Carried to the partner*
-  as not yet asked. `--blocking` only when owned work waits on the merge.
+  readiness). Ask the way `how` says. `--blocking` only when owned work waits on the merge.
 - **Mirror each asked question as one prose line in the same reply.** A form can vanish on a stray click and record
-  an answer nobody gave; the prose line is what can be recovered from the scrollback.
-- **An answer your partner says they didn't see is not a ruling.** Stop whatever it started and ask again.
-- **A "please clarify" reply leaves the question open.** Re-form it at the next checkpoint; don't treat it as an
-  answer.
+  an answer nobody gave; the prose line is what can be recovered from the scrollback. After a form returns, your prose line names each
+  question's id with the choice the hooks recorded, or `open`, so a stray click is caught and the id is in your
+  scrollback.
+- **An answer your partner says they didn't see is not a ruling.** Stop whatever it started, mark its row `acted` (an
+  answered row cannot be withdrawn) and ask again.
+- **A "please clarify" reply leaves the question open** (the form's "Chat about this" records nothing). Answer the
+  clarification in prose; if that changes the question, withdraw it (`--reason clarify`) and ask the new one the way
+  `how` says; otherwise ask it again, or your partner answers it with `/orch-questions`. Never treat it as an answer.
 
 ## Recognising that you are about to break the boundary
 
@@ -318,7 +334,13 @@ Several orchestrators can share one machine, and every seat shows up in one agen
   global default for every later session, which is why a seat's model is set per session (§ The seat's model).
 - **Machine-wide resources** (a build tool's daemon, a dev-server port) are lanes, and a clean script that wipes caches
   shared across worktrees is never run, whatever the tool. The `nx-lane` preset and the
-  profile's *Shared-resource lanes* name them and give their scripts.
+  profile's *Shared-resource lanes* name them and give their scripts. **A lane is never held across a wait on your
+  partner:** a held lane blocks every effort that needs it for as long as they are away, whatever a profile's row names
+  as evidence. Evidence that needs a lane is an option of the question, never a precondition of asking it (for a UI
+  look: "Screenshots" / "Live look: a seat starts the servers when you pick this and stops them at <bound>" / "Skip
+  the early look"). The live look is the one bounded exception: a seat starts the lane on that answer, and it stops at
+  the bound the option stated whether or not your partner has looked; you file the look as a to-do (Done / Stop it now)
+  so their "done" is on disk, and either answer stops it earlier.
 
 ## Dispatching
 

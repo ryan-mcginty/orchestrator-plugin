@@ -110,6 +110,9 @@ The policy file names the model ID for each tier; without it, `haiku`, `sonnet` 
   start, relay the word of the session that holds the lane, or point the peer at the lane's own probe. Your guess
   about someone else's run is not clearance. **A clean script that wipes caches shared across worktrees** (any build
   tool's) is never run: the other worktrees lose them mid-run. Reset only what is yours.
+- **A seat that stops to wait for the partner releases its lanes first** (dev servers, ports, a held lock): a held lane
+  blocks every effort that needs it while the partner is away. A live look runs only on the orchestrator's word and
+  stops at the bound it names (`orchestrator` § Seat ownership).
 - **Report the spend:** list each subagent with its model, and whether it ran on a cheaper tier. Unreported, nobody
   can see whether the rule held.
 
