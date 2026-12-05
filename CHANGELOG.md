@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.3.2 (2026-12-05)
+
+### Fixes
+
+- add orch-pr-watch --until green, a CI wait that ends on green, red or no checks ([88398bd](https://github.com/ryan-mcginty/orchestrator-plugin/commit/88398bd04a91909cfa37a5e2cf1de8bc896b54b2))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.3.1...v1.3.2
+
 ## 1.3.1 (2026-12-05)
 
 ### Fixes
