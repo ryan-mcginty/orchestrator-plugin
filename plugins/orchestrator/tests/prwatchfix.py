@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -28,12 +29,30 @@ def envelope(pr):
 
 
 def check_run(name="build", status="COMPLETED", conclusion="SUCCESS", required=False, started="2026-12-01T00:00:00Z",
-              workflow="CI", event="pull_request"):
-    """`started=None` is a queued run; `workflow=None` a check from a non-Actions app (no workflowRun).
-    The shape (startedAt, checkSuite.workflowRun.{event,workflow.name}) was read live on 2026-12-05."""
-    run = None if workflow is None else {"event": event, "workflow": {"name": workflow}}
+              workflow="CI", event="pull_request", workflow_id=None, app=None, no_app=False, no_id=False):
+    """`started=None` is a queued run; `workflow=None` a check from a non-Actions app (no workflowRun). `workflow` is the
+    label of a workflow file; its id is `workflow_id`, else a hash of the label (two labels, two files); `no_id` makes the
+    id null. `app` defaults to the Actions app for a workflow run; `no_app` writes a null app.
+    The shape (startedAt, checkSuite.app.slug, checkSuite.workflowRun.{event, workflow.{databaseId, name}}) was read live
+    on 2026-12-05."""
+    wid = None if no_id else workflow_id if workflow_id is not None else zlib.crc32((workflow or "").encode())
+    run = None if workflow is None else {"event": event, "workflow": {"databaseId": wid, "name": workflow}}
+    slug = app or ("github-actions" if workflow is not None else "example-app")
     return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion, "isRequired": required,
-            "startedAt": started, "checkSuite": {"workflowRun": run}}
+            "startedAt": started, "checkSuite": {"app": None if no_app else {"slug": slug}, "workflowRun": run}}
+
+
+def superseded_pr_meta():
+    """A head's rollup as read live on 2026-12-05: a title edit and a body edit seconds apart cancelled two runs of the
+    PR-metadata check before a third passed. Times are `startedAt` (the runs completed seconds later)."""
+    day = "2026-12-05T"
+    rows = [("pr-meta", "CANCELLED", "04:33:06Z", "PR meta", True), ("pr-meta", "CANCELLED", "04:33:10Z", "PR meta", True),
+            ("changes", "SUCCESS", "04:33:08Z", "CI", False), ("pr-meta", "SUCCESS", "04:33:15Z", "PR meta", True),
+            ("unit-linux", "SUCCESS", "04:33:08Z", "CI", True), ("lane-linux", "SUCCESS", "04:33:08Z", "CI", True),
+            ("leak", "SUCCESS", "04:33:08Z", "CI", True), ("unit-macos", "SUCCESS", "04:33:16Z", "CI", True),
+            ("lane-macos", "SUCCESS", "04:33:16Z", "CI", True), ("acceptance", "SUCCESS", "04:33:16Z", "CI", False),
+            ("release", "SKIPPED", "04:41:27Z", "CI", False)]
+    return [check_run(n, conclusion=c, started=day + t, workflow=w, required=r) for n, c, t, w, r in rows]
 
 
 def status_ctx(name="ci/x", state="SUCCESS", required=False, created="2026-12-01T00:00:00Z"):
