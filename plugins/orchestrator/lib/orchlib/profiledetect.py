@@ -137,8 +137,8 @@ class Ctx:
         return (self.choice or {}).get("remote")
 
     def gh_run(self, argv):
-        """(CompletedProcess or None, reason or None): the one place `gh` is started, with no prompt, no colour, no
-        stdin and a timeout."""
+        """(CompletedProcess or None, reason or None): every `gh` call of the detector, through `ghrun.run_gh`: no
+        prompt, no colour, no stdin and a timeout."""
         return ghrun.run_gh(self.run, self.env, argv, GH_TIMEOUT)
 
     def gh(self, argv):
