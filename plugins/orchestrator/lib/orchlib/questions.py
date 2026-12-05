@@ -19,9 +19,10 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import re
 import time
 
-from orchlib import address, inbox
+from orchlib import address, inbox, pluginskills
 from orchlib import questioncount
 from orchlib.questioncount import ID_RE, MODE_FILE, MODES, format_age, questions_dir
 
@@ -231,41 +232,51 @@ def answer(records, qid, token, choice, notes=None, other=False, now=None):
     `choice` stays a string (a pick list: the labels joined with ", " in option order) and `choices` is added only
     for a pick list, so every reader of `choice` keeps working."""
     name = _name(qid)
-    picks = [choice] if isinstance(choice, str) else choice
-    if (not isinstance(picks, list) or not picks
-            or not all(isinstance(c, str) and c.strip() for c in picks)):
-        raise BadInput("--choice must be non-empty")
+    picks = _picks(choice)
     ts = _now(now)
     with address.locked(records):
         addr = _holder(records, token)
         repair(records)
-        folder, path = _find(records, name, ("open",))
-        if folder is None:
-            where, _ = _find(records, name, ("answered", "acted", "withdrawn"))
-            raise Refused("%s is not open%s" % (name, " (it is %s)" % where if where else ""))
-        try:
-            question = _read_json(path)["question"]
-            labels = [o["label"] for o in question["options"]]
-        except (KeyError, TypeError):
-            raise BadInput("%s is not a question file (no question options)" % name)
-        multi = question.get("multiSelect") is True
-        if len(picks) > 1 and not multi:
-            raise BadInput("more than one --choice is for a pick list (`multiSelect: true`); this question takes one")
-        if multi and other:
-            raise BadInput("--other is not for a pick list: pass the picked labels as --choice and typed text as --notes")
-        if len(set(picks)) != len(picks):
-            raise BadInput("--choice labels must be distinct")
-        if not other and any(c not in labels for c in picks):
-            raise BadInput("--choice must be one of %s, or pass --other for free text" % labels)
-        ordered = [l for l in labels if l in picks] if multi else picks
+        return _answer_locked(records, name, addr, picks, notes, other, ts)
 
-        def mutate(data):
-            data["answer"] = {"choice": ", ".join(ordered) if multi else picks[0], "notes": notes, "at": _iso(ts),
-                              "epoch": addr["epoch"], "session_name": addr["name"], "other": bool(other)}
-            if multi:
-                data["answer"]["choices"] = ordered
 
-        return _move(records, name, "open", "answered", mutate)
+def _picks(choice):
+    picks = [choice] if isinstance(choice, str) else choice
+    if (not isinstance(picks, list) or not picks
+            or not all(isinstance(c, str) and c.strip() for c in picks)):
+        raise BadInput("--choice must be non-empty")
+    return picks
+
+
+def _answer_locked(records, name, addr, picks, notes, other, ts):
+    """The answer move, for a caller that holds the lock, has checked the holder (`addr`) and has repaired."""
+    folder, path = _find(records, name, ("open",))
+    if folder is None:
+        where, _ = _find(records, name, ("answered", "acted", "withdrawn"))
+        raise Refused("%s is not open%s" % (name, " (it is %s)" % where if where else ""))
+    try:
+        question = _read_json(path)["question"]
+        labels = [o["label"] for o in question["options"]]
+    except (KeyError, TypeError):
+        raise BadInput("%s is not a question file (no question options)" % name)
+    multi = question.get("multiSelect") is True
+    if len(picks) > 1 and not multi:
+        raise BadInput("more than one --choice is for a pick list (`multiSelect: true`); this question takes one")
+    if multi and other:
+        raise BadInput("--other is not for a pick list: pass the picked labels as --choice and typed text as --notes")
+    if len(set(picks)) != len(picks):
+        raise BadInput("--choice labels must be distinct")
+    if not other and any(c not in labels for c in picks):
+        raise BadInput("--choice must be one of %s, or pass --other for free text" % labels)
+    ordered = [l for l in labels if l in picks] if multi else picks
+
+    def mutate(data):
+        data["answer"] = {"choice": ", ".join(ordered) if multi else picks[0], "notes": notes, "at": _iso(ts),
+                          "epoch": addr["epoch"], "session_name": addr["name"], "other": bool(other)}
+        if multi:
+            data["answer"]["choices"] = ordered
+
+    return _move(records, name, "open", "answered", mutate)
 
 
 def acted(records, qid, token, now=None):
@@ -409,12 +420,22 @@ def how_notes(lines):
     return notes
 
 
-def how_steps(records, lines, blocking):
+def how_steps(records, lines, blocking, env=None):
     """The `->` lines `orch-questions how` prints after its three lines: the step for the way it chose, then one per
-    note. Only what comes before `add`: `add` prints everything after it."""
+    note. Only what comes before `add`: `add` prints everything after it. The form step says the hooks file and record
+    the form's questions only when they will (`hooks_verdict`); otherwise it says to `add` first."""
     if lines[0] == "form":
-        way = ("-> put up the form (the question tool), one question per item, with a one-line prose mirror of each "
-               "in the same reply")
+        filing, _marking, reason = hooks_verdict(records, os.environ if env is None else env)
+        if filing:
+            way = ("-> put up the form (the question tool), at most four questions, one per item, with a one-line prose "
+                   "mirror of each in the same reply. The plugin's hooks file each question on disk before the form "
+                   "shows and record each reply when it returns; act on what the result's orch-questions line says "
+                   "(acted after acting). With no \"on disk before the form showed\" line before the form, nothing was "
+                   "filed: ask each question still open with orch-questions add")
+        else:
+            way = ("-> the hooks will not file a form question (%s): record each question with orch-questions add "
+                   "first (do what it prints, except ending the turn), then put up the form with the same question "
+                   "object and a one-line prose mirror; record each reply with orch-questions answer" % reason)
     else:
         way = ("-> write the question file (the form's own shape; one question per file), then run orch-questions add "
                "--dir %s --token <yours> --file <question.json>%s --context \"<what each answer unblocks>\" and do "
@@ -422,14 +443,15 @@ def how_steps(records, lines, blocking):
     return [way] + [text for _kind, text in how_notes(lines)]
 
 
-def add_steps(records, path, blocking, now=None):
-    """What `orch-questions add` prints on success, after the path: the mirror, the mark step, the notify step when
-    `how` would say `disk+notify` (it blocks, or the footer is not seen: the same predicate), and end the turn."""
+def add_steps(records, path, blocking, now=None, env=None):
+    """What `orch-questions add` prints on success, after the path: the mirror, the mark step (`mark_step`), the
+    notify step when `how` would say `disk+notify` (it blocks, or the footer is not seen: the same predicate), and end
+    the turn."""
     seen, _age = footer_state(records, now)
     qid = os.path.basename(path)[:-len(".json")]
     steps = ["-> mirror the question as one prose line in your reply: a form or a footer can be missed, the "
              "scrollback line is what is recovered",
-             MARK_STEP]
+             mark_step(records, env)]
     if blocking or not seen:
         steps.append("-> notify: run orch-questions notified %s --dir %s --token <yours> first, then send one "
                      "notification (load the deferred PushNotification; \"not sent\" is an expected outcome); on exit "
@@ -438,9 +460,6 @@ def add_steps(records, path, blocking, now=None):
                  "runs the snippet, and your partner answers with /orch-questions")
     return steps
 
-
-MARK_STEP = ("-> run your backend preset's mark step, if it has one (not after `acted`: it does not change the open "
-             "count); a failed mark is reported once and never blocks: the question on disk is the record")
 
 # What `notified` prints on exit 3, per refusal cause (`address.Refused.cause`).
 _NOTIFIED_STOP = ("-> stop: you don't hold the address online (a successor holds it, it is reseating, or you never "
@@ -507,3 +526,357 @@ def toggle_mode(records, token, env=None):
         new = "footer" if current == "auto" else "auto"
         _write_mode(records, new)
     return new
+
+
+# --- The form path: the plugin's hooks file the question tool's questions and record its replies. ---------------
+
+BIND_FOLDER = ".bind"
+BIND_TTL_SECONDS = 86400
+_CALL_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def _session_holder(records, session):
+    """The address, when `session` is the session id it records, it is `online` and it carries a token: the fence the
+    question hooks use instead of a token (they have the session id from the harness's payload, never a token). The
+    check runs under the caller's lock on the same read `require_holder` makes; a successor going online rewrites or
+    drops `session:` under that lock, so a predecessor's hook is refused from then on, as a stale token is."""
+    addr = address.read(records)
+    if addr is None:
+        raise Refused("no address file in %s" % records, cause="no-address")
+    if addr.get("state") == "closed":
+        raise address.closed_refusal(addr)
+    if not addr.get("token") or not isinstance(session, str) or not session or addr.get("session") != session:
+        raise Refused("this session does not hold the address in %s" % records, cause="not-holder")
+    if addr.get("state") != "online":
+        raise Refused("the address in %s is not online" % records, cause="not-online")
+    return addr
+
+
+def _bind_path(records, call):
+    if not isinstance(call, str) or not _CALL_RE.match(call):
+        raise BadInput("not a tool call id: %r" % (call,))
+    return os.path.join(_dir(records, BIND_FOLDER), call + ".json")
+
+
+def _prune_bindings(records, ts):
+    """Drop bindings older than a day: a form dismissed or clarified gets no reply, so its binding is never read."""
+    folder = _dir(records, BIND_FOLDER)
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(folder, name)
+        try:
+            if ts - os.path.getmtime(path) > BIND_TTL_SECONDS:
+                os.unlink(path)
+        except OSError:
+            pass
+
+
+def _write_binding(records, path, data):
+    os.makedirs(_tmp(records), exist_ok=True)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    staged = os.path.join(_tmp(records), "bind.%d.%s" % (os.getpid(), os.path.basename(path)))
+    try:
+        with open(staged, "wb") as fh:
+            fh.write(_dump(data))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(staged, path)
+    except BaseException:
+        try:
+            os.unlink(staged)
+        except OSError:
+            pass
+        raise
+
+
+def form_item_problem(item):
+    """Why disk cannot hold this form item (None when it can): it needs question text and options with unique labels,
+    or no reply could be recorded against it. `validate()` is stricter on purpose and is not applied: the tool, not
+    `add`, decides what a form holds."""
+    if not isinstance(item, dict):
+        return "not a question object"
+    if not isinstance(item.get("question"), str) or not item["question"].strip():
+        return "no question text"
+    options = item.get("options")
+    if not isinstance(options, list) or not options:
+        return "no options"
+    labels = [o.get("label") if isinstance(o, dict) else None for o in options]
+    if not all(isinstance(l, str) and l.strip() for l in labels):
+        return "an option has no label"
+    if len(set(labels)) != len(labels):
+        return "option labels repeat"
+    return None
+
+
+def _shape(question):
+    options = question.get("options") if isinstance(question, dict) else None
+    if not isinstance(options, list):
+        return None
+    return (question.get("question"), question.get("header"),
+            [(o.get("label"), o.get("description")) if isinstance(o, dict) else None for o in options],
+            question.get("multiSelect") is True)
+
+
+def file_form(records, session, call, items, now=None):
+    """File the question tool's questions (`items`, its `tool_input.questions`) before the form shows; return one row
+    per item: {text, header, status (`filed`, `on disk` or `skipped`), id, reason, replaces}.
+
+    An open file with the same question object (text, header, options, pick list or not) that this call has not
+    already taken is reused (`on disk`): a question `add`ed first, or put up again unchanged, is not filed twice. The
+    same text with anything else changed is filed new, and `replaces` names the oldest open file with that text, which
+    the model withdraws if the new one replaces it. The call's binding (`questions/.bind/<call>.json`) records which
+    file each item is; `record_form` answers only those, and a second filing of the same call (the other plugin's
+    hook) reads the binding and writes nothing. The online holder's session only (`_session_holder`)."""
+    path = _bind_path(records, call)
+    if not isinstance(items, list):
+        raise BadInput("the question tool's questions must be a list")
+    ts = _now(now)
+    with address.locked(records):
+        _session_holder(records, session)
+        repair(records)
+        _prune_bindings(records, ts)
+        if os.path.isfile(path):
+            return [dict(row) for row in _read_json(path).get("items") or []]
+        rows, taken, open_rows = [], set(), None
+        for item in items:
+            problem = form_item_problem(item)
+            text = item.get("question") if isinstance(item, dict) else None
+            header = item.get("header") if isinstance(item, dict) else None
+            row = {"text": text, "header": header, "status": None, "id": None, "reason": None, "replaces": None}
+            if problem:
+                row.update(status="skipped", reason=problem)
+                rows.append(row)
+                continue
+            if open_rows is None:
+                open_rows = [r for r in _list(records, "open") if isinstance(r.get("question"), dict)]
+            same_text = [r for r in open_rows if r["question"].get("question") == text and r["id"] not in taken]
+            match = next((r for r in same_text if _shape(r["question"]) == _shape(item)), None)
+            if match is not None:
+                row.update(status="on disk", id=match["id"])
+            else:
+                body = {"blocking": False, "context": None, "created": _iso(ts), "notified_at": None,
+                        "question": item}
+                qid = os.path.basename(_publish_new(records, body))[:-len(".json")]
+                row.update(status="filed", id=qid, replaces=same_text[0]["id"] if same_text else None)
+            taken.add(row["id"])
+            rows.append(row)
+        _write_binding(records, path, {"call": call, "session": session, "created": _iso(ts), "items": rows})
+        return rows
+
+
+def map_reply(question, reply):
+    """(picks, notes, other) for the form's reply to `question`, or (None, why) when it records nothing. A
+    single-select: an exact label, else `skip` (any case) leaves it open, else the typed text with `other`. A pick
+    list: the parts that are labels, in option order, with the rest in `notes`; no label leaves it open."""
+    if not isinstance(reply, str) or not reply.strip():
+        return None, "unanswered"
+    labels = [o["label"] for o in question["options"]]
+    if question.get("multiSelect") is True:
+        parts = [p.strip() for p in reply.split(",")]
+        picks = [l for l in labels if l in parts]
+        if not picks:
+            return None, "no option picked"
+        rest = [p for p in parts if p and p not in labels]
+        return (picks, ", ".join(rest) or None, False), None
+    if reply in labels or reply.strip() in labels:
+        return ([reply if reply in labels else reply.strip()], None, False), None
+    if reply.strip().lower() == "skip":
+        return None, "skip"
+    return ([reply.strip()], None, True), None
+
+
+def record_form(records, session, call, items, answers, now=None):
+    """Record the form's replies (`answers`, keyed by question text, as the tool returns them) on the files this call
+    bound; return one row per bound item: {text, header, status, id, choice, notes, why, where}. Statuses: `recorded`
+    (a label, or found already answered: the other plugin's hook recorded it), `typed` (free text on a single-select,
+    recorded with `other`), `left open` (`why`), `not open` (withdrawn or acted meanwhile; `where`), `skipped` (never
+    filed), `not bound` (no binding for this call, or the item is not the one bound), `failed` (`why`: that file could
+    not be recorded; the others stand). Nothing is matched by text alone. The binding stays for `file_form`'s
+    one-day prune, so the other plugin's hook recording the same call reads `recorded`, not `not bound`."""
+    path = _bind_path(records, call)
+    answers = answers if isinstance(answers, dict) else {}
+    items = items if isinstance(items, list) else []
+    ts = _now(now)
+    with address.locked(records):
+        addr = _session_holder(records, session)
+        repair(records)
+        if not os.path.isfile(path):
+            return [{"text": i.get("question") if isinstance(i, dict) else None,
+                     "header": i.get("header") if isinstance(i, dict) else None, "status": "not bound", "id": None}
+                    for i in items]
+        rows = []
+        for index, bound in enumerate(_read_json(path).get("items") or []):
+            row = {"text": bound.get("text"), "header": bound.get("header"), "id": bound.get("id"), "status": None,
+                   "choice": None, "notes": None, "why": None, "where": None}
+            rows.append(row)
+            if not row["id"]:
+                row.update(status="skipped", why=bound.get("reason"))
+                continue
+            given = items[index] if index < len(items) else None
+            if not isinstance(given, dict) or given.get("question") != row["text"]:
+                row["status"] = "not bound"
+                continue
+            name = _name(row["id"])
+            folder, fpath = _find(records, name, ("open", "answered", "acted", "withdrawn"))
+            if folder == "answered":
+                given_answer = _read_json(fpath).get("answer") or {}
+                row.update(status="recorded", choice=given_answer.get("choice"), notes=given_answer.get("notes"))
+                continue
+            if folder != "open":
+                row.update(status="not open", where=folder or "gone")
+                continue
+            try:
+                mapped, why = map_reply(_read_json(fpath)["question"], answers.get(row["text"]))
+                if mapped is None:
+                    row.update(status="left open", why=why)
+                    continue
+                picks, notes, other = mapped
+                _answer_locked(records, name, addr, picks, notes, other, ts)
+            except (BadInput, Refused, OSError, KeyError, TypeError) as exc:  # one bad file never undoes the others
+                row.update(status="failed", why=str(exc) or type(exc).__name__)
+                continue
+            row.update(status="typed" if other else "recorded", choice=", ".join(picks), notes=notes)
+        return rows
+
+
+def bound_ids(records, call):
+    """The ids a call's binding names ([] when there is none or it cannot be read). Takes no lock: it serves the
+    failure line, which must not wait."""
+    try:
+        return [row["id"] for row in _read_json(_bind_path(records, call)).get("items") or []
+                if isinstance(row, dict) and row.get("id")]
+    except (BadInput, OSError, TypeError, KeyError):
+        return []
+
+
+def _label(row):
+    return ("%s %s" % (row.get("id") or "", row.get("header") or row.get("text") or "")).strip()
+
+
+def form_filed_line(records, rows):
+    """The `additionalContext` the Pre hook prints after `file_form`."""
+    disk = [r for r in rows if r["status"] in ("filed", "on disk")]
+    parts = []
+    if disk:
+        parts.append("orch-questions: on disk before the form showed, so the sidebar mark and the other panes' footers "
+                     "count it: %s (the plugin records each reply when the form returns; if no form showed, withdraw "
+                     "each with orch-questions withdraw <id> --dir %s --token <yours> --reason \"no form\"). After the "
+                     "form, your prose line names each id with its recorded choice, or open."
+                     % ("; ".join(_label(r) for r in disk), records))
+    for r in disk:
+        if r.get("replaces"):
+            parts.append("%s was filed new because its options changed: withdraw %s if it replaces it."
+                         % (_label(r), r["replaces"]))
+    for r in rows:
+        if r["status"] == "skipped":
+            parts.append("NOT on disk: %s (%s): ask it with orch-questions add if it is still open after the form."
+                         % (r.get("header") or r.get("text") or "a question", r.get("reason")))
+    return " ".join(parts)
+
+
+def form_recorded_line(records, rows):
+    """The `additionalContext` the Post hook prints after `record_form`."""
+    parts = []
+    done = [r for r in rows if r["status"] in ("recorded", "typed")]
+    if done:
+        parts.append("orch-questions: recorded %s: act on each, then orch-questions acted <id> --dir %s --token <yours>; "
+                     "your prose line names each id and recorded choice."
+                     % ("; ".join("%s = %s%s" % (_label(r), r["choice"], " + %s" % r["notes"] if r.get("notes") else "")
+                                  for r in done), records))
+    for r in rows:
+        if r["status"] == "typed":
+            parts.append("%s = typed text \"%s\": if they ask for clarification rather than answer, run orch-questions "
+                         "acted %s --dir %s --token <yours> (it is recorded, so it cannot be withdrawn), answer in "
+                         "prose, then ask it again as a new question the way orch-questions how says."
+                         % (_label(r), r["choice"], r["id"], records))
+    left = [r for r in rows if r["status"] == "left open"]
+    if left:
+        parts.append("Left open (the sidebar mark and the footers keep showing them; /orch-questions answers them "
+                     "later): %s." % "; ".join("%s (%s)" % (_label(r), r["why"]) for r in left))
+    for r in rows:
+        if r["status"] == "not bound":
+            parts.append("NOT recorded: %s (the form was not filed by the hooks): if it is on disk (orch-questions "
+                         "list), record the reply with orch-questions answer." % (r.get("header") or r.get("text")))
+        elif r["status"] == "not open":
+            parts.append("NOT recorded: %s is %s." % (_label(r), r["where"]))
+        elif r["status"] == "failed":
+            parts.append("NOT recorded: %s (%s): record it with orch-questions answer %s --dir %s --token <yours>."
+                         % (_label(r), r["why"], r["id"], records))
+    return " ".join(parts)
+
+
+def form_failed_line(records, event, call, error):
+    """What a question hook prints when it failed: Pre, the questions are not on disk; Post, the replies are not
+    recorded, naming the bound ids when the binding can be read."""
+    if event == "PreToolUse":
+        return ("orch-questions: the form's questions are NOT on disk (%s): ask each one still open after the form "
+                "with orch-questions add" % error)
+    ids = bound_ids(records, call) if records else []
+    return ("orch-questions: replies NOT recorded (%s): run orch-questions answer <id> --dir %s --token <yours> "
+            "--choice <label> for each of %s" % (error, records, ", ".join(ids) or "the bound questions"))
+
+
+def hooks_verdict(records, env):
+    """(filing, marking, reason): whether the question hooks act for `records` in this session, so the commands say
+    so instead of a by-hand step. Filing: this session (`CLAUDE_CODE_SESSION_ID`) is the online holder the footer's
+    lookup finds, and it is `records`. Marking: filing, the backend preset's mark hook is installed and enabled, and it
+    has run for this session since it went online (`mark_hook_seen`).
+    `reason` names the first that fails (None when both hold)."""
+    from orchlib import bootrows  # bootrows imports this module
+
+    here = questioncount.here_records(env, env.get("CLAUDE_CODE_SESSION_ID"))
+    if here is None or here != os.path.realpath(records):
+        return False, False, ("this session is not the online holder of %s (no session id, another folder is newer, "
+                              "or not online)" % records)
+    status = pluginskills.hook_status(env, bootrows.BACKEND_SKILL[0], MARK_HOOK)
+    if status != "ok":
+        return True, False, "the backend preset's mark hook is not installed (%s)" % status
+    if not mark_hook_seen(records):
+        return True, False, "the mark hook has not run in this session since it went online"
+    return True, True, None
+
+
+MARK_HOOK = os.path.join("hooks", "question_mark.py")
+MARK_HOOK_STAMP = "mark-hook-seen"
+
+
+def stamp_mark_hook(records):
+    """`hook-sync` touches `<records>/mark-hook-seen` each time the preset's hook reaches it for the online holder:
+    the evidence `hooks_verdict` needs, because an installed file does not prove this session loaded the hook (it was
+    installed after the session started, or hooks are off). A failure is silent."""
+    path = os.path.join(records, MARK_HOOK_STAMP)
+    try:
+        with open(path, "a"):
+            pass
+        os.utime(path, None)
+    except OSError:
+        pass
+
+
+def mark_hook_seen(records):
+    """True when the stamp is no older than the address's `since` (the hook ran for the session online now)."""
+    try:
+        stamped = os.path.getmtime(os.path.join(records, MARK_HOOK_STAMP))
+        since = address.parse_since((address.read(records) or {}).get("since"))
+    except (OSError, BadInput):
+        return False
+    return since is not None and stamped >= since
+
+
+def mark_step(records, env=None):
+    """The mark line `add`, `answer` and `withdraw` print: the hooks do it, or by hand with the reason."""
+    _filing, marking, reason = hooks_verdict(records, os.environ if env is None else env)
+    if marking:
+        return MARK_STEP_HOOKS
+    return MARK_STEP_BY_HAND % reason
+
+
+MARK_STEP_HOOKS = ("-> your backend preset's hooks re-mark your sidebar row after this call and at every turn end; run "
+                   "its mark by hand only at boot or when a hook printed that the mark failed (not after acted: it does "
+                   "not change the open count)")
+MARK_STEP_BY_HAND = ("-> run your backend preset's mark step by hand, if it has one (the hooks will not: %s); not after "
+                     "acted: it does not change the open count. A failed mark never blocks: the question on disk is the "
+                     "record")

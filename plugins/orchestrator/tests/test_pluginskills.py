@@ -113,6 +113,16 @@ class PluginSkillsCase(unittest.TestCase):
         self.assertEqual(pluginskills.skill_status(self.env, "offpkg", "s"), "disabled")
         self.assertEqual(pluginskills.installed_skills(self.env), [])
 
+    def test_hook_status(self):
+        self.install("hookpkg", "example-market", [])
+        self.assertEqual(pluginskills.hook_status(self.env, "hookpkg", "hooks/h.py"), "no-file")
+        os.makedirs(os.path.join(self.tmp, "cache", "hookpkg", "hooks"))
+        open(os.path.join(self.tmp, "cache", "hookpkg", "hooks", "h.py"), "w").close()
+        self.assertEqual(pluginskills.hook_status(self.env, "hookpkg", "hooks/h.py"), "ok")
+        self.assertEqual(pluginskills.hook_status(self.env, "nopkg", "hooks/h.py"), "not-installed")
+        self.install("hookpkg", "example-market", [], enabled=False)
+        self.assertEqual(pluginskills.hook_status(self.env, "hookpkg", "hooks/h.py"), "disabled")
+
     def test_no_enabled_entry_counts_as_enabled(self):
         self.install("quietpkg", "example-market", ["s"], write_enabled=False)
         self.assertEqual(pluginskills.skill_status(self.env, "quietpkg", "s"), "ok")

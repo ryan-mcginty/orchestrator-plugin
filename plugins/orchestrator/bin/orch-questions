@@ -130,7 +130,7 @@ def cmd_acted(args):
 
 def cmd_withdraw(args):
     print(questions.withdraw(cliargs.records_dir(args.dir), args.item, args.reason, token=args.token, orphan=args.orphan))
-    sys.stderr.write(questions.MARK_STEP + "\n")
+    sys.stderr.write(questions.mark_step(cliargs.records_dir(args.dir)) + "\n")
     return 0
 
 

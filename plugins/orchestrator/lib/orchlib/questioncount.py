@@ -155,6 +155,21 @@ def _pick_here(readable, session):
     return (winners[0], False) if len(winners) == 1 else (None, True)
 
 
+def here_records(env, session):
+    """The records folder whose address names `session` and is `online` (its real path), by the footer's own lookup;
+    else None: no session id, no records root, no address naming it, a tie, or a state other than `online`. The
+    question hooks act only for this folder, so a session that is not "here" files and marks nothing."""
+    if not isinstance(session, str) or not session:
+        return None
+    root = records_root(env)
+    if root is None:
+        return None
+    here, _unknown = _pick_here([d for d in scan(root) if not d.unreadable], session)
+    if here is None or here.state != "online":
+        return None
+    return os.path.realpath(here.path)
+
+
 def _read_address(domain):
     """Fill `domain` from its address file. A file that cannot be read or understood marks it unreadable. A path that
     is not a regular file (a directory on a case-insensitive filesystem, say) is no address."""

@@ -71,9 +71,9 @@ def _matching(env, plugin, marketplace):
     return installs, keys
 
 
-def skill_status(env, plugin, skill, marketplace=None):
-    """`ok`, or why not: `not-installed`, `other-scope` (installed, but not at user scope), `disabled`, `no-skill`
-    (the plugin is installed here but its folder has no such skill)."""
+def _status(env, plugin, marketplace, holds, missing):
+    """`ok` when an enabled user-scope install of `plugin` `holds(entry)`, else why not: `not-installed`,
+    `other-scope` (installed, but not at user scope), `disabled`, or `missing` (installed here, without the thing)."""
     installs, keys = _matching(env, plugin, marketplace)
     if not keys:
         return "not-installed"
@@ -86,10 +86,23 @@ def skill_status(env, plugin, skill, marketplace=None):
             if enabled.get(key) is False:
                 verdict = "disabled" if verdict == "other-scope" else verdict
                 continue
-            if skill in _skills_in(entry):
+            if holds(entry):
                 return "ok"
-            verdict = "no-skill"
+            verdict = missing
     return verdict
+
+
+def skill_status(env, plugin, skill, marketplace=None):
+    """`ok`, or why not: `not-installed`, `other-scope` (installed, but not at user scope), `disabled`, `no-skill`
+    (the plugin is installed here but its folder has no such skill)."""
+    return _status(env, plugin, marketplace, lambda entry: skill in _skills_in(entry), "no-skill")
+
+
+def hook_status(env, plugin, relpath, marketplace=None):
+    """`ok` when an enabled user-scope install of `plugin` holds the file `relpath` (a hook script), or why not:
+    `not-installed`, `other-scope`, `disabled`, `no-file`."""
+    return _status(env, plugin, marketplace,
+                   lambda entry: os.path.isfile(os.path.join(str(entry.get("installPath") or ""), relpath)), "no-file")
 
 
 def installed_skills(env):
