@@ -175,7 +175,8 @@ rules for every write above hold for each of these writes.
 
 1. **Detect, and settle the remote.** Run `orch-profile-detect --json` from the repo. If `repo.identity` is
    `ambiguous`, ask once which remote the team's PRs go to and print the two commands that record the answer
-   (`gh repo set-default <owner>/<repo>`, or `git config remote.<name>.gh-resolved base`); the person runs one. Never run
+   (`gh repo set-default <owner>/<repo>`, or, for a forge that is not GitHub or a machine without `gh`,
+   `git config remote.<name>.gh-resolved base`); the person runs one. Never run
    them yourself. Every later read, the personal file included, needs the settled remote.
 2. **Is there a shared profile?** Read `profile.shared`. `present` or `on-default-branch`: skip to step 5 (the teammate
    path). `in-flight`: say "a profile is in flight on <branch or PR>", draft no shared profile, and offer the personal
