@@ -611,6 +611,15 @@ def form_item_problem(item):
     return None
 
 
+class FormFilingError(Exception):
+    """`file_form` failed part-way: `filed` holds the rows already on disk (status `filed` or `on disk`, with ids), so
+    the failure line names them and the footer count and the line agree. Nothing is rolled back."""
+
+    def __init__(self, message, filed):
+        super().__init__(message)
+        self.filed = filed
+
+
 def _shape(question):
     options = question.get("options") if isinstance(question, dict) else None
     if not isinstance(options, list):
@@ -653,13 +662,21 @@ def file_form(records, session, call, items, now=None):
             if open_rows is None:
                 open_rows = [r for r in _list(records, "open") if isinstance(r.get("question"), dict)]
             same_text = [r for r in open_rows if r["question"].get("question") == text and r["id"] not in taken]
-            match = next((r for r in same_text if _shape(r["question"]) == _shape(item)), None)
-            if match is not None:
-                row.update(status="on disk", id=match["id"])
+            matches = [r for r in same_text if _shape(r["question"]) == _shape(item)]
+            if len(matches) > 1:  # which file the form shows is not decidable here: bind none, file nothing new
+                row.update(status="ambiguous", reason="ambiguous: %d open files hold this question (%s)"
+                           % (len(matches), ", ".join(r["id"] for r in matches)))
+                rows.append(row)
+                continue
+            if matches:
+                row.update(status="on disk", id=matches[0]["id"])
             else:
                 body = {"blocking": False, "context": None, "created": _iso(ts), "notified_at": None,
                         "question": item}
-                qid = os.path.basename(_publish_new(records, body))[:-len(".json")]
+                try:
+                    qid = os.path.basename(_publish_new(records, body))[:-len(".json")]
+                except Exception as exc:  # name what is already filed; nothing is rolled back
+                    raise FormFilingError("%s: %s" % (type(exc).__name__, exc), [r for r in rows if r["id"]])
                 row.update(status="filed", id=qid, replaces=same_text[0]["id"] if same_text else None)
             taken.add(row["id"])
             rows.append(row)
@@ -721,12 +738,22 @@ def record_form(records, session, call, items, answers, now=None):
                      "header": i.get("header") if isinstance(i, dict) else None, "status": "not bound", "id": None}
                     for i in items]
         rows = []
-        for index, bound in enumerate(_read_json(path).get("items") or []):
+        bound_items = _read_json(path).get("items") or []
+        counts = {}
+        for bound in bound_items:
+            if bound.get("id"):
+                counts[bound.get("text")] = counts.get(bound.get("text"), 0) + 1
+        for index, bound in enumerate(bound_items):
             row = {"text": bound.get("text"), "header": bound.get("header"), "id": bound.get("id"), "status": None,
                    "choice": None, "notes": None, "why": None, "where": None}
             rows.append(row)
             if not row["id"]:
-                row.update(status="skipped", why=bound.get("reason"))
+                row.update(status="left open" if bound.get("status") == "ambiguous" else "skipped",
+                           why=bound.get("reason"))
+                continue
+            if counts.get(row["text"], 0) > 1:  # the tool keys answers by text: one reply cannot tell these apart
+                row.update(status="left open", why="ambiguous: %d items in this form share this text, and the tool "
+                           "returns one answer for it" % counts[row["text"]])
                 continue
             given = items[index] if index < len(items) else None
             if not isinstance(given, dict) or given.get("question") != row["text"]:
@@ -788,14 +815,20 @@ def form_filed_line(records, rows):
             parts.append("%s was filed new because its options changed: withdraw %s if it replaces it."
                          % (_label(r), r["replaces"]))
     for r in rows:
+        if r["status"] == "ambiguous":
+            parts.append("%s: %s; record its reply with orch-questions answer <one of those ids> --dir %s --token "
+                         "<yours> --choice <label>." % (r.get("header") or r.get("text") or "a question", r["reason"],
+                                                         records))
+    for r in rows:
         if r["status"] == "skipped":
             parts.append("NOT on disk: %s (%s): ask it with orch-questions add if it is still open after the form."
                          % (r.get("header") or r.get("text") or "a question", r.get("reason")))
     return " ".join(parts)
 
 
-def form_recorded_line(records, rows):
-    """The `additionalContext` the Post hook prints after `record_form`."""
+def form_recorded_line(records, rows, mark=None):
+    """The `additionalContext` the Post hook prints after `record_form`; `mark` is the by-hand mark step to add when
+    the replies changed the open count and no mark hook is running."""
     parts = []
     done = [r for r in rows if r["status"] in ("recorded", "typed")]
     if done:
@@ -803,6 +836,8 @@ def form_recorded_line(records, rows):
                      "your prose line names each id and recorded choice."
                      % ("; ".join("%s = %s%s" % (_label(r), r["choice"], " + %s" % r["notes"] if r.get("notes") else "")
                                   for r in done), records))
+        if mark:
+            parts.append(mark)
     for r in rows:
         if r["status"] == "typed":
             parts.append("%s = typed text \"%s\": if they ask for clarification rather than answer, run orch-questions "
@@ -816,7 +851,7 @@ def form_recorded_line(records, rows):
     for r in left:
         if str(r.get("why")).startswith("ambiguous"):
             parts.append("%s: record the one they meant by hand: orch-questions answer %s --dir %s --token <yours> "
-                         "--choice <label>." % (_label(r), r["id"], records))
+                         "--choice <label>." % (_label(r), r["id"] or "<one of the ids above>", records))
     for r in rows:
         if r["status"] == "not bound":
             parts.append("NOT recorded: %s (the form was not filed by the hooks): if it is on disk (orch-questions "
@@ -829,12 +864,18 @@ def form_recorded_line(records, rows):
     return " ".join(parts)
 
 
-def form_failed_line(records, event, call, error):
+def form_failed_line(records, event, call, error, filed=None):
     """What a question hook prints when it failed: Pre, the questions are not on disk; Post, the replies are not
     recorded, naming the bound ids when the binding can be read."""
     if event == "PreToolUse":
-        return ("orch-questions: the form's questions are NOT on disk (%s): ask each one still open after the form "
+        said = ("orch-questions: the form's questions are NOT on disk (%s): ask each one still open after the form "
                 "with orch-questions add" % error)
+        if filed:
+            said += (". Already on disk, so do not add them again: %s; each is answered with orch-questions answer "
+                     "<id> --dir %s --token <yours> --choice <label>, or withdrawn with orch-questions withdraw <id> "
+                     "--dir %s --token <yours> --reason \"form not shown\""
+                     % ("; ".join(_label(r) for r in filed), records, records))
+        return said
     ids = bound_ids(records, call) if records else []
     return ("orch-questions: replies NOT recorded (%s): run orch-questions answer <id> --dir %s --token <yours> "
             "--choice <label> for each of %s" % (error, records, ", ".join(ids) or "the bound questions"))
@@ -939,7 +980,7 @@ FORM_TOOL = "AskUserQuestion"
 FORM_EVENTS = ("PreToolUse", "PostToolUse")
 
 
-def form_hook(env, data, say=True):
+def form_hook(env, data, say=True, marked=False):
     """What a question hook does with one hook payload: `(records, line)`. `records` is the folder this session holds
     online (None: not here, and nothing was done). `line` is the `additionalContext` for the model, or None: the
     payload is not the question tool's Pre or Post, or it is a subagent's (`agent_id`: it shares its parent's session
@@ -962,13 +1003,15 @@ def form_hook(env, data, say=True):
             response = data.get("tool_response") if isinstance(data.get("tool_response"), dict) else {}
             answers = response.get("answers") if isinstance(response.get("answers"), dict) \
                 else tool_input.get("answers")
+            mark = None if marked else mark_step(records, dict(env, CLAUDE_CODE_SESSION_ID=session))
             line = form_recorded_line(records, record_form(records, session, call, tool_input.get("questions"),
-                                                           answers))
+                                                           answers), None if mark == MARK_STEP_HOOKS else mark)
         return records, (line if say and line and _claim_line(records, call, event) else None)
     except Refused:
         return None, None  # lost the address while filing: nothing was written, nothing to say
     except Exception as exc:  # a hook's own failure is a line for the model, never a broken session
-        return records, form_failed_line(records, event, call, "%s: %s" % (type(exc).__name__, exc))
+        return records, form_failed_line(records, event, call, "%s: %s" % (type(exc).__name__, exc),
+                                         getattr(exc, "filed", None))
 
 
 def _claim_line(records, call, event):
@@ -981,6 +1024,8 @@ def _claim_line(records, call, event):
         os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
     except FileExistsError:
         return False
+    except OSError:
+        pass  # best effort: an unwritable marker never turns a done filing into a failure; the line may print twice
     return True
 
 
@@ -994,7 +1039,8 @@ def hook_sync(env, data):
     id alone: sound, because the id comes from the harness's payload for the session the address names
     (`session:`), checked under the lock, and it is no weaker than the token, which sits in the same address file.
     None when the session is not here or lost the address meanwhile."""
-    records, line = form_hook(env, data, say=bool(env.get("ORCH_HOOK_SYNC_CONTEXT")))  # an older preset says nothing
+    records, line = form_hook(env, data, say=bool(env.get("ORCH_HOOK_SYNC_CONTEXT")),
+                              marked=data.get("hook_event_name") != "Retry")  # the preset's own hook marks next
     if records is None:
         return None
     if data.get("hook_event_name") != "Retry" and not stamp_mark_hook(records, data.get("session_id")):

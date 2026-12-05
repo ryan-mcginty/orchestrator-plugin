@@ -127,8 +127,6 @@ class FileFormTests(FormCase):
         self.assertEqual(len(self.names("open")), 2)
 
     def test_two_identical_items_bind_two_files(self):
-        questions.add(self.records, "tok", item())
-        questions.add(self.records, "tok", item())
         rows = self.file([item(), item()])
         self.assertEqual(len({r["id"] for r in rows}), 2)
         self.assertEqual(len(self.names("open")), 2)
@@ -168,9 +166,9 @@ class RecordFormTests(FormCase):
 
     def test_only_the_bound_file_is_answered(self):
         a = os.path.basename(questions.add(self.records, "tok", item()))[:-5]
-        b = os.path.basename(questions.add(self.records, "tok", item()))[:-5]
+        b = os.path.basename(questions.add(self.records, "tok", item("Which colour?", "Colour")))[:-5]
         rows = self.file([item()])
-        self.assertEqual(rows[0]["id"], a)  # the oldest
+        self.assertEqual(rows[0]["id"], a)
         self.record([item()], {"Which way?": "B"})
         self.assertEqual(self.names("answered"), [a + ".json"])
         self.assertEqual(self.names("open"), [b + ".json"])
@@ -492,6 +490,90 @@ class CopilotRoundTests(FormCase):
         lines = asked.splitlines()
         self.assertEqual(len(lines), 3)
         self.assertIn("on disk before the form showed", json.loads(lines[2]))
+
+
+class CopilotRound2Tests(FormCase):
+    """The second Copilot review's findings (addendum 4), red before each fix; letters follow the review."""
+
+    def test_a_several_open_files_of_one_shape_bind_none(self):
+        first = questions.add(self.records, "tok", item(), context="one")
+        second = questions.add(self.records, "tok", item(), context="two")
+        rows = self.file([item()])
+        self.assertEqual((rows[0]["status"], rows[0]["id"]), ("ambiguous", None))
+        self.assertIn(os.path.basename(first)[:-5] if first.endswith(".json") else first, rows[0]["reason"])
+        self.assertEqual(len(self.names("open")), 2)  # nothing new filed
+        out = self.record([item()], {"Which way?": "A"})
+        self.assertEqual(out[0]["status"], "left open")
+        self.assertEqual(self.names("answered"), [])
+        line = questions.form_recorded_line(self.records, out)
+        self.assertIn("orch-questions answer", line)
+        self.assertIn("ambiguous", line)
+        self.assertTrue(second)
+
+    def test_b_two_items_with_one_text_are_both_left_open(self):
+        two = [item(), item()]
+        self.file(two)
+        out = self.record(two, {"Which way?": "A"})
+        self.assertEqual([r["status"] for r in out], ["left open", "left open"])
+        self.assertIn("ambiguous", out[0]["why"])
+        self.assertEqual(self.names("answered"), [])
+
+    def test_c_a_failed_publish_names_the_ids_already_filed(self):
+        three = [item("One?", "One"), item("Two?", "Two"), item("Three?", "Three")]
+        real, calls = questions._publish_new, []
+
+        def flaky(records, body):
+            calls.append(1)
+            if len(calls) == 2:
+                raise OSError(28, "No space left on device")
+            return real(records, body)
+        questions._publish_new = flaky
+        payload = {"session_id": SESSION, "hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+                   "tool_use_id": "toolu_9", "tool_input": {"questions": three}}
+        try:
+            _records, line = questions.form_hook(self.env, payload)
+        finally:
+            questions._publish_new = real
+        filed = self.names("open")
+        self.assertEqual(len(filed), 1)
+        self.assertIn(filed[0][:-5], line)
+        self.assertIn("NOT on disk", line)
+        self.assertIn("withdraw", line)
+
+    def test_d_a_marker_failure_does_not_swallow_the_line(self):
+        real = os.open
+
+        def deny(path, *a, **k):
+            if str(path).endswith(".said"):
+                raise OSError(13, "Permission denied")
+            return real(path, *a, **k)
+        os.open = deny
+        try:
+            _records, line = questions.form_hook(self.env, TestPre.PAYLOAD)
+        finally:
+            os.open = real
+        self.assertIn("on disk before the form showed", line)
+
+    def test_e_the_recorded_line_carries_the_mark_verdict(self):
+        pre = TestPre.PAYLOAD
+        questions.form_hook(self.env, pre)
+        post = dict(pre, hook_event_name="PostToolUse", tool_response={"answers": {"Which way?": "A"}})
+        _records, line = questions.form_hook(self.env, post)
+        self.assertIn("by hand", line)  # no mark hook seen this session
+        self.assertIn("recorded", line)
+
+    def test_e_the_preset_path_needs_no_by_hand_step(self):  # control: hook-sync runs inside the mark hook
+        pre = TestPre.PAYLOAD
+        questions.hook_sync(dict(self.env, ORCH_HOOK_SYNC_CONTEXT="1"), pre)
+        post = dict(pre, hook_event_name="PostToolUse", tool_response={"answers": {"Which way?": "A"}})
+        got = questions.hook_sync(dict(self.env, ORCH_HOOK_SYNC_CONTEXT="1"), post)
+        self.assertIn("recorded", got[2])
+        self.assertNotIn("by hand", got[2])
+
+
+class TestPre:
+    PAYLOAD = {"session_id": SESSION, "hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+               "tool_use_id": "toolu_1", "tool_input": {"questions": [item()]}}
 
 
 class HookSyncMainTests(FormCase):

@@ -30,7 +30,9 @@ the footer said questions wait. Rules and commands only; `orchestrator` § Surfa
    **Skip and clarify:** an unanswered question, a free-text answer of `skip`, a pick-list reply with no label, or a
    "please clarify" reply calls nothing: the question stays open (`orchestrator` § Surfacing a decision, the
    clarify bullet). On a single-select, other typed text is the answer (`--other`). The preset's hooks re-mark your row
-   after each `answer`.
+   after each `answer`; a recorded form reply's line adds the by-hand mark step when no mark hook has run this session.
+   A reply that cannot be tied to one file (several open files hold the question, or two items share its text) is
+   left open: the line names the ids, and you record it with `answer <id>`.
 4. **Act on the answers in this turn,** then `acted` each (a to-do answered "Later" is re-filed as a new question first).
 5. **Other orchestrators.** `orch-questions list --all` lists every domain with open questions (domain, address name
    and state, oldest age; the row's domain is its folder's name, and `list --dir` on that folder gives the ids). Show
