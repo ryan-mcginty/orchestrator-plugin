@@ -16,27 +16,30 @@ inside a `-c` string. A message that only mentions the tool (`echo "needs gh ins
 Not caught: `timeout 5 gh x`, a quoted message holding `; gh`, a callee outside PROC_NAMES that takes a command string.
 """
 import ast
+import contextlib
+import io
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import test_stdlib_only as stdlib_only  # noqa: E402  -- module import, so unittest does not collect its classes twice
 
 REPO = stdlib_only.REPO
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
+from orchlib import ghrun, prereqs  # noqa: E402
 CORE = "plugins/orchestrator/"
 RUNNER = "plugins/orchestrator/lib/orchlib/ghrun.py"
 # Files whose display rows `line(status, "gh", hint)` name the tool, not a program to start.
 LINE_ROW_FILES = ("plugins/orchestrator/bin/orch-prereqs", "plugins/orchestrator/lib/orchlib/prereqs.py")
 
-# The sites this slice routes in its later commits; the set ends empty.
-UNROUTED = {
-    ("plugins/orchestrator/lib/orchlib/prereqs.py", "gh-const"),
-}
 
 PROC_NAMES = frozenset(("run", "call", "check_call", "check_output", "Popen", "system", "popen", "getoutput",
                         "getstatusoutput", "runner", "run_gh"))
@@ -241,6 +244,69 @@ class SpawnSiteScanner(unittest.TestCase):
         self.assertEqual(hooks_sites('{"hooks": [{"command": "python3", "args": ["x.py"]}]}'), [])
 
 
+def _gh_on_path(mode):
+    """A temp PATH folder holding a `gh` file of `mode` (None: no file); the folder, its path and the cleanup."""
+    tmp = tempfile.TemporaryDirectory()
+    if mode is not None:
+        path = os.path.join(tmp.name, "gh")
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\nexit 0\n")
+        os.chmod(path, mode)
+    return tmp
+
+
+class WhichGh(unittest.TestCase):
+    def test_an_executable_gh_on_the_path_is_found(self):
+        with _gh_on_path(0o755) as tmp:
+            self.assertEqual(ghrun.which_gh({"PATH": tmp}), os.path.join(tmp, "gh"))
+
+    def test_no_gh_is_none(self):
+        with _gh_on_path(None) as tmp:
+            self.assertIsNone(ghrun.which_gh({"PATH": tmp}))
+
+    def test_a_non_executable_gh_is_none(self):
+        with _gh_on_path(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH) as tmp:
+            self.assertIsNone(ghrun.which_gh({"PATH": tmp}))
+
+
+class CheckGh(unittest.TestCase):
+    def check(self, which, runner):
+        out = io.StringIO()
+        with mock.patch.object(ghrun, "which_gh", return_value=which), contextlib.redirect_stdout(out):
+            prereqs.check_gh({"PATH": "/x"}, runner)
+        return out.getvalue().strip()
+
+    def test_the_probe_is_started_through_the_runner(self):
+        calls = []
+
+        def runner(argv, **kw):
+            calls.append((argv, kw))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        self.assertEqual(self.check("/x/gh", runner), "ok gh authenticated")
+        (argv, kw), = calls
+        self.assertEqual(argv, ["gh", "auth", "status"])
+        self.assertEqual(kw["timeout"], prereqs.TIMEOUT)
+        self.assertEqual(kw["env"]["GH_PROMPT_DISABLED"], "1")
+        self.assertIs(kw["stdin"], subprocess.DEVNULL)
+
+    def test_a_failed_probe_is_not_authenticated(self):
+        self.assertEqual(self.check("/x/gh", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "")),
+                         "missing gh not authenticated; run: gh auth login")
+
+    def test_a_timeout_is_reported_as_one(self):
+        def runner(argv, **kw):
+            raise subprocess.TimeoutExpired(argv, 1)
+
+        self.assertIn("timed out or could not be run", self.check("/x/gh", runner))
+
+    def test_no_gh_never_starts_a_probe(self):
+        def runner(argv, **kw):
+            raise AssertionError("started %r" % (argv,))
+
+        self.assertIn("install the GitHub CLI", self.check(None, runner))
+
+
 class CoreTree(unittest.TestCase):
     def test_file_sets_hold_their_controls(self):
         python, shell, hooks = core_files()
@@ -256,8 +322,7 @@ class CoreTree(unittest.TestCase):
 
     def test_only_the_runner_starts_gh(self):
         found = sites_outside_runner()
-        self.assertEqual(found, UNROUTED, "start gh through orchlib.ghrun; unexpected: %s" % sorted(
-            "%s %s" % pair for pair in found ^ UNROUTED))
+        self.assertEqual(found, set(), "start gh through orchlib.ghrun: %s" % sorted("%s %s" % pair for pair in found))
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 
-from . import config, pluginskills
+from . import config, ghrun, pluginskills
 
 _SEAM = os.environ.get("ORCH_PREREQ_TIMEOUT", "").strip()  # a test seam; anything but whole seconds is ignored
 TIMEOUT = 90  # `claude mcp list` health-checks every server and can be slow
@@ -55,12 +55,11 @@ def check_superset(env, plugins):
         line("n/a", "superset", "only the paradev preset needs it")
 
 
-def check_gh(env):
-    gh = shutil.which("gh", path=env.get("PATH"))
-    if not gh:
+def check_gh(env, runner=subprocess.run):
+    if not ghrun.which_gh(env):
         line("missing", "gh", "install the GitHub CLI, then run: gh auth login")
         return
-    proc = run([gh, "auth", "status"], env)
+    proc, _ = ghrun.run_gh(runner, env, ["auth", "status"], TIMEOUT)
     if proc is None:
         line("missing", "gh", "`gh auth status` timed out or could not be run; run it yourself to check")
     elif proc.returncode == 0:

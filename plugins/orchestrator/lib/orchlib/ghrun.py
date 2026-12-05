@@ -5,9 +5,15 @@ timeout, and one that decodes strictly dies on a stray byte.
 """
 from __future__ import annotations
 
+import shutil
 import subprocess
 
 NOT_FOUND = "gh not found"  # run_gh's reason when `gh` could not be started; prwatch tests for it by this name
+
+
+def which_gh(env):
+    """The path `gh` resolves to on `env`'s PATH, or None: the same PATH `run_gh`'s child is started on."""
+    return shutil.which("gh", path=env.get("PATH"))
 
 
 def run_gh(run, env, argv, timeout):
