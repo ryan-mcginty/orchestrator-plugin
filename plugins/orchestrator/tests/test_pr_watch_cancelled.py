@@ -39,6 +39,10 @@ class SupersededRunTests(unittest.TestCase):
         self.assertEqual(end[0], "GREEN")
         self.assertIn("all-total=9 all-passing=9", end[1])
 
+    def test_listing_order_does_not_matter(self):
+        k = facts_of(*reversed(fx.superseded_pr_meta()))["checks"]
+        self.assertEqual((k["total"], k["failing"], k["red"], k["all_total"]), (6, 0, [], 9))
+
     def test_cancelled_then_queued_successor_is_pending(self):
         ctxs = [check_run("pr-meta", conclusion="CANCELLED", started="2026-12-05T04:33:06Z", required=True),
                 check_run("pr-meta", status="QUEUED", conclusion=None, started=None, required=True)]
@@ -108,8 +112,15 @@ class CheckKeyTests(unittest.TestCase):
 
     def test_actions_check_and_app_check_of_one_name_stay_two(self):
         k = checks(check_run("build", workflow="CI", conclusion="FAILURE", started="2026-12-01T00:00:01Z"),
-                   check_run("build", workflow=None, conclusion="SUCCESS", started="2026-12-01T00:00:02Z"))
+                   check_run("build", workflow=None, app="github-actions", conclusion="SUCCESS",
+                             started="2026-12-01T00:00:02Z"))
         self.assertEqual((k["total"], k["failing"]), (2, 1))
+
+    def test_a_null_workflow_in_a_run_is_a_parse_fail(self):
+        node = check_run("x")
+        node["checkSuite"]["workflowRun"]["workflow"] = None
+        with self.assertRaises(prwatch.ParseFail):
+            checks(node)
 
     def test_an_absent_queried_key_is_a_parse_fail(self):
         cuts = [("checkSuite",), ("checkSuite", "app"), ("checkSuite", "app", "slug"), ("checkSuite", "workflowRun"),
@@ -133,7 +144,7 @@ class CheckKeyTests(unittest.TestCase):
 
 class QueryPinTests(unittest.TestCase):
     """No fake `gh` validates a query, so a brace moved one token passes every other test and breaks every read after
-    release. These pin the shared node text and the balance of each whole query."""
+    release. These pin the shared node text, that every query splices it in, and the balance of each whole query."""
 
     FRAGMENT = "checkSuite{app{slug} workflowRun{event workflow{databaseId name}}} isRequired(pullRequestNumber:$n)}"
 
