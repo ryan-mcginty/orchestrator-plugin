@@ -486,3 +486,22 @@ def analyse_why(command, cwd=None):
 def analyse(command, cwd=None):
     """(kept pieces, all pieces for `extra`): `analyse_why` without the reason."""
     return analyse_why(command, cwd)[:2]
+
+
+OPENER = re.compile(r"(\$\(|\(|`)")
+
+
+def open_lead_in(text):
+    """The text with a blank after every `$(`, `(` and backtick. `names-nx` wants a blank, a `/` or a line start before
+    the word nx, so a run written straight after an opener is invisible to it as it stands."""
+    return OPENER.sub(r"\1 ", text)
+
+
+def name_lines(kept):
+    """The lines handed to `names-nx`: the kept lines, then a copy of each with the blanks put in. Both go, because a
+    blank can also create an exclude match (`(nx serve`) that would drop a line holding a real run; with the originals
+    present the copy only ever adds a wait. A failure making the copies leaves today's match, the originals."""
+    try:
+        return list(kept) + [open_lead_in(k) for k in kept]
+    except Exception:
+        return list(kept)

@@ -139,7 +139,7 @@ def run(argv, text=None, timeout=None):
 
 def relevant(lane, kept, every, extra):
     if kept:
-        res = run([lane, "names-nx"], "\n".join(kept))
+        res = run([lane, "names-nx"], "\n".join(nxmatch.name_lines(kept)))
         if res.returncode == 0:
             return True
         if res.returncode != 1:

@@ -941,6 +941,52 @@ class RawReason(HookCase):
         self.assertNotIn("matched raw", plain.stderr)
 
 
+class OpenLeadIn(HookCase):
+    """`nx` directly after `$(`, a backtick or `(` is a real run: the lane's lead-in wants a blank before the word, so the
+    hook puts one there. The lane is held throughout, so a wait shows as exit 2."""
+
+    def setUp(self):
+        super().setUp()
+        self.on()
+        self.env["STUB_WAIT"] = "held"
+
+    def waits(self, cmd):
+        return self.run_hook(cmd).returncode == 2
+
+    def test_bare_nx_after_an_opener_waits(self):
+        for cmd in ("echo $(nx build web)", "x=%snx build web%s" % (BT, BT), "(nx build web)", 'echo "$(nx build web)"',
+                    "cat > o <<EOF\n$(nx build web)\nEOF", "echo hi\n(nx build web) && true", "pnpm test --tag=$(nx show projects)"):
+            self.assertTrue(self.waits(cmd), cmd)
+
+    def test_launcher_forms_wait_already(self):
+        # a blank precedes nx here, so these held before the change: controls that the bare forms are the gap
+        for cmd in ("echo $(pnpm nx build web)", "x=%spnpm nx build web%s" % (BT, BT), "(pnpm nx build web)",
+                    'echo "$(pnpm nx build web)"', "cat > o <<EOF\n$(pnpm nx build web)\nEOF"):
+            self.assertTrue(self.waits(cmd), cmd)
+
+    def test_a_word_that_only_starts_with_nx_does_not_wait(self):
+        for cmd in ("echo $(nxt build)", "sometool '(nxfoo)'", "echo $(ls nxdir)", "x=%snxrc%s" % (BT, BT)):
+            self.assertFalse(self.waits(cmd), cmd)
+
+    def test_the_blank_never_hides_a_run_behind_an_exclude(self):
+        # `(nx serve` has no lead-in today, so it does not exclude its line; with a blank it would, so both copies go to names-nx
+        for cmd in ('bash -c "pnpm nx build web && (nx serve web &)"', "pnpm nx build web --tag=$(nx mcp --version)",
+                    "pnpm nx build web --note %snx serve web --help%s" % (BT, BT),
+                    "python3 - <<'EOF'\nrun('pnpm nx build web') # (nx serve is separate)\nEOF"):
+            self.assertTrue(self.waits(cmd), cmd)
+        self.assertFalse(self.waits("echo $(pnpm nx serve web)"))  # control: a lone dev server is still excluded
+
+    def test_lead_in_failure_keeps_todays_match(self):
+        from unittest import mock
+
+        def boom(_text):
+            raise RuntimeError("lead-in bug")
+        with mock.patch.object(nxmatch, "open_lead_in", boom):
+            self.assertEqual(nxmatch.name_lines([RUN]), [RUN])
+        self.assertEqual(nxmatch.name_lines([RUN]), [RUN, RUN])  # control: unpatched, the copy is there
+        self.assertEqual(nxmatch.name_lines(["echo $(nx x)"])[1], "echo $( nx x)")
+
+
 class RefusalText(HookCase):
     def test_misread_sentence_before_the_run_advice(self):
         self.on()
