@@ -27,12 +27,17 @@ def envelope(pr):
     return {"data": {"repository": {"pullRequest": pr}}}
 
 
-def check_run(name="build", status="COMPLETED", conclusion="SUCCESS", required=False):
-    return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion, "isRequired": required}
+def check_run(name="build", status="COMPLETED", conclusion="SUCCESS", required=False, started="2026-12-01T00:00:00Z",
+              workflow="CI", event="pull_request"):
+    """`started=None` is a queued run; `workflow=None` a check from a non-Actions app (no workflowRun).
+    The shape (startedAt, checkSuite.workflowRun.{event,workflow.name}) was read live on 2026-12-05."""
+    run = None if workflow is None else {"event": event, "workflow": {"name": workflow}}
+    return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion, "isRequired": required,
+            "startedAt": started, "checkSuite": {"workflowRun": run}}
 
 
-def status_ctx(name="ci/x", state="SUCCESS", required=False):
-    return {"__typename": "StatusContext", "context": name, "state": state, "isRequired": required}
+def status_ctx(name="ci/x", state="SUCCESS", required=False, created="2026-12-01T00:00:00Z"):
+    return {"__typename": "StatusContext", "context": name, "state": state, "isRequired": required, "createdAt": created}
 
 
 def rollup(contexts, has_next=False, cursor=None, total=None):

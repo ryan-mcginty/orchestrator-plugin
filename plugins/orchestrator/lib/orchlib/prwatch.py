@@ -125,8 +125,8 @@ def need(obj, key, path):
 _QUEUE = ("mq:timelineItems(itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT,REMOVED_FROM_MERGE_QUEUE_EVENT],last:1)"
           "{nodes{__typename ... on AddedToMergeQueueEvent{createdAt} ... on RemovedFromMergeQueueEvent{createdAt}}}")
 _NO_QUEUE = "mq:timelineItems(itemTypes:[REVIEW_REQUESTED_EVENT],last:0){nodes{__typename}}"
-_NODE = ("nodes{__typename ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$n)} "
-         "... on StatusContext{context state isRequired(pullRequestNumber:$n)}}")
+_NODE = ("nodes{__typename ... on CheckRun{name status conclusion startedAt checkSuite{workflowRun{event workflow{name}}} "
+         "isRequired(pullRequestNumber:$n)} ... on StatusContext{context state createdAt isRequired(pullRequestNumber:$n)}}")
 _CORE = (
     "query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$n){"
     " state mergedAt mergeable mergeStateStatus reviewDecision headRefOid headRefName"
@@ -153,7 +153,9 @@ THREADS_QUERY = (
 
 
 class _Moved(Exception):
-    pass
+    def __init__(self, detail="head moved while paging"):
+        Exception.__init__(self, detail)
+        self.detail = detail
 
 
 def _graphql(repo, n, run, env, query, extra=()):
@@ -174,30 +176,66 @@ def _pull_request(data, path="pullRequest"):
 
 
 def _context(node, path):
+    """One context with its dedupe `key` and sort `ts`. The forge lists every run's context for a head, so a re-run or a
+    superseded run shows up beside the newer one (see `_dedupe`)."""
     typename = need(node, "__typename", path)
     if typename == "CheckRun":
-        for key in ("name", "status", "conclusion", "isRequired"):
+        for key in ("name", "status", "conclusion", "isRequired", "startedAt", "checkSuite"):
             need(node, key, path)
         concl = node["conclusion"]
         state = "red" if concl in RED else "pass" if concl in PASSING else "pend"
-        return {"name": node["name"], "state": state, "required": bool(node["isRequired"])}
+        suite = node["checkSuite"]
+        run = suite.get("workflowRun") if isinstance(suite, dict) else None  # null for a check from a non-Actions app
+        workflow = ((run.get("workflow") or {}).get("name") if isinstance(run, dict) else None) or "-"
+        event = (run.get("event") if isinstance(run, dict) else None) or "-"
+        return {"name": node["name"], "state": state, "required": bool(node["isRequired"]),
+                "key": ("run", workflow, event, node["name"]), "ts": _ts(node["startedAt"], state)}
     if typename == "StatusContext":
-        for key in ("context", "state", "isRequired"):
+        for key in ("context", "state", "isRequired", "createdAt"):
             need(node, key, path)
         st = node["state"]
         state = "red" if st in STATUS_RED else "pass" if st == "SUCCESS" else "pend"
-        return {"name": node["context"], "state": state, "required": bool(node["isRequired"])}
+        return {"name": node["context"], "state": state, "required": bool(node["isRequired"]),
+                "key": ("status", node["context"]), "ts": _ts(node["createdAt"], state)}
     raise ParseFail("%s.__typename=%s" % (path, typename))
 
 
+def _ts(started, state):
+    """Sort key of a run's age. A queued run has no start time yet and is the newest; a settled run with no start time (one
+    cancelled before it started) is the oldest, so it can't outrank the run that replaced it."""
+    if started:
+        return started
+    return "9999" if state == "pend" else ""
+
+
+def _dedupe(contexts):
+    """One context per key, the newest by `ts` (a tie keeps the later node), in the order the survivors were listed."""
+    best = {}
+    for i, c in enumerate(contexts):
+        cur = best.get(c["key"])
+        if cur is None or c["ts"] >= contexts[cur]["ts"]:
+            best[c["key"]] = i
+    keep = set(best.values())
+    return [c for i, c in enumerate(contexts) if i in keep]
+
+
 def _checks(contexts):
+    """Counts for the required contexts when any exist (kind `required`), else for all; `all_*` always cover every
+    deduplicated context, required or not (what a CI wait and check-in judge)."""
+    contexts = _dedupe(contexts)
+    states = [c["state"] for c in contexts]
+    ordered = [c for c in contexts if c["required"]] + [c for c in contexts if not c["required"]]
+    all_part = {"all_total": len(contexts), "all_passing": states.count("pass"), "all_pending": states.count("pend"),
+                "all_failing": states.count("red"), "all_red": [c["name"] for c in ordered if c["state"] == "red"],
+                "all_pend": [c["name"] for c in ordered if c["state"] == "pend"],
+                "all_names": sorted((c["name"], c["state"]) for c in contexts)}
     if not contexts:
-        return {"kind": "none", "total": 0, "passing": 0, "pending": 0, "failing": 0, "red": []}
+        return dict({"kind": "none", "total": 0, "passing": 0, "pending": 0, "failing": 0, "red": []}, **all_part)
     required = [c for c in contexts if c["required"]]
     kind, counted = ("required", required) if required else ("all", contexts)
-    return {"kind": kind, "total": len(counted), "passing": sum(c["state"] == "pass" for c in counted),
-            "pending": sum(c["state"] == "pend" for c in counted), "failing": sum(c["state"] == "red" for c in counted),
-            "red": [c["name"] for c in counted if c["state"] == "red"]}
+    return dict({"kind": kind, "total": len(counted), "passing": sum(c["state"] == "pass" for c in counted),
+                 "pending": sum(c["state"] == "pend" for c in counted), "failing": sum(c["state"] == "red" for c in counted),
+                 "red": [c["name"] for c in counted if c["state"] == "red"]}, **all_part)
 
 
 def _page_info(conn, path):
@@ -231,6 +269,8 @@ def _read_once(repo, n, run, env, with_queue):
         raise ParseFail("pullRequest.head.nodes[0]")
     commit = need(hn[0], "commit", p + ".head.nodes[0]")
     roll = need(commit, "statusCheckRollup", p + ".head.nodes[0].commit")
+    if need(commit, "oid", p + ".head.nodes[0].commit") != head:
+        raise _Moved("head commit is not the PR head yet")  # another commit's rollup would read as this head's checks
     contexts = []
     if roll is not None:
         conn = need(roll, "contexts", p + ".statusCheckRollup")
@@ -301,8 +341,8 @@ def read_core(repo, n, run, env=None, with_queue=True):
     except _Moved:
         try:
             return _read_once(repo, n, run, env, with_queue)
-        except _Moved:
-            raise GhFail("head moved while paging")
+        except _Moved as again:
+            raise GhFail(again.detail)
 
 
 # --- review facts and when the head arrived -------------------------------------------------------------------------
@@ -560,6 +600,7 @@ def render(repo, n, facts, ev, want_head, view):
               ("mergeable", facts["mergeable_read"]), ("mss", facts["merge_state"]),
               ("base", (facts["base_tip"] or "gone")[:7]), ("checks", k["kind"]), ("total", k["total"]),
               ("passing", k["passing"]), ("pending", k["pending"]), ("failing", k["failing"]), ("red", red_text),
+              ("all-total", k["all_total"]), ("all-pending", k["all_pending"]), ("all-failing", k["all_failing"]),
               ("unresolved", facts["unresolved"]), ("queue", queue)]
     fields = [(a, str(b)) for a, b in fields]
     bl = view["baseline"]
