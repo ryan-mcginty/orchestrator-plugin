@@ -21,7 +21,7 @@ SEAT_SECTIONS = [
     ("Blocked", "What is blocked, on what, and who owns the unblock. Write None if nothing is."),
     ("Rulings settled", "Each ruling with its reason. Do not reopen."),
     ("Dead ends", "Dead ends and disproved premises, your own and anyone else's, attributed."),
-    ("Traps", "Each trap keyed to the trigger that should make someone read it; mechanisms a successor would rediscover. A trap that asserts a fact that can change (access, a quota, a version) is stamped like State."),
+    ("Traps", "Each trap keyed to the trigger that should make someone read it; mechanisms a successor would rediscover. A trap that asserts a fact that can change (access, a quota, a version) is stamped like State (the command that read it and when, plus the access stamp for an access claim)."),
     ("Canonical sources", "Absolute paths to the sources to read, noting which are stale or read on demand only."),
     ("Only copies", "What in the workspace was the only copy, where it was copied, and how the copy was verified."),
     ("In flight", "Anything running or pending that a successor would have to re-derive. Write None if nothing is."),

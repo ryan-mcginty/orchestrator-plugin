@@ -382,11 +382,11 @@ moment it starts. It contains:
     standing rules and `CLAUDE.md` before you send it: a seat that must pick between the two either obeys the wrong
     one or stops.
 17. **For research, where the evidence goes and how it is gathered.** Name one absolute evidence directory outside
-    the worktree (a worktree copy dies at archive). The seat writes evidence to it as it is gathered, not at the end:
+    the worktree and the records folder, somewhere that survives a reboot (a worktree copy dies at archive). The seat writes evidence to it as it is gathered, not at the end:
     each command's output is redirected to a file, and each inventory is written by the subagent that made it, so the
     seat's window holds paths and counts. Each evidence file carries its deriving command, the tree and SHA (or the
-    account and principal) and when it ran, and quotes are grep-verified before the stretch's boundary
-    (§ Adjudicating). Item 10 stays about your window; this one is about the seat's, and it is what lets a successor
+    account and principal) and when it ran, and the seat grep-verifies each quote and line number before
+    the stretch's boundary (`orchestrated-seat` § Subagent selection). Item 10 is about your window; this one is about the seat's, and it is what lets a successor
     write the deliverable from files without re-reading the trees (§ Planning the clear).
 
 When your partner settles a ruling that a live dispatch calls pending, correct the dispatch file (one home per fact)
@@ -607,13 +607,14 @@ the rushed continuation that omits the dead ends; deciding early is what makes a
   spends more on re-seating than on work.
 - **Research that spans several repos or accounts is sized as two stretches,** because its reading is wide, its
   evidence bulky and a review's report adds one more thing to fold. The first dispatch caps at "evidence on disk;
-  report paths and counts; stop" (§ Dispatching item 17). At that report, continue the same
-  session when no seam notice has fired in it, and re-seat when one has (the normal protocol: the continuation carries
-  the dead ends and negative results with their controls). Either way the second stretch has its own dispatch or
-  override. It produces a written analysis and a plan draft or plan edits you adjudicate; planning judgement stays
-  yours (§ The boundary). Size the review's report and its fold inside it, and where a seat's seam notice has fired,
-  replace it when the review's report is on disk and unread, before the fold, as you would yourself (above). A
-  single-repo stretch that fits the working room stays one stretch: a cut too small costs more than it saves.
+  report paths and counts and whether a seam notice has fired; stop" (§ Dispatching, item 17). At that report,
+  continue the same session when no seam notice has fired in it, and re-seat when one has (the normal protocol: the
+  continuation carries the dead ends and negative results with their controls). Either way the second stretch has its
+  own dispatch (an override on the continuation when the seat was re-seated, § Retiring a seat). It produces a written
+  analysis, and a plan draft or plan edits you adjudicate; planning judgement stays yours (§ The boundary). Size the
+  review's report and its fold inside it. A notice that fires before the review runs is the normal protocol at the next
+  boundary, and the successor launches the review; one that fires with the review's report on disk and unread replaces
+  the seat before the fold, as with your own seams (Your own planning seams, above). A single-repo stretch that fits the working room stays one stretch: a cut too small costs more than it saves.
 - **When a seat stops, read why before calling it a seam.** Look at its terminal for a usage-limit banner. A seat
   stopped by the usage limit keeps its context and resumes at the reset; it needs no re-seat. Calling a usage stop a
   seam throws away a loaded context. **A usage-limit banner can be stale:** confirm with recent activity (new output,

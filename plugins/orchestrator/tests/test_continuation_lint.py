@@ -384,6 +384,8 @@ class SizeWarningTests(LintCase):
             self.assertIn("positive control for a no-access claim", hint["State"])
             self.assertIn("stamped like State", hint["Traps"])
             for text in hint.values():
+                self.assertNotIn("\n", text)
+                self.assertEqual(continuation.absolute_paths(text), [])
                 self.assertNotIn(">", text.replace("<records>", ""))
 
     def test_template_hints_name_history(self):
