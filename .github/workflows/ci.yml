@@ -5,7 +5,9 @@
 # - top-level permissions are read-only, and no secret or write permission reaches a job that can run on a pull
 #   request: only the `release` job names the environment `release` and reads its secret;
 # - every `uses:` is pinned to a full commit SHA, with its tag in a trailing comment;
-# - every `run:` step starts with `set -eu`.
+# - every `run:` step starts with `set -eu`;
+# - a pull request into the default branch that changes only top-level or docs/ Markdown skips the macOS and acceptance
+#   jobs (`changes` decides, tools/ci-classify.py holds the rule); the Linux jobs, leak and pr-meta always run.
 # Public patterns only: the private leak patterns never reach CI (CLAUDE.md, Leak check).
 name: CI
 
@@ -22,6 +24,57 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Decides whether this pull request changes only Markdown that no macOS or acceptance job needs to see. The heavy jobs
+  # (unit-macos, lane-macos, acceptance) read its output. Fail closed: anything but a clear `true` leaves them running,
+  # and a failed `changes` leaves the output empty, which is not `true`. A failed `changes` on a push skips `release`
+  # (it needs this job): re-run it.
+  # This job's own checkout is the pull request's, so a pull request that edits the classifier or this file could
+  # classify itself; the guard below keeps any change under .github/ or tools/ on the full path.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+    steps:
+      # Two commits deep: on a pull request the checkout is the merge commit, HEAD^1 the base tip, HEAD^2 the PR head.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: classify
+        name: Classify the change
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          verdict=false
+          if [ "$EVENT" != pull_request ]; then
+            echo "classify: false: not a pull request" >&2
+          elif ! p2=$(git rev-parse -q --verify 'HEAD^2'); then
+            echo "classify: false: HEAD is not a merge commit" >&2
+          elif [ "$p2" != "$HEAD_SHA" ]; then
+            echo "classify: false: HEAD^2 is not the pull request head" >&2
+          elif ! git diff --raw -z --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/raw-diff"; then
+            echo "classify: false: git diff failed" >&2
+          elif ! git diff -z --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/names"; then
+            echo "classify: false: git diff failed" >&2
+          else
+            guard=0
+            grep -zqE '^(\.github|tools)/' "$RUNNER_TEMP/names" || guard=$?
+            if [ "$guard" != 1 ]; then
+              echo "classify: false: the change touches .github/ or tools/ (or the guard could not read it)" >&2
+            else
+              verdict=$(python3 tools/ci-classify.py "$RUNNER_TEMP/raw-diff" "$BASE_REF" "$DEFAULT_BRANCH" "$EVENT") || verdict=false
+            fi
+          fi
+          case "$verdict" in
+            true) echo "docs_only=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "docs_only=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
   unit-linux:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -61,7 +114,10 @@ jobs:
           set -eu
           sh tools/ci-suites.sh
 
+  # Skipped on a Markdown-only pull request (see `changes`).
   unit-macos:
+    needs: [changes]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true') }}
     # Pinned, not macos-latest: the image moves, and setup-python's arm64 3.9 builds stop at 3.9.13.
     runs-on: macos-26
     timeout-minutes: 30
@@ -85,7 +141,7 @@ jobs:
           sh tools/ci-suites.sh
 
   # The lane suite on its own job, so it runs beside the unit suite instead of after it, which shortens the longest
-  # job. Not a required check until the ruleset lists it.
+  # job.
   lane-linux:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -117,8 +173,10 @@ jobs:
           set -eu
           sh tools/ci-suites.sh
 
-  # The lane suite on its own job, beside unit-macos (see lane-linux). Not a required check until the ruleset lists it.
+  # The lane suite on its own job, beside unit-macos (see lane-linux).
   lane-macos:
+    needs: [changes]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true') }}
     # Pinned, not macos-latest: the image moves, and setup-python's arm64 3.9 builds stop at 3.9.13.
     runs-on: macos-26
     timeout-minutes: 15
@@ -160,6 +218,8 @@ jobs:
   # The install-and-validate checks of tools/acceptance.sh, without the checks that start a real session (those need a
   # login and spend usage; no credential is configured here). Not a required check.
   acceptance:
+    needs: [changes]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: python:3.9-slim
@@ -204,7 +264,7 @@ jobs:
   # RELEASE_DRY_RUN (an environment variable, set to `true` before the first landing): release.py logs the plan and
   # pushes nothing, creates no tag. It reaches release.py as the `env:` entry of the step below.
   release:
-    needs: [unit-linux, unit-macos, lane-linux, lane-macos, leak, acceptance]
+    needs: [changes, unit-linux, unit-macos, lane-linux, lane-macos, leak, acceptance]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork
     runs-on: ubuntu-latest
     timeout-minutes: 15
