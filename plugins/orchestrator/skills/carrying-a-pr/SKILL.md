@@ -1,6 +1,6 @@
 ---
 name: carrying-a-pr
-description: Use when opening a pull request or carrying one to ready-to-merge - a review lands, a review bot leaves threads, another round of nits arrives after you pushed a fix, threads are unresolved, GitHub reports BLOCKED, DIRTY or BEHIND with green checks, the branch needs rebasing onto the tip of the default branch, a rebase stops on a conflict, or you are about to overwrite a PR description.
+description: Use when opening a pull request or carrying one to ready-to-merge - a review lands, a review bot leaves threads, another round of nits arrives after you pushed a fix, threads are unresolved, the forge reports BLOCKED, DIRTY or BEHIND (GitHub's merge states) with green checks, the branch needs rebasing onto the tip of the default branch, a rebase stops on a conflict, or you are about to overwrite a PR description.
 ---
 
 # Carrying a PR

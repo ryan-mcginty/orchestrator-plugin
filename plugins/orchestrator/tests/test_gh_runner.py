@@ -5,7 +5,7 @@ does not track are not seen, and the preset plugins are not scanned.
 Python files (AST walk, outside `ghrun.py`):
   gh-const    a string constant exactly `gh`, or one whose last path segment is `gh` / `gh.exe`. It catches a name held in a
               variable, an env default, a `which` lookup, a wrapper argv (`env`, `sh -c`) and a spawn call. The one
-              allowance is a display row, `line(status, "gh", hint)`, in the two prereqs files.
+              allowance is a display row, `line(status, "gh", hint)`, in `lib/orchlib/prereqs.py`.
   gh-cmdline  a longer command string that holds `gh`, as a literal part (constant, f-string piece, side of `%` or `+`) of
               a call that starts a process (a name in PROC_NAMES, `exec*`, `spawn*`, `posix_spawn*`, `shell=True`, or a
               `-c` argument). A constant gh-const already reports is not reported twice. A message that mentions `gh`
@@ -13,7 +13,9 @@ Python files (AST walk, outside `ghrun.py`):
 Shell files and `hooks.json`: a command-position `gh`, an assignment of `gh`, a `command -v gh` style lookup, or either
 inside a `-c` string. A message that only mentions the tool (`echo "needs gh installed"`) is not a hit.
 
-Not caught: `timeout 5 gh x`, a quoted message holding `; gh`, a callee outside PROC_NAMES that takes a command string.
+Not caught: a command held in a variable and run later (`cmd = "gh pr list"; os.system(cmd)`), a bytes literal, a shell
+wrapper with options (`env -i gh x`, `nice gh x`, `timeout 5 gh x`), a quoted message holding `; gh`, a callee outside
+PROC_NAMES that takes a command string.
 """
 import ast
 import contextlib
@@ -37,8 +39,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
 from orchlib import ghrun, prereqs  # the lib path is inserted just above
 CORE = "plugins/orchestrator/"
 RUNNER = "plugins/orchestrator/lib/orchlib/ghrun.py"
-# Files whose display rows `line(status, "gh", hint)` name the tool, not a program to start.
-LINE_ROW_FILES = ("plugins/orchestrator/bin/orch-prereqs", "plugins/orchestrator/lib/orchlib/prereqs.py")
+# The file whose display rows `line(status, "gh", hint)` name the tool, not a program to start.
+LINE_ROW_FILES = ("plugins/orchestrator/lib/orchlib/prereqs.py",)
 
 
 PROC_NAMES = frozenset(("run", "call", "check_call", "check_output", "Popen", "system", "popen", "getoutput",
@@ -185,8 +187,8 @@ PLANTED_PYTHON = [
     'subprocess.run(["gh", "pr", "view", "1"])',
     'runner(("gh", "api", "x"))',
     'os.execvp("gh", ["gh", "auth"])',
-    'proc = runner(["gh", "pr", "view", str(number), "--repo", repo], **_pipe(30))',  # the old check-in call
-    'gh = shutil.which("gh", path=env.get("PATH"))',  # the old prereqs lookup
+    'proc = runner(["gh", "pr", "view", str(number), "--repo", repo], **_pipe(30))',  # a runner call with a literal gh argv
+    'gh = shutil.which("gh", path=env.get("PATH"))',  # a PATH lookup of gh
     'x = "/usr/local/bin/gh"',
 ]
 CLEAN_PYTHON = [

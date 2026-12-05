@@ -1336,8 +1336,8 @@ class PrTests(World):
                 self.assertIn("pr " + H + "1 unknown gh failed", line)
 
     def test_pr_unarmed_head_read_under_forced_colour(self):
-        """A real child prints the plain head whatever the environment (as gh 2.105.0 does for a scalar -q read, measured):
-        the parsed head is unchanged under GH_FORCE_TTY and CLICOLOR_FORCE, now that the call carries NO_COLOR."""
+        """The parsed head is the plain value under GH_FORCE_TTY and CLICOLOR_FORCE: a real child prints the plain head
+        whatever the environment, as gh does for a scalar `-q` read, and the call sets NO_COLOR itself."""
         fake = os.path.join(self.tmp, "headbin")
         os.makedirs(fake)
         with open(os.path.join(fake, "gh"), "w") as fh:

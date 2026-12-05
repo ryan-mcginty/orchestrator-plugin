@@ -12,7 +12,8 @@ NOT_FOUND = "gh not found"  # run_gh's reason when `gh` could not be started; pr
 
 
 def which_gh(env):
-    """The path `gh` resolves to on `env`'s PATH, or None: the same PATH `run_gh`'s child is started on."""
+    """The path `gh` resolves to on `env`'s PATH, or None. `run_gh` starts `gh` by name and subprocess resolves a bare
+    name on the PATH of the `env` it is given, so the two agree when `env` carries a PATH."""
     return shutil.which("gh", path=env.get("PATH"))
 
 
