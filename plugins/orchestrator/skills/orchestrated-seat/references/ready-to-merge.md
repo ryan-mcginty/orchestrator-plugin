@@ -6,8 +6,9 @@ PR in your own session.
 
 ## Ready to merge
 
-- **The PR skill's wait for a review pinned to your head SHA runs as a background task with a deadline,** not a
-  foreground loop that burns context and blocks.
+- **The PR skill's waits (the checks on your head, then a review pinned to your head SHA) each run as a background
+  task with a deadline,** not a foreground loop that burns context and blocks. The CI wait is `orch-pr-watch ...
+  --watch --until green` (`carrying-a-pr` § Never wait on merge state); the plain `--watch` never ends on green.
 - **A push makes every reading before it stale.** Whether it also buys a new review depends on the review channel:
   an automatic reviewer reviews each push; an on-demand one reviews only what you request, so a push after a request
   makes that review stale and nothing new arrives until you request again. **Never wait on a review nobody

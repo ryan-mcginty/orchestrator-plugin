@@ -335,7 +335,9 @@ moment it starts. It contains:
    of your largest avoidable costs.
 4. **The skills to run, by name, in full.** Naming a skill authorises its whole step list; exclude steps by name if
    you mean to. An "AUTHORISED: x, y, z" list reads as exhaustive, so the seat skips every skill step not on it.
-5. **The whole chain pre-authorised.** If the work ends in a push or a PR, authorise it in the same message.
+5. **The whole chain pre-authorised.** If the work ends in a push or a PR, authorise it in the same message. Where a
+   seat must wait for CI, name `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch --until green
+   --max-minutes <n>`: the plain `--watch` never ends on green.
 6. **The seat model** and the models for its subagents (§ The seat's model), and **where the slice ends**.
 7. **Evidence, not conclusions:** paths, `file:line`, settled rulings and derived identifiers, each marked verified or
    assumed. A conclusion can't be checked, and an assumption passed as fact gets built on. Give one absolute path, not

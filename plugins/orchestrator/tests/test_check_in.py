@@ -1239,6 +1239,63 @@ class PrTests(World):
         self.assertTrue(line.startswith("pr " + H + "1 armed=aaaaaaa ok watch=unrecorded"), line)
         self.assertEqual(code, 0)
 
+    def store1(self):
+        return prwatchstate.Store(os.path.join(self.records, "watch"), self.records, fx.REPO, 1)
+
+    def test_green_unreported_flags_a_settled_green_pr_with_no_watcher(self):
+        self.pr(1)
+        lines, code = self.run_check()
+        line = self.pr_line(lines)
+        self.assertIn("green-unreported", flags_of(line))
+        self.assertIn("[green-unreported]", line)
+        self.assertEqual(code, 1)
+
+    def test_green_unreported_not_when_armed_on_the_head(self):  # arming is the ready report
+        self.pr(1)
+        self.arm()
+        self.assertNotIn("green-unreported", flags_of(self.pr_line(self.run_check()[0])))
+
+    def test_green_unreported_not_when_armed_on_another_head(self):  # the head moved: the HEAD trigger flags it instead
+        self.pr(1)
+        self.arm(head=fx.OLD)
+        line = self.pr_line(self.run_check()[0])
+        self.assertNotIn("green-unreported", flags_of(line))
+        self.assertIn("trigger", flags_of(line))
+
+    def test_green_unreported_not_when_ready_or_pending_or_red(self):
+        self.pr(1, ready="yes")
+        self.assertNotIn("green-unreported", flags_of(self.pr_line(self.run_check()[0])))
+        for contexts in ([check_run("req", required=True), check_run("acceptance", status="IN_PROGRESS", conclusion=None)],
+                         [check_run("a", conclusion="FAILURE")], []):
+            self.roster_lines = [l for l in self.roster_lines if not l.startswith("pr ")]
+            self.pr(1)
+            self.gh_core(contexts=contexts)
+            self.assertNotIn("green-unreported", flags_of(self.pr_line(self.run_check()[0])), contexts)
+
+    def test_green_unreported_not_while_a_watcher_of_any_mode_runs(self):
+        self.pr(1)
+        for mode in ("green", "review", "any"):
+            self.store1().watch_started(os.getpid(), fx.HEAD, self.now - 60, self.now + 600, mode)
+            self.assertNotIn("green-unreported", flags_of(self.pr_line(self.run_check()[0])), mode)
+
+    def test_green_unreported_not_from_a_stale_read_after_a_failed_one(self):
+        self.pr(1)
+        self.run_check()  # a good read: the fields are stored
+        script = fx.default_script()
+        script["core"] = [{"_fail": {"rc": 1, "stdout": "", "stderr": "gh: boom"}}]
+        self.set_gh(script)
+        line = self.pr_line(self.run_check()[0])
+        self.assertNotIn("green-unreported", flags_of(line))
+        self.assertIn("pr-fail", flags_of(line))
+
+    def test_ready_pr_is_unwatched_under_a_green_or_review_wait(self):
+        self.pr(1, ready="yes")
+        self.arm()
+        self.store1().watch_started(os.getpid(), fx.HEAD, self.now - 60, self.now + 600, "green")
+        self.assertIn("ready-unwatched", flags_of(self.pr_line(self.run_check()[0])))
+        self.store1().watch_started(os.getpid(), fx.HEAD, self.now - 60, self.now + 600, "any")
+        self.assertNotIn("ready-unwatched", flags_of(self.pr_line(self.run_check()[0])))
+
     def test_pr_unarmed_ready_flags(self):
         self.pr(1, ready="yes")
         lines, code = self.run_check()
@@ -1270,6 +1327,7 @@ class PrTests(World):
         self.assertIn("bang", flags_of(line))
 
     def test_pr_baseline_none_flags_only_when_ready(self):
+        self.gh_core(contexts=[check_run("slow", status="IN_PROGRESS", conclusion=None)])  # green would flag green-unreported
         self.pr(1, ready="no")
         lines, code = self.run_check()
         line = self.pr_line(lines)

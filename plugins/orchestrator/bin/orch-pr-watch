@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 """orch-pr-watch <N> --head <sha> [--repo <owner/repo>] [--dir <records> | --state-dir <dir>] [--data-dir <dir>]
                  [--reader <name>] [--reviewer <login-prefix>] [--arm | --rearm]
-                 [--watch [--interval 90] [--max-minutes 720] [--max-gh-fails 10] [--until any|review]]
+                 [--watch [--interval 90] [--max-minutes <720, 60 for green>] [--max-gh-fails 10]
+                  [--until any|review|green] [--min-checks <n>]]
 
 Read one GitHub PR and print facts pinned to a head: state, trusted mergeability, checks, threads, the newest
 non-author review with when the head arrived, the merge queue, and level-based triggers against an explicit baseline.
 It prints; it never acts and never says "ready": the reader judges. Exit 0 when the read completed (triggers are on
 the lines), 4 when it did not (GH-FAIL or PARSE-FAIL), 2 on usage or a state-home error.
 
-`--watch` is a seat's post-readiness watcher: it reads every --interval seconds and ends on the first trigger (or,
-with `--until review`, on a review of the head). Its last line is `PR-WATCH <repo>#<N> <TRIGGER> <detail> at=<time>` and
-its exit code names the trigger: MERGED 10, CONFLICT 11, REVIEW 12, CHECK 13, EJECTED 14, CLOSED 15, HEAD 16,
-TIMEOUT 20, PARSE-FAIL 30, GH-FAIL 31, usage or refusal 2; stopped by a signal 143/130/129.
+`--watch` reads every --interval seconds and ends on a trigger. Which mode to use: `--watch --until green` waits for CI
+on a head (GREEN when every check context settled and passed, CHECK when settled with a red, NO-CHECKS when none ever
+appeared); `--watch --until review` waits for a review of the head; plain `--watch` (`--until any`) is the
+post-readiness watcher and never ends on green. One watcher per PR at a time. Its last line is
+`PR-WATCH <repo>#<N> <TRIGGER> <detail> at=<time>` and its exit code names the trigger: MERGED 10, CONFLICT 11,
+REVIEW 12, CHECK 13, EJECTED 14, CLOSED 15, HEAD 16, GREEN 17, NO-CHECKS 18, TIMEOUT 20, PARSE-FAIL 30, GH-FAIL 31,
+usage or refusal 2; stopped by a signal 143/130/129. The default deadline is 720 minutes (60 for green).
 A permanent `gh` failure (bad credentials, no access) ends the watch at once with `GH-FAIL permanent: ...`; other `gh`
-failures are retried with backoff up to `--max-gh-fails`.
+failures are retried with backoff (capped at 300 s) up to `--max-gh-fails`; past the deadline a failing `gh` ends TIMEOUT.
 
 State (baseline, each reader's last read, the watcher's record) and a log of every printed line live under
 `<--dir>/watch/`, else `--state-dir`, else the plugin data dir's `pr-watch/` (see `orch-resume-pointer` for the order).
@@ -31,7 +35,7 @@ sys.path.insert(0, os.path.join(ROOT, "lib"))
 
 from orchlib import prwatch, prwatchstate, repoid
 
-TEST_PREFIX = "ORCH_PR_WATCH_TEST_"  # test-only hooks: SPACING, QUEUE_WAIT, NOW (seconds)
+TEST_PREFIX = "ORCH_PR_WATCH_TEST_"  # test-only hooks: SPACING, QUEUE_WAIT, NOW, SETTLE, BLOCKED_HOLD, NO_CHECKS_WAIT (seconds), MAX_READS
 
 
 def hook(name, cast=float):
@@ -60,9 +64,13 @@ def build_parser():
     watch = p.add_argument_group("watch")
     watch.add_argument("--watch", action="store_true")
     watch.add_argument("--interval", type=int, default=90)
-    watch.add_argument("--max-minutes", type=float, default=720)
+    watch.add_argument("--max-minutes", type=float, default=None, help="the deadline (default 720; 60 for --until green)")
     watch.add_argument("--max-gh-fails", type=int, default=10)
-    watch.add_argument("--until", choices=("any", "review"), default="any")
+    watch.add_argument("--until", choices=("any", "review", "green"), default="any",
+                       help="any: the post-readiness watch (ends on a trigger, never on green); review: wait for a review "
+                            "of the head; green: wait for CI on the head (GREEN 17, CHECK 13, NO-CHECKS 18)")
+    watch.add_argument("--min-checks", type=int, default=None,
+                       help="--until green: GREEN needs at least this many deduplicated check contexts")
     return p
 
 
@@ -171,11 +179,10 @@ def fail_line(ctx, exc):
     return "PR %s#%d %s %s" % (ctx.repo, ctx.n, kind, prwatch.clean(exc.detail, 200))
 
 
-EXIT = {"MERGED": 10, "CONFLICT": 11, "REVIEW": 12, "CHECK": 13, "EJECTED": 14, "CLOSED": 15, "HEAD": 16,
-        "TIMEOUT": 20, "PARSE-FAIL": 30, "GH-FAIL": 31}
+EXIT = {"MERGED": 10, "CONFLICT": 11, "REVIEW": 12, "CHECK": 13, "EJECTED": 14, "CLOSED": 15, "HEAD": 16, "GREEN": 17,
+        "NO-CHECKS": 18, "TIMEOUT": 20, "PARSE-FAIL": 30, "GH-FAIL": 31}
 TERMINAL = ("MERGED", "CLOSED")
 GRACE = 240  # a read may wait 60 s for mergeability and three 30 s `gh` timeouts: the heartbeat's margin
-GATES = {"review": ("MERGED", "CLOSED", "HEAD")}
 
 
 class Stop(Exception):
@@ -194,11 +201,6 @@ def watch_line(ctx, name, detail, now):
     return "PR-WATCH %s#%d %s %s at=%s" % (ctx.repo, ctx.n, name, detail, prwatchstate.iso(now))
 
 
-def review_end(facts):
-    rf = facts["review"]
-    return "review %s@%s submitted=%s" % (prwatch.clean(rf["login"]), rf["commit"], rf["submitted"])
-
-
 def watch(ctx):
     args, store = ctx.args, ctx.store
     reader = args.reader or "watch"
@@ -208,7 +210,8 @@ def watch(ctx):
     state = store.load()
     rec = state["watch"]
     if rec and not rec["exited"] and prwatchstate.pid_alive(rec["pid"]) and now <= prwatchstate.epoch(rec["next_due"]):
-        return die("a watcher is already running for this PR (pid %d)" % rec["pid"])
+        return die("a watcher is already running for this PR (pid %d, head %s, mode %s)"
+                   % (rec["pid"], (rec.get("head") or "?")[:7], rec.get("until") or "any"))
     if args.until == "any" and not arm_mode:
         bl = state["baseline"]
         if not bl or not prwatch.same_head(bl["head"], ctx.head):
@@ -216,13 +219,15 @@ def watch(ctx):
     for sig, code in ((signal.SIGTERM, 143), (signal.SIGINT, 130), (signal.SIGHUP, 129)):
         signal.signal(sig, _stop(code))
     deadline = now + args.max_minutes * 60
+    cfg = prwatch.wait_config(args.min_checks, hook("SETTLE"), hook("BLOCKED_HOLD"), hook("NO_CHECKS_WAIT"))
+    wait_state = prwatch.new_wait_state()
     max_reads = hook("MAX_READS", int)
     code, trigger = 2, "STOPPED"
     fails = reads = 0
     confirming = False  # a permanent failure after a good read was seen once and is being confirmed
     first, armed_done, mergeable_at = True, False, None
     try:
-        prev = store.watch_started(pid, ctx.head, now, now + GRACE)
+        prev = store.watch_started(pid, ctx.head, now, now + GRACE, args.until)
         prev_watch = None
         if prev:
             text, _ = prwatchstate.watch_view(prev, now, prwatchstate.pid_alive(prev["pid"]))
@@ -243,7 +248,12 @@ def watch(ctx):
                     trigger, code = "GH-FAIL", EXIT["GH-FAIL"]
                     break
                 confirming = perm
-                wait = min(args.interval * 2 ** (1 if perm else min(fails, 5)), 600)
+                if clock() >= deadline:
+                    emit(ctx, [watch_line(ctx, "TIMEOUT", "deadline passed while gh was failing: %s"
+                                          % prwatch.clean(exc.detail, 200), clock())], clock())
+                    trigger, code = "TIMEOUT", EXIT["TIMEOUT"]
+                    break
+                wait = prwatch.retry_wait(args.interval, fails, perm, deadline - clock())
                 emit(ctx, ["PR-WATCH %s#%d RETRY %d/%d %s%s in %ds" % (ctx.repo, ctx.n, fails, args.max_gh_fails,
                                                                       "confirm " if perm else "",
                                                                       prwatch.clean(exc.detail, 200), wait)], clock())
@@ -264,17 +274,10 @@ def watch(ctx):
             armed_done = armed_done or out["armed"] or bool(arm_mode)
             facts, ev = out["facts"], out["ev"]
             mergeable_at = out["now"] if facts["mergeable_read"] == "MERGEABLE" else None
-            end = None
-            if args.until == "review":
-                names = [t for t in ev["triggers"] if t[0] in GATES["review"]]
-                if names:
-                    end = names[0]
-                elif facts["head_arrived"] is None:
-                    end = ("CANNOT-PIN", "head-arrived unknown: the wait can't be pinned to this head")
-                elif facts["of_head"]:
-                    end = ("REVIEW", review_end(facts))
-            elif ev["triggers"]:
-                end = ev["triggers"][0]
+            end = prwatch.watch_end(args.until, facts, ev, ctx.head, wait_state, out["now"], cfg)
+            note = prwatch.any_start_note(args.until, facts) if first else None
+            if note:
+                out["lines"].append(note)
             shown = out["lines"] if first or end else [l for l in out["lines"] if l.startswith("CHANGE")]
             if end:
                 shown = shown + [watch_line(ctx, end[0], end[1], out["now"])]
@@ -285,7 +288,8 @@ def watch(ctx):
                 code = 2 if end[0] == "CANNOT-PIN" else EXIT[end[0]]
                 break
             if clock() >= deadline or (max_reads is not None and reads >= max_reads):
-                emit(ctx, [watch_line(ctx, "TIMEOUT", "no trigger in %d reads" % reads, clock())], clock())
+                emit(ctx, [watch_line(ctx, "TIMEOUT", prwatch.timeout_detail(args.until, facts, wait_state, ctx.head, reads,
+                                                                    cfg["min_checks"]), clock())], clock())
                 trigger, code = "TIMEOUT", EXIT["TIMEOUT"]
                 break
             store.heartbeat(pid, clock(), clock() + args.interval + GRACE)
@@ -308,8 +312,16 @@ def main(argv):
     args.head = args.head.lower()
     if args.number < 1:
         return die("the PR number must be positive")
+    if args.max_minutes is None:
+        args.max_minutes = prwatch.default_max_minutes(args.until)
     if args.interval < 0 or args.max_gh_fails < 1 or args.max_minutes < 0:
         return die("--interval and --max-minutes must not be negative, --max-gh-fails must be at least 1")
+    if args.until != "any" and not args.watch:
+        return die("--until needs --watch")
+    if args.until != "any" and (args.arm or args.rearm):
+        return die("--arm and --rearm belong to the post-readiness watch (--until any), not --until %s" % args.until)
+    if args.min_checks is not None and (args.until != "green" or args.min_checks < 1):
+        return die("--min-checks is for --until green and must be at least 1")
     if not re.match(r"^[0-9a-f]{7,40}$", args.head):
         return die("--head must be 7 to 40 hex characters")
     repo, problem = resolve_repo(args)
