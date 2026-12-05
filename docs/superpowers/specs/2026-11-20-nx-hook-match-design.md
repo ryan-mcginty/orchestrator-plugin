@@ -164,13 +164,14 @@ target, a write in a call that changes directory, `core.hooksPath` in the text, 
 convention, a later piece naming a written file or folder, an error in the match pass). A call judged on its own text
 adds no line.
 
-### The lead-in after a substitution opener
+### The lead-in after an opener or a quote
 
 `names-nx` needs a line start, a blank or a `/` before the word nx, so `nx` written straight after `$(`, a backtick or
-`(` was invisible. The hook hands `names-nx` each kept line and a copy with a blank after every opener (the copy alone
+`(`, or a double quote, single quote or backslash (`bash -c "nx build"`), was invisible. The hook hands `names-nx` each
+kept line and a copy with a blank after every such character (the copy alone
 could create an exclude match, `(nx serve`, that hides a real run on its line). The lane's own definition is not
-widened: it also builds the process match, where a wider lead-in would change who holds the lane. Not covered: nx
-straight after a quote or a backslash.
+widened: it also builds the process match, where a wider lead-in would change who holds the lane. A quoted mention in
+a program off the data list now waits (a false wait, accepted: it only waits); a data program's piece is dropped first.
 
 ### `orch-notify`
 

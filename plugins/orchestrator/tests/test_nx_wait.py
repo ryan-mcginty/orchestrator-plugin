@@ -960,6 +960,17 @@ class OpenLeadIn(HookCase):
                     "cat > o <<EOF\n$(nx build web)\nEOF", "echo hi\n(nx build web) && true", "pnpm test --tag=$(nx show projects)"):
             self.assertTrue(self.waits(cmd), cmd)
 
+    def test_bare_nx_after_a_quote_or_backslash_waits(self):
+        for cmd in ('bash -c "nx build web"', "sh -c 'nx build web'", "\\nx build web", 'echo $(bash -c "nx build web")',
+                    "echo $(sh -c 'nx build web')", 'x="$(nx build web)"', "env bash -c 'nx test web'"):
+            self.assertTrue(self.waits(cmd), cmd)
+
+    def test_a_quoted_mention_in_a_data_position_does_not_wait(self):
+        # a data program's piece is dropped before the match, so the quoted word is never looked at
+        for cmd in ('git commit -m "nx build web"', "echo 'nx build web'", 'grep -rn "nx build" docs/',
+                    "sometool 'nxfoo'", 'echo "nxt build"'):
+            self.assertFalse(self.waits(cmd), cmd)
+
     def test_launcher_forms_wait_already(self):
         # a blank precedes nx here, so these never needed the blank: controls that the bare forms are the gap
         for cmd in ("echo $(pnpm nx build web)", "x=%spnpm nx build web%s" % (BT, BT), "(pnpm nx build web)",

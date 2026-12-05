@@ -494,12 +494,13 @@ def analyse(command, cwd=None):
     return analyse_why(command, cwd)[:2]
 
 
-OPENER = re.compile(r"(\$\(|\(|`)")
+OPENER = re.compile(r"(\$\(|\(|`|[\"'\\])")
 
 
 def open_lead_in(text):
-    """The text with a blank after every `$(`, `(` and backtick. `names-nx` wants a blank, a `/` or a line start before
-    the word nx, so a run written straight after an opener is invisible to it as it stands."""
+    """The text with a blank after every `$(`, `(`, backtick, double quote, single quote and backslash. `names-nx` wants
+    a blank, a `/` or a line start before the word nx, so a run written straight after an opener or a quote
+    (`bash -c "nx build"`) is invisible to it as it stands."""
     return OPENER.sub(r"\1 ", text)
 
 

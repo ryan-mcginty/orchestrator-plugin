@@ -160,9 +160,9 @@ Known limits:
   file a tool runs by convention, a later piece naming a written folder, an unterminated heredoc...). The refusal
   says: put the text in a file with the Write tool, or move the line that names Nx out of the
   call. Retrying through `orch-nx-lane run -- <command>` also works, but queues a plain write behind a long Nx run.
-- `nx` written straight after `$(`, a backtick or `(` (`echo $(nx build)`, `(nx build)`) is a run and waits: the hook
-  puts a blank after each opener before the match, so a parenthesised mention such as `(nx cloud)` in text that is not on
-  the data list waits too. `nx` straight after a quote (`bash -c "nx build"`) or a backslash is not seen.
+- `nx` written straight after `$(`, a backtick, `(`, a quote or a backslash (`echo $(nx build)`, `bash -c "nx build"`)
+  is a run and waits: the hook puts a blank after each of those before the match, so a quoted or parenthesised mention
+  such as `(nx cloud)` or `'nx cloud'` in text that is not on the data list waits too.
 - A quoted compound (`bash -c 'cd x && nx serve web && nx build'`) is judged as one command, so the dev-server
   exclude hides the build inside it.
 - Wait-then-run is not atomic: two waiters can both see the lane clear and both start. Use `orch-nx-lane run` for the
