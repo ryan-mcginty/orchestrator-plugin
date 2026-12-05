@@ -274,6 +274,23 @@ throwaway PR for the mergeability sequence; the raw runs are not kept in this re
   may compare it with the base tip. `orch-pr-watch` trusts `MERGEABLE` only on two reads at least 15 s apart in the
   same run (`UNKNOWN` re-reads for up to 60 s, then prints `mergeable=unknown`), and `CONFLICTING` at once. Residual: a
   base push in the few seconds before the confirming read can still give a stale value; the next read catches it.
+- **The rollup lists every run's context for one head, and a `needs:`-gated job has no check run until the job it needs
+  ends** (read-only GraphQL on this repo's merged PRs, 2026-12-05). A re-run or a superseded run (a title edit cancels
+  and restarts the PR-metadata workflow) leaves two contexts of one name on the head, one of them CANCELLED, so a
+  count over the raw list reads red on a green head. `orch-pr-watch` keeps the newest context per (workflow name,
+  event, check name) by `startedAt` (a queued run, with no start yet, is the newest; a settled run with no start time
+  is the oldest) and per context name by `createdAt` for a status. **Probed:** `CheckRun.startedAt` and
+  `checkSuite.workflowRun.{event, workflow.name}` exist and carry those values; every duplicate seen was a
+  `pr-meta` pair. **Not probed:** a run cancelled before it started (the rule above is the safe reading), a check
+  from a non-Actions app (`workflowRun` null: keyed on name alone).
+- **`--until green` ends on a fact about every context, not the required ones.** It needs the same deduplicated
+  context set (names and states) on two reads 60 s apart with nothing pending, so the few seconds in which only one
+  workflow has reported, and a late `needs:` job, never read as green; a settled red ends CHECK. `mss=BLOCKED` with no
+  red check, no unresolved thread and no required review or changes request is held 300 s past the settle (a required
+  check that did not report is absent from the rollup) and then ends GREEN with a note; **not probed:** other causes
+  of BLOCKED that set neither field (a draft, a rule this tool does not read) hold GREEN the same 300 s. Zero contexts
+  for 600 s ends NO-CHECKS. The `gh` retry wait is capped at 300 s, so at the default interval a watcher survives about
+  43 minutes of outage (79 before), and a deadline passed while `gh` fails ends TIMEOUT, not GH-FAIL.
 - **A reply in a review thread is a review** by the replier (`state COMMENTED`, an empty body, `commit_id` the then
   current head), so the newest review can be the author's own: the tool never shows the PR author's review as line 2.
 - A review request is a `ReviewRequestedEvent` whose reviewer is a `Bot` node for an on-demand bot; its REST login

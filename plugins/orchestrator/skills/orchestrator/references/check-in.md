@@ -51,6 +51,8 @@ What to do on each flag:
 - **`long-tool`, `long-detached`:** a tool call or a detached process outlived `--long-minutes` (default 60).
 - **`local-detached`:** the seat's worktree is on a detached HEAD.
 - **PR rows:** `trigger`, `bang` and `pr-fail` mean the PR watch saw something to act on; `ready-unwatched` means a
-  ready PR has no armed watcher; `pr-unknown` means the read timed out or failed.
+  ready PR has no armed post-readiness watcher (a CI or review wait does not count);
+  `green-unreported` means the checks on the head read green on one read, nothing is armed on it and no watcher is
+  running, so nobody is waiting on it; `pr-unknown` means the read timed out or failed.
 
 A screen is a diagnosis for a flagged seat, not a routine read.

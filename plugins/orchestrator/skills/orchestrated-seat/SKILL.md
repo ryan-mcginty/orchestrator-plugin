@@ -360,7 +360,7 @@ Stop and re-read your dispatch when you are:
 
 | Situation | Do this |
 | --- | --- |
-| Waiting on a bot, CI or a peer | Start a background watcher with a deadline first and name it; no watcher means say "not monitoring" |
+| Waiting on a bot, CI or a peer | Start a background watcher with a deadline first and name it; no watcher means say "not monitoring". CI: `orch-pr-watch ... --watch --until green` (`carrying-a-pr`) |
 | Merge, ticket filing | Not yours. Report READY with a drafted merge command |
 
 ## Common mistakes

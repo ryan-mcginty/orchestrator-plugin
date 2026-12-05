@@ -132,8 +132,15 @@ what is left instead of pushing again.
   supersedes them.
 - **A bot can push to your branch.** Re-read the head at report time, and say whether a new commit has a diff; a head
   that moved under a "ready" voids the readings taken on the old one.
-- **The only thing worth polling is a review you requested,** pinned to the head SHA you requested it on, in a
-  background task with a deadline.
+- **What is worth waiting on is the checks on your head and a review you requested,** each pinned to the head, each in
+  a background task with a deadline. The checks wait is `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch
+  --until green --max-minutes <n>`. It ends GREEN (exit 17: every check context on the head, required or not, settled
+  and passed), CHECK (13: settled with a red), NO-CHECKS (18: none ever appeared), TIMEOUT (20: not green; the detail
+  names what is still pending), or on a moved head, a conflict, a merge or a close. GREEN is a fact about checks:
+  compare its `all-total` with the jobs you expect (`--min-checks <n>` pins the count) and read the names it lists.
+  The plain `--watch` is the post-readiness watch and never ends on green. **One PR has one watcher at a time:** the
+  order is CI green, then request the review and wait for it, then the post-readiness watch; stop the previous
+  watcher's task before you start the next. After a re-run on the same head, start the same wait again.
 - **Zero checks is not green.** An empty check list (a PR whose base is another branch, a filtered workflow) means
   nothing ran. Say so, and name the gate that did run.
 - **Count threads through the forge API, never by eye** (GitHub: GraphQL `reviewThreads`, § GitHub commands). The web
@@ -176,7 +183,8 @@ Ready is not finished: until `mergedAt` is set, a sibling merge can leave the PR
 required check can flip, or the merge queue can eject it, and nothing else is looking. **A ready PR is watched until it
 merges, by its own seat.**
 
-- **Arm one watcher once the ready report has gone out,** as a background task with a deadline (`orchestrated-seat`
+- **Arm one watcher once the ready report has gone out** (it is not a CI wait: that is `--until green`, § Never wait on
+  merge state), as a background task with a deadline (`orchestrated-seat`
   § Red flags), and write down its task id, its state file and its log (`<home>/<owner>/<repo>/pr-<N>.json` and
   `.log`, where `<home>` is `<records>/watch` with `--dir`, else the plugin data dir's `pr-watch`). With neither a
   task nor a deadline, say "not watching".
@@ -264,6 +272,8 @@ gh api -X POST repos/<owner>/<repo>/pulls/<N>/requested_reviewers -f 'reviewers[
 
 # Has a review of the head landed? One read; line 2 holds the facts, you read the body yourself
 orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewer <prefix>
+# Wait for the checks on your head (needs no baseline; exits 17 GREEN, 13 CHECK, 18 NO-CHECKS, 20 TIMEOUT)
+orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --watch --until green --max-minutes <n>
 # Wait for a review you requested (needs no baseline; exits 12 on a review of the head)
 orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewer <prefix> --watch --until review
 
@@ -291,6 +301,7 @@ Match it with `startswith`, not `==`: an exact match against the wrong spelling 
 | A finding | Verify it, then act or decline from the table; reply and resolve either way |
 | Several findings | One push for everything you act on |
 | Another round of nits | Act or decline; when only declines remain, stop pushing |
+| Waiting for CI | `orch-pr-watch ... --watch --until green --max-minutes <n>` as a background task; never the plain `--watch` |
 | BLOCKED with green checks | Diagnose: threads, behind count, a review not requested. Never poll the state |
 | On-demand reviewer | Request once when ready; again only after a behaviour-changing push (each one costs quota or tokens) |
 | A review "landed" | Read its body: a refusal is not a review |
