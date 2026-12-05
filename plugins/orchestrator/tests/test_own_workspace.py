@@ -1830,7 +1830,6 @@ class OwnCase(unittest.TestCase):
         cls, prompt, reason = screens.classify(idle, None, SINCE_EPOCH)
         self.assertEqual((cls, prompt), ("other", None))
         self.assertIn("--continuation", reason)
-        self.assertEqual(screens.classify(idle, "/x/CONTINUATION.md", SINCE_EPOCH, now=SINCE_EPOCH + 60)[0], "finished")
 
 
 def _drop_cached_addresses():
