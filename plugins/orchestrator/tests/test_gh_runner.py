@@ -35,7 +35,7 @@ LINE_ROW_FILES = ("plugins/orchestrator/bin/orch-prereqs", "plugins/orchestrator
 
 # The sites this slice routes in its later commits; the set ends empty.
 UNROUTED = {
-    ("plugins/orchestrator/bin/orch-prereqs", "gh-const"),
+    ("plugins/orchestrator/lib/orchlib/prereqs.py", "gh-const"),
 }
 
 PROC_NAMES = frozenset(("run", "call", "check_call", "check_output", "Popen", "system", "popen", "getoutput",
@@ -245,7 +245,7 @@ class CoreTree(unittest.TestCase):
     def test_file_sets_hold_their_controls(self):
         python, shell, hooks = core_files()
         for rel in ("plugins/orchestrator/lib/orchlib/checkin.py", "plugins/orchestrator/bin/orch-prereqs",
-                    "plugins/orchestrator/hooks/session_state.py", RUNNER):
+                    "plugins/orchestrator/hooks/session_state.py", "plugins/orchestrator/lib/orchlib/prereqs.py", RUNNER):
             self.assertIn(rel, python)
         self.assertIn("plugins/orchestrator/bin/orch-lane", shell)
         self.assertTrue(hooks)
