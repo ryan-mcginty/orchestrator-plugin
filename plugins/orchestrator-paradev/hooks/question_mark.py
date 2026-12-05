@@ -6,7 +6,7 @@ It asks the core's `orch-questions hook-sync` (by its full path: a hook's PATH h
 session is the online holder of a records folder; that call also files or records a form question (idempotent with
 the core's own hook) and returns the records dir and the open count. Not the holder, no core, an older core: nothing
 happens. Then it marks, every time (the mark is idempotent and bounded at 8 s per `superset` call). A transient
-failure starts one detached retrier per records folder (`--retry`, gated on the session id, every 60 s, up to 240
+failure starts one detached retrier per records folder and session (`--retry`, gated on the session id, every 60 s, up to 240
 attempts); a failure that needs a fix is said once per session, reason and channel: `additionalContext` for the
 model at the question tool, `systemMessage` for the partner at a turn end.
 

@@ -685,6 +685,10 @@ def map_reply(question, reply):
                 found.add(label)
                 joined = joined.replace(", %s, " % label, ", ", 1)
         parts = [p.strip() for p in joined.split(",")]
+        for label in found:  # the same reply also splits into this label's parts, each an option: not decidable here
+            if all(p.strip() in labels for p in label.split(",")):
+                return None, 'ambiguous: "%s" is the option "%s" or the options %s' % (
+                    reply.strip(), label, " and ".join('"%s"' % p.strip() for p in label.split(",")))
         picks = [l for l in labels if l in found or ("," not in l and l in parts)]
         if not picks:
             return None, "no option picked"
@@ -731,9 +735,12 @@ def record_form(records, session, call, items, answers, now=None):
             name = _name(row["id"])
             folder, fpath = _find(records, name, ("open", "answered", "acted", "withdrawn"))
             if folder == "answered":  # the other plugin's hook recorded it first: report it the same way
-                given_answer = _read_json(fpath).get("answer") or {}
-                row.update(status="typed" if given_answer.get("other") else "recorded",
-                           choice=given_answer.get("choice"), notes=given_answer.get("notes"))
+                try:
+                    given_answer = _read_json(fpath).get("answer") or {}
+                    row.update(status="typed" if given_answer.get("other") else "recorded",
+                               choice=given_answer.get("choice"), notes=given_answer.get("notes"))
+                except (BadInput, OSError, AttributeError) as exc:  # one damaged file never stops the others
+                    row.update(status="failed", why=str(exc) or type(exc).__name__)
                 continue
             if folder != "open":
                 row.update(status="not open", where=folder or "gone")
@@ -806,6 +813,10 @@ def form_recorded_line(records, rows):
     if left:
         parts.append("Left open (the sidebar mark and the footers keep showing them; /orch-questions answers them "
                      "later): %s." % "; ".join("%s (%s)" % (_label(r), r["why"]) for r in left))
+    for r in left:
+        if str(r.get("why")).startswith("ambiguous"):
+            parts.append("%s: record the one they meant by hand: orch-questions answer %s --dir %s --token <yours> "
+                         "--choice <label>." % (_label(r), r["id"], records))
     for r in rows:
         if r["status"] == "not bound":
             parts.append("NOT recorded: %s (the form was not filed by the hooks): if it is on disk (orch-questions "
@@ -859,37 +870,49 @@ MARK_HOOK_STAMP = "mark-hook-seen"
 FORM_HOOK_STAMP = "form-hook-seen"
 
 
-def stamp_mark_hook(records):
-    """`hook-sync` touches `<records>/mark-hook-seen` each time the preset's hook reaches it for the online holder:
+def stamp_mark_hook(records, session):
+    """`hook-sync` writes `<records>/mark-hook-seen` each time the preset's hook reaches it for the online holder:
     the evidence `hooks_verdict` needs, because an installed file does not prove this session loaded the hook (it was
-    installed after the session started, or hooks are off). A failure is silent."""
-    _stamp(records, MARK_HOOK_STAMP)
+    installed after the session started, or hooks are off). The stamp holds the session id that wrote it. False when
+    `session` does not hold the address (nothing written)."""
+    return _stamp(records, MARK_HOOK_STAMP, session)
 
 
-def stamp_form_hook(records):
-    """`form_hook` touches `<records>/form-hook-seen` each time it acts on the question tool for the online holder:
+def stamp_form_hook(records, session):
+    """`form_hook` writes `<records>/form-hook-seen` each time it acts on the question tool for the online holder:
     the same evidence, for filing."""
-    _stamp(records, FORM_HOOK_STAMP)
+    return _stamp(records, FORM_HOOK_STAMP, session)
 
 
-def _stamp(records, name):
-    path = os.path.join(records, name)
+def _stamp(records, name, session):
+    """Write the stamp under the records lock, holder check first, so a session that lost the address between the
+    hook's lookup and here leaves no evidence for its successor. A write failure is silent (still True)."""
     try:
-        with open(path, "a"):
-            pass
-        os.utime(path, None)
+        with address.locked(records):
+            _session_holder(records, session)
+            with open(os.path.join(records, name), "w") as fh:
+                fh.write(session)
+    except Refused:
+        return False
     except OSError:
         pass
+    return True
 
 
 def hook_seen(records, name):
-    """True when the stamp `name` is no older than the address's `since` (the hook ran for the session online now)."""
+    """True when the stamp `name` was written by the session the address names now and is no older than its `since`
+    (the hook ran for the session online now: a rename keeps `since`, so the session id is what tells a resumed
+    session from its predecessor)."""
     try:
-        stamped = os.path.getmtime(os.path.join(records, name))
-        since = address.parse_since((address.read(records) or {}).get("since"))
-    except (OSError, BadInput):
+        path = os.path.join(records, name)
+        stamped = os.path.getmtime(path)
+        with open(path, encoding="utf-8") as fh:
+            who = fh.read().strip()
+        addr = address.read(records) or {}
+        since = address.parse_since(addr.get("since"))
+    except (OSError, BadInput, ValueError):
         return False
-    return since is not None and stamped >= since
+    return since is not None and stamped >= since and bool(who) and who == addr.get("session")
 
 
 def mark_step(records, env=None):
@@ -916,11 +939,12 @@ FORM_TOOL = "AskUserQuestion"
 FORM_EVENTS = ("PreToolUse", "PostToolUse")
 
 
-def form_hook(env, data):
+def form_hook(env, data, say=True):
     """What a question hook does with one hook payload: `(records, line)`. `records` is the folder this session holds
     online (None: not here, and nothing was done). `line` is the `additionalContext` for the model, or None: the
     payload is not the question tool's Pre or Post, or it is a subagent's (`agent_id`: it shares its parent's session
-    id, and its form is not the orchestrator's question). A failure becomes the failure line, never an exception."""
+    id, and its form is not the orchestrator's question), or the other plugin's hook said it first (`_claim_line`;
+    `say=False` neither says nor claims it). A failure becomes the failure line, never an exception."""
     if not isinstance(data, dict):
         return None, None
     records = questioncount.here_records(env, data.get("session_id"))
@@ -929,29 +953,50 @@ def form_hook(env, data):
         return records, None
     session, call = data.get("session_id"), data.get("tool_use_id")
     tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
-    stamp_form_hook(records)
+    if not stamp_form_hook(records, session):
+        return None, None  # the address moved on since the lookup: this hook is a stale session's
     try:
         if event == "PreToolUse":
-            return records, form_filed_line(records, file_form(records, session, call, tool_input.get("questions")))
-        response = data.get("tool_response") if isinstance(data.get("tool_response"), dict) else {}
-        answers = response.get("answers") if isinstance(response.get("answers"), dict) else tool_input.get("answers")
-        return records, form_recorded_line(records, record_form(records, session, call, tool_input.get("questions"),
-                                                                answers))
+            line = form_filed_line(records, file_form(records, session, call, tool_input.get("questions")))
+        else:
+            response = data.get("tool_response") if isinstance(data.get("tool_response"), dict) else {}
+            answers = response.get("answers") if isinstance(response.get("answers"), dict) \
+                else tool_input.get("answers")
+            line = form_recorded_line(records, record_form(records, session, call, tool_input.get("questions"),
+                                                           answers))
+        return records, (line if say and line and _claim_line(records, call, event) else None)
+    except Refused:
+        return None, None  # lost the address while filing: nothing was written, nothing to say
     except Exception as exc:  # a hook's own failure is a line for the model, never a broken session
         return records, form_failed_line(records, event, call, "%s: %s" % (type(exc).__name__, exc))
+
+
+def _claim_line(records, call, event):
+    """True for the first of the core's hook and a preset's `hook-sync` to say the line for this call and event, so
+    the model reads it once when both plugins' hooks run. An `O_EXCL` marker beside the call's binding (pruned with
+    it)."""
+    marker = _bind_path(records, call)[:-len(".json")] + ".%s.said" % event
+    try:
+        os.makedirs(os.path.dirname(marker), exist_ok=True)
+        os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        return False
+    return True
 
 
 def hook_sync(env, data):
     """`orch-questions hook-sync` for a backend preset's hook, once the payload's session is here: do what the core
     question hook does for this payload (idempotent with it: the call's binding and the records lock), stamp
     `mark-hook-seen` (not for the retrier's synthetic `Retry` payload: a retrier is no evidence the hook loads), and
-    return `(records, open count)`. A filing or recording failure still returns both, so the mark runs. It files and
-    answers on a session id alone: sound, because the id comes from the harness's payload for the session the address
-    names (`session:`), checked under the lock, and it is no weaker than the token, which sits in the same address
-    file. None when the session is not here."""
-    records, _line = form_hook(env, data)
+    return `(records, open count, line)`. `line` is the `additionalContext` for the model when this call said it
+    first, else None: a preset loaded without the core's hook must say it, and with both it is said once. A filing
+    or recording failure still returns the records and count, so the mark runs. It files and answers on a session
+    id alone: sound, because the id comes from the harness's payload for the session the address names
+    (`session:`), checked under the lock, and it is no weaker than the token, which sits in the same address file.
+    None when the session is not here or lost the address meanwhile."""
+    records, line = form_hook(env, data, say=bool(env.get("ORCH_HOOK_SYNC_CONTEXT")))  # an older preset says nothing
     if records is None:
         return None
-    if data.get("hook_event_name") != "Retry":
-        stamp_mark_hook(records)
-    return records, questioncount.count_open(records)
+    if data.get("hook_event_name") != "Retry" and not stamp_mark_hook(records, data.get("session_id")):
+        return None
+    return records, questioncount.count_open(records), line

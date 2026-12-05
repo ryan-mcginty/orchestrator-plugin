@@ -15,7 +15,7 @@ In order, stopping at the first failure (nothing is renamed on any failure):
 
 Prints `marked: <name>`, `unmarked: <name>` or `unchanged: <name>`. On exit 1, one `->` line on stderr after the
 reason: a transient failure (the `superset` call failed, timed out or was not confirmed) starts one detached retrier
-per records folder, gated on this session's id, that tries every 60 s up to 240 times; any other failure needs a fix
+per records folder and session, gated on this session's id, that tries every 60 s up to 240 times; any other failure needs a fix
 first. The preset's hooks run the same mark at the question tool, after `orch-questions` calls and at every turn end.
 Exit codes: 0 done; 1 failed (nothing renamed, or the rename was not confirmed); 2 bad input; 3 the gate refused.
 """

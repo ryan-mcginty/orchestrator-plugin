@@ -172,7 +172,8 @@ def here_records(env, session):
 
 def hook_sync_main(raw, env):
     """`orch-questions hook-sync` on the hook payload `raw`: `(exit code, stdout, stderr)`. 0 with two lines (the
-    records folder, its open count) when the payload's session is here; 3 and nothing when it is not; 2 for a payload
+    records folder, its open count) when the payload's session is here, and a third, the model's line as a JSON
+    string, when the preset asked for it (`ORCH_HOOK_SYNC_CONTEXT`) and this call said it first; 3 and nothing when it is not; 2 for a payload
     that is not a JSON object; 1 and one line for any other failure, so a preset's hook reads a reason, never a
     traceback. The question module loads only once the session is here: this runs at every turn end."""
     try:
@@ -191,7 +192,10 @@ def hook_sync_main(raw, env):
         return 1, "", "orch-questions: hook-sync failed: %s: %s\n" % (type(exc).__name__, exc)
     if synced is None:
         return 3, "", ""
-    return 0, "%s\n%d\n" % synced, ""
+    out = "%s\n%d\n" % synced[:2]
+    if synced[2] and env.get("ORCH_HOOK_SYNC_CONTEXT"):  # a third line only for a preset that asks: an older one reads two
+        out += json.dumps(synced[2]) + "\n"
+    return 0, out, ""
 
 
 def _read_address(domain):

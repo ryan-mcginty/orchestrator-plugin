@@ -333,17 +333,17 @@ class VerdictTests(FormCase):
 
     def test_here_with_preset_hook(self):
         self.install_preset()
-        questions.stamp_mark_hook(self.records)  # the preset's hook runs the core's filing too, so it is evidence of both
+        questions.stamp_mark_hook(self.records, SESSION)  # the preset's hook runs the core's filing too, so it is evidence of both
         self.assertEqual(questions.hooks_verdict(self.records, self.env), (True, True, None))
         self.assertIn("hooks re-mark your sidebar row", questions.mark_step(self.records, self.env))
 
     def test_installed_but_not_seen_since_online(self):  # a file on disk is not a loaded hook
         self.install_preset()
-        questions.stamp_form_hook(self.records)
+        questions.stamp_form_hook(self.records, SESSION)
         filing, marking, reason = questions.hooks_verdict(self.records, self.env)
         self.assertEqual((filing, marking), (True, False))
         self.assertIn("has not run", reason)
-        questions.stamp_mark_hook(self.records)
+        questions.stamp_mark_hook(self.records, SESSION)
         os.utime(os.path.join(self.records, "mark-hook-seen"), (1, 1))  # stamped before this session went online
         self.assertFalse(questions.hooks_verdict(self.records, self.env)[1])
 
@@ -366,10 +366,10 @@ class VerdictTests(FormCase):
         filing, marking, reason = questions.hooks_verdict(self.records, self.env)
         self.assertEqual((filing, marking), (False, False))
         self.assertIn("no question hook has run", reason)
-        questions.stamp_form_hook(self.records)
+        questions.stamp_form_hook(self.records, SESSION)
         os.utime(os.path.join(self.records, "form-hook-seen"), (1, 1))  # stamped before this session went online
         self.assertFalse(questions.hooks_verdict(self.records, self.env)[0])
-        questions.stamp_form_hook(self.records)
+        questions.stamp_form_hook(self.records, SESSION)
         self.assertTrue(questions.hooks_verdict(self.records, self.env)[0])
 
     def test_the_form_hook_stamps_when_it_acts(self):
@@ -389,7 +389,7 @@ class VerdictTests(FormCase):
         self.assertIn("ZeroDivisionError", step)
 
     def test_here_without_the_preset_hook(self):
-        questions.stamp_form_hook(self.records)
+        questions.stamp_form_hook(self.records, SESSION)
         for kwargs in ({"with_hook": False}, {"enabled": False}):
             self.install_preset(**kwargs)
             filing, marking, reason = questions.hooks_verdict(self.records, self.env)
@@ -398,7 +398,7 @@ class VerdictTests(FormCase):
 
     def test_how_steps_form_both_ways(self):
         lines = ["form", "footer: seen 5s ago", "mode: auto (default)"]
-        questions.stamp_form_hook(self.records)
+        questions.stamp_form_hook(self.records, SESSION)
         step = questions.how_steps(self.records, lines, False, env=self.env)[0]
         self.assertIn("hooks file each question", step)
         self.assertIn("orch-questions add", step)
@@ -407,6 +407,91 @@ class VerdictTests(FormCase):
         self.assertIn("the hooks will not file", step)
         self.assertIn("orch-questions add first", step)
 
+
+
+class CopilotRoundTests(FormCase):
+    """The eight findings of the first Copilot review, one red-first test each (the numbers follow addendum 3)."""
+
+    PRE = {"session_id": SESSION, "hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+           "tool_use_id": "toolu_1", "tool_input": {"questions": [item()]}}
+
+    @property
+    def ctx_env(self):
+        return dict(self.env, ORCH_HOOK_SYNC_CONTEXT="1")
+
+    def test_1_ambiguous_decomposition_is_left_open(self):
+        q = item("Which plan?", "Plan", ("A, B", "A", "B"), multi=True)
+        rows = self.file([q])
+        out = self.record([q], {"Which plan?": "A, B"})
+        self.assertEqual(out[0]["status"], "left open")
+        self.assertIn("ambiguous", out[0]["why"])
+        self.assertEqual(self.names("answered"), [])
+        line = questions.form_recorded_line(self.records, out)
+        self.assertIn('"A, B"', line)
+        self.assertIn("orch-questions answer %s" % rows[0]["id"], line)
+
+    def test_1_unambiguous_comma_label_still_matches_whole(self):  # control: no split parts are labels
+        q = item("Which plan?", "Plan", ("Yes, but later", "Yes", "No"), multi=True)
+        self.assertEqual(questions.map_reply(q, "Yes, but later")[0][0], ["Yes, but later"])
+
+    def test_2_a_hook_that_lost_the_address_writes_no_stamp_and_syncs_nothing(self):
+        real = questioncount.here_records
+        questioncount.here_records = lambda env, session: self.records  # the check passed, then the address moved on
+        try:
+            payload = dict(self.PRE, session_id="other")
+            self.assertEqual(questions.form_hook(self.env, payload), (None, None))
+            self.assertIsNone(questions.hook_sync(self.env, payload))
+        finally:
+            questioncount.here_records = real
+        self.assertFalse(os.path.exists(os.path.join(self.records, "form-hook-seen")))
+        self.assertFalse(os.path.exists(os.path.join(self.records, "mark-hook-seen")))
+        self.assertEqual(self.names("open"), [])
+
+    def test_6_an_unreadable_answered_file_is_a_failed_row_not_an_abort(self):
+        two = [item(), item("Which colour?", "Colour")]
+        rows = self.file(two)
+        self.record(two, {"Which way?": "A"})
+        with open(os.path.join(self.records, "questions", "answered", rows[0]["id"] + ".json"), "w") as fh:
+            fh.write("{not json")
+        out = self.record(two, {"Which way?": "A", "Which colour?": "B"})
+        self.assertEqual(out[0]["status"], "failed")
+        self.assertEqual(out[1]["status"], "recorded")
+
+    def test_7_a_predecessors_stamp_does_not_count_after_a_rename(self):
+        questions.stamp_form_hook(self.records, SESSION)
+        self.assertTrue(questions.hooks_verdict(self.records, self.env)[0])
+        address.rename(self.records, "tok", "orch-01", session="sess-2")  # `since` stays
+        env = dict(self.env, CLAUDE_CODE_SESSION_ID="sess-2")
+        self.assertFalse(questions.hooks_verdict(self.records, env)[0])
+        questions.stamp_form_hook(self.records, "sess-2")
+        self.assertTrue(questions.hooks_verdict(self.records, env)[0])
+
+    def test_8_hook_sync_carries_the_line_and_it_is_said_once(self):
+        first = questions.hook_sync(self.ctx_env, self.PRE)  # the preset's hook first
+        self.assertEqual(first[0], self.records)
+        self.assertIn("on disk before the form showed", first[2])
+        again = questions.form_hook(self.env, self.PRE)  # then the core's hook: the line was said
+        self.assertEqual(again, (self.records, None))
+        self.assertEqual(len(self.names("open")), 1)
+
+    def test_8_core_first_then_the_preset_says_nothing(self):
+        _records, line = questions.form_hook(self.env, self.PRE)
+        self.assertIn("on disk before the form showed", line)
+        self.assertIsNone(questions.hook_sync(self.ctx_env, self.PRE)[2])
+
+    def test_8_a_preset_that_did_not_ask_leaves_the_line_to_the_core(self):  # an older preset prints nothing
+        self.assertIsNone(questions.hook_sync(self.env, self.PRE)[2])
+        self.assertIn("on disk before", questions.form_hook(self.env, self.PRE)[1])
+
+    def test_8_hook_sync_main_prints_the_context_only_when_asked(self):
+        raw = json.dumps(self.PRE)
+        _code, plain, _err = questioncount.hook_sync_main(raw, self.env)
+        self.assertEqual(len(plain.splitlines()), 2)
+        raw2 = json.dumps(dict(self.PRE, tool_use_id="toolu_2"))
+        _code, asked, _err = questioncount.hook_sync_main(raw2, dict(self.env, ORCH_HOOK_SYNC_CONTEXT="1"))
+        lines = asked.splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertIn("on disk before the form showed", json.loads(lines[2]))
 
 
 class HookSyncMainTests(FormCase):

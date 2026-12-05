@@ -116,8 +116,10 @@ def data_dir(script_path, env):
             or os.path.join(tempfile.gettempdir(), "orchestrator-paradev-%d" % os.getuid()))
 
 
-def retry_lock_path(script_path, env, records):
-    digest = hashlib.sha1(os.path.realpath(records).encode("utf-8")).hexdigest()
+def retry_lock_path(script_path, env, records, session):
+    """One lock per records folder and session: a retrier sleeping for a predecessor session is no coverage for its
+    successor, which starts its own (the predecessor's exits at its next attempt, on the changed session)."""
+    digest = hashlib.sha1(("%s\0%s" % (os.path.realpath(records), session)).encode("utf-8")).hexdigest()
     return os.path.join(data_dir(script_path, env), "mark-retry", digest + ".lock")
 
 
@@ -143,12 +145,12 @@ def lock_held(path):
 
 
 def start_retrier(hook_script, records, session, env):
-    """Start the detached retrier for `records` unless one holds its lock. Returns `started`, `running`, or
+    """Start the detached retrier for `records` and `session` unless one holds its lock. Returns `started`, `running`, or
     `unavailable: <why>` when the lock cannot be written or the child cannot start (a retrier there could never take
     the lock). The child gets the session id in its environment, never a token, and holds nothing of the caller's:
     no stdio, own session, so a hook or a command that starts it never waits on it."""
     try:
-        if lock_held(retry_lock_path(hook_script, env, records)):
+        if lock_held(retry_lock_path(hook_script, env, records, session)):
             return "running"
         child_env = dict(env, ORCH_MARK_SESSION=session)
         subprocess.Popen([sys.executable, hook_script, "--retry", records], env=child_env, stdin=subprocess.DEVNULL,
@@ -180,10 +182,13 @@ def core_bin(plugin_root, env):
     return sibling if os.path.isfile(os.path.join(sibling, "orch-questions")) else None
 
 
-def hook_sync(core, payload_text, env, timeout=10):
+def hook_sync(core, payload_text, env, timeout=10, context=False):
     """Run the core's `orch-questions hook-sync` by its full path with `payload_text` on stdin. Returns
-    `(records, count)` when this session is the online holder; None when it is not (exit 3). Raises Stop for an exit
+    `(records, count, line)` when this session is the online holder (`line`: the model's line for a form question
+    when `context` asked for it and this call said it first, else None); None when it is not (exit 3). Raises Stop for an exit
     2 (an older core without the subcommand, or a payload it cannot read) or anything else unreadable."""
+    if context:
+        env = dict(env, ORCH_HOOK_SYNC_CONTEXT="1")
     try:
         proc = subprocess.run([sys.executable, os.path.join(core, "orch-questions"), "hook-sync"], input=payload_text,
                               capture_output=True, text=True, timeout=timeout, env=env)
@@ -195,8 +200,12 @@ def hook_sync(core, payload_text, env, timeout=10):
         return None
     lines = proc.stdout.splitlines()
     said = proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else ""
-    if proc.returncode == 0 and len(lines) == 2 and lines[1].strip().isdigit():
-        return lines[0], int(lines[1])
+    if proc.returncode == 0 and len(lines) in (2, 3) and lines[1].strip().isdigit():
+        try:
+            line = json.loads(lines[2]) if len(lines) == 3 else None
+        except ValueError:
+            line = None
+        return lines[0], int(lines[1]), line if isinstance(line, str) else None
     if proc.returncode in (0, 2):  # an older core without the subcommand, or output it cannot parse
         raise Stop(EXIT_FAILED, "the core plugin at %s gave no hook-sync answer (exit %s%s): update it"
                    % (core, proc.returncode, ": " + said if said else ""))
@@ -296,24 +305,34 @@ def run_hook(raw, hook_script, plugin_root, env):
     core = core_bin(plugin_root, env)
     if not core or not isinstance(session, str) or not session:
         return None
-    records = None
+    records, line = None, None
     try:
-        synced = hook_sync(core, raw, env)
+        synced = hook_sync(core, raw, env, context=True)
         if synced is None:
             return None
-        records, count = synced
+        records, count, line = synced
         mark(count, None, timeout=HOOK_TIMEOUT)
     except Stop as stop:
         if stop.transient:  # a hook-sync that timed out has no records yet: the next hook or turn end tries again
+            said = line
             if records:
-                start_retrier(hook_script, records, session, env)
-            return None
+                started = start_retrier(hook_script, records, session, env)
+                if started.startswith("unavailable"):  # no retrier will ever run: say so, though the store may fail
+                    note = ("orch-workspace-mark: the sidebar mark failed and no retrier could start (%s): run "
+                            "orch-workspace-mark --dir %s --token <yours> once" % (started[len("unavailable: "):], records))
+                    said = "%s %s" % (line, note) if line else note
+            return hook_output(event, said) if said else None
         channel = "system" if event in TURN_END_EVENTS else "context"
-        if report_once(data_dir(hook_script, env), session, channel, str(stop)):
-            return hook_output(event, "orch-workspace-mark: the sidebar mark failed: %s. It cannot succeed until that "
-                                      "is fixed; then run orch-workspace-mark --dir %s --token <yours> once."
-                               % (stop, records or "<records>"))
-    return None
+        try:
+            first = report_once(data_dir(hook_script, env), session, channel, str(stop))
+        except OSError:  # the marker store is unwritable: say it rather than lose it
+            first = True
+        if first:
+            failed = ("orch-workspace-mark: the sidebar mark failed: %s. It cannot succeed until that is fixed; then "
+                      "run orch-workspace-mark --dir %s --token <yours> once." % (stop, records or "<records>"))
+            return hook_output(event, "%s %s" % (line, failed) if line else failed)
+        return hook_output(event, line) if line else None
+    return hook_output(event, line) if line else None
 
 
 def run_retrier(records, hook_script, plugin_root, env, sleep=time.sleep):
@@ -324,20 +343,44 @@ def run_retrier(records, hook_script, plugin_root, env, sleep=time.sleep):
     core = core_bin(plugin_root, env)
     if not session or not core:
         return
-    lock = take_lock(retry_lock_path(hook_script, env, records))
+    lock = take_lock(retry_lock_path(hook_script, env, records, session))
     if lock is None:
-        return  # one retrier per records folder
-    payload = json.dumps({"session_id": session, "hook_event_name": "Retry"})
+        return  # one retrier per records folder and session
+    attempt = retry_attempt(core, json.dumps({"session_id": session, "hook_event_name": "Retry"}), records, env)
+    with lock:
+        retry(attempt, sleep)
+
+
+VERIFY_ROUNDS = 3
+
+
+def retry_attempt(core, payload, records, env=None):
+    """The retrier's `attempt()`: read the count, mark, then read the count and the row again, and say `done` only
+    when the row matches the count read after the write. A question filed between the first read and the write
+    would otherwise leave the form open with no mark (the stale count wins the write). A mismatch re-marks at once,
+    up to `VERIFY_ROUNDS` times, then `again` (the next try is a minute on)."""
+    env = os.environ if env is None else env
+
+    def synced():
+        got = hook_sync(core, payload, env)
+        if got is None or os.path.realpath(got[0]) != os.path.realpath(records):
+            return None
+        return got[1]
 
     def attempt():
         try:
-            synced = hook_sync(core, payload, env)
-            if synced is None or os.path.realpath(synced[0]) != os.path.realpath(records):
+            count = synced()
+            if count is None:
                 return "refused"  # a re-seat, a clear, a close: this session no longer holds the address online
-            mark(synced[1], None, timeout=HOOK_TIMEOUT)
-            return "done"  # marked, unmarked or unchanged: the row matches the count (0 open needs no prefix)
+            for _ in range(VERIFY_ROUNDS):
+                mark(count, None, timeout=HOOK_TIMEOUT)
+                count = synced()
+                if count is None:
+                    return "refused"
+                name = find(entries(timeout=HOOK_TIMEOUT), None).get("name")
+                if isinstance(name, str) and name.startswith(PREFIX) == (count > 0):
+                    return "done"  # the row matches the count read after the write (0 open needs no prefix)
+            return "again"
         except Stop as stop:
             return "again" if stop.transient else "failed"
-
-    with lock:
-        retry(attempt, sleep)
+    return attempt

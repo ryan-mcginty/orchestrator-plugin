@@ -15,7 +15,7 @@ counts), then adds or strips exactly that leading `? ` on your workspace's name 
 - **Whose row:** only yours (`$SUPERSET_WORKSPACE_ID`, or `--workspace <id>`). It refuses (exit 3, nothing renamed)
   unless your token holds the address, so a seat, or you standing in a seat's worktree, cannot mark a row that
   isn't yours. Exit 1 renamed nothing: on a transient failure (the `superset` call failed or timed out) the command starts one
-  retrier per records folder that re-tries every 60 s for up to 4 h and stops once the row is right or you no longer
+  retrier per records folder and session that re-tries every 60 s for up to 4 h and stops once the row is right or you no longer
   hold the address; any other failure prints what to fix and says so once (a hook: once per session and channel). A
   failed mark never blocks asking: the question on disk is the record.
 - **Hooks:** the preset's hooks run the command for you (`docs/platform-notes.md` § The question tool's hooks); the

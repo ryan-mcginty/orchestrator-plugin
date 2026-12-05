@@ -46,6 +46,14 @@ STUB = textwrap.dedent(r'''
             sys.stderr.write("error: update refused\n")
             sys.exit(1)
         name = args[args.index("--name") + 1]
+        if mode != "readback-mismatch":  # the list serves the new name from now on, as the real CLI does
+            with open(os.environ["STUB_WORKSPACES"]) as fh:
+                rows = json.load(fh)
+            for row in rows:
+                if row.get("id") == args[2]:
+                    row["name"] = name
+            with open(os.environ["STUB_WORKSPACES"], "w") as fh:
+                json.dump(rows, fh)
         print(json.dumps({"id": args[2], "name": "stale" if mode == "readback-mismatch" else name}))
         sys.exit(0)
     sys.stderr.write("stub: unexpected call %r\n" % args)
@@ -375,10 +383,11 @@ class HookCase(MarkCase):
         return proc.stdout
 
     def lock_path(self):
-        return workspacemark.retry_lock_path(HOOK, {"CLAUDE_PLUGIN_DATA": self.data}, self.records)
+        return workspacemark.retry_lock_path(HOOK, {"CLAUDE_PLUGIN_DATA": self.data}, self.records, SESSION)
 
-    def hold_retry_lock(self):
-        fh = workspacemark.take_lock(self.lock_path())
+    def hold_retry_lock(self, session=SESSION):
+        fh = workspacemark.take_lock(workspacemark.retry_lock_path(HOOK, {"CLAUDE_PLUGIN_DATA": self.data},
+                                                                    self.records, session))
         self.assertIsNotNone(fh)
         self.addCleanup(fh.close)
 
@@ -400,7 +409,8 @@ class HookCase(MarkCase):
 
 class QuestionMarkHookTests(HookCase):
     def test_pre_files_and_marks_then_post_unmarks(self):
-        self.assertEqual(self.hook(self.form("PreToolUse")), "")
+        said = json.loads(self.hook(self.form("PreToolUse")))["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("on disk before the form showed", said)  # the preset says it when the core's hook is not loaded
         self.assertEqual(len(os.listdir(os.path.join(self.records, "questions", "open"))), 1)  # filed by hook-sync
         self.assertEqual(self.updates()[-1][5], "? dom-orchestrator")
         self.set_name("? dom-orchestrator")
@@ -442,7 +452,6 @@ class QuestionMarkHookTests(HookCase):
         self.assertEqual(self.hook({"session_id": SESSION, "hook_event_name": "Stop"}, STUB_MODE="list-fails"), "")
 
     def test_deterministic_failure_said_once_per_channel(self):
-        self.ask()
         pre = self.hook(self.form("PreToolUse"), SUPERSET_WORKSPACE_ID="nope")
         line = json.loads(pre)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("the sidebar mark failed", line)
@@ -501,6 +510,110 @@ class QuestionMarkHookTests(HookCase):
                               env=self.hook_env(ORCH_MARK_SESSION=SESSION), timeout=30)
         self.assertEqual(proc.returncode, 0)
         self.assertEqual(self.updates()[-1][5], "? dom-orchestrator")
+
+
+class CopilotRoundTests(HookCase):
+    """The first Copilot review's findings on the mark side (numbers follow addendum 3), each red before its fix."""
+
+    def fake_popen(self):
+        started = []
+        real = workspacemark.subprocess.Popen
+        workspacemark.subprocess.Popen = lambda *a, **k: started.append(a)
+        self.addCleanup(setattr, workspacemark.subprocess, "Popen", real)
+        return started
+
+    def test_3_a_lock_held_for_another_session_is_no_coverage(self):
+        started = self.fake_popen()
+        self.hold_retry_lock("predecessor")
+        env = {"CLAUDE_PLUGIN_DATA": self.data}
+        self.assertEqual(workspacemark.start_retrier(HOOK, self.records, SESSION, env), "started")
+        self.assertEqual(len(started), 1)
+
+    def test_3_a_lock_held_for_this_session_is_coverage(self):  # control
+        started = self.fake_popen()
+        self.hold_retry_lock(SESSION)
+        self.assertEqual(workspacemark.start_retrier(HOOK, self.records, SESSION, {"CLAUDE_PLUGIN_DATA": self.data}),
+                         "running")
+        self.assertEqual(started, [])
+
+    def patched(self, **fakes):
+        for name, fake in fakes.items():
+            real = getattr(workspacemark, name)
+            setattr(workspacemark, name, fake)
+            self.addCleanup(setattr, workspacemark, name, real)
+
+    def raw(self, data):
+        return json.dumps(data)
+
+    def failing_mark(self, count, line=None):
+        def mark(*_a, **_k):
+            raise workspacemark.Stop(1, "the rename failed", transient=True)
+        self.patched(core_bin=lambda *_: "core", hook_sync=lambda *_a, **_k: (self.records, count, line), mark=mark)
+
+    def test_4_a_retrier_that_cannot_start_is_said_even_without_the_report_store(self):
+        self.failing_mark(1)
+
+        def no_store(*_a, **_k):
+            raise OSError("read-only")
+        self.patched(start_retrier=lambda *_: "unavailable: no lock dir", report_once=no_store)
+        out = workspacemark.run_hook(self.raw({"session_id": SESSION, "hook_event_name": "Stop"}), HOOK, PARADEV, {})
+        self.assertIn("no retrier", out["systemMessage"])
+        self.assertIn("no lock dir", out["systemMessage"])
+
+    def test_4_a_started_retrier_says_nothing(self):  # control
+        self.failing_mark(1)
+        self.patched(start_retrier=lambda *_: "started")
+        self.assertIsNone(workspacemark.run_hook(self.raw({"session_id": SESSION, "hook_event_name": "Stop"}), HOOK,
+                                                 PARADEV, {}))
+
+    def test_5_a_count_that_moves_before_the_write_does_not_end_the_retrier_wrong(self):
+        state = {"name": "dom"}
+        counts = iter([0, 1, 1, 1, 1, 1])
+        marked = []
+
+        def sync(*_a, **_k):
+            return self.records, next(counts), None
+
+        def mark(count, *_a, **_k):
+            marked.append(count)
+            state["name"] = ("? dom" if count > 0 else "dom")
+            return "x", state["name"]
+        self.patched(core_bin=lambda *_: "core", hook_sync=sync, mark=mark, entries=lambda **_k: [state],
+                     find=lambda es, _w: es[0])
+        attempt = workspacemark.retry_attempt("core", json.dumps({"session_id": SESSION}), self.records)
+        self.assertEqual(attempt(), "done")
+        self.assertEqual(state["name"], "? dom")  # the count that moved is on the row before `done`
+        self.assertEqual(marked[0], 0)
+        self.assertEqual(marked[-1], 1)
+
+    def test_5_a_row_that_never_matches_loops_instead_of_done(self):
+        self.patched(hook_sync=lambda *_a, **_k: (self.records, 1, None), mark=lambda *a, **k: ("x", "dom"),
+                     entries=lambda **_k: [{"name": "dom"}], find=lambda es, _w: es[0])
+        self.assertEqual(workspacemark.retry_attempt("core", "{}", self.records)(), "again")
+
+    def test_8_the_preset_emits_the_line_it_was_handed_even_when_the_mark_fails(self):
+        self.failing_mark(1, line="LINE FOR THE MODEL")
+        self.patched(start_retrier=lambda *_: "started")
+        out = workspacemark.run_hook(self.raw(self.form("PreToolUse")), HOOK, PARADEV, {})
+        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], "LINE FOR THE MODEL")
+
+    def test_8_hook_sync_reads_two_lines_or_three(self):
+        calls = []
+
+        class Proc:
+            returncode = 0
+            stderr = ""
+
+            def __init__(self, out):
+                self.stdout = out
+        for out, want in (("r\n2\n", ("r", 2, None)), ("r\n2\n" + json.dumps("said") + "\n", ("r", 2, "said"))):
+            real = workspacemark.subprocess.run
+            workspacemark.subprocess.run = lambda *a, _out=out, **k: calls.append(k) or Proc(_out)
+            self.addCleanup(setattr, workspacemark.subprocess, "run", real)
+            self.assertEqual(workspacemark.hook_sync("core", "{}", {}), want)
+        self.assertNotIn("ORCH_HOOK_SYNC_CONTEXT", calls[0]["env"])
+        workspacemark.hook_sync("core", "{}", {}, context=True)
+        self.assertEqual(calls[-1]["env"].get("ORCH_HOOK_SYNC_CONTEXT"), "1")
 
 
 class BinRetrierLineTests(HookCase):
@@ -573,8 +686,8 @@ class RetryLoopTests(unittest.TestCase):
         records = os.path.join(tmp, "rec")
         os.makedirs(records)
         os.symlink(records, os.path.join(tmp, "link"))
-        from_hook = workspacemark.retry_lock_path(hook, {"CLAUDE_PLUGIN_DATA": "/elsewhere"}, records)
-        from_bin = workspacemark.retry_lock_path(hook, {}, os.path.join(tmp, "link"))
+        from_hook = workspacemark.retry_lock_path(hook, {"CLAUDE_PLUGIN_DATA": "/elsewhere"}, records, "s")
+        from_bin = workspacemark.retry_lock_path(hook, {}, os.path.join(tmp, "link"), "s")
         self.assertEqual(from_hook, from_bin)
         self.assertTrue(from_hook.startswith(os.path.join(os.sep, "x", "cfg", "plugins", "data")))
 

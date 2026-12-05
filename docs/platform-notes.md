@@ -426,7 +426,8 @@ SDK documentation ("Handle approvals and user input", `https://code.claude.com/d
   whose label contains a comma or an edge space, the answer is split on `,`, each part that is an exact label is
   recorded as a pick and any remainder goes in `notes`. A reply with no label leaves the question open. The hook files
   a form's pick list as the form holds it, so it first matches any label with a comma whole (longest first, between
-  `, ` separators), then splits the rest. A pick list never carries "none".
+  `, ` separators), then splits the rest. When the reply also splits into that label's parts, each an option (`A, B`
+  beside `A` and `B`), it is ambiguous and the question stays open with a by-hand line. A pick list never carries "none".
 
 ## The question tool's hooks (probed)
 
