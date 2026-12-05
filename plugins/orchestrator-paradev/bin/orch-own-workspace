@@ -2,11 +2,12 @@
 """orch-own-workspace: read this session's own workspace after a boot, classify the predecessor's terminal, and print
 (never run) the close command where the rules allow one. It only reads: it closes, sends, creates and updates nothing.
 
-  orch-own-workspace --dir <records> --continuation <path> [--workspace <id>] [--terminal <own id>]
+  orch-own-workspace --dir <records> [--continuation <path>] [--workspace <id>] [--terminal <own id>]
                      [--domain <domain>] [--wait <seconds>] [--wait-interval <seconds>] [--session <id>]
                      [--read-gap <seconds>]
 
-Candidates: the address file's `prev_terminal` and the terminal named on the continuation's `- Me:` line under
+Candidates: the address file's `prev_terminal`, the roster file's `orchestrator` and newest `retired-terminal` rows, and,
+with `--continuation` and no usable roster row, the terminal named on the continuation's `- Me:` line under
 `## Roster`. Each prints `predecessor <id> (<sources>): <class>`; class is `yours`, `gone`, `exited`, `finished`,
 `running` or `other`, and each class line carries its `->` instruction. `finished` is reached by one of two
 independent paths, and a `by:` line under the class line says which:
@@ -35,6 +36,11 @@ says `has text`: the read cannot tell a suggestion from a draft). The transcript
 predecessor whose `orch-reseat` waited and gave up (exit 4 or 5) is closed the same way once the address shows this
 session online: that is what it was waiting for.
 
+On a first boot there is no continuation yet: omit `--continuation`. The Me-line candidate and the `by: screen` path are
+then off (a screen the hand-over path does not close reads `other`, with a `reason:` line naming the missing flag), and a
+`note:` line says so when a predecessor candidate or a hand-over time exists. Pass the flag whenever this session was
+started from a continuation. An empty value is bad input (exit 2), never the first-boot form.
+
 Anything unmatched by both paths is `other`, which is reported, never closed. With `--wait`, a `prev_terminal`
 candidate that reads `running` is re-read every `--wait-interval` seconds (default 10) up to the bound: right after a
 re-seat the predecessor is usually still inside its `orch-reseat` call.
@@ -62,7 +68,8 @@ def nonneg_float(text):
 def main(argv):
     p = argparse.ArgumentParser(prog="orch-own-workspace", description=__doc__.split("\n")[0])
     p.add_argument("--dir", required=True, help="the records dir")
-    p.add_argument("--continuation", required=True, help="the continuation path this session was started from")
+    p.add_argument("--continuation", help="the continuation path this session was started from; omit it on a first boot, "
+                                           "when no continuation exists yet")
     p.add_argument("--workspace", help="default: $SUPERSET_WORKSPACE_ID, else the workspace whose worktree is the cwd")
     p.add_argument("--terminal", help="this session's own terminal id (default: $SUPERSET_TERMINAL_ID)")
     p.add_argument("--domain", help="the repo's domain, to check the workspace's name and tag")

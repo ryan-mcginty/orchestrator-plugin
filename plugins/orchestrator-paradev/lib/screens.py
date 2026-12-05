@@ -270,10 +270,13 @@ def classify(text, continuation, since, no_since="no hand-over time on the addre
     """(class, prompt_row, reason) for a screen that is neither the own terminal nor gone nor exited. class is
     `running`, `finished` or `other`; prompt_row is `empty` or `has text` for `finished`, else None; reason says why
     an `other` is one (None otherwise). `since` is the address's online stamp in epoch seconds, or None (with
-    `no_since` as the reason): `finished` needs it. `now` is epoch seconds, default the clock."""
+    `no_since` as the reason): `finished` needs it. `continuation` is None on a first boot: a screen that is not running
+    then reads `other`. `now` is epoch seconds, default the clock."""
     lines = lines_of(text)
     if is_running(lines):
         return "running", None, None
+    if continuation is None:  # a first boot: no continuation path to look for on the screen
+        return "other", None, "no --continuation given: the screen path needs the continuation's path"
     paths = [continuation]
     real = os.path.realpath(continuation)
     if real != continuation:

@@ -129,7 +129,9 @@ needs no `paradev-adapter` text for it:
    the Bash call's timeout above the wait (300000 ms). It reads your own workspace and classifies your predecessor's
    terminal. Act on each `->` and `close:` line: it prints the close command, never runs it, and the close is done
    only when a run prints no `close:` and no `running` line. Report every `report:`, `other terminal` and `dead pane`
-   line to your partner. Never message a predecessor. A `finished` close has two independent paths, and its `by:` line says which. By
+   line to your partner. Never message a predecessor. Always pass `--continuation` here: a successor was started from one, and without it the
+   `by: screen` path is off (a hand-written hand-over or a model-change re-seat has no `prev_terminal`, so the
+   predecessor is not a candidate unless a roster row names it, and its tab stays open). A `finished` close has two independent paths, and its `by:` line says which. By
    `screen`: the predecessor's last turn began before your online stamp and ended within five minutes after it, while
    the stamp is under 12 hours old, with the continuation path on its screen (a feedback survey line pair after the
    `✻` line is accepted). By `hand-over`: the address's `prev_terminal` names the predecessor (the Me line alone does

@@ -1717,6 +1717,123 @@ class OwnCase(unittest.TestCase):
         self.assert_hand_closes(lines)
         self.assertTrue([l for l in lines if l.startswith("session:") and SESS in l and OTHER_SESS in l], lines)
 
+    # --- a first boot: no --continuation ---
+
+    NOTE = "note: no --continuation: the screen path is off; pass it if this session was started from one"
+
+    def first(self, *extra, **kw):
+        """A run with the flag left off (a first boot has no continuation yet)."""
+        argv = [sys.executable, OWN_WS, "--dir", self.dir] + list(extra)
+        proc = subprocess.run(argv, capture_output=True, text=True, env=dict(self.env, **kw.get("env", {})))
+        for call in self.calls():
+            self.assertNotIn(call[1] if len(call) > 1 else "", FORBIDDEN, call)
+        return proc
+
+    def only_own(self, **kw):
+        kw.setdefault("sessions", [session(OWN)])
+        kw.setdefault("panes", layout([[(PANE_OWN, OWN)]]))
+        self.world(**kw)
+
+    def test_first_boot_with_nothing_to_read_exits_0_without_a_traceback(self):
+        self.only_own(prev=None)  # no roster file, no prev_terminal: the Me-line read would have run `open(None)`
+        proc = self.first()
+        lines = self.out(proc)
+        self.assertEqual(proc.stderr, "")
+        self.assertNotIn("Traceback", proc.stdout)
+        self.assertFalse([l for l in lines if l.startswith("predecessor ") or l.strip().startswith("close:")], lines)
+        self.assertNotIn(self.NOTE, lines)  # no candidate and no handover_since: nothing to warn about
+
+    def test_empty_continuation_is_still_bad_input_with_one_line(self):
+        self.world()
+        proc = subprocess.run([sys.executable, OWN_WS, "--dir", self.dir, "--continuation", ""], capture_output=True,
+                              text=True, env=self.env)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertEqual(proc.stderr.strip().count("\n"), 0, proc.stderr)
+        self.assertIn("--continuation must not be empty", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_first_boot_running_prev_terminal_reads_running_and_is_waited_for(self):
+        self.world(reads={PREV: [self.screen("running.txt")]})
+        lines = self.out(self.first("--wait", "0.3", "--wait-interval", "0.05"))
+        block = self.pred_lines(lines)
+        self.assertTrue(block[0].endswith(": running"), block)
+        self.assertTrue([l for l in lines if l.startswith("waiting: predecessor %s running" % PREV)], lines)
+        self.assertIn(OwnCase.RERUN_LINE, block)
+
+    RERUN_LINE = ("  -> expected right after a re-seat: run this command again in a minute; report it only if it is "
+                  "still running then")
+
+    def test_first_boot_roster_row_idle_at_the_prompt_reads_other_and_prints_no_close(self):
+        def build():
+            self.world(prev=None, sessions=[session(OWN), session(ME)], reads={ME: [self.screen("finished.txt")]},
+                       panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
+            self.roster("me", "--name", "o", "--terminal", ME)
+        build()
+        block = self.pred_lines(self.out(self.first()), ME)
+        self.assertTrue(block[0].endswith(": other"), block)
+        self.assertFalse([l for l in block if l.strip().startswith("close:")], block)
+        self.assertTrue([l for l in block if l.startswith("  reason:") and "--continuation" in l], block)
+        # control: the same world with the flag reads finished by the screen path and prints the close
+        self.setUp_reset()
+        control = self.pred_lines(self.out(self.run_own()), ME)
+        self.assertTrue(control[0].endswith(": finished"), control)
+        self.assert_has_close(control, "pane-me")
+
+    def test_first_boot_does_not_read_a_me_line(self):
+        self.world(prev=None, sessions=[session(OWN), session(ME)], reads={ME: [self.screen("running.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]), me=ME)
+        lines = self.out(self.first())
+        self.assertFalse([l for l in lines if l.startswith("predecessor ")], lines)  # a pin: test 1's route
+        control = self.out(self.run_own())  # with the flag the Me line is a candidate
+        self.assertTrue([l for l in control if l.startswith("predecessor %s (continuation Me line)" % ME)], control)
+
+    def test_first_boot_hand_over_path_still_closes_and_says_so(self):
+        self.hand_world()  # a screen the strict path reads other; the address names this session and prev_terminal
+        proc = self.first("--read-gap", "0", env={"CLAUDE_CODE_SESSION_ID": SESS})
+        block = self.assert_hand_closes(self.out(proc))
+        self.assertTrue(block[0].endswith(": finished"), block)
+
+    def test_first_boot_non_reseating_boot_has_no_prev_terminal_candidate(self):
+        self.world(prev=None, reads={PREV: [self.screen("finished.txt")]})
+        lines = self.out(self.first())
+        self.assertFalse([l for l in lines if l.startswith("predecessor ")], lines)
+
+    def test_first_boot_note_prints_once_per_trigger(self):
+        # (a) a prev_terminal only (the address names no hand-over time)
+        self.world(handover_since=None, reads={PREV: [self.screen("finished.txt")]})
+        self.assertEqual(self.out(self.first()).count(self.NOTE), 1)
+        # (b) a roster row only
+        self.world(prev=None, sessions=[session(OWN), session(ME)], reads={ME: [self.screen("running.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
+        self.roster("me", "--name", "o", "--terminal", ME)
+        self.assertEqual(self.out(self.first()).count(self.NOTE), 1)
+        # (c) handover_since with no prev_terminal and no roster file: the hand-written hand-over, no candidate at all
+        self.only_own(prev=None)
+        with open(os.path.join(self.dir, "ORCHESTRATOR"), "a", encoding="utf-8") as fh:
+            fh.write("\nhandover_since: %s" % SINCE)
+        lines = self.out(self.first())
+        self.assertEqual(lines.count(self.NOTE), 1, lines)
+        self.assertFalse([l for l in lines if l.startswith("predecessor ")], lines)
+        # negatives: nothing to warn about, and the flag given
+        self.only_own(prev=None)
+        self.assertNotIn(self.NOTE, self.out(self.first()))
+        self.world(handover_since=None, reads={PREV: [self.screen("finished.txt")]})
+        self.assertNotIn(self.NOTE, self.out(self.run_own()))
+
+    def test_classify_without_a_continuation(self):
+        sys.path.insert(0, os.path.join(PARADEV, "lib"))
+        try:
+            import screens
+        finally:
+            sys.path.remove(os.path.join(PARADEV, "lib"))
+        running = screen_text("running.txt", "/x/CONTINUATION.md")
+        idle = screen_text("finished.txt", "/x/CONTINUATION.md")
+        self.assertEqual(screens.classify(running, None, SINCE_EPOCH)[0], "running")  # the running test comes first
+        cls, prompt, reason = screens.classify(idle, None, SINCE_EPOCH)
+        self.assertEqual((cls, prompt), ("other", None))
+        self.assertIn("--continuation", reason)
+        self.assertEqual(screens.classify(idle, "/x/CONTINUATION.md", SINCE_EPOCH, now=SINCE_EPOCH + 60)[0], "finished")
+
 
 def _drop_cached_addresses():
     for path in OwnCase.address_dirs.values():
@@ -1724,6 +1841,7 @@ def _drop_cached_addresses():
 
 
 atexit.register(_drop_cached_addresses)
+
 
 
 if __name__ == "__main__":

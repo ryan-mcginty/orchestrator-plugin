@@ -223,7 +223,7 @@ class Reader:
         if self.hand_prev is None:
             return "other", self.hand_off
         if tid != self.hand_prev:
-            return "other", "this terminal is not the address's prev_terminal (it came from the continuation's Me line)"
+            return "other", "this terminal is not the address's prev_terminal (it came from the roster or the continuation's Me line)"
         lines = screens.lines_of(text)
         if screens.is_running_wide(lines):
             return "running", None
@@ -292,8 +292,8 @@ def run(args):
     records = os.path.abspath(args.dir)
     if not os.path.isdir(records):
         raise Stop(paradevws.EXIT_BAD, "--dir is not a directory: %s" % args.dir)
-    if not args.continuation:
-        raise Stop(paradevws.EXIT_BAD, "--continuation is required")
+    if args.continuation is not None and not args.continuation:
+        raise Stop(paradevws.EXIT_BAD, "--continuation must not be empty (omit the flag on a first boot)")
     ws = paradevws.find(paradevws.entries(), args.workspace)
     wid = ws.get("id")
     own, own_source = None, None
@@ -316,7 +316,7 @@ def run(args):
     from_roster, roster_note = roster_terminals(records)
     notes = [roster_note] if roster_note else []
     extra = list(from_roster)
-    if not from_roster:  # the Me line is the fallback, and is not read with a usable roster row
+    if not from_roster and args.continuation is not None:  # the Me line is the fallback, and needs a continuation
         me, me_note = me_terminal(args.continuation)
         if me_note:
             notes.append(me_note)
@@ -329,6 +329,9 @@ def run(args):
                 break
         else:
             candidates.append([tid, [label]])
+
+    if args.continuation is None and (candidates or address.get("handover_since")):
+        notes.append("note: no --continuation: the screen path is off; pass it if this session was started from one")
 
     def evaluate():
         reader.use_address(address_fields(records))  # the address too is read again: a wait can outlast what it said
