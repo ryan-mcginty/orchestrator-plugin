@@ -588,6 +588,22 @@ class OwnCase(unittest.TestCase):
         lines = self.out(self.run_own("--wait", "5", "--wait-interval", "0.05"))
         self.assertTrue(self.pred_lines(lines, ME)[0].endswith(": finished"), lines)
 
+    def test_retired_terminal_row_is_candidate_without_an_orchestrator_terminal(self):
+        self.world(prev=None, sessions=[session(OWN), session(PREV)], reads={PREV: [self.screen("finished.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)]]))
+        self.roster("me", "--name", "o", "--terminal", PREV)
+        self.roster("me", "--name", "o", "--terminal", ME)
+        path = os.path.join(self.dir, "roster")  # drop the orchestrator row's terminal, keep the retired row
+        with open(path, encoding="utf-8") as fh:
+            rows = fh.read().splitlines()
+        rows = [("orchestrator name=o" if r.startswith("orchestrator ") else r) for r in rows]
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(rows) + "\n")
+        heads = self.heads(self.out(self.run_own()))
+        self.assertEqual(len(heads), 1, heads)
+        self.assertIn(PREV, heads[0])
+        self.assertIn("(roster retired-terminal row)", heads[0])
+
     def test_me_line_ignored_with_usable_roster_row(self):
         other = "bbbbbbbb-0000-4000-8000-0000000000aa"
         self.world(prev=None, me=other, sessions=[session(OWN), session(ME), session(other)],

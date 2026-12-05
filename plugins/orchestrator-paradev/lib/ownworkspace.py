@@ -135,8 +135,8 @@ def me_terminal(path):
 
 def roster_terminals(records):
     """The predecessor candidates the roster file gives: ([(terminal, label)], note). The `orchestrator` row's terminal,
-    then the newest `retired-terminal` row's. ([], None) when the file is absent, has no orchestrator row, or the row has
-    no terminal (the Me line is the fallback then); ([], note) when it does not parse (never an exit 1)."""
+    then the newest `retired-terminal` row's, which counts with or without an orchestrator terminal. ([], None) when the
+    file is absent or has neither row with a terminal (the Me line is the fallback then); ([], note) when it does not parse (never an exit 1)."""
     if not os.path.exists(os.path.join(records, "roster")):
         return [], None
     try:
@@ -157,7 +157,7 @@ def roster_terminals(records):
     out = []
     if orch:
         out.append((orch, "roster orchestrator row"))
-    if retired and orch:
+    if retired:
         out.append((retired, "roster retired-terminal row"))
     return out, None
 
