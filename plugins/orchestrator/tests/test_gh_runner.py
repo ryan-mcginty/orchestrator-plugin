@@ -30,11 +30,11 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import test_stdlib_only as stdlib_only  # noqa: E402  -- module import, so unittest does not collect its classes twice
+import test_stdlib_only as stdlib_only  # module import, so unittest does not collect its classes twice
 
 REPO = stdlib_only.REPO
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
-from orchlib import ghrun, prereqs  # noqa: E402
+from orchlib import ghrun, prereqs  # the lib path is inserted just above
 CORE = "plugins/orchestrator/"
 RUNNER = "plugins/orchestrator/lib/orchlib/ghrun.py"
 # Files whose display rows `line(status, "gh", hint)` name the tool, not a program to start.
