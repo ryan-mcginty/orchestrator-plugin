@@ -156,6 +156,28 @@ On a wait timeout the block message keeps its first line (why the call was stopp
 `orch-nx-lane run --` advice, and adds, before the advice: "If this call does not run Nx and its text only mentions it,
 the hook misread it: put the text in a file with the Write tool, or move the line that names Nx out of this call."
 
+When the call was matched raw, the message also names the first route taken, after the holders: `matched raw because:
+<reason>`. Every route to a raw match has a short reason (an unmodelled expansion, an unquoted heredoc with a
+substitution, a heredoc without a body or terminator, a heredoc fed to a program off the data list, a word that runs a
+program, a piece fed by `|` or `||` off the list, the body idiom handed to a program off the list, a write to a `~` or expansion
+target, a write in a call that changes directory, `core.hooksPath` in the text, a write to a file a tool runs by
+convention, a later piece naming a written file or folder, an error in the match pass). A call judged on its own text
+adds no line.
+
+### The lead-in after an opener or a quote
+
+`names-nx` needs a line start, a blank or a `/` before the word nx, so `nx` written straight after `$(`, a backtick or
+`(`, or a double quote, single quote or backslash (`bash -c "nx build"`), was invisible. The hook hands `names-nx` each
+kept line and a copy with a blank after every such character (the copy alone
+could create an exclude match, `(nx serve`, that hides a real run on its line). The lane's own definition is not
+widened: it also builds the process match, where a wider lead-in would change who holds the lane. A quoted mention in
+a program off the data list now waits (a false wait, accepted: it only waits); a data program's piece is dropped first.
+
+### `orch-notify`
+
+`orch-notify scope` and `match` only read records and join the data list; `send` copies a file the call may have
+written into another folder and stays off it, so the written-file link still judges it.
+
 ### The core seam notice
 
 `plugins/orchestrator/hooks/context_seam.py` tells a session at the soft seam to "ask your human to run /clear". An

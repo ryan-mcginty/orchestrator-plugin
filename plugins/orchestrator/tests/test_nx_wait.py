@@ -20,8 +20,9 @@ NX = os.path.join(os.path.dirname(CORE), "orchestrator-nx")
 REAL_LANE = os.path.join(NX, "bin", "orch-nx-lane")
 sys.path.insert(0, os.path.join(CORE, "lib"))
 sys.path.insert(0, os.path.join(NX, "hooks"))
+sys.path.insert(0, os.path.join(NX, "lib"))
 sys.dont_write_bytecode = True
-import nx_wait  # (the pure functions: analyse, pieces)
+import nxmatch  # (the pure functions: analyse, pieces)
 
 with open(os.path.join(NX, ".claude-plugin", "plugin.json"), encoding="utf-8") as _fh:
     CFG = json.load(_fh)["userConfig"]
@@ -401,7 +402,7 @@ class DataSkip(HookCase):
         return self.run_hook(cmd).returncode == 2
 
     def kept(self, cmd):
-        return nx_wait.analyse(cmd)[0]
+        return nxmatch.analyse(cmd)[0]
 
     def passes(self, cmd, control, kept=()):
         self.assertFalse(self.waits(cmd), "should pass: %r" % cmd)
@@ -599,14 +600,14 @@ class DataSkip(HookCase):
             self.assertFalse(self.waits(control), control)
 
     def test_every_listed_convention_name_matches_and_only_by_name(self):
-        for name in sorted(nx_wait.CONVENTION):
+        for name in sorted(nxmatch.CONVENTION):
             for target in (name, "sub/dir/" + name.upper() if name.isalpha() else "sub/" + name):
-                self.assertTrue(nx_wait.runs_by_convention(target, ""), target)
-            self.assertFalse(nx_wait.runs_by_convention(name + ".bak", ""), name)  # a different file
+                self.assertTrue(nxmatch.runs_by_convention(target, ""), target)
+            self.assertFalse(nxmatch.runs_by_convention(name + ".bak", ""), name)  # a different file
         for target in ("a.mk", "vite.config.ts", "x.config.mjs"):
-            self.assertTrue(nx_wait.runs_by_convention(target, ""), target)
-        self.assertFalse(nx_wait.runs_by_convention("config.ts", ""))
-        self.assertGreaterEqual(len(nx_wait.CONVENTION), 50)
+            self.assertTrue(nxmatch.runs_by_convention(target, ""), target)
+        self.assertFalse(nxmatch.runs_by_convention("config.ts", ""))
+        self.assertGreaterEqual(len(nxmatch.CONVENTION), 50)
 
     def test_routine_write_then_run_passes(self):
         cmd = doc("cat > /tmp/msg <<'EOF'", "ran " + RUN) + "\ntools/leak-check.sh && git commit -F /tmp/msg"
@@ -783,7 +784,7 @@ class DataSkip(HookCase):
         self.assertTrue(self.waits("echo start # dont skip\npnpm nx build web # its slow"))  # control
         # a raw fallback keeps the ORIGINAL text, comment and all
         raw = "echo '%s' | bash # run it" % RUN
-        self.assertEqual(self.kept(raw), nx_wait.pieces(raw))
+        self.assertEqual(self.kept(raw), nxmatch.pieces(raw))
         self.assertIn("# run it", self.kept(raw)[-1])
 
     def test_continuation_before_quoted_terminator(self):
@@ -866,7 +867,8 @@ class DataSkip(HookCase):
         with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", io.StringIO(payload)), \
                 contextlib.redirect_stderr(io.StringIO()):
             if scan:
-                mod.scan = scan
+                with mock.patch.object(mod.nxmatch, "scan", scan):
+                    return mod.main()
             return mod.main()
 
     def test_prepass_exception_falls_back_to_raw(self):
@@ -874,9 +876,211 @@ class DataSkip(HookCase):
             raise RuntimeError("scanner bug")
         data = doc("cat > f <<'EOF'", RUN)
         self.assertEqual(self.inprocess(data), 0)  # control: unpatched, the data heredoc passes
-        self.assertEqual(self.inprocess(data, scan=boom), 2)  # patched: today's path, which waits on the body line
+        self.assertEqual(self.inprocess(data, scan=boom), 2)  # patched: the match over the original text, which waits on the body line
         self.assertEqual(self.inprocess(RUN, scan=boom), 2)
         self.assertEqual(self.inprocess("git status", scan=boom), 0)
+
+
+class RawReason(HookCase):
+    """Every route to a raw match says why, and the exit-2 refusal repeats it."""
+
+    ROUTES = (
+        ("echo ${X}", "an expansion the scanner does not model"),
+        ("cat <<EOF\n$(date)\nEOF", "an unquoted heredoc whose body has a substitution"),
+        ("cat <<EOF", "a heredoc with no body"),
+        ("cat <<'EOF'\nbody", "a heredoc with no terminator line"),
+        ("sometool <<'EOF'\nx\nEOF", "a heredoc fed to a program that is not on the data list"),
+        ("bash t.sh", "a word that runs a program: bash"),
+        ("echo hi | sometool", "a piece fed by | or || that is not on the data list: sometool"),
+        ("git status || sometool", "a piece fed by | or || that is not on the data list: sometool"),
+        ("echo x | API_KEY=sk-123 /usr/bin/sometool arg", "a piece fed by | or || that is not on the data list: sometool"),
+        ("sometool \"$(cat <<'EOF'\nx\nEOF\n)\"", "a commit-message idiom fed to a program that is not on the data list"),
+        ("echo x > ~/f", "a write to a target with ~ or an expansion"),
+        ("cd d && echo x > f", "a write in a call that changes directory"),
+        ("echo core.hooksPath > f", "the call mentions core.hooksPath"),
+        ("echo x > Makefile", "a write to a file a tool runs by convention: Makefile"),
+        ("echo x > d/f\nsometool d", "a later piece names a file or folder the call writes: d"),
+        ("cat x | 'oops", "a piece fed by | or || that is not on the data list: 'oops"),
+    )
+
+    def test_each_route_names_its_reason(self):
+        for cmd, why in self.ROUTES:
+            kept, every, reason = nxmatch.analyse_why(cmd)
+            self.assertEqual(reason, why, cmd)
+            parts = nxmatch.pieces(cmd)
+            self.assertTrue(parts, cmd)
+            self.assertEqual((kept, every), (parts, parts), cmd)  # raw: the pieces of the original text, never an empty allow
+            self.assertEqual(nxmatch.analyse(cmd), (parts, parts), cmd)
+
+    def test_a_pruned_call_has_no_reason(self):
+        self.assertIsNone(nxmatch.analyse_why("git status")[2])
+        self.assertIsNone(nxmatch.analyse_why(RUN)[2])  # control: a plain run is judged on its text, not matched raw
+
+    def test_exception_in_the_pass_says_so(self):
+        from unittest import mock
+
+        def boom(_command):
+            raise RuntimeError("scanner bug")
+        with mock.patch.object(nxmatch, "scan", boom):
+            kept, every, reason = nxmatch.analyse_why("git status")
+        self.assertEqual(reason, "an error in the match pass (RuntimeError)")
+        self.assertEqual(kept, ["git status"])
+
+    def test_shape_b_names_the_first_route(self):
+        cmd = ("R=/abs/dir; T=tok\ncat > $R/x.md <<'EOF'\nnote on the cloud cache\nEOF\npython3 - <<'EOF'\nprint(1)\nEOF\n"
+               "grep -n tok $R/x.md\norch-notify scope --dir $R --check")
+        self.assertEqual(nxmatch.analyse_why(cmd)[2], "a heredoc fed to a program that is not on the data list")
+
+    def test_refusal_says_matched_raw_because(self):
+        self.on()
+        self.env["STUB_WAIT"] = "held"
+        res = self.run_hook(RUN + "\nbash t.sh")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("matched raw because: a word that runs a program: bash.", res.stderr)
+        self.assertLess(res.stderr.index("4242 node"), res.stderr.index("matched raw because"))
+        plain = self.run_hook(RUN)  # control: judged on its own text, so there is no raw reason to give
+        self.assertEqual(plain.returncode, 2)
+        self.assertNotIn("matched raw", plain.stderr)
+
+
+class OpenLeadIn(HookCase):
+    """`nx` directly after `$(`, a backtick or `(` is a real run: the lane's lead-in wants a blank before the word, so the
+    hook puts one there. The lane is held throughout, so a wait shows as exit 2."""
+
+    def setUp(self):
+        super().setUp()
+        self.on()
+        self.env["STUB_WAIT"] = "held"
+
+    def waits(self, cmd):
+        return self.run_hook(cmd).returncode == 2
+
+    def test_bare_nx_after_an_opener_waits(self):
+        for cmd in ("echo $(nx build web)", "x=%snx build web%s" % (BT, BT), "(nx build web)", 'echo "$(nx build web)"',
+                    "cat > o <<EOF\n$(nx build web)\nEOF", "echo hi\n(nx build web) && true", "pnpm test --tag=$(nx show projects)"):
+            self.assertTrue(self.waits(cmd), cmd)
+
+    def test_bare_nx_after_a_quote_or_backslash_waits(self):
+        for cmd in ('bash -c "nx build web"', "sh -c 'nx build web'", "\\nx build web", 'echo $(bash -c "nx build web")',
+                    "echo $(sh -c 'nx build web')", 'x="$(nx build web)"', "env bash -c 'nx test web'"):
+            self.assertTrue(self.waits(cmd), cmd)
+
+    def test_a_quoted_mention_in_a_data_position_does_not_wait(self):
+        # a data program's piece is dropped before the match, so the quoted word is never looked at
+        for cmd in ('git commit -m "nx build web"', "echo 'nx build web'", 'grep -rn "nx build" docs/',
+                    "sometool 'nxfoo'", 'echo "nxt build"'):
+            self.assertFalse(self.waits(cmd), cmd)
+
+    def test_launcher_forms_wait_already(self):
+        # a blank precedes nx here, so these never needed the blank: controls that the bare forms are the gap
+        for cmd in ("echo $(pnpm nx build web)", "x=%spnpm nx build web%s" % (BT, BT), "(pnpm nx build web)",
+                    'echo "$(pnpm nx build web)"', "cat > o <<EOF\n$(pnpm nx build web)\nEOF"):
+            self.assertTrue(self.waits(cmd), cmd)
+
+    def test_a_word_that_only_starts_with_nx_does_not_wait(self):
+        for cmd in ("echo $(nxt build)", "sometool '(nxfoo)'", "echo $(ls nxdir)", "x=%snxrc%s" % (BT, BT)):
+            self.assertFalse(self.waits(cmd), cmd)
+
+    def test_the_blank_never_hides_a_run_behind_an_exclude(self):
+        # kills the mutation `name_lines` returns only the blanked copies; `test_bare_nx_after_an_opener_waits` kills the one that returns only the originals
+        # `(nx serve` has no lead-in today, so it does not exclude its line; with a blank it would, so both copies go to names-nx
+        for cmd in ('bash -c "pnpm nx build web && (nx serve web &)"', "pnpm nx build web --tag=$(nx mcp --version)",
+                    "pnpm nx build web --note %snx serve web --help%s" % (BT, BT),
+                    "python3 - <<'EOF'\nrun('pnpm nx build web') # (nx serve is separate)\nEOF"):
+            self.assertTrue(self.waits(cmd), cmd)
+        self.assertFalse(self.waits("echo $(pnpm nx serve web)"))  # control: a lone dev server is still excluded
+
+    def test_lead_in_failure_keeps_todays_match(self):
+        from unittest import mock
+
+        def boom(_text):
+            raise RuntimeError("lead-in bug")
+        with mock.patch.object(nxmatch, "open_lead_in", boom):
+            self.assertEqual(nxmatch.name_lines([RUN]), [RUN])
+        self.assertEqual(nxmatch.name_lines([RUN]), [RUN, RUN])  # control: unpatched, the copy is there
+        self.assertEqual(nxmatch.name_lines(["echo $(nx x)"])[1], "echo $( nx x)")
+
+
+class ScopeCheckAfterWrite(HookCase):
+    """A records-file write followed by `orch-notify scope|match --dir <the folder>`: the only route was the written-file
+    link (the later piece names the folder the file went into). `orch-notify` reads there, so those two subcommands are
+    data; `send` copies a file the call wrote and stays linked, and every other program naming the folder still waits."""
+
+    A_BODY = "# Scope of the effort. Generic text only,\nkeywords: nx, cache, remote cache, nx cloud\nnow: the Nx Cloud remote cache"
+
+    def setUp(self):
+        super().setUp()
+        self.on()
+        self.env["STUB_WAIT"] = "held"
+
+    def waits(self, cmd):
+        return self.run_hook(cmd).returncode == 2
+
+    def a(self, tail="orch-notify scope --dir /abs/records/some-effort --check; echo EXIT=$?", body=None, target="/abs/records/some-effort/SCOPE.md"):
+        return doc("cat > %s <<'EOF'" % target, body or self.A_BODY) + "\n" + tail
+
+    def test_shape_a_passes_and_names_no_route(self):
+        cmd = self.a()
+        self.assertFalse(self.waits(cmd))
+        self.assertEqual(nxmatch.analyse_why(cmd), ([], ["cat > /abs/records/some-effort/SCOPE.md <<HD0",
+                                                          "orch-notify scope --dir /abs/records/some-effort --check", "echo EXIT=$?"], None))
+
+    def test_match_is_read_only_too(self):
+        self.assertFalse(self.waits(self.a("orch-notify match --dir /abs/records/some-effort --words cache")))
+
+    def test_the_same_shape_with_another_program_still_waits(self):
+        cmd = self.a("sometool --dir /abs/records/some-effort --check")  # control: only orch-notify's reading is data
+        self.assertTrue(self.waits(cmd))
+        self.assertEqual(nxmatch.analyse_why(cmd)[2], "a later piece names a file or folder the call writes: some-effort")
+        self.assertTrue(self.waits(self.a("orch-notify --dir /abs/records/some-effort")))  # no subcommand: not data
+
+    def test_send_copies_the_written_file_so_it_stays_linked(self):
+        cmd = self.a("orch-notify send --dir /abs/records/some-effort --token T --about /abs/records/some-effort/SCOPE.md --root /abs --to d")
+        self.assertTrue(self.waits(cmd))
+        self.assertEqual(nxmatch.analyse_why(cmd)[2], "a later piece names a file or folder the call writes: SCOPE.md")
+
+    def test_a_written_script_run_afterwards_still_waits(self):
+        run_body = "pnpm nx build web"
+        self.assertTrue(self.waits(self.a("orch-notify scope --dir . --check; ./t.sh", run_body, "t.sh")))
+        self.assertFalse(self.waits(self.a("orch-notify scope --dir . --check", run_body, "t.sh")))  # control: not run
+        self.assertTrue(self.waits(self.a("orch-notify scope --dir d --check; bash d/x", run_body, "d/x")))
+        self.assertTrue(self.waits(self.a("orch-notify scope --dir d --check; sometool d", run_body, "d/x")))
+
+    def test_a_write_into_a_hooks_folder_still_waits(self):
+        self.assertTrue(self.waits(self.a("orch-notify scope --dir .husky --check", "pnpm nx build web", ".husky/pre-commit")))
+        self.assertEqual(nxmatch.analyse_why(self.a("orch-notify scope --dir .husky --check", "x", ".husky/pre-commit"))[2],
+                         "a write to a file a tool runs by convention: .husky/pre-commit")
+
+    def test_a_substitution_in_its_arguments_is_still_judged(self):
+        self.assertTrue(self.waits(self.a("orch-notify scope --dir $(pnpm nx build web) --check")))
+        self.assertFalse(self.waits(self.a("orch-notify scope --dir $(pwd) --check")))  # control: a harmless substitution
+
+
+class BrokenInstall(HookCase):
+    """A plugin copy without lib/ is a broken install: the hook's own failure never blocks, so the call runs and a note says why."""
+
+    def test_missing_lib_allows_with_a_note(self):
+        self.on()
+        self.env["STUB_WAIT"] = "held"
+        control = self.run_hook(RUN)  # control: with lib/ present the same call waits and is refused
+        self.assertEqual(control.returncode, 2)
+        shutil.rmtree(os.path.join(self.root, "lib"))
+        res = self.run_hook(RUN)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("nxmatch", json.loads(res.stdout)["systemMessage"])
+        self.assertNotIn("Traceback", res.stderr)
+
+    def test_missing_lib_with_the_switch_off_is_silent(self):
+        shutil.rmtree(os.path.join(self.root, "lib"))
+        res = self.run_hook(RUN)
+        self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""))
+
+
+class RefusalSecret(unittest.TestCase):
+    def test_a_name_value_word_never_reaches_the_reason(self):
+        reason = nxmatch.analyse_why("echo x | API_KEY=sk-123 sometool arg")[2]
+        self.assertNotIn("sk-123", reason)
+        self.assertNotIn("API_KEY", reason)
 
 
 class RefusalText(HookCase):
