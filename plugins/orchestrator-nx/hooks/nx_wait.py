@@ -162,6 +162,13 @@ def final_holders(stderr):
     return stderr.strip()
 
 
+def raw_line(why):
+    """The refusal's line naming why the call was matched raw (none when it was judged on its own text)."""
+    if not why:
+        return ""
+    return "nx wait hook: matched raw because: %s. The whole call text was read, heredoc bodies included.\n" % why
+
+
 def main():
     try:
         payload = json.loads(sys.stdin.read() or "{}")
@@ -176,7 +183,7 @@ def main():
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str) or not command.strip():
         return 0
-    kept, every = nxmatch.analyse(command, payload.get("cwd") if isinstance(payload.get("cwd"), str) else None)
+    kept, every, why = nxmatch.analyse_why(command, payload.get("cwd") if isinstance(payload.get("cwd"), str) else None)
     if not every:
         return 0
     lane = os.path.join(PLUGIN_ROOT, "bin", "orch-nx-lane")
@@ -189,12 +196,12 @@ def main():
         return 0
     if res.returncode == 124:
         sys.stderr.write(
-            "nx wait hook: the Nx lane stayed busy for %ds, so this Bash call was not started.\n%s\n"
+            "nx wait hook: the Nx lane stayed busy for %ds, so this Bash call was not started.\n%s\n%s"
             "If this call does not run Nx and its text only mentions it, the hook misread it: put the text in a file with the "
             "Write tool, or move the line that names Nx out of this call.\n"
             "Retry it through the lane, which queues behind the holder: `orch-nx-lane run -- <your command>`. "
             "To see who holds the lane: `orch-nx-lane busy`; if a holder is not really using it, "
-            "`orch-nx-lane busy --exclude <substring of its argv>`.\n" % (secs, final_holders(res.stderr))
+            "`orch-nx-lane busy --exclude <substring of its argv>`.\n" % (secs, final_holders(res.stderr), raw_line(why))
         )
         return 2
     raise Note("orch-nx-lane wait failed (exit %d): %s" % (res.returncode, res.stderr.strip()[:200]))

@@ -125,7 +125,7 @@ def scan(command):
             continue
         # a command context: top, sub or paren
         if c == "$" and command.startswith(("$'", "${"), i):  # ANSI-C quotes and parameter expansions: not modelled here
-            raise Raw("`$'` or `${` in a command context")
+            raise Raw("an expansion the scanner does not model")
         if c in "'\"":
             stack.append("sq" if c == "'" else "dq")
         elif c == "(" and mode != "top":
@@ -159,7 +159,7 @@ def scan(command):
             for dash, word, quoted, idiom in pending:
                 body, i = read_body(command, i, dash, word, quoted)
                 if not quoted and ("$(" in body or BACKTICK in body):
-                    raise Raw("unquoted heredoc with a substitution")
+                    raise Raw("an unquoted heredoc whose body has a substitution")
                 tail = IDIOM_TAIL.match(command, i) if idiom else None
                 if tail:
                     del out[subs.pop():]
@@ -168,7 +168,7 @@ def scan(command):
                     i = tail.end()
             pending = []
     if pending:
-        raise Raw("heredoc without a body")
+        raise Raw("a heredoc with no body")
     return "".join(out), heredocs
 
 
@@ -186,7 +186,7 @@ def read_body(command, i, dash, word, quoted):
         if (line.lstrip("\t") if dash else line) == word:
             return "\n".join(lines), min(i, n)
         lines.append(line)
-    raise Raw("unterminated heredoc")
+    raise Raw("a heredoc with no terminator line")
 
 
 def tokens(piece):
@@ -285,17 +285,17 @@ def keep_raw(piece, toks=None):
 
 
 def runs_a_program(toks_per_piece):
-    """An executor among the shell words (the words the tokeniser yields, so a quoted multi-word argument is one word
-    and `-m "bump node"` is not read as `node`, while a quoted `"bash"` is), or `.` as a first word. A piece that does not
-    tokenise is kept raw on its own. The heredoc bodies are already gone. A word is read by basename, and by the part
-    after its last `=` (`--shell=bash`)."""
+    """The first executor among the shell words (the words the tokeniser yields, so a quoted multi-word argument is one
+    word and `-m "bump node"` is not read as `node`, while a quoted `"bash"` is), or `.` as a first word; "" when none.
+    A piece that does not tokenise is kept raw on its own. The heredoc bodies are already gone. A word is read by
+    basename, and by the part after its last `=` (`--shell=bash`)."""
     for toks in toks_per_piece:
         for word in toks or ():
             for part in {word, word.rsplit("=", 1)[-1]}:
                 base = part.rsplit("/", 1)[-1]
                 if base in EXECUTORS or base.startswith("python"):
-                    return True
-    return any(command_of(t)[:1] == ["."] for t in toks_per_piece if t is not None)
+                    return base
+    return "." if any(command_of(t)[:1] == ["."] for t in toks_per_piece if t is not None) else ""
 
 
 def written_files(text, pieces_toks):
@@ -412,11 +412,12 @@ def convention_targets(text, pieces_toks):
 
 
 def prune(command, cwd=None):
-    """(kept pieces, all pieces for `extra`) per spec steps 0-5, or None when the call must be matched raw."""
+    """(kept pieces, all pieces for `extra`, None) per spec steps 0-5, or (None, None, reason) when the call must be
+    matched raw. The reason is short, generic and names the first route taken; every route has one."""
     try:
         text, heredocs = scan(command)
-    except Raw:
-        return None
+    except Raw as why:
+        return None, None, str(why)
     every, fed, pipe = [], [], False
     for piece, sep in split_marked(text):  # `fed`: the piece may read a pipe (`|`, `|&`, and over-reading `||`)
         if piece.strip():
@@ -432,41 +433,56 @@ def prune(command, cwd=None):
             continue
         owner = [t for p, t in zip(every, toks) if re.search(r"<<HD%d(?!\d)" % k, p)]
         if len(owner) != 1 or not is_data(owner[0]):
-            return None
-    if runs_a_program(toks):
-        return None
+            return None, None, "a heredoc fed to a program that is not on the data list"
+    runner = runs_a_program(toks)
+    if runner:
+        return None, None, "a word that runs a program: %s" % runner
     for p, t, f in zip(every, toks, fed):  # a piece that is not on the list may run what a pipe hands it
         if f and not is_data(t):
-            return None
+            return None, None, "a piped piece that is not on the data list: %s" % first_word(p)
         if PLACEHOLDER in p and not is_data(t):  # the idiom's text goes to this piece, which must only read it
-            return None
+            return None, None, "a commit-message idiom fed to a program that is not on the data list"
     targets = convention_targets(text, toks)
     if targets:
         if any(unresolvable(t) for t in targets):
-            return None
+            return None, None, "a write to a target with ~ or an expansion"
         if moves_directory(text, toks) and any(t != "/dev/null" for t in targets):  # the cwd no longer names the repo
-            return None
+            return None, None, "a write in a call that changes directory"
         if "hookspath" in text.lower():  # the call may set the hooks folder itself
-            return None
+            return None, None, "the call mentions core.hooksPath"
         hooks = hooks_path(cwd)
-        if any(runs_by_convention(t, hooks, cwd) for t in targets):
-            return None
+        for t in targets:
+            if runs_by_convention(t, hooks, cwd):
+                return None, None, "a write to a file a tool runs by convention: %s" % t
     files = written_files(text, toks)
     for p, t in zip(every, toks):
         words = {w.rstrip("/").rsplit("/", 1)[-1] for w in (t if t is not None else p.split())}
-        if not is_data(t) and (files & words or any(fnmatch.fnmatchcase(f, w) for w in words if any(g in w for g in "*?[") for f in files)):
-            return None
-    return [p for p, t in zip(every, toks) if keep_raw(p, t) or not is_data(t)], every
+        hit = (files & words) | {w for w in words if any(g in w for g in "*?[") and any(fnmatch.fnmatchcase(f, w) for f in files)}
+        if hit and not is_data(t):
+            return None, None, "a later piece names a file or folder the call writes: %s" % sorted(hit)[0]
+    return [p for p, t in zip(every, toks) if keep_raw(p, t) or not is_data(t)], every, None
+
+
+def first_word(piece):
+    """The piece's first blank-separated word, for a reason (the piece may not tokenise)."""
+    words = piece.split()
+    return words[0] if words else ""
+
+
+def analyse_why(command, cwd=None):
+    """(kept pieces, all pieces for `extra`, reason). The reason is None unless the call was matched raw; then both lists
+    are today's `pieces(command)` of the original text. A bug in the new passes is a raw match with its own reason, so
+    an error there costs a wait and never removes one. This is the only place that decides raw."""
+    try:
+        kept, every, reason = prune(command, cwd)
+    except Exception as exc:
+        kept, every, reason = None, None, "an error in the match pass (%s)" % type(exc).__name__
+    if reason is not None:
+        parts = pieces(command)
+        return parts, parts, reason
+    return kept, every, None
 
 
 def analyse(command, cwd=None):
-    """(kept pieces, all pieces for `extra`). A bug in the new passes falls back to today's `pieces(command)` on the
-    original text, so an error there costs a wait and never removes one."""
-    try:
-        got = prune(command, cwd)
-    except Exception:
-        got = None
-    if got is None:
-        parts = pieces(command)
-        return parts, parts
-    return got
+    """(kept pieces, all pieces for `extra`): `analyse_why` without the reason."""
+    return analyse_why(command, cwd)[:2]

@@ -881,6 +881,66 @@ class DataSkip(HookCase):
         self.assertEqual(self.inprocess("git status", scan=boom), 0)
 
 
+class RawReason(HookCase):
+    """Every route to a raw match says why, and the exit-2 refusal repeats it."""
+
+    ROUTES = (
+        ("echo ${X}", "an expansion the scanner does not model"),
+        ("cat <<EOF\n$(date)\nEOF", "an unquoted heredoc whose body has a substitution"),
+        ("cat <<EOF", "a heredoc with no body"),
+        ("cat <<'EOF'\nbody", "a heredoc with no terminator line"),
+        ("sometool <<'EOF'\nx\nEOF", "a heredoc fed to a program that is not on the data list"),
+        ("bash t.sh", "a word that runs a program: bash"),
+        ("echo hi | sometool", "a piped piece that is not on the data list: sometool"),
+        ("sometool \"$(cat <<'EOF'\nx\nEOF\n)\"", "a commit-message idiom fed to a program that is not on the data list"),
+        ("echo x > ~/f", "a write to a target with ~ or an expansion"),
+        ("cd d && echo x > f", "a write in a call that changes directory"),
+        ("echo core.hooksPath > f", "the call mentions core.hooksPath"),
+        ("echo x > Makefile", "a write to a file a tool runs by convention: Makefile"),
+        ("echo x > d/f\nsometool d", "a later piece names a file or folder the call writes: d"),
+        ("cat x | 'oops", "a piped piece that is not on the data list: 'oops"),
+    )
+
+    def test_each_route_names_its_reason(self):
+        for cmd, why in self.ROUTES:
+            kept, every, reason = nxmatch.analyse_why(cmd)
+            self.assertEqual(reason, why, cmd)
+            parts = nxmatch.pieces(cmd)
+            self.assertTrue(parts, cmd)
+            self.assertEqual((kept, every), (parts, parts), cmd)  # raw: today's pieces, never an empty allow
+            self.assertEqual(nxmatch.analyse(cmd), (parts, parts), cmd)
+
+    def test_a_pruned_call_has_no_reason(self):
+        self.assertIsNone(nxmatch.analyse_why("git status")[2])
+        self.assertIsNone(nxmatch.analyse_why(RUN)[2])  # control: a plain run is judged on its text, not matched raw
+
+    def test_exception_in_the_pass_says_so(self):
+        from unittest import mock
+
+        def boom(_command):
+            raise RuntimeError("scanner bug")
+        with mock.patch.object(nxmatch, "scan", boom):
+            kept, every, reason = nxmatch.analyse_why("git status")
+        self.assertEqual(reason, "an error in the match pass (RuntimeError)")
+        self.assertEqual(kept, ["git status"])
+
+    def test_shape_b_names_the_first_route(self):
+        cmd = ("R=/abs/dir; T=tok\ncat > $R/x.md <<'EOF'\nnote on the cloud cache\nEOF\npython3 - <<'EOF'\nprint(1)\nEOF\n"
+               "grep -n tok $R/x.md\norch-notify scope --dir $R --check")
+        self.assertEqual(nxmatch.analyse_why(cmd)[2], "a heredoc fed to a program that is not on the data list")
+
+    def test_refusal_says_matched_raw_because(self):
+        self.on()
+        self.env["STUB_WAIT"] = "held"
+        res = self.run_hook(RUN + "\nbash t.sh")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("matched raw because: a word that runs a program: bash.", res.stderr)
+        self.assertLess(res.stderr.index("4242 node"), res.stderr.index("matched raw because"))
+        plain = self.run_hook(RUN)  # control: judged on its own text, so there is no raw reason to give
+        self.assertEqual(plain.returncode, 2)
+        self.assertNotIn("matched raw", plain.stderr)
+
+
 class RefusalText(HookCase):
     def test_misread_sentence_before_the_run_advice(self):
         self.on()
