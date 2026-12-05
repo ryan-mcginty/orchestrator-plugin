@@ -135,8 +135,9 @@ def me_terminal(path):
 
 def roster_terminals(records):
     """The predecessor candidates the roster file gives: ([(terminal, label)], note). The `orchestrator` row's terminal,
-    then the newest `retired-terminal` row's, which counts with or without an orchestrator terminal. ([], None) when the
-    file is absent or has neither row with a terminal (the Me line is the fallback then); ([], note) when it does not parse (never an exit 1)."""
+    then the newest `retired-terminal` row's, which counts with or without an orchestrator terminal. ([], None) when
+    the file is absent or has neither row with a terminal; ([], note) when it does not parse (never an exit 1). The
+    caller adds the Me line when no orchestrator terminal came back."""
     if not os.path.exists(os.path.join(records, "roster")):
         return [], None
     try:
@@ -316,12 +317,13 @@ def run(args):
     from_roster, roster_note = roster_terminals(records)
     notes = [roster_note] if roster_note else []
     extra = list(from_roster)
-    if not from_roster and args.continuation is not None:  # the Me line is the fallback, and needs a continuation
+    has_orch_row = any(label == "roster orchestrator row" for _, label in from_roster)
+    if not has_orch_row and args.continuation is not None:  # the Me line is the fallback, and needs a continuation
         me, me_note = me_terminal(args.continuation)
         if me_note:
             notes.append(me_note)
         if me:
-            extra = [(me, "continuation Me line")]
+            extra = from_roster + [(me, "continuation Me line")]
     for tid, label in extra:
         for cand in candidates:
             if cand[0] == tid:

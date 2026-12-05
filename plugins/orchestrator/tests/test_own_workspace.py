@@ -604,6 +604,24 @@ class OwnCase(unittest.TestCase):
         self.assertIn(PREV, heads[0])
         self.assertIn("(roster retired-terminal row)", heads[0])
 
+    def test_me_line_kept_beside_a_retired_row_without_an_orchestrator_terminal(self):
+        other = "bbbbbbbb-0000-4000-8000-0000000000aa"
+        self.world(prev=None, me=other, sessions=[session(OWN), session(PREV), session(other)],
+                   reads={PREV: [self.screen("finished.txt")], other: [self.screen("running.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)], [("pane-me", other)]]))
+        self.roster("me", "--name", "o", "--terminal", PREV)
+        self.roster("me", "--name", "o", "--terminal", ME)
+        path = os.path.join(self.dir, "roster")
+        with open(path, encoding="utf-8") as fh:
+            rows = fh.read().splitlines()
+        rows = [("orchestrator name=o" if r.startswith("orchestrator ") else r) for r in rows]
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(rows) + "\n")
+        heads = self.heads(self.out(self.run_own()))
+        self.assertEqual(len(heads), 2, heads)
+        self.assertTrue(any(PREV in h and "(roster retired-terminal row)" in h for h in heads), heads)
+        self.assertTrue(any(other in h and "(continuation Me line)" in h for h in heads), heads)
+
     def test_me_line_ignored_with_usable_roster_row(self):
         other = "bbbbbbbb-0000-4000-8000-0000000000aa"
         self.world(prev=None, me=other, sessions=[session(OWN), session(ME), session(other)],

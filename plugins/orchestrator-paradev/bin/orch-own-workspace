@@ -6,9 +6,9 @@
                      [--domain <domain>] [--wait <seconds>] [--wait-interval <seconds>] [--session <id>]
                      [--read-gap <seconds>]
 
-Candidates: the address file's `prev_terminal`, the roster file's `orchestrator` row and its newest `retired-terminal` row (each on its own), and,
-with `--continuation` and no usable roster row, the terminal named on the continuation's `- Me:` line under
-`## Roster`. Each prints `predecessor <id> (<sources>): <class>`; class is `yours`, `gone`, `exited`, `finished`,
+Candidates: the address file's `prev_terminal`, the roster file's `orchestrator` row and its newest
+`retired-terminal` row (each on its own), and, with `--continuation` and no `orchestrator` row terminal, the terminal
+named on the continuation's `- Me:` line under `## Roster`. Each prints `predecessor <id> (<sources>): <class>`; class is `yours`, `gone`, `exited`, `finished`,
 `running` or `other`, and each class line carries its `->` instruction. `finished` is reached by one of two
 independent paths, and a `by:` line under the class line says which:
 
