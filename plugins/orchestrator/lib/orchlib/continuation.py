@@ -15,7 +15,7 @@ SECTION_LIMITS = {"State": 8192, "Next step": 3072}
 
 # (heading, what goes under it). Order is the template's order.
 SEAT_SECTIONS = [
-    ("State", "What is true now, each identifier re-derivable and stamped (branch, head SHA, PR, paths, and any access or permission claim: principal, resource, read-only command, when, plus a positive control for a no-access claim) with when it was last read. Say what moves on its own. Past stretches are in this file's name plus `-history.md` beside it: read on demand, not at boot."),
+    ("State", "What is true now, each identifier re-derivable and stamped (branch, head SHA, PR, paths, and any access or permission claim: principal, resource, read-only command, when, plus a positive control for a no-access claim; an unstamped one is written as unverified) with when it was last read. Say what moves on its own. Past stretches are in this file's name plus `-history.md` beside it: read on demand, not at boot."),
     ("Next step", "The stop point, the next step, and the model TIER the next stretch needs, with the reason (about the work). Not an ID."),
     ("Done and proven", "What is finished, with the evidence for each item. Do not redo."),
     ("Blocked", "What is blocked, on what, and who owns the unblock. Write None if nothing is."),
