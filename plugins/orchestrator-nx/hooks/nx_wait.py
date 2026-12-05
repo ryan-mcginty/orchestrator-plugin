@@ -6,10 +6,13 @@ A PreToolUse hook on Bash. Reads the hook's stdin JSON. It waits, it never locks
   switch off (the default), non-Bash call, no nx in the command   -> allow at once, the lane is never called
   nx in the command, lane clear (or clears within the wait)       -> allow
   wait ran out                                                    -> exit 2: the call is blocked, stderr names the
-                                                                     holders and says how to retry
+                                                                     holders, says `matched raw because: <reason>`
+                                                                     when the whole call text was read, and says how
+                                                                     to retry
   a command wrapped in `orch-nx-lane run` / `orch-lane run`       -> that part passes through (the lane serialises it)
   hook-internal error (lane tool missing, bad regex, bad stdin)   -> allow, with a `systemMessage` note
 
+The splitting and data decisions live in this plugin's lib/nxmatch.py (found beside hooks/ under CLAUDE_PLUGIN_ROOT).
 Which text "names nx" is decided by `orch-nx-lane names-nx` (one definition, in that script); this hook only splits the
 command into pieces at `&&`, `||`, `;`, `|`, `&` and newlines, drops the lane-wrapped ones, and drops text that is data:
 a piece whose program is on a short list of programs whose arguments are data (`cat`, `echo`, `grep`, `git commit`...),

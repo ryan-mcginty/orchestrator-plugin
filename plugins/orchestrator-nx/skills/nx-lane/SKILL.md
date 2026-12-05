@@ -129,7 +129,7 @@ Known limits:
   not seen. A command is split at `&&`, `||`, `;`, `|`, `&` and newlines, so `nx serve web && nx build` still waits
   for the build.
 - It skips text that only mentions Nx. A piece whose program is on a short data list (`cat`, `tee`, `echo`, `printf`,
-  `grep`, `ls`, `cd`, `orch-inbox`, `orch-questions`, `orch-workspace-mark`, `gh` with a built-in command group (`pr`, `issue`, `api`...; an extension or alias is not data), and `git` with `status`, `add`, `commit`, `log`, `diff`, `push` and similar
+  `grep`, `ls`, `cd`, `orch-inbox`, `orch-questions`, `orch-workspace-mark`, `orch-notify` with `scope` or `match` (not `send`, which copies a file the call may have written), `gh` with a built-in command group (`pr`, `issue`, `api`...; an extension or alias is not data), and `git` with `status`, `add`, `commit`, `log`, `diff`, `push` and similar
   subcommands, but not `config`, which can define an alias that runs Nx) is dropped before the match, so `git commit -m "fix nx cache"` and `grep -rn nx docs/` pass. A heredoc
   body is dropped when its owner is on that list (`cat > f <<'EOF'`), and so is the commit-message and pull-request
   body idiom `"$(cat <<'EOF' ... EOF )"`. Everything else is matched as before, including `docker exec c nx build` and
@@ -155,8 +155,14 @@ Known limits:
   --upload-pack`, `--receive-pack`, `--exec`, a global `git -c`, `gh alias set --shell` or a `!` expansion) is matched
   as before, so text naming Nx there waits.
 - A call that only mentions Nx but waits anyway (a program missing from the data list) can be blocked while the lane is
-  held. The refusal says so: put the text in a file with the Write tool, or move the line that names Nx out of the
+  held. When the call was matched raw (the whole text was read, not only its pieces off the data list), the refusal
+  also says `matched raw because: <reason>` and names the first route taken (a word that runs a program, a write to a
+  file a tool runs by convention, a later piece naming a written folder, an unterminated heredoc...). Move that line,
+  or the write, out of the call. The refusal says: put the text in a file with the Write tool, or move the line that names Nx out of the
   call. Retrying through `orch-nx-lane run -- <command>` also works, but queues a plain write behind a long Nx run.
+- `nx` written straight after `$(`, a backtick or `(` (`echo $(nx build)`, `(nx build)`) is a run and waits: the hook
+  puts a blank after each opener before the match, so a parenthesised mention such as `(nx cloud)` in text that is not on
+  the data list waits too. `nx` straight after a quote (`bash -c "nx build"`) or a backslash is not seen.
 - A quoted compound (`bash -c 'cd x && nx serve web && nx build'`) is judged as one command, so the dev-server
   exclude hides the build inside it.
 - Wait-then-run is not atomic: two waiters can both see the lane clear and both start. Use `orch-nx-lane run` for the
