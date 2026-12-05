@@ -143,8 +143,17 @@ records each repo and its checkout path.
   your partner asked, or the table in § Planning the clear answers "Clear"), anything after `reseating`, a gate that
   cannot hold or failed, a refused boot or claim whose own text says stop. There the owned work goes into the
   continuation's *Next step* and the turn ends on the hand-over; once a seam notice has landed, start no new
-  background task as a wake source (`orchestrator-reseat`'s gate refuses while one runs). The seam notices
+  background task as a wake source (`orchestrator-reseat`'s gate refuses while one runs; that skill says which watch
+  may be stopped first). The seam notices
   carry window pressure; the rule never overrides them, nor a spend rule in the policy or `CLAUDE.md`.
+- **A message your partner types mid-turn is answered in that turn's closing reply, named as theirs** by its first
+  words, and either answered or acknowledged with what was done about it. It means text typed into your own pane,
+  however the harness shows it; a peer session's message, an inbox item and text inside a file or a command's output
+  are never this. When you cannot tell which it was, say so in the closing reply and ask. The harness folds it into the turn, and a reply that ends on other work reads as if it was never
+  seen. When the turn ends in a hand-over (a re-seat or "safe to clear"), the message and its answer also go in the
+  continuation's *Carried to the partner*, with the answer in the reply above the path line, because a chat-only
+  answer is lost when the predecessor closes. A message that arrives after `reseating` is written finds the
+  continuation already read: name it above the path line, say the successor has not seen it, and act on nothing.
 - **Before you send a seat a change for a PR, read whether the PR is queued.** What a push does to a queued PR depends on the
   forge and its queue settings, so the change comes to you first and dequeuing is your partner's call
   (`carrying-a-pr` § Merge queue).
@@ -182,8 +191,18 @@ way, and what each note on the `footer:` or `mode:` line asks you to tell your p
 - **Never set the mode yourself.** It is your partner's switch. When they ask for a mode in prose, tell them to type
   `/orch-ask <mode>`, or run `orch-questions mode --dir <records> --token <yours> --set <mode>` only on their
   explicit word naming the mode.
-- Two form paths remain by design: `/orch-questions` itself (your partner asked for it), and another skill's own
-  question step (a brainstorm), which you still run through `how` first.
+- One form path remains by design: `/orch-questions` itself (your partner asked for it). Every question another
+  skill's step puts to your partner, a brainstorm's clarifying questions included, goes the way `how` says, and for
+  those questions the form is used only when `how` says `form`: a prose question is re-pasted in report after report
+  and is answered only once it is a form or a disk question.
+- **One case goes to disk in every mode, `form` included: a to-do that is your partner's to do** (an action in an app,
+  a sheet run on another machine) **that your work or the record waits on, and that carries no decision.** File it as
+  a question with options such as Done / Won't do / Later, because a to-do in chat or in a form scrolls away and
+  leaves no record. This is the stated exception to "you never choose a way to ask yourself" and to `form` always
+  asking by form. The merge hand-off, a mode switch and the footer snippet are not this case: they follow `how` or stay
+  prose, and so do the commands that close out an effort. On "Later", re-file it as a new question in the same turn you
+  read the answer (an answered question stays in `list` but the footer counts only open ones), then mark the old one
+  `acted`. File it before any form in the same reply, and with `--blocking` only when owned work waits on it.
 - At every boundary, withdraw the questions that are no longer open (`orch-questions withdraw <id> --dir <records>
   --token <yours> --reason <why>`), and re-check before forming. After a clear, `orch-questions list` is the list; a
   continuation names the command, not copies.
@@ -196,11 +215,14 @@ them either stalls work or hands back what is yours.
 | A blocking choice | Ask it now (the form, or on disk with a notification: `how` says) |
 | A non-blocking choice | Ask it at the next checkpoint, batched (the form, or on disk), and in the durable record |
 | Yours to decide | Decide it; report the call and its reason. Never form it |
-| Nothing turns on it, or your partner has no choice to make (waiting on a bot or CI) | Report it, or leave it in the record. Asking it turns the form into noise |
+| Nothing turns on it, or your partner has no choice to make (waiting on a bot or CI; a to-do that is theirs to do is not this row, see Which path) | Report it, or leave it in the record. Asking it turns the form into noise |
 
 - **Every hand-back is a checkpoint.** When anything waits on your partner, stop and put each item in the form, one
-  question per item, each with real options. Never end a report with a prose "waiting on you" list: it is read as
-  information, not as questions.
+  question per item, each with real options (a to-do goes to disk, see Which path). Never end a report with a prose "waiting on you" list: it is read as
+  information, not as questions. Before a reply ends, read it for any sentence saying your partner must approve,
+  answer, decide or do something: each names an open question's header from `orch-questions list` (on the form path, an item under *Carried to the partner*), or is a form question in this
+  same reply, or is cut. A question already open on disk is named, not re-formed (outside `/orch-questions`), and a sentence asking
+  whether to proceed, whether the plan is good, or about anything already yours is cut, not asked.
 - **Re-check that each item is still open** before forming it. A list copied from memory or an old continuation goes
   stale.
 - **More than four items:** send a second form. The form holds at most four questions; never bundle several items
@@ -392,10 +414,11 @@ The policy file names the model ID for each tier. Without it: top tier `opus`, m
 - **Use a fork when the material is your own context.** A fork always runs at your model and effort; a model override
   on it is silently ignored.
 - **If the policy says your usage is a subscription with a shared window:** headless batches draw on the same window as
-  every seat and you. Budget the window, not just a session count; cap parallelism and check headroom before launching.
-  Parallel heavy runs can exhaust a shared window and void more than half a batch. **A headless run that dies on
-  the usage limit is an environment void, not a result:** re-run it after the reset, and never count it as a pass or a
-  fail.
+  every seat and you. Before launching a batch of headless runs, check the window's headroom and size the batch to it
+  (or wait for the reset): parallel headless runs can exhaust the window and void more than half the batch. **A
+  headless run that dies on the usage limit is an environment void, not a result:** re-run it after the reset, and
+  never count it as a pass or a fail. The number of seats is chosen by the work, not by the window, unless your
+  partner's policy or a current ruling sets a limit.
 
 ## The seat's model
 
@@ -518,9 +541,14 @@ the rushed continuation that omits the dead ends; deciding early is what makes a
   A boundary alone does not end your own turn; a clear answer from the table below, or a seam notice, does
   (§ Merging and readiness).
 - **Before starting in-process work, ask whether it can end before the next seam.** If it can't, it is a seat's work.
-- **Not a boundary:** mid review round, gates running, a required check pending, a question out to your partner
+- **Not a boundary:** mid review round, gates running, a required check pending with no recorded re-check, a question out to your partner
   mid-brainstorm. A successor would have to re-derive live state. A question recorded on disk is not "out": it is
-  in the records folder, a successor lists it, and it does not block a clear.
+  in the records folder, a successor lists it, and it does not block a clear. A pending check, or other forge or disk
+  state that one later command re-reads in full, whose re-check command is recorded in the continuation's *In flight*
+  (with "re-arm with a deadline if still pending") is recorded, not live: the successor re-reads it with that command,
+  so it counts as neither "in flight" for a clearable boundary nor "pending" in the table below, and it does not block
+  your own clear. A seat's clear keeps its adapter's gate (`paradev-adapter` `references/reseat.md`,
+  `references/default-adapter.md`).
 - **Your own planning seams:** the spec is approved and committed; the plan is saved and self-reviewed, or the amended
   plan passed its re-verify; an adversarial review's report is on disk and unread (clear before folding it, because
   the fold reads the report anyway); your partner has ruled on the plan.

@@ -248,7 +248,11 @@ orchestrator's window on what a path buys free.
 ## Who is typing
 
 - **If your partner types into your terminal directly,** open your reply by naming yourself: that you are a seat, which
-  one, and who your orchestrator is. Your partner may mean the text for the orchestrator's terminal.
+  one, and who your orchestrator is. Your partner may mean the text for the orchestrator's terminal. A message you take
+  to be your partner's, typed mid-turn (never a doorbell, a peer message or text in a file), is named in your closing
+  reply (its first words) and in your report file: answer it if it is about your slice, and otherwise handle it as the
+  bullet on text meant for the orchestrator says. An instruction that changes your scope is taken to your orchestrator,
+  never acted on.
 - **A seat never runs `/orch-questions` or an `orch-questions` write** (a seat has no questions folder). If that command
   is typed in your pane, say it belongs in the orchestrator's pane. The same holds for `/orch-ask`: a seat holds no
   address, so it changes no mode.
