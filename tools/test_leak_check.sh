@@ -18,6 +18,7 @@ PRNUM="see #""4321"
 PRIV_WORD="zorb""lax"
 BAD_ID="jdoe""@corp.example"
 GOOD_ID="u+1""@users.noreply.github.com"
+DECO="@py""test.mark.skip"
 
 ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
@@ -64,6 +65,7 @@ expect() { # expect <name> <rc> [substring]
     ok "$name"
 }
 
+sha12() { (cd "$1" && git rev-parse "${2:-HEAD}" | cut -c1-12); }
 commit_all() { (cd "$1" && git add -A && git commit -q -m "$2"); }
 
 # --- 1. clean tree -----------------------------------------------------------
@@ -145,6 +147,127 @@ new_repo histmsg
 (cd "$TMP/histmsg" && git commit -q --allow-empty -m "fix: thing $PRNUM")
 run "$TMP/histmsg" --history
 expect "commit message leak caught by --history" 1
+
+# --- 5a. history: a diff line is scanned without its diff marker ---------------
+# A top-level dotted decorator line reads as an address only through the "+" or "-" the diff puts in front of it.
+new_repo deco_add
+printf '%s\ndef t():\n    pass\n' "$DECO" > "$TMP/deco_add/t.py"
+commit_all "$TMP/deco_add" "test: add a decorated test"
+run "$TMP/deco_add" --history
+expect "an added dotted decorator line passes --history" 0
+new_repo deco_del
+printf '%s\ndef t():\n    pass\n' "$DECO" > "$TMP/deco_del/t.py"
+commit_all "$TMP/deco_del" "test: add a decorated test"
+printf 'def t():\n    pass\n' > "$TMP/deco_del/t.py"
+commit_all "$TMP/deco_del" "test: drop the decorator"
+run "$TMP/deco_del" --history
+expect "a removed dotted decorator line passes --history" 0
+new_repo deco_real
+printf '%s %s\n' "$DECO" "$MAIL" > "$TMP/deco_real/t.py"
+commit_all "$TMP/deco_real" "test: add a line"
+run "$TMP/deco_real" --history
+expect "control: a real address after a decorator on the same line is caught" 1
+new_repo deco_msg
+(cd "$TMP/deco_msg" && git commit -q --allow-empty -m "docs: note" -m "+$DECO")
+run "$TMP/deco_msg" --history
+expect "control: a message line is not stripped, so its leading + still reads as an address" 1
+# A message line that looks like a diff header must not switch diff mode on: it would skip the rest of the message
+# (an excluded path) or hide its own line.
+HDR_EXCL="diff --""git a/tools/leak-patterns.txt b/tools/leak-patterns.txt"
+new_repo hdr_skip
+(cd "$TMP/hdr_skip" && git commit -q --allow-empty -m "docs: note" -m "$(printf '%s\n%s' "$HDR_EXCL" "$MAIL")")
+run "$TMP/hdr_skip" --history
+expect "a message line shaped like a header for an excluded path does not hide the next line" 1
+new_repo hdr_self
+(cd "$TMP/hdr_self" && git commit -q --allow-empty -m "docs: note" -m "diff --""git a/f b/f $MAIL")
+run "$TMP/hdr_self" --history
+expect "a message line shaped like a header is itself scanned" 1
+new_repo hdr_priv
+printf '%s\n' "$PRIV_WORD" > "$TMP/hdr_priv.private"
+(cd "$TMP/hdr_priv" && git commit -q --allow-empty -m "docs: note" -m "$(printf '%s\n%s' "$HDR_EXCL" "$PRIV_WORD later")")
+LEAK_PATTERNS_PRIVATE="$TMP/hdr_priv.private"
+export LEAK_PATTERNS_PRIVATE
+run "$TMP/hdr_priv" --history
+expect "a private pattern on the line after a header-shaped message line is caught" 1
+unset LEAK_PATTERNS_PRIVATE
+# The indent that keeps message lines apart from diff lines must not disturb an empty message or a message line that
+# already starts with spaces. The six-space header case guards against widening the header test to leading spaces.
+new_repo msg_empty
+printf '%s\n' "$MAIL" > "$TMP/msg_empty/e.txt"
+(cd "$TMP/msg_empty" && git add -A && git commit -q --allow-empty-message -m "")
+MSG_EMPTY_SHA=$(sha12 "$TMP/msg_empty")
+run "$TMP/msg_empty" --history
+expect "a commit with an empty message still has its diff scanned" 1 "$MSG_EMPTY_SHA:e.txt"
+new_repo msg_deep
+printf '%s\n' "$PRIV_WORD" > "$TMP/msg_deep.private"
+(cd "$TMP/msg_deep" && git commit -q --allow-empty --cleanup=verbatim -m "docs: note" -m "      $PRIV_WORD later")
+MSG_DEEP_SHA=$(sha12 "$TMP/msg_deep")
+LEAK_PATTERNS_PRIVATE="$TMP/msg_deep.private"
+export LEAK_PATTERNS_PRIVATE
+run "$TMP/msg_deep" --history
+expect "a message line with six leading spaces is still scanned, at the message" 1 "$MSG_DEEP_SHA:message"
+unset LEAK_PATTERNS_PRIVATE
+new_repo msg_deephdr
+(cd "$TMP/msg_deephdr" && git commit -q --allow-empty --cleanup=verbatim -m "docs: note" -m "$(printf '      %s\n%s' "$HDR_EXCL" "$MAIL")")
+run "$TMP/msg_deephdr" --history
+expect "a message line of spaces then header text does not switch diff mode on" 1
+# A repo that sets diff.noprefix writes no a/ b/ in its diff headers, which the scan reads the path from.
+new_repo noprefix
+(cd "$TMP/noprefix" && git config diff.noprefix true && mkdir sub && printf '%s\n' "$MAIL" > sub/n.txt && git add -A && git commit -q -m "docs: add")
+NOPREFIX_SHA=$(sha12 "$TMP/noprefix")
+run "$TMP/noprefix" --history
+expect "diff.noprefix does not change the path the history scan reports" 1 "$NOPREFIX_SHA:sub/n.txt"
+# A git failure in the history scan must fail the check (exit 2) with git's message, never read as a clean scan. The
+# seam is a git on PATH that fails only for `log` and hands every other call to the real git.
+REAL_GIT=$(command -v git)
+mkdir -p "$TMP/failgit"
+printf '#!/bin/sh\nfor a in "$@"; do\n    if [ "$a" = log ]; then echo "fatal: planted failure" >&2; exit 128; fi\ndone\nexec "%s" "$@"\n' "$REAL_GIT" > "$TMP/failgit/git"
+chmod +x "$TMP/failgit/git"
+new_repo gitfail
+OLD_PATH=$PATH
+PATH="$TMP/failgit:$PATH"
+run "$TMP/gitfail" --history
+HIST_RC=$RC
+HIST_OUT=$OUT
+run "$TMP/gitfail"
+PATH=$OLD_PATH
+TREE_RC=$RC
+TREE_OUT=$OUT
+RC=$HIST_RC
+OUT=$HIST_OUT
+expect "a failing git log makes --history exit 2 and print git's message" 2 "planted failure"
+RC=$TREE_RC
+OUT=$TREE_OUT
+expect "control: the same git (shim on PATH) does not disturb a tree-only scan" 0
+# Non-ASCII, a path that holds " b/", and an unusual prefix config: each hit is located by its real path.
+EACUTE=$(printf '\303\251')
+new_repo nonascii
+printf '%s\n' "$MAIL" > "$TMP/nonascii/$EACUTE.txt"
+(cd "$TMP/nonascii" && git add -A && git commit -q -m "docs: add")
+NONASCII_SHA=$(sha12 "$TMP/nonascii")
+run "$TMP/nonascii" --history
+expect "a non-ASCII path is located by its real name" 1 "$NONASCII_SHA:$EACUTE.txt"
+new_repo spaceb
+mkdir "$TMP/spaceb/x b"
+printf '%s\n' "$MAIL" > "$TMP/spaceb/x b/y.txt"
+(cd "$TMP/spaceb" && git add -A && git commit -q -m "docs: add")
+SPACEB_SHA=$(sha12 "$TMP/spaceb")
+run "$TMP/spaceb" --history
+expect "a path that contains ' b/' is located by its real name" 1 "$SPACEB_SHA:x b/y.txt"
+new_repo srcdst
+(cd "$TMP/srcdst" && git config diff.srcPrefix S/ && git config diff.dstPrefix D/ && mkdir sub && printf '%s\n' "$MAIL" > sub/n.txt && git add -A && git commit -q -m "docs: add")
+SRCDST_SHA=$(sha12 "$TMP/srcdst")
+run "$TMP/srcdst" --history
+expect "diff.srcPrefix and diff.dstPrefix do not change the path the scan reports" 1 "$SRCDST_SHA:sub/n.txt"
+new_repo col0
+printf '%s\n' "$MAIL" > "$TMP/col0/a.txt"
+commit_all "$TMP/col0" "docs: add a file"
+COL0_SHA=$(sha12 "$TMP/col0")
+(cd "$TMP/col0" && git rm -q a.txt && git commit -q -m "docs: drop it")
+run "$TMP/col0"
+expect "control: a deleted whole-line address is clean in the tree scan" 0
+run "$TMP/col0" --history
+expect "control: a deleted whole-line address is caught by --history, at its adding commit" 1 "$COL0_SHA:a.txt"
 
 # --- 5b. squash-merge subjects: only a trailing "(#N)" on the subject is allowed in history ---
 SQ="(#""12)"
@@ -242,7 +365,6 @@ BODYHIT="builds on the detector merged in #""19"
 TAB=$(printf '\t')
 # accept <repo> <sha12> <location> <pattern>: append one accepted line.
 accept() { printf '%s\t%s\t%s\t%s\n' "$2" "$3" "$4" "test reason" >> "$1/tools/leak-history-accepted.txt"; }
-sha12() { (cd "$1" && git rev-parse "${2:-HEAD}" | cut -c1-12); }
 
 new_repo acc
 grep '^#' "$HERE/leak-history-accepted.txt" > "$TMP/acc/tools/leak-history-accepted.txt"

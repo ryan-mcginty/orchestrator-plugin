@@ -11,7 +11,8 @@
 # scan and in the history scan.
 #
 # --history   also scans every commit message and diff (git log --all -p).
-#             Author and committer emails are not checked. A generic hit listed
+#             Author and committer emails are not checked. A diff line is scanned
+#             without its leading diff marker. A generic hit listed
 #             in tools/leak-history-accepted.txt is dropped.
 # --message F scans only file F, as one commit message (a PR title and body), for
 #             use before a PR is handed off: squash merge writes them into main.
@@ -28,6 +29,7 @@ Scans the tracked and untracked (not ignored) files for owner-identifying conten
 
   --history      also scan every commit message and diff (git log --all -p);
                  author and committer emails are not checked;
+                 a diff line is scanned without its leading +, - or space;
                  a generic hit already on main and listed in
                  tools/leak-history-accepted.txt is dropped (see that file)
   --message FILE scan only FILE, as one commit message (line 1 the title, then the
@@ -238,18 +240,37 @@ else
 fi
 
 if [ "$HISTORY" -eq 1 ]; then
-    git log --all -p --format='@@COMMIT %H%n%B' 2> /dev/null |
-        EXCL="$EXCL" awk -v wf="$WORK/where" -v tf="$WORK/text" '
+    # The prefixes are pinned because the awk reads each path from the " b/" in the diff header, and a repo that sets
+    # diff.noprefix, diff.srcPrefix or diff.dstPrefix would otherwise write headers without it.
+    # core.quotePath=false keeps a non-ASCII path out of the header's C-quoting. The log goes to a file, not a pipe, so
+    # git's own exit status is read: a failure ends the check (exit 2) instead of scanning nothing and passing.
+    git -c core.quotePath=false log --all -p --src-prefix=a/ --dst-prefix=b/ --format='@@COMMIT %H%n%w(0,4,4)%B' \
+        > "$WORK/gitlog" 2> "$WORK/giterr" || fail_guard "git log failed: $(tr '\n' ' ' < "$WORK/giterr")"
+    EXCL="$EXCL" awk -v wf="$WORK/where" -v tf="$WORK/text" '
             BEGIN { n = split(ENVIRON["EXCL"], a, "\n"); for (i = 1; i <= n; i++) ex[a[i]] = 1 }
             # GitHub squash-merges append " (#N)" to the subject (the first message line). That is this repo'"'"'s own
             # PR number, not a leak, so exactly one trailing one is dropped from the subject; nothing else is.
-            /^@@COMMIT / { sha = substr($2, 1, 12); where = sha ":message"; skip = 0; subj = 1; next }
+            /^@@COMMIT / { sha = substr($2, 1, 12); where = sha ":message"; skip = 0; subj = 1; indiff = 0; next }
+            # %w(0,4,4) indents every message line by four spaces, and a real diff header starts in column 0, so a message
+            # line cannot pass for one. The header test reads the line before the indent is dropped from message lines.
+            { hdr = ($0 ~ /^diff --git /) }
+            !indiff { sub(/^    /, "") }
             subj { subj = 0; if (where ~ /:message$/) sub(/ [(]#[0-9]+[)]$/, "") }
-            /^diff --git / {
-                i = index($0, " b/"); path = substr($0, i + 3)
-                where = sha ":" path; skip = (path in ex); next
+            # A header is "diff --git a/P b/P" for a change in place, so P is taken by its known length (a path may itself
+            # hold " b/"). A rename or copy has two different paths: the first " b/" is then the split.
+            hdr {
+                rest = substr($0, 12); n = length(rest); path = ""
+                if (n % 2 == 1) {
+                    l = (n - 5) / 2
+                    if (substr(rest, 1, 2) == "a/" && substr(rest, l + 3, 3) == " b/" && substr(rest, 3, l) == substr(rest, l + 6, l)) path = substr(rest, 3, l)
+                }
+                if (path == "") { i = index($0, " b/"); path = substr($0, i + 3) }
+                where = sha ":" path; skip = (path in ex); indiff = 1; next
             }
-            !skip { print where >> wf; print $0 >> tf }'
+            # Inside a diff the first character is the diff marker (+, - or space), not content: left on, a line
+            # that starts with a dotted decorator reads as an address. One marker is dropped; message lines are not.
+            indiff && /^[-+ ]/ { $0 = substr($0, 2) }
+            !skip { print where >> wf; print $0 >> tf }' "$WORK/gitlog"
 fi
 
 # --- scan ---------------------------------------------------------------------
