@@ -35,7 +35,6 @@ LINE_ROW_FILES = ("plugins/orchestrator/bin/orch-prereqs", "plugins/orchestrator
 
 # The sites this slice routes in its later commits; the set ends empty.
 UNROUTED = {
-    ("plugins/orchestrator/lib/orchlib/checkin.py", "gh-const"),
     ("plugins/orchestrator/bin/orch-prereqs", "gh-const"),
 }
 
