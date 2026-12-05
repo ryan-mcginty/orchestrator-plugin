@@ -638,3 +638,125 @@ def change_lines(fields, prev):
     old = prev.get("fields", {})
     return ["CHANGE %s %s -> %s" % (key, old[key], value) for key, value in fields.items()
             if key in old and old[key] != value]
+
+
+# --- the CI wait and the retry wait -------------------------------------------------------------------------------------
+
+SETTLE = 60
+BLOCKED_HOLD = 300
+NO_CHECKS_WAIT = 600
+HEAD_CATCHUP_READS = 3
+RETRY_CAP = 300
+DEFAULT_MAX_MINUTES = {"any": 720, "review": 720, "green": 60}
+GREEN_GATES = ("MERGED", "CLOSED", "CONFLICT", "HEAD")
+REVIEW_GATES = ("MERGED", "CLOSED", "HEAD")
+
+
+def default_max_minutes(mode):
+    return DEFAULT_MAX_MINUTES[mode]
+
+
+def retry_wait(interval, fails, permanent):
+    """Seconds to wait before the next read after a failed `gh` call: doubling from `interval` (a permanent failure waits
+    one doubling, for its confirm read), capped at RETRY_CAP. At interval 90 and 10 allowed failures a watcher gives up
+    after 180 + 8 x 300 s = 43 minutes of outage (the cap was 600: 79 minutes), then a seat is woken by GH-FAIL."""
+    return min(interval * 2 ** (1 if permanent else min(fails, 5)), RETRY_CAP)
+
+
+def review_end(facts):
+    rf = facts["review"]
+    return "review %s@%s submitted=%s" % (clean(rf["login"]), rf["commit"], rf["submitted"])
+
+
+def new_wait_state():
+    return {"seen_key": None, "seen_since": None, "blocked_since": None, "zero_since": None, "absent": 0}
+
+
+def _names(names, cap=RED_CAP):
+    names = [clean(x) for x in names]
+    return ",".join(names[:cap]) + ("+%d" % (len(names) - cap) if len(names) > cap else "")
+
+
+def _wanted_listed(facts, want_head):
+    return any(same_head(o, want_head) for o in facts["commits"])
+
+
+def green_end(facts, ev, want_head, st, now, cfg):
+    """The end of a CI wait pinned to `want_head`, or None. `st` is the loop's carried state (see new_wait_state) and is
+    changed in place; `cfg` holds settle, blocked_hold, no_checks_wait, min_checks. Order: the wait is void (merged,
+    closed, conflict, another head), then zero checks, then anything pending (a red context does not end the wait while
+    another is pending, so a failed run can be re-run), then the same context set on two reads `settle` apart, then red
+    (CHECK) or all passing (GREEN)."""
+    ends = [t for t in ev["triggers"] if t[0] in GREEN_GATES]
+    for name, detail in ends:
+        if name != "HEAD":
+            return (name, detail)
+    k = facts["checks"]
+    if ends:
+        if _wanted_listed(facts, want_head) or st["absent"] >= cfg["head_catchup"]:
+            return ends[0]
+        st["absent"] += 1  # the PR has not caught up with the push: the checks belong to another head
+        return None
+    st["absent"] = 0
+    if k["kind"] == "none":
+        st["zero_since"] = now if st["zero_since"] is None else st["zero_since"]
+        if now - st["zero_since"] >= cfg["no_checks_wait"]:
+            return ("NO-CHECKS", "no check context on %s for %s" % (want_head[:7], age_text(now - st["zero_since"])))
+        return None
+    st["zero_since"] = None
+    if k["all_pending"] > 0:
+        st["seen_key"] = st["seen_since"] = st["blocked_since"] = None
+        return None
+    if st["seen_key"] != k["all_names"]:
+        st["seen_key"], st["seen_since"], st["blocked_since"] = k["all_names"], now, None
+        return None
+    if now - st["seen_since"] < cfg["settle"]:
+        return None
+    if k["all_failing"] > 0:
+        return ("CHECK", "red: %s" % _names(k["all_red"]))
+    if k["all_total"] < cfg["min_checks"]:
+        return None
+    blocked = (facts["merge_state"] == "BLOCKED" and facts["unresolved"] == 0
+               and facts["review_decision"] not in ("REVIEW_REQUIRED", "CHANGES_REQUESTED"))
+    if not blocked:
+        st["blocked_since"] = None
+    else:
+        st["blocked_since"] = now if st["blocked_since"] is None else st["blocked_since"]
+        if now - st["blocked_since"] < cfg["blocked_hold"]:
+            return None
+    detail = ("checks=%s all-total=%d all-passing=%d mss=%s mergeable=%s names=%s"
+              % (k["kind"], k["all_total"], k["all_passing"], facts["merge_state"], facts["mergeable_read"],
+                 _names([n for n, _ in k["all_names"]])))
+    if blocked:
+        detail += " (BLOCKED with no red check, no unresolved thread: a required check may not have reported)"
+    return ("GREEN", detail)
+
+
+def watch_end(mode, facts, ev, want_head, st, now, cfg):
+    """`(NAME, detail)` when the watch ends on this read, else None."""
+    if mode == "green":
+        return green_end(facts, ev, want_head, st, now, cfg)
+    if mode == "review":
+        names = [t for t in ev["triggers"] if t[0] in REVIEW_GATES]
+        if names:
+            return names[0]
+        if facts["head_arrived"] is None:
+            return ("CANNOT-PIN", "head-arrived unknown: the wait can't be pinned to this head")
+        return ("REVIEW", review_end(facts)) if facts["of_head"] else None
+    return ev["triggers"][0] if ev["triggers"] else None
+
+
+def timeout_detail(mode, facts, st, want_head, reads):
+    """What a deadline names: for a CI wait, what it was still waiting for."""
+    if mode != "green":
+        return "no trigger in %d reads" % reads
+    k = facts["checks"]
+    if not _wanted_listed(facts, want_head) and not same_head(facts["head"], want_head):
+        return "waiting for head %s (the PR lists %s)" % (want_head[:7], facts["head"][:7])
+    if k["kind"] == "none":
+        return "no check context yet (%d reads)" % reads
+    if k["all_pending"] > 0:
+        return "pending: %s" % _names(k["all_pend"])
+    if st.get("blocked_since") is not None:
+        return "mss=BLOCKED held (no red check, no unresolved thread)"
+    return "settling (%d reads)" % reads
