@@ -25,8 +25,9 @@ Check a command's flags with `superset <group> <command> -h`; `--help` after a s
 
 ## Boot: your own workspace
 
-After `orch-boot`, run `orch-own-workspace --dir <records> --continuation <the path you were started from> --domain
-<domain> --wait 240` (give the Bash call a timeout above the wait: 300000 ms), act on each `->` and `close:` line, run
+After `orch-boot`, run `orch-own-workspace --dir <records> [--continuation <the path you were started from>] --domain
+<domain> --wait 240` (leave `--continuation` off only on a first boot, when no continuation exists yet; give the Bash
+call a timeout above the wait: 300000 ms), act on each `->` and `close:` line, run
 `orch-workspace-mark --dir <records> --token <yours>` at boot, after applying any printed name/tag fix, and report every
 `report:`, `other terminal` and `dead pane` line to your partner. A close is done only when a run prints no `close:`
 and no `running` line; never message a predecessor.

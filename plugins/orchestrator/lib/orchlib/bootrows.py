@@ -1,8 +1,29 @@
-"""The row formats `orch-inbox list`, `orch-questions list` and `orch-boot` share, so a row is written in one place."""
+"""The row formats `orch-inbox list`, `orch-questions list` and `orch-boot` share, so a row is written in one place,
+and the one standalone `->` line `orch-boot` prints for the workspace backend's own-workspace step."""
 import calendar
 import datetime
 
-from orchlib import questioncount, questions
+from orchlib import pluginskills, questioncount, questions
+
+# The backend adapter skill whose § Boot holds the own-workspace step. `orch-prereqs` names the same plugin; it tests
+# the plugin only, and this lookup needs the skill too.
+BACKEND_SKILL = ("orchestrator-paradev", "paradev-adapter")
+BACKEND_STEP = ("-> run the workspace backend's own-workspace step now, before any dispatch: paradev-adapter § Boot: "
+                "your own workspace")
+BACKEND_STEP_UNKNOWN = ("-> the plugin lookup is unreadable: if a workspace backend preset is installed, run its "
+                        "own-workspace boot step now (its adapter skill's § Boot), before any dispatch")
+
+
+def backend_step_line(env):
+    """The standalone `->` line for the backend's own-workspace step, or None. Named when the adapter skill is installed
+    at user scope; None when the install list reads and the skill is not in it (a `--plugin-dir` or a project-scope
+    install reads absent); the generic line when the list cannot be read or the lookup raises."""
+    try:
+        if not pluginskills.installs_readable(env):
+            return BACKEND_STEP_UNKNOWN
+        return BACKEND_STEP if BACKEND_SKILL in pluginskills.installed_skills(env) else None
+    except Exception:  # a lookup that cannot answer must not stop a boot after `online`
+        return BACKEND_STEP_UNKNOWN
 
 
 def inbox_row(kind, path, epoch):

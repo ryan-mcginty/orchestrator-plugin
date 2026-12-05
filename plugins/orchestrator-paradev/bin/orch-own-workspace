@@ -2,12 +2,13 @@
 """orch-own-workspace: read this session's own workspace after a boot, classify the predecessor's terminal, and print
 (never run) the close command where the rules allow one. It only reads: it closes, sends, creates and updates nothing.
 
-  orch-own-workspace --dir <records> --continuation <path> [--workspace <id>] [--terminal <own id>]
+  orch-own-workspace --dir <records> [--continuation <path>] [--workspace <id>] [--terminal <own id>]
                      [--domain <domain>] [--wait <seconds>] [--wait-interval <seconds>] [--session <id>]
                      [--read-gap <seconds>]
 
-Candidates: the address file's `prev_terminal` and the terminal named on the continuation's `- Me:` line under
-`## Roster`. Each prints `predecessor <id> (<sources>): <class>`; class is `yours`, `gone`, `exited`, `finished`,
+Candidates: the address file's `prev_terminal`, the roster file's `orchestrator` row and its newest
+`retired-terminal` row (each on its own), and, with `--continuation` and no `orchestrator` row terminal, the terminal
+named on the continuation's `- Me:` line under `## Roster`. Each prints `predecessor <id> (<sources>): <class>`; class is `yours`, `gone`, `exited`, `finished`,
 `running` or `other`, and each class line carries its `->` instruction. `finished` is reached by one of two
 independent paths, and a `by:` line under the class line says which:
 
@@ -35,451 +36,26 @@ says `has text`: the read cannot tell a suggestion from a draft). The transcript
 predecessor whose `orch-reseat` waited and gave up (exit 4 or 5) is closed the same way once the address shows this
 session online: that is what it was waiting for.
 
-Anything unmatched by both paths is `other`, which is reported, never closed. With `--wait`, a `prev_terminal`
-candidate that reads `running` is re-read every `--wait-interval` seconds (default 10) up to the bound: right after a
+On a first boot there is no continuation yet: omit `--continuation`. The Me-line candidate and the `by: screen` path are
+then off (a screen the hand-over path does not close reads `other`, with a `reason:` line naming the missing flag), and a
+`note:` line says so when a predecessor candidate or a hand-over time exists. Pass the flag whenever this session was
+started from a continuation. An empty value is bad input (exit 2), never the first-boot form.
+
+Anything unmatched by both paths is `other`, which is reported, never closed. With `--wait`, every candidate
+that reads `running` is re-read every `--wait-interval` seconds (default 10) up to the bound: right after a
 re-seat the predecessor is usually still inside its `orch-reseat` call.
 
 Exit codes: 0 printed; 1 a `superset` or `orch-inbox` read failed; 2 bad input.
 """
 import argparse
-import calendar
-import json
-import math
 import os
-import re
 import sys
-import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-import paradevws
-import screens
+import ownworkspace
 from paradevws import Stop
-
-UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-ME_TERMINAL = re.compile(r"\bterminal\W{0,3}(%s)" % UUID)
-RERUN = ("  -> expected right after a re-seat: run this command again in a minute; report it only if it is still "
-         "running then")
-REPORT_NEXT = "  -> report it to your partner; never close it, never message it"
-
-
-def json_of(cmd, what):
-    proc = paradevws.run(cmd)
-    if proc.returncode != 0:
-        raise Stop(paradevws.EXIT_FAILED, "%s failed: %s" % (what, proc.stderr.strip() or proc.returncode))
-    try:
-        return json.loads(proc.stdout)
-    except ValueError:
-        raise Stop(paradevws.EXIT_FAILED, "%s printed no JSON" % what)
-
-
-def address_fields(records):
-    """The `key: value` lines of ONE `orch-inbox address get`, as a dict (prev_terminal, since and state come from the
-    same read)."""
-    proc = paradevws.run(["orch-inbox", "address", "get", "--dir", records])
-    if proc.returncode != 0:
-        raise Stop(paradevws.EXIT_FAILED, "orch-inbox address get failed: %s" % (proc.stderr.strip() or proc.returncode))
-    fields = {}
-    for line in proc.stdout.splitlines():
-        key, sep, value = line.partition(": ")
-        if sep and value.strip():
-            fields.setdefault(key.strip(), value.strip())
-    return fields
-
-
-def clock_override():
-    """$ORCH_OWN_WORKSPACE_NOW, epoch seconds: the clock the hand-over window judges against (a test hook; unset, the
-    real clock). A value that is not a number is ignored."""
-    try:
-        return float(os.environ["ORCH_OWN_WORKSPACE_NOW"])
-    except (KeyError, ValueError):
-        return None
-
-
-def since_epoch(fields):
-    """(epoch seconds of the address's online stamp, None) or (None, why there is none): the stamp must be there,
-    readable, and the address `online`."""
-    state = fields.get("state")
-    if state == "reseating":
-        return None, "the address state is reseating, not online: a reseating stamp is not an online stamp"
-    if state != "online":
-        return None, "the address state is %s, not online: only an online address carries a hand-over time" % (
-            state or "unknown")
-    try:
-        return calendar.timegm(time.strptime(fields.get("since", ""), "%Y-%m-%dT%H:%M:%SZ")), None
-    except ValueError:
-        return None, "no hand-over time on the address (since: %r is absent or unreadable)" % fields.get("since")
-
-
-def handover_state(fields, session_id, now=None):
-    """(prev_terminal, None) when the hand-over path's ADDRESS conditions hold on this read, else (None, why not): the
-    address is `online`, names this session, carries a `prev_terminal`, and has a readable `handover_since` (the time a
-    new token went online over a reseating) under screens.HANDOVER_MAX_AGE old. The age is the hand-over's, never
-    `since`'s: the holder's own writes move `since`. A `prev_terminal` with no `handover_since` is an address written
-    before that field, so the path does not apply. The screen conditions are `Reader.hand_over`'s."""
-    if not session_id:
-        return None, "off: this session's id is unknown ($CLAUDE_CODE_SESSION_ID is unset and no --session)"
-    state = fields.get("state")
-    if state != "online":
-        return None, "off: the address state is %s, not online (the successor has not come online)" % (state or "unknown")
-    held = fields.get("session")
-    if not held:
-        return None, "off: the address names no session id, so it cannot be shown to be this session's"
-    if held != session_id:
-        return None, "off: the address names another session (%s), not this one (%s)" % (held, session_id)
-    if not fields.get("prev_terminal"):
-        return None, "off: the address names no prev_terminal"
-    if not fields.get("handover_since"):
-        return None, ("off: the address records no hand-over time (no handover_since: an address written before that "
-                      "field, or not a hand-over); only the strict screen path applies")
-    try:
-        since = calendar.timegm(time.strptime(fields["handover_since"], "%Y-%m-%dT%H:%M:%SZ"))
-    except ValueError:
-        return None, "off: no hand-over time on the address (handover_since: %r is unreadable)" % fields["handover_since"]
-    age = (time.time() if now is None else now) - since
-    if age >= screens.HANDOVER_MAX_AGE:
-        return None, "off: the hand-over was %d minutes ago; the hand-over path holds under %d minutes" % (
-            age // 60, screens.HANDOVER_MAX_AGE // 60)
-    return fields["prev_terminal"], None
-
-
-def me_terminal(path):
-    """The terminal id on the `- Me:` bullet of `## Roster`: the first UUID directly after the word `terminal`. The
-    bullet runs over its indented continuation lines. (id or None, note or None)"""
-    try:
-        with open(path, encoding="utf-8") as fh:
-            lines = fh.read().split("\n")
-    except OSError as exc:
-        return None, "note: the continuation is not readable (%s): no Me-line candidate" % exc
-    in_roster = False
-    bullet = None
-    for line in lines:
-        if line.startswith("## "):
-            in_roster = line.strip() == "## Roster"
-            if bullet is not None:
-                break
-            continue
-        if not in_roster:
-            continue
-        if bullet is None:
-            if line.startswith("- Me:"):
-                bullet = [line]
-            continue
-        if line.startswith("  ") and line.strip():
-            bullet.append(line)
-        else:
-            break
-    if bullet is None:
-        return None, None
-    found = ME_TERMINAL.search(" ".join(l.strip() for l in bullet))
-    return (found.group(1) if found else None), None
-
-
-def roster_terminals(records):
-    """The predecessor candidates the roster file gives: ([(terminal, label)], note). The `orchestrator` row's terminal,
-    then the newest `retired-terminal` row's. ([], None) when the file is absent, has no orchestrator row, or the row has
-    no terminal (the Me line is the fallback then); ([], note) when it does not parse (never an exit 1)."""
-    if not os.path.exists(os.path.join(records, "roster")):
-        return [], None
-    try:
-        proc = paradevws.run(["orch-roster", "--dir", records, "show"])
-    except (OSError, Stop):
-        return [], "note: orch-roster could not be run: no roster-file candidate"
-    if proc.returncode != 0:
-        why = (proc.stderr or proc.stdout or "").strip().splitlines()
-        return [], "note: the roster file is not readable (%s): falling back to the Me line" % (why[-1] if why else proc.returncode)
-    orch, retired = None, None
-    for line in proc.stdout.splitlines():
-        kind, _, rest = line.partition(" ")
-        fields = dict(tok.partition("=")[::2] for tok in rest.split() if "=" in tok)
-        if kind == "orchestrator" and fields.get("terminal"):
-            orch = fields["terminal"]
-        elif kind == "retired-terminal" and fields.get("terminal"):
-            retired = fields["terminal"]  # the newest one is written last
-    out = []
-    if orch:
-        out.append((orch, "roster orchestrator row"))
-    if retired and orch:
-        out.append((retired, "roster retired-terminal row"))
-    return out, None
-
-
-def panes_of(listing):
-    """Every pane id by the terminal it shows, in `tabs[]` then `sidebar.tabs[]` order."""
-    by_terminal = {}
-    tabs = list(listing.get("tabs") or []) + list((listing.get("sidebar") or {}).get("tabs") or [])
-    for tab in tabs:
-        for pane in tab.get("panes") or []:
-            if pane.get("terminalId"):
-                by_terminal.setdefault(pane["terminalId"], []).append(pane["id"])
-    return by_terminal
-
-
-def background_panes(listing):
-    """Pane ids shown in a main-area tab that is not the active one (`activeTabId` null, absent or naming no main-area
-    tab: none is known to be in the background). Sidebar tabs are not judged: the sidebar keeps its own active tab."""
-    tabs = listing.get("tabs") or []
-    active = listing.get("activeTabId")
-    if not active or active not in [tab.get("id") for tab in tabs]:
-        return set()
-    return set(pane["id"] for tab in tabs if tab.get("id") != active for pane in tab.get("panes") or [])
-
-
-def tag_set(value):
-    if isinstance(value, list):
-        return set(str(v).strip() for v in value)
-    return set(t.strip() for t in str(value or "").split(",") if t.strip())
-
-
-class Reader:
-    def __init__(self, workspace, own, continuation, since, no_since, now=None, session_id=None, read_gap=3.0):
-        self.workspace = workspace
-        self.own = own
-        self.continuation = continuation
-        self.since = since
-        self.no_since = no_since
-        self.now = now
-        self.session_id = session_id
-        self.read_gap = read_gap
-        self.hand_prev = None   # the address's prev_terminal while the hand-over path holds, else None
-        self.hand_off = "the address has not been read"
-
-    def use_address(self, fields):
-        """Judge the hand-over path's address conditions on `fields` (one `orch-inbox address get`); re-run it on a
-        fresh read after a wait."""
-        self.since, self.no_since = since_epoch(fields)
-        self.hand_prev, self.hand_off = handover_state(fields, self.session_id, self.now)
-
-    def read_text(self, tid):
-        data = json_of(["superset", "terminals", "read", "--workspace", self.workspace, "--local", "--terminal", tid,
-                        "--json"], "superset terminals read")
-        text = data.get("text") if isinstance(data, dict) else None
-        if not isinstance(text, str):
-            raise Stop(paradevws.EXIT_FAILED, "superset terminals read printed no text")
-        return text
-
-    def hand_over(self, tid, text):
-        """(class, note) for a screen the strict path read `other`: `finished` when the hand-over path closes it,
-        `running` when the screen is live or changed between two reads, else `other` with the `hand-over:` note
-        saying why not."""
-        if self.hand_prev is None:
-            return "other", self.hand_off
-        if tid != self.hand_prev:
-            return "other", "this terminal is not the address's prev_terminal (it came from the continuation's Me line)"
-        lines = screens.lines_of(text)
-        if screens.is_running_wide(lines):
-            return "running", None
-        top, _, why = screens.idle_tail(lines)
-        if top is None:
-            return "other", "the screen does not end idle at the input box (%s)" % why
-        if self.read_gap > 0:
-            time.sleep(self.read_gap)
-        try:
-            again = screens.lines_of(self.read_text(tid))
-        except Stop as exc:  # one failed read must not end the run: it stays `other`, reported, not closed
-            return "other", "the second read failed (%s)" % exc
-        top2, _, why2 = screens.idle_tail(again)
-        if screens.is_running_wide(again):
-            return "running", None
-        if top2 is None:
-            return "other", "the screen does not end idle at the input box on the second read (%s)" % why2
-        if [l.rstrip() for l in lines[:screens.last_rule(lines)]] != [l.rstrip() for l in again[:screens.last_rule(again)]]:
-            return "running", None  # the text above the input box changed between two reads: something is drawing
-        return "finished", None
-
-    def sessions(self):
-        data = json_of(["superset", "terminals", "list", "--workspace", self.workspace, "--local", "--json"],
-                       "superset terminals list")
-        return dict((s.get("terminalId"), s) for s in data.get("sessions") or [] if isinstance(s, dict))
-
-    def classify(self, tid, sessions):
-        """(class, prompt_row, session); the session carries `_reason` for an `other`."""
-        if self.own and tid == self.own:
-            return "yours", None, sessions.get(tid)
-        session = sessions.get(tid)
-        if session is None:
-            return "gone", None, None
-        if session.get("exited"):
-            return "exited", None, session
-        text = self.read_text(tid)
-        cls, prompt, reason = screens.classify(text, self.continuation, self.since, self.no_since, self.now)
-        by, note = ("screen" if cls == "finished" else None), None
-        if cls == "other":
-            cls, note = self.hand_over(tid, text)
-            if cls == "finished":
-                by = "hand-over (prev_terminal, address online for this session)"
-                prompt = "empty" if screens.is_blank(screens.idle_tail(screens.lines_of(text))[1]) else "has text"
-            elif cls == "running":
-                reason = None
-        return cls, prompt, dict(session, _text=text, _reason=reason if cls == "other" else None, _by=by,
-                                 _note=note if cls == "other" else None)
-
-
-def above_rule(text, count=8):
-    """The last lines above the last rule, verbatim (leading whitespace kept), so a report of an `other` screen carries
-    a real capture of any notice or wrapped recap the classifier does not know yet."""
-    lines = screens.lines_of(text)
-    rule = screens.last_rule(lines)
-    if rule is None:
-        return []
-    return [l.rstrip() for l in lines[max(0, rule - count):rule]]
-
-
-def last_lines(text, count=5):
-    kept = [l.strip() for l in screens.lines_of(text) if not screens.is_blank(l)]
-    return " | ".join(kept[-count:])
-
-
-def run(args):
-    records = os.path.abspath(args.dir)
-    if not os.path.isdir(records):
-        raise Stop(paradevws.EXIT_BAD, "--dir is not a directory: %s" % args.dir)
-    if not args.continuation:
-        raise Stop(paradevws.EXIT_BAD, "--continuation is required")
-    ws = paradevws.find(paradevws.entries(), args.workspace)
-    wid = ws.get("id")
-    own, own_source = None, None
-    if args.terminal:
-        own, own_source = args.terminal, "--terminal"
-    elif os.environ.get("SUPERSET_TERMINAL_ID"):
-        own, own_source = os.environ["SUPERSET_TERMINAL_ID"], "$SUPERSET_TERMINAL_ID"
-    listing = json_of(["superset", "panes", "list", "--workspace", wid, "--json"], "superset panes list")
-    panes = panes_of(listing)
-    session_id = args.session or os.environ.get("CLAUDE_CODE_SESSION_ID") or None
-    address = address_fields(records)
-    reader = Reader(wid, own, args.continuation, None, None, clock_override(), session_id, args.read_gap)
-    reader.use_address(address)
-    sessions = reader.sessions()
-
-    candidates = []  # [id, [sources]]
-    prev = address.get("prev_terminal")
-    if prev:
-        candidates.append([prev, ["address prev_terminal"]])
-    from_roster, roster_note = roster_terminals(records)
-    notes = [roster_note] if roster_note else []
-    extra = list(from_roster)
-    if not from_roster:  # the Me line is the fallback, and is not read with a usable roster row
-        me, me_note = me_terminal(args.continuation)
-        if me_note:
-            notes.append(me_note)
-        if me:
-            extra = [(me, "continuation Me line")]
-    for tid, label in extra:
-        for cand in candidates:
-            if cand[0] == tid:
-                cand[1].append(label)
-                break
-        else:
-            candidates.append([tid, [label]])
-
-    def evaluate():
-        reader.use_address(address_fields(records))  # the address too is read again: a wait can outlast what it said
-        sess = reader.sessions()
-        return sess, dict((tid, reader.classify(tid, sess)) for tid, _ in candidates)
-
-    results = dict((tid, reader.classify(tid, sessions)) for tid, _ in candidates)
-    waited_for = [tid for tid, srcs in candidates if "address prev_terminal" in srcs]
-    if args.wait > 0:
-        start = time.monotonic()
-        while any(results[t][0] == "running" for t in waited_for):
-            left = args.wait - (time.monotonic() - start)
-            if left <= 0:
-                break
-            for t in waited_for:
-                if results[t][0] == "running":
-                    print("waiting: predecessor %s running, %ds left" % (t, int(math.ceil(left))))
-            sys.stdout.flush()
-            time.sleep(min(args.wait_interval, max(left, 0)))
-            try:
-                sessions, results = evaluate()
-            except Stop as exc:  # keep the last good read: the lines below are what the reader acts on
-                print("waiting: re-read failed (%s); using the last read" % exc)
-                break
-
-    print("workspace: %s %s" % (wid, ws.get("name")))
-    if own:
-        shown = panes.get(own, [])
-        print("own terminal: %s (%s) shown in %d pane(s)" % (own, own_source, len(shown)))
-        if not shown:
-            print("  show it: superset panes new-tab --workspace %s --terminal %s --json, then superset panes focus "
-                  "--workspace %s --pane <paneId from its output> --json (check again before running "
-                  "it: a pane opened by agents create may not be listed yet)" % (wid, own, wid))
-        elif len(shown) > 1:
-            print("  note: %d panes show your terminal; closing any one ends your session; leave them" % len(shown))
-        elif shown[0] in background_panes(listing):
-            print("  focus it: superset panes focus --workspace %s --pane %s --json" % (wid, shown[0]))
-    else:
-        print("own terminal: unknown")
-    if args.domain:
-        want_name = "%s-orchestrator" % args.domain
-        name = ws.get("name") if isinstance(ws.get("name"), str) else ""
-        if name.startswith("? "):
-            name = name[2:]
-        if name == want_name and args.domain in tag_set(ws.get("tags")):
-            print("name/tag: ok")
-        else:
-            print("name/tag: fix: superset workspaces update %s --local --name %s --tag %s (replaces the tag set), "
-                  "then run orch-workspace-mark" % (wid, want_name, args.domain))
-    else:
-        print("name/tag: not checked")
-    if args.session and os.environ.get("CLAUDE_CODE_SESSION_ID") and args.session != os.environ["CLAUDE_CODE_SESSION_ID"]:
-        print("session: --session %s is used; $CLAUDE_CODE_SESSION_ID is %s" % (args.session,
-                                                                                os.environ["CLAUDE_CODE_SESSION_ID"]))
-    for note in notes:
-        print(note)
-
-    for tid, srcs in candidates:
-        cls, prompt, session = results[tid]
-        print("predecessor %s (%s): %s" % (tid, ", ".join(srcs), cls))
-        closable = own is not None and cls in ("exited", "finished", "gone")
-        shown = panes.get(tid, [])
-        if cls == "yours":
-            print("  -> your own terminal: leave it, nothing to close")
-        elif own is not None and cls == "gone" and not shown:
-            print("  -> already gone: nothing to close")
-        elif closable:
-            if cls == "finished":
-                print("  by: %s" % (session or {}).get("_by"))
-                print("  prompt row: %s" % ("empty" if prompt == "empty" else
-                                            "has text (a suggestion or a draft; the read cannot tell)"))
-            if shown:
-                print("  close: superset panes close --workspace %s --pane %s --json" % (wid, shown[0]))
-                if len(shown) > 1:
-                    print("  note: two panes show it; the close ends the terminal, re-run this command for the "
-                          "dead pane")
-            else:
-                print("  close: superset terminals close --workspace %s --local --terminal %s --json" % (wid, tid))
-            print("  -> run the close line yourself, then run this command again; the close is done when a run "
-                  "prints no close: and no running line")
-        else:
-            text = (session or {}).get("_text", "")
-            title = (session or {}).get("title")
-            print("  report: title=%s last lines: %s" % (title, last_lines(text)))
-            if cls == "other":
-                if (session or {}).get("_reason"):
-                    print("  reason: %s" % session["_reason"])
-                if (session or {}).get("_note"):
-                    print("  hand-over: %s" % session["_note"])
-                for line in above_rule(text):
-                    print("    |%s" % line)
-            if cls == "running" and "address prev_terminal" in srcs:
-                print(RERUN)
-            else:
-                print(REPORT_NEXT)
-    known = set(tid for tid, _ in candidates)
-    for tid, session in sorted(sessions.items(), key=lambda kv: str(kv[0])):
-        if tid in known or (own and tid == own):
-            continue
-        print("other terminal %s title=%s exited=%s: presumed the owner's; report it, never close it" % (
-            tid, session.get("title"), str(bool(session.get("exited"))).lower()))
-    dead = set(tid for tid in panes if tid not in sessions or sessions[tid].get("exited"))
-    for tid in sorted(dead):
-        if tid in known:
-            continue
-        for pid in panes[tid]:
-            print("dead pane %s -> %s: report it" % (pid, tid))
-    return 0
 
 
 def nonneg_float(text):
@@ -492,19 +68,20 @@ def nonneg_float(text):
 def main(argv):
     p = argparse.ArgumentParser(prog="orch-own-workspace", description=__doc__.split("\n")[0])
     p.add_argument("--dir", required=True, help="the records dir")
-    p.add_argument("--continuation", required=True, help="the continuation path this session was started from")
+    p.add_argument("--continuation", help="the continuation path this session was started from; omit it on a first boot, "
+                                           "when no continuation exists yet")
     p.add_argument("--workspace", help="default: $SUPERSET_WORKSPACE_ID, else the workspace whose worktree is the cwd")
     p.add_argument("--terminal", help="this session's own terminal id (default: $SUPERSET_TERMINAL_ID)")
     p.add_argument("--domain", help="the repo's domain, to check the workspace's name and tag")
     p.add_argument("--wait", type=nonneg_float, default=0.0,
-                   help="seconds to wait for a running prev_terminal predecessor to finish (default 0)")
+                   help="seconds to wait for a running predecessor to finish (default 0)")
     p.add_argument("--wait-interval", type=nonneg_float, default=10.0, help="seconds between re-reads (default 10)")
     p.add_argument("--session", help="this session's id, for the hand-over path (default: $CLAUDE_CODE_SESSION_ID)")
     p.add_argument("--read-gap", type=nonneg_float, default=3.0,
                    help="seconds between the hand-over path's two reads of the screen (default 3)")
     args = p.parse_args(argv)
     try:
-        return run(args)
+        return ownworkspace.run(args)
     except Stop as stop:
         sys.stderr.write("orch-own-workspace: %s\n" % stop)
         return stop.code

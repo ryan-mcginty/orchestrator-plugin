@@ -392,6 +392,126 @@ class BootCase(unittest.TestCase):
         self.assertFalse([l for l in out if l.startswith("questions:")], out)  # nothing runs after the failure
         self.assertEqual(address.read(self.dir)["state"], "online")
 
+    # --- the workspace backend's own-workspace step ---
+
+    NAMED = ("-> run the workspace backend's own-workspace step now, before any dispatch: paradev-adapter § Boot: "
+             "your own workspace")
+    GENERIC = ("-> the plugin lookup is unreadable: if a workspace backend preset is installed, run its own-workspace "
+               "boot step now (its adapter skill's § Boot), before any dispatch")
+
+    def install(self, plugin="orchestrator-paradev", scope="user", skill="paradev-adapter", install_path=None):
+        """Write a readable plugin install list under the temp config dir (one entry, carrying `skill`)."""
+        cfg = self.env["CLAUDE_CONFIG_DIR"]
+        root = os.path.join(self.tmp, "installs", plugin)
+        os.makedirs(os.path.join(root, "skills", skill), exist_ok=True)
+        with open(os.path.join(root, "skills", skill, "SKILL.md"), "w") as fh:
+            fh.write("---\nname: %s\n---\n" % skill)
+        os.makedirs(os.path.join(cfg, "plugins"), exist_ok=True)
+        entry = {"scope": scope, "installPath": install_path if install_path is not None else root}
+        with open(os.path.join(cfg, "plugins", "installed_plugins.json"), "w") as fh:
+            json.dump({"plugins": {"%s@market" % plugin: [entry]}}, fh)
+
+    def backend_lines(self, proc):
+        return [l for l in self.lines(proc) if "own-workspace" in l and l.startswith("-> ")]
+
+    def test_backend_line_named_once_right_after_previous(self):
+        self.install()
+        proc = self.boot()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = self.lines(proc)
+        self.assertEqual(self.backend_lines(proc), [self.NAMED], out)
+        at = out.index(self.NAMED)
+        self.assertFalse(out[at].startswith(" "))
+        self.assertTrue(out[at - 1].startswith("previous: "), out)
+        self.assertTrue(out[at + 1].startswith("inbox: "), out)
+
+    def test_backend_line_after_a_warning_follows_the_last_previous_line(self):
+        self.install()
+        first = self.boot()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        again = self.boot(name="alpha-1b")  # an epoch bump over an online holder: previous + WARNING lines
+        out = self.lines(again)
+        self.assertEqual(self.backend_lines(again), [self.NAMED], out)
+        self.assertTrue(out[out.index(self.NAMED) - 1].startswith("WARNING"), out)
+
+    def test_backend_line_absent_when_installs_readable_and_adapter_missing(self):
+        self.install(plugin="other-plugin", skill="other-skill")
+        proc = self.boot()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.backend_lines(proc), [], proc.stdout)
+        self.assertNotIn("the plugin lookup is unreadable", proc.stdout)
+
+    def test_backend_line_absent_for_a_project_scope_install(self):
+        # the lookup counts user-scope installs only (a --plugin-dir or project-scope install reads absent): pinned
+        self.install(scope="project")
+        proc = self.boot()
+        self.assertEqual(self.backend_lines(proc), [], proc.stdout)
+
+    def test_backend_line_generic_when_installs_unreadable(self):
+        proc = self.boot()  # the default fixture has no installed_plugins.json
+        self.assertEqual(self.lines(proc).count(self.GENERIC), 1, proc.stdout)
+        self.assertNotIn(self.NAMED, proc.stdout)
+
+    def test_backend_line_generic_when_plugins_is_not_an_object(self):
+        cfg = self.env["CLAUDE_CONFIG_DIR"]
+        os.makedirs(os.path.join(cfg, "plugins"))
+        with open(os.path.join(cfg, "plugins", "installed_plugins.json"), "w") as fh:
+            json.dump({"plugins": ["x", 1]}, fh)
+        self.assertEqual(self.lines(self.boot()).count(self.GENERIC), 1)
+
+    def test_backend_line_generic_when_the_lookup_raises(self):
+        # a NUL in installPath makes os.listdir raise ValueError inside installed_skills while the file reads fine
+        self.install(install_path="a\u0000b")
+        proc = self.boot()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(self.lines(proc).count(self.GENERIC), 1, proc.stdout)
+
+    def test_backend_step_line_catches_a_raise_in_process(self):
+        from orchlib import bootrows, pluginskills
+        self.install()
+        self.assertEqual(bootrows.backend_step_line(self.env), self.NAMED)  # control: unpatched
+        real = pluginskills.installed_skills
+
+        def boom(env):
+            raise ValueError("boom")
+        pluginskills.installed_skills = boom
+        try:
+            self.assertEqual(bootrows.backend_step_line(self.env), self.GENERIC)
+        finally:
+            pluginskills.installed_skills = real
+
+    def test_backend_line_present_once_on_exit_1_before_the_stop(self):
+        self.install()
+        with open(os.path.join(self.dir, "inbox"), "w") as fh:  # a file where the folder belongs: unreadable even as root
+            fh.write("x")
+        proc = self.boot()
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        out = self.lines(proc)
+        self.assertEqual(out.count(self.NAMED), 1, out)
+        self.assertLess(out.index(self.NAMED), [i for i, l in enumerate(out) if l.startswith("stopped at inbox:")][0])
+
+    def test_backend_line_absent_on_exit_2_and_exit_3(self):
+        self.install()
+        self.assertEqual(self.boot().returncode, 0)  # control: the same fixture prints it on success
+        bad = self.boot(name="")  # exit 2
+        self.assertEqual(bad.returncode, 2, bad.stdout + bad.stderr)
+        self.assertNotIn(self.NAMED, bad.stdout)
+        first = self.boot(name="alpha-1c")
+        closed = self.run_cmd([sys.executable, INBOX, "address", "set", "--dir", self.dir, "--token",
+                               self.token_of(first), "--epoch", "2", "--state", "closed"])
+        self.assertEqual(closed.returncode, 0, closed.stderr)
+        proc = self.boot(name="alpha-1d")  # the closed-effort refusal, exit 3
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("this effort was closed", proc.stdout)
+        self.assertNotIn(self.NAMED, proc.stdout)
+
+    def test_backend_line_heading_exists_in_the_adapter_skill(self):
+        skill = os.path.join(os.path.dirname(CORE), "orchestrator-paradev", "skills", "paradev-adapter", "SKILL.md")
+        with open(skill, encoding="utf-8") as fh:
+            headings = [l[3:].strip() for l in fh.read().splitlines() if l.startswith("## ")]
+        self.assertIn(self.NAMED.rsplit("§ ", 1)[1], headings)
+
 
 if __name__ == "__main__":
     unittest.main()
