@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.3.1 (2026-12-05)
+
+### Fixes
+
+- write down practices from use: mid-turn messages, to-dos, brainstorm questions, watch stops ([3dddcfa](https://github.com/ryan-mcginty/orchestrator-plugin/commit/3dddcfa912daf28ee46cc2c30f02c1816d687451))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.3.0...v1.3.1
+
 ## 1.3.0 (2026-12-04)
 
 ### Features
