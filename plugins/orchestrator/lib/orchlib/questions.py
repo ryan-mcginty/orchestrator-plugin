@@ -670,13 +670,22 @@ def file_form(records, session, call, items, now=None):
 def map_reply(question, reply):
     """(picks, notes, other) for the form's reply to `question`, or (None, why) when it records nothing. A
     single-select: an exact label, else `skip` (any case) leaves it open, else the typed text with `other`. A pick
-    list: the parts that are labels, in option order, with the rest in `notes`; no label leaves it open."""
-    if not isinstance(reply, str) or not reply.strip():
+    list: the parts that are labels, in option order, with the rest in `notes`; no label leaves it open. The tool joins
+    a pick list's labels with ", ", and a form may hold a label with a comma (`add` refuses one, the tool does not), so
+    such a label is matched whole, longest first, before the rest is split."""
+    if reply is None or (isinstance(reply, str) and not reply.strip()):
         return None, "unanswered"
+    if not isinstance(reply, str):
+        return None, "the reply is not text"
     labels = [o["label"] for o in question["options"]]
     if question.get("multiSelect") is True:
-        parts = [p.strip() for p in reply.split(",")]
-        picks = [l for l in labels if l in parts]
+        joined, found = ", %s, " % reply.strip(), set()
+        for label in sorted((l for l in labels if "," in l), key=len, reverse=True):
+            if ", %s, " % label in joined:
+                found.add(label)
+                joined = joined.replace(", %s, " % label, ", ", 1)
+        parts = [p.strip() for p in joined.split(",")]
+        picks = [l for l in labels if l in found or ("," not in l and l in parts)]
         if not picks:
             return None, "no option picked"
         rest = [p for p in parts if p and p not in labels]
@@ -721,9 +730,10 @@ def record_form(records, session, call, items, answers, now=None):
                 continue
             name = _name(row["id"])
             folder, fpath = _find(records, name, ("open", "answered", "acted", "withdrawn"))
-            if folder == "answered":
+            if folder == "answered":  # the other plugin's hook recorded it first: report it the same way
                 given_answer = _read_json(fpath).get("answer") or {}
-                row.update(status="recorded", choice=given_answer.get("choice"), notes=given_answer.get("notes"))
+                row.update(status="typed" if given_answer.get("other") else "recorded",
+                           choice=given_answer.get("choice"), notes=given_answer.get("notes"))
                 continue
             if folder != "open":
                 row.update(status="not open", where=folder or "gone")
@@ -822,32 +832,48 @@ def form_failed_line(records, event, call, error):
 def hooks_verdict(records, env):
     """(filing, marking, reason): whether the question hooks act for `records` in this session, so the commands say
     so instead of a by-hand step. Filing: this session (`CLAUDE_CODE_SESSION_ID`) is the online holder the footer's
-    lookup finds, and it is `records`. Marking: filing, the backend preset's mark hook is installed and enabled, and it
-    has run for this session since it went online (`mark_hook_seen`).
-    `reason` names the first that fails (None when both hold)."""
+    lookup finds, it is `records`, and a question hook has run for it since it went online (`hook_seen` on either
+    stamp: the preset's hook files through `hook-sync` too). An installed hook is no evidence: a plugin enabled or
+    updated mid-session loads its hooks only in the next session. Marking: filing, the backend preset's mark hook is
+    installed and enabled, and it has run since going online. `reason` names the first that fails (None when both
+    hold)."""
     from orchlib import bootrows  # bootrows imports this module
 
     here = questioncount.here_records(env, env.get("CLAUDE_CODE_SESSION_ID"))
     if here is None or here != os.path.realpath(records):
         return False, False, ("this session is not the online holder of %s (no session id, another folder is newer, "
                               "or not online)" % records)
+    marked = hook_seen(records, MARK_HOOK_STAMP)
+    if not (marked or hook_seen(records, FORM_HOOK_STAMP)):
+        return False, False, "no question hook has run in this session since it went online"
     status = pluginskills.hook_status(env, bootrows.BACKEND_SKILL[0], MARK_HOOK)
     if status != "ok":
         return True, False, "the backend preset's mark hook is not installed (%s)" % status
-    if not mark_hook_seen(records):
+    if not marked:
         return True, False, "the mark hook has not run in this session since it went online"
     return True, True, None
 
 
 MARK_HOOK = os.path.join("hooks", "question_mark.py")
 MARK_HOOK_STAMP = "mark-hook-seen"
+FORM_HOOK_STAMP = "form-hook-seen"
 
 
 def stamp_mark_hook(records):
     """`hook-sync` touches `<records>/mark-hook-seen` each time the preset's hook reaches it for the online holder:
     the evidence `hooks_verdict` needs, because an installed file does not prove this session loaded the hook (it was
     installed after the session started, or hooks are off). A failure is silent."""
-    path = os.path.join(records, MARK_HOOK_STAMP)
+    _stamp(records, MARK_HOOK_STAMP)
+
+
+def stamp_form_hook(records):
+    """`form_hook` touches `<records>/form-hook-seen` each time it acts on the question tool for the online holder:
+    the same evidence, for filing."""
+    _stamp(records, FORM_HOOK_STAMP)
+
+
+def _stamp(records, name):
+    path = os.path.join(records, name)
     try:
         with open(path, "a"):
             pass
@@ -856,10 +882,10 @@ def stamp_mark_hook(records):
         pass
 
 
-def mark_hook_seen(records):
-    """True when the stamp is no older than the address's `since` (the hook ran for the session online now)."""
+def hook_seen(records, name):
+    """True when the stamp `name` is no older than the address's `since` (the hook ran for the session online now)."""
     try:
-        stamped = os.path.getmtime(os.path.join(records, MARK_HOOK_STAMP))
+        stamped = os.path.getmtime(os.path.join(records, name))
         since = address.parse_since((address.read(records) or {}).get("since"))
     except (OSError, BadInput):
         return False
@@ -867,8 +893,12 @@ def mark_hook_seen(records):
 
 
 def mark_step(records, env=None):
-    """The mark line `add`, `answer` and `withdraw` print: the hooks do it, or by hand with the reason."""
-    _filing, marking, reason = hooks_verdict(records, os.environ if env is None else env)
+    """The mark line `add`, `answer` and `withdraw` print: the hooks do it, or by hand with the reason. It runs after
+    the command's write, so a verdict that cannot be read says by hand instead of failing a done command."""
+    try:
+        _filing, marking, reason = hooks_verdict(records, os.environ if env is None else env)
+    except Exception as exc:  # the write is done: never turn it into a failure
+        marking, reason = False, "their state could not be read: %s: %s" % (type(exc).__name__, exc)
     if marking:
         return MARK_STEP_HOOKS
     return MARK_STEP_BY_HAND % reason
@@ -899,6 +929,7 @@ def form_hook(env, data):
         return records, None
     session, call = data.get("session_id"), data.get("tool_use_id")
     tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+    stamp_form_hook(records)
     try:
         if event == "PreToolUse":
             return records, form_filed_line(records, file_form(records, session, call, tool_input.get("questions")))

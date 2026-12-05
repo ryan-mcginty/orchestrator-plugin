@@ -430,7 +430,7 @@ class QuestionMarkHookTests(HookCase):
         self.hook(dict(self.form("PreToolUse"), agent_id="a1"))
         self.assertEqual(self.calls(), [])
 
-    def test_marks_while_a_retrier_holds_the_lock(self):  # re-verify M4: the lock never skips a hook's mark
+    def test_marks_while_a_retrier_holds_the_lock(self):  # the lock serialises retriers, never a hook's mark
         self.hold_retry_lock()
         self.ask()
         self.hook({"session_id": SESSION, "hook_event_name": "Stop"})
@@ -462,6 +462,30 @@ class QuestionMarkHookTests(HookCase):
         out = self.hook({"session_id": SESSION, "hook_event_name": "Stop"})
         self.assertIn("gave no hook-sync answer", json.loads(out)["systemMessage"])
         self.assertEqual(self.hook({"session_id": SESSION, "hook_event_name": "Stop"}), "")
+
+    def test_failing_hook_sync_is_not_called_old(self):
+        bad = os.path.join(self.tmp, "badcore")
+        os.makedirs(os.path.join(bad, "bin"))
+        with open(os.path.join(bad, "bin", "orch-questions"), "w") as fh:
+            fh.write("import sys\nsys.stderr.write('orch-questions: hook-sync failed: OSError: [Errno 20] x\\n')\n"
+                     "sys.exit(1)\n")
+        os.makedirs(os.path.join(self.tmp, "cfg", "plugins"), exist_ok=True)
+        with open(os.path.join(self.tmp, "cfg", "plugins", "installed_plugins.json"), "w") as fh:
+            json.dump({"plugins": {"orchestrator@m": [{"scope": "user", "installPath": bad}]}}, fh)
+        message = json.loads(self.hook({"session_id": SESSION, "hook_event_name": "Stop"}))["systemMessage"]
+        self.assertIn("hook-sync failed: OSError", message)
+        self.assertNotIn("update it", message)
+
+    def test_retrier_with_an_unwritable_lock_is_not_started(self):
+        blocker = os.path.join(self.tmp, "data-is-a-file")
+        open(blocker, "w").close()
+        got = workspacemark.start_retrier(os.path.join(self.tmp, "nowhere", "hooks", "question_mark.py"), self.records,
+                                          SESSION, {"CLAUDE_PLUGIN_DATA": blocker})
+        self.assertTrue(got.startswith("unavailable"), got)
+
+    def test_temp_fallback_is_per_user(self):
+        path = workspacemark.data_dir(os.path.join(self.tmp, "hooks", "question_mark.py"), {})
+        self.assertTrue(path.endswith("orchestrator-paradev-%d" % os.getuid()), path)
 
     def test_retry_entry_exits_at_once_when_the_lock_is_held(self):
         self.hold_retry_lock()
@@ -541,7 +565,7 @@ class RetryLoopTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 workspacemark.retry(lambda: "done", lambda s: None, **kwargs)
 
-    def test_bin_and_hook_resolve_one_lock(self):  # re-verify M3
+    def test_bin_and_hook_resolve_one_lock(self):  # a cached install: the bin's environment has no plugin data dir
         base = os.path.join(os.sep, "x", "cfg", "plugins", "cache", "m", "orchestrator-paradev", "1.0")
         hook = os.path.join(base, "hooks", "question_mark.py")
         tmp = os.path.realpath(tempfile.mkdtemp())

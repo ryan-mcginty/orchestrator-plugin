@@ -425,8 +425,8 @@ SDK documentation ("Handle approvals and user input", `https://code.claude.com/d
 - **So the mapping is built to be exact whatever the shape:** `orch-questions` refuses a `multiSelect: true` question
   whose label contains a comma or an edge space, the answer is split on `,`, each part that is an exact label is
   recorded as a pick and any remainder goes in `notes`. A reply with no label leaves the question open. The hook files
-  a form's pick list as the form holds it, so a ticked label with a comma comes back split: its parts land in `notes`,
-  or the question is left open when no other label was ticked. A pick list never carries "none".
+  a form's pick list as the form holds it, so it first matches any label with a comma whole (longest first, between
+  `, ` separators), then splits the rest. A pick list never carries "none".
 
 ## The question tool's hooks (probed)
 

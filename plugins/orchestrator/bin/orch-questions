@@ -35,8 +35,9 @@
   hook-sync                                 for a backend preset's hook: a hook payload on stdin. When its session is
                                             the online holder the footer's lookup finds, files or records the question
                                             tool's call as the core question hook does, then prints the records dir
-                                            and the open count, one per line (exit 0); otherwise exit 3, no output.
-                                            The session id is the gate: it names the holder's own session
+                                            and the open count, one per line (exit 0); otherwise exit 3, no output;
+                                            exit 1 with one line when it fails. The session id is the gate: it names
+                                            the holder's own session
   snippet [--payload-var <name>] [--leading-newline]
                                             the sh lines that add the segment to a status-line script (printed, never
                                             written)
@@ -56,24 +57,10 @@ if len(sys.argv) > 1 and sys.argv[1] in ("count", "hook-sync"):
 
     if sys.argv[1] == "count":
         sys.exit(questioncount.main(sys.argv[2:]))
-    import json
-
-    try:
-        _payload = json.loads(sys.stdin.read(1 << 20) or "null")
-    except ValueError:
-        _payload = None
-    if not isinstance(_payload, dict):
-        sys.stderr.write("orch-questions: hook-sync reads a hook payload (a JSON object) on stdin\n")
-        sys.exit(2)
-    if questioncount.here_records(os.environ, _payload.get("session_id")) is None:
-        sys.exit(3)
-    from orchlib import questions
-
-    _synced = questions.hook_sync(os.environ, _payload)
-    if _synced is None:
-        sys.exit(3)
-    sys.stdout.write("%s\n%d\n" % _synced)
-    sys.exit(0)
+    _code, _out, _err = questioncount.hook_sync_main(sys.stdin.read(1 << 20), os.environ)
+    sys.stdout.write(_out)
+    sys.stderr.write(_err)
+    sys.exit(_code)
 
 import argparse
 import os

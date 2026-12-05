@@ -22,7 +22,8 @@ the footer said questions wait. Rules and commands only; `orchestrator` § Surfa
      partner sees what the answer unblocks.
 3. **The plugin's hooks record each reply when the form returns:** read the result's `orch-questions:` line, act on
    each recorded answer, then `acted`. Run `orch-questions answer <id> --dir <records> --token <yours> --choice <label>`
-   by hand (with `--other` for free text) only for a question the line says was NOT recorded. **A pick list** (`multiSelect: true`) comes back as an array of labels or as the labels
+   by hand (with `--other` for free text) only for a question the line says was NOT recorded, or for each one when
+   no `orch-questions:` line came back (the hooks did not run). **A pick list** (`multiSelect: true`) comes back as an array of labels or as the labels
    joined by `, ` (`docs/platform-notes.md` § The question tool's multi-select answer): split a string on `,`, strip each part, record
    each part that is an exact label as its own `--choice`, and put any remainder in `--notes` as the partner's typed
    text; never `--other` on a pick list. The hooks map a form's pick list the same way.

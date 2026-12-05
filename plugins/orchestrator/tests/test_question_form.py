@@ -197,6 +197,25 @@ class RecordFormTests(FormCase):
         self.assertEqual(data["answer"]["choices"], ["Apple", "Plum"])
         self.assertEqual(data["answer"]["notes"], "kiwi")
 
+    def test_pick_list_label_with_a_comma(self):  # the form allows it; the joined reply must not split it
+        q = item("Which plan?", "Plan", ("Yes, but later", "Yes", "No"), multi=True)
+        rows = self.file([q])
+        self.record([q], {"Which plan?": "Yes, but later, No, after the freeze"})
+        data = self.load("answered", rows[0]["id"])
+        self.assertEqual(data["answer"]["choices"], ["Yes, but later", "No"])
+        self.assertEqual(data["answer"]["notes"], "after the freeze")
+
+    def test_typed_text_found_answered_is_still_typed(self):  # the other plugin's hook recorded it first
+        self.file([item()])
+        self.record([item()], {"Which way?": "what is B?"})
+        out = self.record([item()], {"Which way?": "what is B?"})
+        self.assertEqual((out[0]["status"], out[0]["choice"]), ("typed", "what is B?"))
+        self.assertIn("typed text", questions.form_recorded_line(self.records, out))
+
+    def test_non_string_reply_is_named(self):
+        self.assertEqual(questions.map_reply(item(), ["A"]), (None, "the reply is not text"))
+        self.assertEqual(questions.map_reply(item(), None), (None, "unanswered"))
+
     def test_pick_list_without_a_label_left_open(self):
         fruit = item("Which fruit?", "Fruit", ("Apple", "Pear"), multi=True)
         self.file([fruit])
@@ -220,7 +239,7 @@ class RecordFormTests(FormCase):
 
     def test_binding_kept_so_the_second_post_reports_the_answer(self):
         rows = self.file([item()])  # the other plugin's hook records the same call: it must read `recorded`, not
-        self.record([item()], {"Which way?": "A"})  # `not bound` (re-verify M1)
+        self.record([item()], {"Which way?": "A"})  # `not bound`: the binding outlives the record
         out = self.record([item()], {"Which way?": "A"})
         self.assertEqual((out[0]["status"], out[0]["id"], out[0]["choice"]), ("recorded", rows[0]["id"], "A"))
 
@@ -280,7 +299,7 @@ class LineTests(FormCase):
         self.assertIn("as a new question the way orch-questions how says", line)
         self.assertNotIn("orch-questions withdraw", line)
 
-    def test_the_typed_line_command_runs(self):  # the command the typed line names exits 0 (ruling on M8 a)
+    def test_the_typed_line_command_runs(self):  # the command the typed line names works on an answered file
         import re
         import subprocess
         rows = self.file([item()])
@@ -314,12 +333,13 @@ class VerdictTests(FormCase):
 
     def test_here_with_preset_hook(self):
         self.install_preset()
-        questions.stamp_mark_hook(self.records)
+        questions.stamp_mark_hook(self.records)  # the preset's hook runs the core's filing too, so it is evidence of both
         self.assertEqual(questions.hooks_verdict(self.records, self.env), (True, True, None))
         self.assertIn("hooks re-mark your sidebar row", questions.mark_step(self.records, self.env))
 
-    def test_installed_but_not_seen_since_online(self):  # re-verify M2: a file on disk is not a loaded hook
+    def test_installed_but_not_seen_since_online(self):  # a file on disk is not a loaded hook
         self.install_preset()
+        questions.stamp_form_hook(self.records)
         filing, marking, reason = questions.hooks_verdict(self.records, self.env)
         self.assertEqual((filing, marking), (True, False))
         self.assertIn("has not run", reason)
@@ -342,7 +362,34 @@ class VerdictTests(FormCase):
         del env["CLAUDE_CODE_SESSION_ID"]
         self.assertFalse(questions.hooks_verdict(self.records, env)[0])
 
+    def test_filing_needs_a_question_hook_seen_since_online(self):  # a plugin updated mid-session has no hooks yet
+        filing, marking, reason = questions.hooks_verdict(self.records, self.env)
+        self.assertEqual((filing, marking), (False, False))
+        self.assertIn("no question hook has run", reason)
+        questions.stamp_form_hook(self.records)
+        os.utime(os.path.join(self.records, "form-hook-seen"), (1, 1))  # stamped before this session went online
+        self.assertFalse(questions.hooks_verdict(self.records, self.env)[0])
+        questions.stamp_form_hook(self.records)
+        self.assertTrue(questions.hooks_verdict(self.records, self.env)[0])
+
+    def test_the_form_hook_stamps_when_it_acts(self):
+        payload = {"session_id": SESSION, "hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+                   "tool_use_id": "toolu_1", "tool_input": {"questions": [item()]}}
+        questions.form_hook(self.env, payload)
+        self.assertTrue(os.path.isfile(os.path.join(self.records, "form-hook-seen")))
+
+    def test_mark_step_survives_a_verdict_that_raises(self):
+        real = questioncount.here_records
+        questioncount.here_records = lambda env, session: 1 / 0
+        try:
+            step = questions.mark_step(self.records, self.env)
+        finally:
+            questioncount.here_records = real
+        self.assertIn("by hand", step)
+        self.assertIn("ZeroDivisionError", step)
+
     def test_here_without_the_preset_hook(self):
+        questions.stamp_form_hook(self.records)
         for kwargs in ({"with_hook": False}, {"enabled": False}):
             self.install_preset(**kwargs)
             filing, marking, reason = questions.hooks_verdict(self.records, self.env)
@@ -351,6 +398,7 @@ class VerdictTests(FormCase):
 
     def test_how_steps_form_both_ways(self):
         lines = ["form", "footer: seen 5s ago", "mode: auto (default)"]
+        questions.stamp_form_hook(self.records)
         step = questions.how_steps(self.records, lines, False, env=self.env)[0]
         self.assertIn("hooks file each question", step)
         self.assertIn("orch-questions add", step)
@@ -358,6 +406,32 @@ class VerdictTests(FormCase):
         step = questions.how_steps(self.records, lines, False, env=env)[0]
         self.assertIn("the hooks will not file", step)
         self.assertIn("orch-questions add first", step)
+
+
+
+class HookSyncMainTests(FormCase):
+    def test_here_prints_records_and_count(self):
+        code, out, err = questioncount.hook_sync_main(json.dumps({"session_id": SESSION, "hook_event_name": "Stop"}),
+                                                      self.env)
+        self.assertEqual((code, out.splitlines(), err), (0, [self.records, "0"], ""))
+
+    def test_a_failure_is_one_line_exit_1(self):  # the preset's hook reports the line; never a traceback
+        real = questions.hook_sync
+
+        def boom(env, data):
+            raise OSError(20, "Not a directory")
+
+        questions.hook_sync = boom
+        try:
+            code, out, err = questioncount.hook_sync_main(json.dumps({"session_id": SESSION}), self.env)
+        finally:
+            questions.hook_sync = real
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, "orch-questions: hook-sync failed: NotADirectoryError: [Errno 20] Not a directory\n")
+
+    def test_not_here_and_bad_payload(self):
+        self.assertEqual(questioncount.hook_sync_main(json.dumps({"session_id": "other"}), self.env), (3, "", ""))
+        self.assertEqual(questioncount.hook_sync_main("[1]", self.env)[0], 2)
 
 
 if __name__ == "__main__":

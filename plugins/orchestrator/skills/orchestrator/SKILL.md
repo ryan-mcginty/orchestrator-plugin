@@ -188,7 +188,8 @@ way, and what each note on the `footer:` or `mode:` line asks you to tell your p
   hooks). The result carries an `orch-questions:` line: act on each recorded answer, then `acted` it; a question left
   open stays on disk for `/orch-questions`. When `how`'s step says the hooks will not file (it names why), `add` each
   question first, then put up the form with the same question object, and record each reply with `answer`. With no
-  `on disk before the form showed` line before the form, nothing was filed: `add` each question still open.
+  `on disk before the form showed` line before the form, nothing was filed: `add` each question still open. With no
+  `recorded` line after it, nothing was recorded: `orch-questions list`, then record each reply with `answer`.
 - `disk`: seats are running and the partner may be away, or the mode is `footer` and the footer is showing. Record each
   question with `orch-questions add --dir <records> --token <yours> --file <question.json> [--blocking] --context
   "<what each answer unblocks, with pointers>"`. The file holds the form's own shape, one question per file: a
@@ -196,7 +197,7 @@ way, and what each note on the `footer:` or `mode:` line asks you to tell your p
   label repeated and no comma or edge space in a label of a pick list. `add` prints any refusal (exit 2) and, on success, the steps after it: keep the
   prose mirror and **end the turn**. Never sit waiting for the answer.
 - `disk+notify`: the same, then the notify step `add` prints. It applies when the question blocks, or the footer is
-    not showing.
+  not showing.
 - **Before you are `online`, or with no records folder,** nothing can go on disk: the form with its prose mirror is the
   only way, and the hooks file nothing. `add` the question after boot if it is still open.
 - **Never set the mode yourself.** It is your partner's switch. When they ask for a mode in prose, tell them to type
@@ -214,7 +215,7 @@ way, and what each note on the `footer:` or `mode:` line asks you to tell your p
   read the answer (an answered question stays in `list` but the footer counts only open ones), then mark the old one
   `acted`. File it before any form in the same reply, and with `--blocking` only when owned work waits on it.
 - At every boundary, withdraw the questions that are no longer open (`orch-questions withdraw <id> --dir <records>
-    --token <yours> --reason <why>`), and re-check before forming. After a clear, `orch-questions list` is the list; a
+  --token <yours> --reason <why>`), and re-check before forming. After a clear, `orch-questions list` is the list; a
   continuation names the command, not copies.
 - **An answer given in chat is recorded like a form reply.** When your partner's message names an open question and an
   option (or answers it in their own words), run `orch-questions answer <id> --dir <records> --token <yours> --choice

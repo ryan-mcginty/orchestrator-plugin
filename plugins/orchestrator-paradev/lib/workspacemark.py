@@ -1,4 +1,4 @@
-"""The `? ` on the orchestrator's own sidebar row: the gate, the mark, the retrier's loop and its lock.
+"""The `? ` on the orchestrator's own sidebar row: the gate, the mark, the hook's run, the retrier and its lock.
 
 `bin/orch-workspace-mark` (by hand) and `hooks/question_mark.py` (the hooks and the retrier) both call this; the bin
 and the hook print. A failure is `paradevws.Stop`; `transient` says whether trying again later can fix it (the
@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 from paradevws import EXIT_FAILED, EXIT_REFUSED, Stop, entries, find, run
 
@@ -107,11 +108,12 @@ def derive_data_dir(script_path):
 
 
 def data_dir(script_path, env):
-    """One answer for the hook and the bin: the install layout's data dir first (the bin's environment has no
-    `CLAUDE_PLUGIN_DATA`, a hook's does), then `CLAUDE_PLUGIN_DATA`, then a folder under the temp dir. Never a records
-    folder."""
+    """The install layout's data dir first, so the hook and the bin agree on a cached install (the bin's environment
+    has no `CLAUDE_PLUGIN_DATA`, a hook's does); then `CLAUDE_PLUGIN_DATA`; then a per-user folder under the temp dir.
+    Never a records folder. A plugin loaded in place has no install layout, so there the hook and the bin can hold
+    different retry locks and two retriers can run; each re-checks the holder and writes the same name."""
     return (derive_data_dir(script_path) or env.get("CLAUDE_PLUGIN_DATA")
-            or os.path.join(tempfile.gettempdir(), "orchestrator-paradev"))
+            or os.path.join(tempfile.gettempdir(), "orchestrator-paradev-%d" % os.getuid()))
 
 
 def retry_lock_path(script_path, env, records):
@@ -132,11 +134,8 @@ def take_lock(path):
 
 
 def lock_held(path):
-    fh = None
-    try:
-        fh = take_lock(path)
-    except OSError:
-        return False
+    """True when another process holds the lock at `path`. Raises OSError when the lock cannot be written."""
+    fh = take_lock(path)
     if fh is None:
         return True
     fh.close()
@@ -144,14 +143,18 @@ def lock_held(path):
 
 
 def start_retrier(hook_script, records, session, env):
-    """Start the detached retrier for `records` unless one holds its lock. Returns `started` or `running`. The child
-    gets the session id in its environment, never a token, and holds nothing of the caller's: no stdio, own
-    session, so a hook or a command that starts it never waits on it."""
-    if lock_held(retry_lock_path(hook_script, env, records)):
-        return "running"
-    child_env = dict(env, ORCH_MARK_SESSION=session)
-    subprocess.Popen([sys.executable, hook_script, "--retry", records], env=child_env, stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
+    """Start the detached retrier for `records` unless one holds its lock. Returns `started`, `running`, or
+    `unavailable: <why>` when the lock cannot be written or the child cannot start (a retrier there could never take
+    the lock). The child gets the session id in its environment, never a token, and holds nothing of the caller's:
+    no stdio, own session, so a hook or a command that starts it never waits on it."""
+    try:
+        if lock_held(retry_lock_path(hook_script, env, records)):
+            return "running"
+        child_env = dict(env, ORCH_MARK_SESSION=session)
+        subprocess.Popen([sys.executable, hook_script, "--retry", records], env=child_env, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
+    except OSError as exc:
+        return "unavailable: %s" % exc
     return "started"
 
 
@@ -191,10 +194,13 @@ def hook_sync(core, payload_text, env, timeout=10):
     if proc.returncode == 3:
         return None
     lines = proc.stdout.splitlines()
-    if proc.returncode != 0 or len(lines) != 2 or not lines[1].strip().isdigit():
+    said = proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else ""
+    if proc.returncode == 0 and len(lines) == 2 and lines[1].strip().isdigit():
+        return lines[0], int(lines[1])
+    if proc.returncode in (0, 2):  # an older core without the subcommand, or output it cannot parse
         raise Stop(EXIT_FAILED, "the core plugin at %s gave no hook-sync answer (exit %s%s): update it"
-                   % (core, proc.returncode, ": " + proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else ""))
-    return lines[0], int(lines[1])
+                   % (core, proc.returncode, ": " + said if said else ""))
+    raise Stop(EXIT_FAILED, said or "orch-questions hook-sync failed (exit %s)" % proc.returncode)
 
 
 RETRIER_STARTED = ("-> a retrier re-tries the mark every 60 s, up to 240 times, and stops once the row is right or you "
@@ -222,4 +228,116 @@ def after_failure(stop, hook_script, plugin_root, records, env):
         synced = None
     if synced is None or os.path.realpath(synced[0]) != os.path.realpath(records):
         return NOT_HERE
-    return RETRIER_STARTED if start_retrier(hook_script, records, session, env) == "started" else RETRIER_RUNNING
+    started = start_retrier(hook_script, records, session, env)
+    if started.startswith("unavailable"):
+        return "-> no retrier (%s): run this command again later" % started
+    return RETRIER_STARTED if started == "started" else RETRIER_RUNNING
+
+
+# --- The hook (`hooks/question_mark.py`): which payloads it follows, its run, and the retrier's run. ---------------
+
+FORM_TOOL = "AskUserQuestion"
+CONTEXT_EVENTS = ("PreToolUse", "PostToolUse")
+TURN_END_EVENTS = ("Stop", "StopFailure")
+REPORTED_KEEP_SECONDS = 14 * 86400
+
+
+def wanted(data):
+    """Whether this payload is one the mark follows."""
+    event, tool = data.get("hook_event_name"), data.get("tool_name")
+    if event in TURN_END_EVENTS:
+        return True
+    if event not in CONTEXT_EVENTS:
+        return False
+    if tool == FORM_TOOL:
+        return not data.get("agent_id")  # a subagent's form is not the orchestrator's question
+    if tool == "Bash" and event == "PostToolUse":
+        command = (data.get("tool_input") or {}).get("command") if isinstance(data.get("tool_input"), dict) else None
+        return isinstance(command, str) and "orch-questions" in command  # a subagent's call counts too
+    return False
+
+
+def report_once(folder_root, session, channel, reason, now=None):
+    """True the first time this session reports this reason on this channel (an O_EXCL marker); prunes markers older
+    than 14 days."""
+    folder = os.path.join(folder_root, "mark-reported")
+    os.makedirs(folder, exist_ok=True)
+    now = time.time() if now is None else now
+    for name in os.listdir(folder):
+        try:
+            if now - os.path.getmtime(os.path.join(folder, name)) > REPORTED_KEEP_SECONDS:
+                os.unlink(os.path.join(folder, name))
+        except OSError:
+            pass
+    key = hashlib.sha1(("%s\0%s\0%s" % (session, channel, reason)).encode("utf-8")).hexdigest()
+    try:
+        os.close(os.open(os.path.join(folder, key), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        return False
+    return True
+
+
+def hook_output(event, text):
+    """The one JSON object the hook prints: `systemMessage` for the partner at a turn end, `additionalContext` for the
+    model at the question tool."""
+    if event in TURN_END_EVENTS:
+        return {"systemMessage": text}
+    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
+
+
+def run_hook(raw, hook_script, plugin_root, env):
+    """One hook payload (`raw`, the stdin text): the object to print, or None. Marks every time it is the holder's
+    session (the mark is idempotent and bounded); a transient failure starts the retrier, and a failure that needs a
+    fix is said once per session, reason and channel."""
+    data = json.loads(raw)
+    if not isinstance(data, dict) or not wanted(data):
+        return None
+    session, event = data.get("session_id"), data.get("hook_event_name")
+    core = core_bin(plugin_root, env)
+    if not core or not isinstance(session, str) or not session:
+        return None
+    records = None
+    try:
+        synced = hook_sync(core, raw, env)
+        if synced is None:
+            return None
+        records, count = synced
+        mark(count, None, timeout=HOOK_TIMEOUT)
+    except Stop as stop:
+        if stop.transient:  # a hook-sync that timed out has no records yet: the next hook or turn end tries again
+            if records:
+                start_retrier(hook_script, records, session, env)
+            return None
+        channel = "system" if event in TURN_END_EVENTS else "context"
+        if report_once(data_dir(hook_script, env), session, channel, str(stop)):
+            return hook_output(event, "orch-workspace-mark: the sidebar mark failed: %s. It cannot succeed until that "
+                                      "is fixed; then run orch-workspace-mark --dir %s --token <yours> once."
+                               % (stop, records or "<records>"))
+    return None
+
+
+def run_retrier(records, hook_script, plugin_root, env, sleep=time.sleep):
+    """The detached retrier for `records`: one per folder (its lock), gated on the session id it was started with
+    (`ORCH_MARK_SESSION`); stops once the row is right, the session no longer holds the address online, a failure
+    needs a fix, or the attempts run out."""
+    session = env.get("ORCH_MARK_SESSION")
+    core = core_bin(plugin_root, env)
+    if not session or not core:
+        return
+    lock = take_lock(retry_lock_path(hook_script, env, records))
+    if lock is None:
+        return  # one retrier per records folder
+    payload = json.dumps({"session_id": session, "hook_event_name": "Retry"})
+
+    def attempt():
+        try:
+            synced = hook_sync(core, payload, env)
+            if synced is None or os.path.realpath(synced[0]) != os.path.realpath(records):
+                return "refused"  # a re-seat, a clear, a close: this session no longer holds the address online
+            mark(synced[1], None, timeout=HOOK_TIMEOUT)
+            return "done"  # marked, unmarked or unchanged: the row matches the count (0 open needs no prefix)
+        except Stop as stop:
+            return "again" if stop.transient else "failed"
+
+    with lock:
+        retry(attempt, sleep)

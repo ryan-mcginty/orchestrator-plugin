@@ -170,6 +170,30 @@ def here_records(env, session):
     return os.path.realpath(here.path)
 
 
+def hook_sync_main(raw, env):
+    """`orch-questions hook-sync` on the hook payload `raw`: `(exit code, stdout, stderr)`. 0 with two lines (the
+    records folder, its open count) when the payload's session is here; 3 and nothing when it is not; 2 for a payload
+    that is not a JSON object; 1 and one line for any other failure, so a preset's hook reads a reason, never a
+    traceback. The question module loads only once the session is here: this runs at every turn end."""
+    try:
+        payload = json.loads(raw or "null")
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        return 2, "", "orch-questions: hook-sync reads a hook payload (a JSON object) on stdin\n"
+    try:
+        if here_records(env, payload.get("session_id")) is None:
+            return 3, "", ""
+        from orchlib import questions  # questions imports this module
+
+        synced = questions.hook_sync(env, payload)
+    except Exception as exc:  # one line for the preset's hook, which reports it
+        return 1, "", "orch-questions: hook-sync failed: %s: %s\n" % (type(exc).__name__, exc)
+    if synced is None:
+        return 3, "", ""
+    return 0, "%s\n%d\n" % synced, ""
+
+
 def _read_address(domain):
     """Fill `domain` from its address file. A file that cannot be read or understood marks it unreadable. A path that
     is not a regular file (a directory on a case-insensitive filesystem, say) is no address."""
