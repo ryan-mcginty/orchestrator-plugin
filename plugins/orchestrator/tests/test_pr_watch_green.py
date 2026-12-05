@@ -393,7 +393,7 @@ class ViewTests(unittest.TestCase):
             self.assertEqual(prwatchstate.is_post_readiness(text), want, text)
 
 
-from test_pr_watch import WatchCase, NOW  # noqa: E402  (the shared bin-test harness)
+from test_pr_watch import WatchCase, NOW
 
 PEND = check_run("slow", status="IN_PROGRESS", conclusion=None)
 
