@@ -19,7 +19,7 @@ a piece whose program is on a short list of programs whose arguments are data (`
 heredoc bodies owned by such a program, and the `$(cat <<'EOF' ... EOF)` commit-message idiom. Kept text goes to
 `names-nx` unchanged. Anything that could run Nx (an executor among the shell words, a file the call writes and then
 uses, a write to a file a tool runs by convention, a substitution, an option that names a program, an unterminated
-heredoc) makes the call match raw, as before, and an exception in the new passes falls back
+heredoc) makes the call match raw (the original text through `pieces`), and an exception in the passes falls back
 to the same raw match. The data decisions rest on a short list, so a program off it that reads the text is waited
 for. `nx_wait_extra_match` is applied to the pieces
 before the data pieces are dropped. A background Bash call
@@ -46,7 +46,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
 
 try:
     import nxmatch  # after the sys.path lines above, which make it importable
-except ImportError:  # a broken install: main says so and allows the call; a hook's own failure never blocks
+except Exception:  # a broken or half-copied install: main says so and allows the call; a hook's own failure never blocks
     nxmatch = None
 
 

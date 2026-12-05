@@ -159,7 +159,7 @@ the hook misread it: put the text in a file with the Write tool, or move the lin
 When the call was matched raw, the message also names the first route taken, after the holders: `matched raw because:
 <reason>`. Every route to a raw match has a short reason (an unmodelled expansion, an unquoted heredoc with a
 substitution, a heredoc without a body or terminator, a heredoc fed to a program off the data list, a word that runs a
-program, a piped piece off the list, the body idiom handed to a program off the list, a write to a `~` or expansion
+program, a piece fed by `|` or `||` off the list, the body idiom handed to a program off the list, a write to a `~` or expansion
 target, a write in a call that changes directory, `core.hooksPath` in the text, a write to a file a tool runs by
 convention, a later piece naming a written file or folder, an error in the match pass). A call judged on its own text
 adds no line.

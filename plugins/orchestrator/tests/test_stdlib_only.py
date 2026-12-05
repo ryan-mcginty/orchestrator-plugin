@@ -231,7 +231,7 @@ class RealTree(unittest.TestCase):
     def test_imports_are_stdlib_or_repo_local(self):
         local = local_names(REPO, self.files)
         self.assertIn("orchlib", local)
-        self.assertIn("nx_wait", local)  # imported across plugins by a test: local although in no lib/ dir
+        self.assertIn("nxmatch", local)  # imported across plugins by a test: local although in no lib/ dir of the core
         bad = []
         for rel in self.files:
             bad += ["%s:%d imports %s" % (rel, line, mod) for line, mod in foreign_imports(REPO, rel, local)]

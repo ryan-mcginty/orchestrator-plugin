@@ -876,7 +876,7 @@ class DataSkip(HookCase):
             raise RuntimeError("scanner bug")
         data = doc("cat > f <<'EOF'", RUN)
         self.assertEqual(self.inprocess(data), 0)  # control: unpatched, the data heredoc passes
-        self.assertEqual(self.inprocess(data, scan=boom), 2)  # patched: today's path, which waits on the body line
+        self.assertEqual(self.inprocess(data, scan=boom), 2)  # patched: the match over the original text, which waits on the body line
         self.assertEqual(self.inprocess(RUN, scan=boom), 2)
         self.assertEqual(self.inprocess("git status", scan=boom), 0)
 
@@ -891,14 +891,16 @@ class RawReason(HookCase):
         ("cat <<'EOF'\nbody", "a heredoc with no terminator line"),
         ("sometool <<'EOF'\nx\nEOF", "a heredoc fed to a program that is not on the data list"),
         ("bash t.sh", "a word that runs a program: bash"),
-        ("echo hi | sometool", "a piped piece that is not on the data list: sometool"),
+        ("echo hi | sometool", "a piece fed by | or || that is not on the data list: sometool"),
+        ("git status || sometool", "a piece fed by | or || that is not on the data list: sometool"),
+        ("echo x | API_KEY=sk-123 /usr/bin/sometool arg", "a piece fed by | or || that is not on the data list: sometool"),
         ("sometool \"$(cat <<'EOF'\nx\nEOF\n)\"", "a commit-message idiom fed to a program that is not on the data list"),
         ("echo x > ~/f", "a write to a target with ~ or an expansion"),
         ("cd d && echo x > f", "a write in a call that changes directory"),
         ("echo core.hooksPath > f", "the call mentions core.hooksPath"),
         ("echo x > Makefile", "a write to a file a tool runs by convention: Makefile"),
         ("echo x > d/f\nsometool d", "a later piece names a file or folder the call writes: d"),
-        ("cat x | 'oops", "a piped piece that is not on the data list: 'oops"),
+        ("cat x | 'oops", "a piece fed by | or || that is not on the data list: 'oops"),
     )
 
     def test_each_route_names_its_reason(self):
@@ -907,7 +909,7 @@ class RawReason(HookCase):
             self.assertEqual(reason, why, cmd)
             parts = nxmatch.pieces(cmd)
             self.assertTrue(parts, cmd)
-            self.assertEqual((kept, every), (parts, parts), cmd)  # raw: today's pieces, never an empty allow
+            self.assertEqual((kept, every), (parts, parts), cmd)  # raw: the pieces of the original text, never an empty allow
             self.assertEqual(nxmatch.analyse(cmd), (parts, parts), cmd)
 
     def test_a_pruned_call_has_no_reason(self):
@@ -959,7 +961,7 @@ class OpenLeadIn(HookCase):
             self.assertTrue(self.waits(cmd), cmd)
 
     def test_launcher_forms_wait_already(self):
-        # a blank precedes nx here, so these held before the change: controls that the bare forms are the gap
+        # a blank precedes nx here, so these never needed the blank: controls that the bare forms are the gap
         for cmd in ("echo $(pnpm nx build web)", "x=%spnpm nx build web%s" % (BT, BT), "(pnpm nx build web)",
                     'echo "$(pnpm nx build web)"', "cat > o <<EOF\n$(pnpm nx build web)\nEOF"):
             self.assertTrue(self.waits(cmd), cmd)
@@ -969,6 +971,7 @@ class OpenLeadIn(HookCase):
             self.assertFalse(self.waits(cmd), cmd)
 
     def test_the_blank_never_hides_a_run_behind_an_exclude(self):
+        # kills the mutation `name_lines` returns only the blanked copies; `test_bare_nx_after_an_opener_waits` kills the one that returns only the originals
         # `(nx serve` has no lead-in today, so it does not exclude its line; with a blank it would, so both copies go to names-nx
         for cmd in ('bash -c "pnpm nx build web && (nx serve web &)"', "pnpm nx build web --tag=$(nx mcp --version)",
                     "pnpm nx build web --note %snx serve web --help%s" % (BT, BT),
@@ -1060,6 +1063,13 @@ class BrokenInstall(HookCase):
         shutil.rmtree(os.path.join(self.root, "lib"))
         res = self.run_hook(RUN)
         self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""))
+
+
+class RefusalSecret(unittest.TestCase):
+    def test_a_name_value_word_never_reaches_the_reason(self):
+        reason = nxmatch.analyse_why("echo x | API_KEY=sk-123 sometool arg")[2]
+        self.assertNotIn("sk-123", reason)
+        self.assertNotIn("API_KEY", reason)
 
 
 class RefusalText(HookCase):

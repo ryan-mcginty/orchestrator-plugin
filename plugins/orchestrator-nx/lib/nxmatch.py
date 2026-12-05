@@ -55,7 +55,7 @@ def pieces(command):
 
 
 class Raw(Exception):
-    """The scanner cannot prove a heredoc body is data: match the call raw, as before this pass existed."""
+    """The scanner cannot prove a heredoc body is data: the call is matched raw (its original text through `pieces`)."""
 
 
 PLACEHOLDER = "HEREDOC_TEXT"
@@ -78,7 +78,6 @@ NOTIFY_DATA = frozenset("scope match".split())
 GIT_DATA = frozenset("status add commit log diff show push pull fetch branch switch checkout tag stash rev-parse remote".split())
 # A word that can run what it is given. Matched by basename on every word outside heredoc bodies, quoted or not.
 EXECUTORS = frozenset("bash sh zsh dash ksh fish source eval xargs parallel node ruby perl".split())
-WORD_SPLIT = re.compile(r"[\s;|&()<>$`'\"=]+")
 WRITE_TARGET = re.compile(r">>?\|?[ \t]*('[^']*'|\"[^\"]*\"|[^\s;|&<>()'\"]+)")
 
 
@@ -328,7 +327,6 @@ noxfile.py tox.ini lefthook.yml lefthook.yaml .lefthook.yml .lefthook.yaml .pre-
 .envrc .yarnrc.yml .bazelrc
 """.split())
 CONVENTION_SUFFIXES = (".mk", ".config.js", ".config.cjs", ".config.mjs", ".config.ts", ".config.cts", ".config.mts")
-HOOK_DIRS = (".husky", (".git", "hooks"))
 
 
 def hooks_path(cwd):
@@ -444,7 +442,7 @@ def prune(command, cwd=None):
         return None, None, "a word that runs a program: %s" % runner
     for p, t, f in zip(every, toks, fed):  # a piece that is not on the list may run what a pipe hands it
         if f and not is_data(t):
-            return None, None, "a piped piece that is not on the data list: %s" % first_word(p)
+            return None, None, "a piece fed by | or || that is not on the data list: %s" % program_name(p)
         if PLACEHOLDER in p and not is_data(t):  # the idiom's text goes to this piece, which must only read it
             return None, None, "a commit-message idiom fed to a program that is not on the data list"
     targets = convention_targets(text, toks)
@@ -468,15 +466,18 @@ def prune(command, cwd=None):
     return [p for p, t in zip(every, toks) if keep_raw(p, t) or not is_data(t)], every, None
 
 
-def first_word(piece):
-    """The piece's first blank-separated word, for a reason (the piece may not tokenise)."""
-    words = piece.split()
-    return words[0] if words else ""
+def program_name(piece):
+    """The piece's program, for a reason: its first blank-separated word that is not a NAME=value assignment, by basename.
+    An assignment can hold a secret and the reason goes to stderr, so it is never printed. The piece may not tokenise."""
+    for word in piece.split():
+        if not ASSIGN.match(word):
+            return word.rsplit("/", 1)[-1]
+    return ""
 
 
 def analyse_why(command, cwd=None):
     """(kept pieces, all pieces for `extra`, reason). The reason is None unless the call was matched raw; then both lists
-    are today's `pieces(command)` of the original text. A bug in the new passes is a raw match with its own reason, so
+    are `pieces(command)` of the original text. A bug in the new passes is a raw match with its own reason, so
     an error there costs a wait and never removes one. This is the only place that decides raw."""
     try:
         kept, every, reason = prune(command, cwd)
@@ -505,7 +506,7 @@ def open_lead_in(text):
 def name_lines(kept):
     """The lines handed to `names-nx`: the kept lines, then a copy of each with the blanks put in. Both go, because a
     blank can also create an exclude match (`(nx serve`) that would drop a line holding a real run; with the originals
-    present the copy only ever adds a wait. A failure making the copies leaves today's match, the originals."""
+    present the copy only ever adds a wait. A failure making the copies leaves the originals alone."""
     try:
         return list(kept) + [open_lead_in(k) for k in kept]
     except Exception:

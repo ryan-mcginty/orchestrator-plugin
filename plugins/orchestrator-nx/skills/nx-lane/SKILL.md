@@ -157,8 +157,8 @@ Known limits:
 - A call that only mentions Nx but waits anyway (a program missing from the data list) can be blocked while the lane is
   held. When the call was matched raw (the whole text was read, not only its pieces off the data list), the refusal
   also says `matched raw because: <reason>` and names the first route taken (a word that runs a program, a write to a
-  file a tool runs by convention, a later piece naming a written folder, an unterminated heredoc...). Move that line,
-  or the write, out of the call. The refusal says: put the text in a file with the Write tool, or move the line that names Nx out of the
+  file a tool runs by convention, a later piece naming a written folder, an unterminated heredoc...). The refusal
+  says: put the text in a file with the Write tool, or move the line that names Nx out of the
   call. Retrying through `orch-nx-lane run -- <command>` also works, but queues a plain write behind a long Nx run.
 - `nx` written straight after `$(`, a backtick or `(` (`echo $(nx build)`, `(nx build)`) is a run and waits: the hook
   puts a blank after each opener before the match, so a parenthesised mention such as `(nx cloud)` in text that is not on
