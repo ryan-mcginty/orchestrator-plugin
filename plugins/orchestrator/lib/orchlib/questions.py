@@ -880,3 +880,47 @@ MARK_STEP_HOOKS = ("-> your backend preset's hooks re-mark your sidebar row afte
 MARK_STEP_BY_HAND = ("-> run your backend preset's mark step by hand, if it has one (the hooks will not: %s); not after "
                      "acted: it does not change the open count. A failed mark never blocks: the question on disk is the "
                      "record")
+
+
+FORM_TOOL = "AskUserQuestion"
+FORM_EVENTS = ("PreToolUse", "PostToolUse")
+
+
+def form_hook(env, data):
+    """What a question hook does with one hook payload: `(records, line)`. `records` is the folder this session holds
+    online (None: not here, and nothing was done). `line` is the `additionalContext` for the model, or None: the
+    payload is not the question tool's Pre or Post, or it is a subagent's (`agent_id`: it shares its parent's session
+    id, and its form is not the orchestrator's question). A failure becomes the failure line, never an exception."""
+    if not isinstance(data, dict):
+        return None, None
+    records = questioncount.here_records(env, data.get("session_id"))
+    event = data.get("hook_event_name")
+    if records is None or data.get("agent_id") or data.get("tool_name") != FORM_TOOL or event not in FORM_EVENTS:
+        return records, None
+    session, call = data.get("session_id"), data.get("tool_use_id")
+    tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+    try:
+        if event == "PreToolUse":
+            return records, form_filed_line(records, file_form(records, session, call, tool_input.get("questions")))
+        response = data.get("tool_response") if isinstance(data.get("tool_response"), dict) else {}
+        answers = response.get("answers") if isinstance(response.get("answers"), dict) else tool_input.get("answers")
+        return records, form_recorded_line(records, record_form(records, session, call, tool_input.get("questions"),
+                                                                answers))
+    except Exception as exc:  # a hook's own failure is a line for the model, never a broken session
+        return records, form_failed_line(records, event, call, "%s: %s" % (type(exc).__name__, exc))
+
+
+def hook_sync(env, data):
+    """`orch-questions hook-sync` for a backend preset's hook, once the payload's session is here: do what the core
+    question hook does for this payload (idempotent with it: the call's binding and the records lock), stamp
+    `mark-hook-seen` (not for the retrier's synthetic `Retry` payload: a retrier is no evidence the hook loads), and
+    return `(records, open count)`. A filing or recording failure still returns both, so the mark runs. It files and
+    answers on a session id alone: sound, because the id comes from the harness's payload for the session the address
+    names (`session:`), checked under the lock, and it is no weaker than the token, which sits in the same address
+    file. None when the session is not here."""
+    records, _line = form_hook(env, data)
+    if records is None:
+        return None
+    if data.get("hook_event_name") != "Retry":
+        stamp_mark_hook(records)
+    return records, questioncount.count_open(records)
