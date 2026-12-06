@@ -288,6 +288,45 @@ def keep_raw(piece, toks=None):
             or option_runs_program(toks) or assigns_variable(piece, toks))
 
 
+# The first word inside `$(` (group 1), `<(` or `>(` (group 2) or a backtick pair (group 3): the program the substitution
+# starts. `$(<f)` reads a file and `$((` is arithmetic: neither has a word here. A closing backtick is consumed with its
+# pair, so it opens nothing.
+HEAD = r"\s*([^\s()`;&|<>'\"]+)"
+SUB_HEAD = re.compile(r"\$\(" + HEAD + r"|[<>]\(" + HEAD + r"|`" + HEAD + r"[^`]*`")
+
+
+def quote_at(piece, pos):
+    """The quote (`'` or `"`) that piece[pos] sits inside, or None. A quote of the other kind does not open one, and a
+    backslash escapes the next character outside single quotes. Quotes are read as paired, as valid shell has them."""
+    quote, i = None, 0
+    while i < pos:
+        c = piece[i]
+        if c == "\\" and quote != "'":
+            i += 2
+            continue
+        if c in "'\"" and quote in (None, c):
+            quote = None if quote else c
+        i += 1
+    return quote
+
+
+def sub_heads(piece):
+    """The basenames of the first words of the substitutions in `piece` that run. Not those whose opener is escaped, or
+    inside single quotes (`$(` and a backtick are text there), or inside any quotes for `<(` and `>(` (text in double
+    quotes too)."""
+    heads = []
+    for m in SUB_HEAD.finditer(piece):
+        quote = quote_at(piece, m.start())
+        if quote == "'" or (quote and m.group(2)) or escaped(piece, m.start()):
+            continue
+        heads.append(next(g for g in m.groups() if g).rstrip("/").rsplit("/", 1)[-1])
+    return heads
+
+
+def is_executor(base):
+    return base in EXECUTORS or base.startswith("python")
+
+
 def runs_a_program(toks_per_piece):
     """The first executor among the shell words (the words the tokeniser yields, so a quoted multi-word argument is one
     word and `-m "bump node"` is not read as `node`, while a quoted `"bash"` is), or `.` as a first word; "" when none.
@@ -297,21 +336,22 @@ def runs_a_program(toks_per_piece):
         for word in toks or ():
             for part in {word, word.rsplit("=", 1)[-1]}:
                 base = part.rsplit("/", 1)[-1]
-                if base in EXECUTORS or base.startswith("python"):
+                if is_executor(base):
                     return base
     return "." if any(command_of(t)[:1] == ["."] for t in toks_per_piece if t is not None) else ""
 
 
-def written_files(text, pieces_toks):
+def written_files(text, pieces_toks, folders=True):
     """The names (basenames) of the files the call writes: redirect targets (spaced or not), the arguments of `tee`,
-    and the arguments of `cp` and `mv`, so a file reached by another path, or copied, is still linked."""
+    and the arguments of `cp` and `mv`, so a file reached by another path, or copied, is still linked. With `folders`,
+    also the folders they are written into."""
     found = redirect_targets(text)
     for toks in pieces_toks:
         cmd = command_of(toks) if toks is not None else []
         if cmd[:1] in (["tee"], ["cp"], ["mv"]):
             found += [t for t in cmd[1:] if not t.startswith("-")]
     names = {f.rstrip("/").rsplit("/", 1)[-1] for f in found if f.rstrip("/")}
-    for f in found:  # the folders a file is written into: `find scripts -exec`, `make -C dir` reach it without its name
+    for f in found if folders else ():  # `find scripts -exec`, `make -C dir` reach a file without its name
         names |= {part for part in f.split("/")[:-1] if part not in ("", ".", "..")}
     return names
 
@@ -437,7 +477,7 @@ def prune(command, cwd=None):
         owner = [t for p, t in zip(every, toks) if re.search(r"<<HD%d(?!\d)" % k, p)]
         if len(owner) != 1 or not is_data(owner[0]):
             return None, None, "a heredoc fed to a program that is not on the data list"
-    runner = runs_a_program(toks)
+    runner = runs_a_program(toks) or next((h for p in every for h in sub_heads(p) if is_executor(h)), "")
     if runner:
         return None, None, "a word that runs a program: %s" % runner
     for p, t, f in zip(every, toks, fed):  # a piece that is not on the list may run what a pipe hands it
@@ -458,6 +498,11 @@ def prune(command, cwd=None):
             if runs_by_convention(t, hooks, cwd):
                 return None, None, "a write to a file a tool runs by convention: %s" % t
     files = written_files(text, toks)
+    leaves = written_files(text, toks, folders=False)  # a substitution runs a file, not a folder
+    for p in every:  # a substitution runs its first word even in a data program's arguments
+        for head in sub_heads(p):
+            if head in leaves:
+                return None, None, "a substitution runs a file the call writes: %s" % head
     for p, t in zip(every, toks):
         words = {w.rstrip("/").rsplit("/", 1)[-1] for w in (t if t is not None else p.split())}
         hit = (files & words) | {w for w in words if any(g in w for g in "*?[") and any(fnmatch.fnmatchcase(f, w) for f in files)}
@@ -504,11 +549,38 @@ def open_lead_in(text):
     return OPENER.sub(r"\1 ", text)
 
 
+# Where a part of a line ends: the characters that end a command, read inside quotes too. A bracket or a backtick is not
+# one (a scope like `fix(nx)` stays whole), and neither is a quote (a quoted "nx" stays joined to its quotes).
+CUT = re.compile(r"[;&|]")
+
+
+OPENING = re.compile(r"[$<>]\(")
+# A part that ends in the bare word nx: no arguments, so it prints help and holds no lane worth waiting for.
+BARE_NX = re.compile(r"(?:^|[\s/\"'=])nx(?:@\S*|[.]js)?$")
+
+
+def usable(part):
+    """A cut part worth handing on: not one that opens a substitution it does not close (it could name Nx and lose the
+    `serve` word that excludes a dev server), and not one that ends in a bare nx (a regex or a sentence that has `nx`
+    before a separator)."""
+    part = part.strip()
+    return bool(part) and len(OPENING.findall(part)) <= part.count(")") and part.count(BACKTICK) % 2 == 0 \
+        and not BARE_NX.search(part)
+
+
 def name_lines(kept):
-    """The lines handed to `names-nx`: the kept lines, then a copy of each with the blanks put in. Both go, because a
-    blank can also create an exclude match (`(nx serve`) that would drop a line holding a real run; with the originals
-    present the copy only ever adds a wait. A failure making the copies leaves the originals alone."""
+    """The lines handed to `names-nx`: the kept lines, a copy of each with the blanks put in, and the parts of both cut at
+    `CUT`. All go, because a blank or a cut can also create an exclude match (`(nx serve`) that would drop a line holding
+    a real run; with the originals present every copy and part only ever adds a wait. The parts let a build sit beside a
+    dev server in one quoted string (the excludes drop a whole line). A failure making a set leaves the rest."""
+    lines = list(kept)
     try:
-        return list(kept) + [open_lead_in(k) for k in kept]
-    except Exception:
-        return list(kept)
+        lead = [open_lead_in(k) for k in kept]
+    except Exception:  # the copies only add waits: without them the match is the originals' alone
+        lead = []
+    lines += lead
+    try:
+        lines += [part.strip() for k in list(kept) + lead if CUT.search(k) for part in CUT.split(k) if usable(part)]
+    except Exception:  # the parts only add waits
+        pass
+    return lines

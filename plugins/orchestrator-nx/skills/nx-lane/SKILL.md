@@ -135,12 +135,18 @@ Known limits:
   body idiom `"$(cat <<'EOF' ... EOF )"`. Everything else is matched as before, including `docker exec c nx build` and
   `ssh host nx build`.
 - It still waits whenever the text could run Nx: an executor among the shell words (`bash`, `sh`, `zsh`, `eval`, `xargs`,
-  `node`, `python*` and the like, even after `sudo` or `env`; a quoted multi-word argument such as `-m "bump node"` is one word and does not count), a heredoc owned by anything but a listed program, a
-  file the call writes and then uses in a piece that is not on the list (`cat > g.sh <<'EOF'` then `./g.sh`), a
+  `node`, `python*` and the like, even after `sudo` or `env`; a quoted multi-word argument such as `-m "bump node"` is one word and does not count; the first word of a
+  substitution is read too, so a data heredoc that names Nx beside `echo "node $(node -v)"` or a backtick pair around
+  `bash` waits; text in single quotes, an escaped opener and `<(` in double quotes are not substitutions), a heredoc owned by anything but a listed program, a
+  file the call writes and then uses in a piece that is not on the list (`cat > g.sh <<'EOF'` then `./g.sh`) or as the
+  first word of a substitution in any piece (`echo $(./g.sh)`), a
   substitution (`$(`, a backtick, `<(`, `>(`) on a listed piece, an unquoted heredoc whose body has a substitution,
   an unterminated heredoc, a piece that a pipe feeds and that is not on the list (`echo 'nx build' | ssh host`),
   a piece with a leading `NAME=value` word, and the body idiom handed to a program off the list. A comment is ignored
-  and a backslash-newline joins its lines.
+  and a backslash-newline joins its lines. Not seen: a substitution whose first word is a wrapper or an assignment
+  (`$(env ./g.sh)`, `$(FOO=1 ./g.sh)`, `$(time ./g.sh)`), a written file after a `;`, `&&` or `|` inside a quoted
+  substitution (`echo "$(true && ./g.sh)"`) or behind a dot (`$(. ./g.sh)`), and, in a call matched raw, a run that a
+  backslash-newline splits (a raw match reads the original text).
 - A file the call writes is matched by its name, wherever the call reaches it (`./x`, `dir/x`, a `cp` or `mv` copy). A
   file a tool runs without being told its name also makes the call wait: a write to `Makefile`, `GNUmakefile`, `*.mk`,
   `justfile`, `Rakefile`, `Taskfile.yml`, `package.json`, `project.json`, `nx.json`, `setup.py`, `conftest.py`, `tox.ini`,
@@ -157,14 +163,21 @@ Known limits:
 - A call that only mentions Nx but waits anyway (a program missing from the data list) can be blocked while the lane is
   held. When the call was matched raw (the whole text was read, not only its pieces off the data list), the refusal
   also says `matched raw because: <reason>` and names the first route taken (a word that runs a program, a write to a
-  file a tool runs by convention, a later piece naming a written folder, an unterminated heredoc...). The refusal
+  file a tool runs by convention, a later piece naming a written folder, a substitution running a written file, an
+  unterminated heredoc...). The refusal
   says: put the text in a file with the Write tool, or move the line that names Nx out of the
   call. Retrying through `orch-nx-lane run -- <command>` also works, but queues a plain write behind a long Nx run.
 - `nx` written straight after `$(`, a backtick, `(`, a quote or a backslash (`echo $(nx build)`, `bash -c "nx build"`)
   is a run and waits: the hook puts a blank after each of those before the match, so a quoted or parenthesised mention
   such as `(nx cloud)` or `'nx cloud'` in text that is not on the data list waits too.
-- A quoted compound (`bash -c 'cd x && nx serve web && nx build'`) is judged as one command, so the dev-server
-  exclude hides the build inside it.
+- The match also reads each kept line, and its lead-in copy, cut at `;`, `&` and `|` inside quotes too, so a dev
+  server and a build in one quoted string (`bash -c 'cd x && nx serve web && nx build'`,
+  `ssh host "nx build web && nx serve web"`) wait for the build. A part that opens a substitution it does not
+  close (`--projects="$(cat p | tr a b)"`), or ends in a bare `nx` (a regex such as `sed -n '/nx|turbo/p' f`,
+  `pkill -f "nx.js|vite"`), is not used. A cut only adds lines, so it never hides a run. A bracket or a backtick is
+  not a cut point, so a scope (`git commit -m "fix(nx): x"`) does not wait, and neither is a quote, so a quoted
+  `"nx"` (a JSON key) does not wait. Not seen: a bare `nx` with no arguments (it prints help) closed by a quote, a
+  bracket or a backtick (`bash -c "nx"`, `(nx)`, `echo $(nx)`).
 - Wait-then-run is not atomic: two waiters can both see the lane clear and both start. Use `orch-nx-lane run` for the
   guarantee.
 - A background Bash call is waited for when it starts, not while it runs.

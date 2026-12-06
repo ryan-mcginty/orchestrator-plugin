@@ -389,6 +389,17 @@ def doc(owner, *body, end="EOF"):
     return "\n".join([owner] + list(body) + [end])
 
 
+def decides(cmd):
+    """True when the hook would wait for `cmd`: `analyse_why`, then the real `names-nx` over `name_lines(kept)`. The hook's
+    decision without the hook process and the lane stub (no `nx_wait_extra_match`)."""
+    kept, _every, _why = nxmatch.analyse_why(cmd)
+    if not kept:
+        return False
+    env = dict(os.environ, PATH=os.path.join(CORE, "bin") + os.pathsep + os.environ["PATH"])
+    return subprocess.run([REAL_LANE, "names-nx"], input="\n".join(nxmatch.name_lines(kept)), capture_output=True,
+                          text=True, env=env).returncode == 0
+
+
 class DataSkip(HookCase):
     """A call whose Nx mentions are all data is not waited for; every call that runs Nx still waits. The lane is held
     throughout, so a wait shows as exit 2. Every test pairs its pass case with a control that waits (or the reverse)."""
@@ -901,6 +912,7 @@ class RawReason(HookCase):
         ("echo x > Makefile", "a write to a file a tool runs by convention: Makefile"),
         ("echo x > d/f\nsometool d", "a later piece names a file or folder the call writes: d"),
         ("cat x | 'oops", "a piece fed by | or || that is not on the data list: 'oops"),
+        ("echo x > t.sh\necho $(./t.sh)", "a substitution runs a file the call writes: t.sh"),
     )
 
     def test_each_route_names_its_reason(self):
@@ -999,6 +1011,177 @@ class OpenLeadIn(HookCase):
             self.assertEqual(nxmatch.name_lines([RUN]), [RUN])
         self.assertEqual(nxmatch.name_lines([RUN]), [RUN, RUN])  # control: unpatched, the copy is there
         self.assertEqual(nxmatch.name_lines(["echo $(nx x)"])[1], "echo $( nx x)")
+
+
+class CutCopies(HookCase):
+    """A dev server and a build in one quoted string or substitution share a line, and the lane's excludes drop a whole
+    line. The hook also hands `names-nx` the parts of each kept line cut at `;`, `&` and `|`. One case goes through the
+    hook; the rest through `decides`, which is the hook's decision without the process."""
+
+    def setUp(self):
+        super().setUp()
+        self.on()
+        self.env["STUB_WAIT"] = "held"
+
+    def test_the_hook_waits_for_a_build_beside_a_dev_server_in_one_string(self):
+        self.assertEqual(self.run_hook('bash -c "pnpm nx serve web && pnpm nx build web"').returncode, 2)
+        self.assertEqual(self.run_hook('bash -c "pnpm nx serve web && sleep 5"').returncode, 0)  # control: a lone dev server
+
+    def test_a_build_beside_a_dev_server_in_one_string_waits(self):
+        for cmd in ('bash -c "pnpm nx serve web && pnpm nx build web"', "sh -c 'pnpm nx serve web; pnpm nx build web'",
+                    'ssh host "pnpm nx serve web && pnpm nx build web"', "bash -c 'cd x && nx serve web && nx build'",
+                    "bash -c 'nx build && nx serve web'", 'bash -c "nx build web; nx serve web"',
+                    "sh -c 'nx run-many -t build && nx serve web'", 'ssh host "nx build web && nx serve web"',
+                    'bash -c "(cd a; nx build web) && nx serve web"', "bash -c '(nx serve web && nx build)'",
+                    'bash -c "(nx build web; cd a) && nx serve web"'):
+            self.assertTrue(decides(cmd), cmd)
+
+    def test_a_lone_dev_server_still_passes(self):
+        for cmd in ('bash -c "pnpm nx serve web"', 'bash -c "pnpm nx serve web && sleep 5"', 'ssh host "pnpm nx serve web"',
+                    "(pnpm nx serve web)", 'bash -c "nx serve web; echo done"', "bash -c 'nx serve web & sleep 2'"):
+            self.assertFalse(decides(cmd), cmd)
+
+    def test_a_part_that_splits_a_substitution_is_not_a_part(self):
+        # `pnpm nx run-many --projects="$(cat .projects` would name nx without the `-t serve` that excludes the line
+        for cmd in ("pnpm nx run-many --projects=\"$(cat .projects | tr '\\n' ,)\" -t serve",
+                    'pnpm nx run-many --projects="$(jq -r .[] p.json | paste -sd, -)" -t serve',
+                    "pnpm nx run-many --projects=$(cat .projects) -t serve", "pnpm nx run $(cat .proj):serve"):
+            self.assertFalse(decides(cmd), cmd)
+        self.assertTrue(decides('pnpm nx run-many --projects="$(cat .projects | tr a b)" -t build'))  # control: a build
+
+    def test_a_scope_or_a_mention_in_brackets_passes(self):
+        # no bracket or backtick is a cut point, so a commit scope or a quoted mention is not read as a run
+        for cmd in ('gh pr create --title "fix(nx): cache inputs" --body "$(cat /tmp/body.md)"',
+                    'git commit -m "chore(nx): bump to $(cat .nx-version)"',
+                    'git commit -m "see %sgit log%s for the (nx) change"' % (BT, BT),
+                    'git commit -m "fix(nx): x" && node -v', 'git commit -m "fix(nx): cache inputs" > ~/commit.log 2>&1',
+                    """git log --oneline | grep "(nx)" | awk '{print $1}'""",
+                    'git log --oneline --grep="(nx)" | xargs -n1 echo',
+                    doc("python3 - <<'EOF'", "# the build tool (nx) is not run here", "print(1)"),
+                    doc("sometool <<'EOF'", "use the task runner (pnpm nx) for builds"), 'sometool "(nx)"', 'echo "(nx)"',
+                    "NX=$(which nx)", "echo $(command -v nx)",
+                    "git commit -m 'docs: mention %snx%s in the README' && node -v" % (BT, BT),
+                    doc("python3 - <<'EOF'", "(nx) is the build tool", "print(1)")):
+            self.assertFalse(decides(cmd), cmd)
+
+    def test_quotes_are_not_cut_points(self):
+        for cmd in ('git commit -m "fix (nx) cache"', "echo $(nxt)", "sometool '(nxfoo)'",
+                    doc("cat > package.json <<'EOF'", '{"devDependencies": {"nx": "21.0.0"}}'),
+                    doc("python3 - <<'EOF'", 'print("nx")')):
+            self.assertFalse(decides(cmd), cmd)
+        # a bare nx closed by a quote or a bracket is not seen: it prints help, and a cut there waits on a quoted "nx"
+        for cmd in ('bash -c "nx"', "sh -c 'pnpm nx'", "(nx)", "echo $(nx)"):
+            self.assertFalse(decides(cmd), cmd)
+
+    def test_a_part_that_ends_in_a_bare_nx_is_not_a_part(self):
+        # a regex or a sentence with `nx` before a separator is not a run: a bare nx prints help
+        for cmd in ("sed -n '/nx|turbo/p' README.md", 'bash -c "echo starting nx; pnpm nx serve web"', 'pkill -f "nx.js|vite"',
+                    'sometool --repo "nrwl/nx; echo"', 'sometool "node_modules/.bin/nx|cat"', 'tool --label "nx|x"',
+                    'ssh host "ls nx; pwd"'):
+            self.assertFalse(decides(cmd), cmd)
+        for cmd in ('bash -c "nx build; nx serve web"', 'bash -c "echo nx; nx build web"', "sed -n '/nx build|turbo/p' f"):
+            self.assertTrue(decides(cmd), cmd)  # controls: a part with arguments after nx is a run
+
+    def test_cut_lines(self):
+        lines = nxmatch.name_lines(['bash -c "nx build web; nx serve web"'])
+        self.assertIn('bash -c " nx build web', lines)  # only the lead-in copy has this part: the copy is cut too
+        self.assertIn('nx serve web"', lines)
+        self.assertEqual(nxmatch.name_lines([RUN]), [RUN, RUN])  # nothing to cut: no part added
+        split = 'pnpm nx run --p="$(cat a | tr b c)" -t serve'
+        self.assertEqual(nxmatch.name_lines([split])[:1], [split])
+        self.assertFalse([x for x in nxmatch.name_lines([split]) if x.endswith("$(cat a")])  # a part that opens a substitution is dropped
+
+    def test_a_failed_cut_keeps_the_other_lines(self):
+        from unittest import mock
+
+        class Boom:
+            def search(self, _text):
+                raise RuntimeError("cut bug")
+            split = search
+        with mock.patch.object(nxmatch, "CUT", Boom()):
+            self.assertEqual(nxmatch.name_lines(["a; b"]), ["a; b", "a; b"])
+        with mock.patch.object(nxmatch, "open_lead_in", Boom.search):
+            self.assertEqual(nxmatch.name_lines(["a; b"]), ["a; b", "a", "b"])  # no copies: the parts of the originals stay
+        self.assertEqual(nxmatch.name_lines(["a; b"])[2:], ["a", "b", "a", "b"])  # control: unpatched, the parts are there
+
+
+class SubstitutionRun(HookCase):
+    """A substitution runs its first word, even in the arguments of a program on the data list. The match reads that
+    first word of each `$(`, `<(`, `>(` and backtick pair, outside single quotes: an executor makes the call raw, and so
+    does a file the call writes. One case goes through the hook; the rest through `decides`."""
+
+    W = doc("cat > t.sh <<'EOF'", RUN) + "\n"  # a script that runs Nx
+    B = doc("cat > /tmp/body.md <<'EOF'", "ran " + RUN + " green") + "\n"  # a message body that reports an Nx run
+
+    def setUp(self):
+        super().setUp()
+        self.on()
+        self.env["STUB_WAIT"] = "held"
+
+    def test_the_hook_waits_for_a_script_run_in_a_substitution(self):
+        self.assertEqual(self.run_hook(self.W + "echo $( ./t.sh )").returncode, 2)
+        self.assertEqual(self.run_hook(doc("cat > t.sh <<'EOF'", "echo hi") + "\necho $( ./t.sh )").returncode, 0)  # control
+
+    def test_a_written_script_run_in_a_substitution_waits(self):
+        for tail in ("echo $(bash t.sh)", 'echo "$(sh t.sh)"', "echo %sbash t.sh%s" % (BT, BT), "echo $( ./t.sh )",
+                     "echo %s./t.sh%s" % (BT, BT), "orch-notify scope --dir $(bash t.sh) --check", "diff <(./t.sh) a",
+                     'echo "$(./t.sh)"', """git commit -m "don't run %st.sh%s" """ % (BT, BT)):  # a real run in double quotes
+            self.assertTrue(decides(self.W + tail), tail)
+
+    def test_controls_pass(self):
+        for cmd in (doc("cat > t.sh <<'EOF'", "echo hi") + "\necho $(bash t.sh)",  # raw, and no Nx text
+                    "echo $(bash --version)",
+                    self.B + 'gh pr comment 5 --body "$(cat /tmp/body.md)"',  # names the written file but runs cat
+                    doc("cat > f <<'EOF'", RUN) + '\ngit commit -m "use bash" -F f',
+                    'echo "$(git log -1 --format=%s)" > /tmp/s.txt',
+                    self.B + "gh pr comment 5 --body 'see %sbody.md%s'" % (BT, BT),
+                    self.W + "git add t.sh && git commit -m 'add %st.sh%s'" % (BT, BT),
+                    self.W + "echo %sdate%s t.sh" % (BT, BT),
+                    self.W + """git commit -m "don't forget" -m 'add %st.sh%s'""" % (BT, BT)):
+            self.assertFalse(decides(cmd), cmd)
+
+    def test_a_quoted_message_naming_a_program_in_backticks_passes(self):
+        # a backticked word in single quotes is text, so a program's name beside it does not make the call raw
+        for cmd in ("git commit -m 'ci: run %snx affected%s in parallel'" % (BT, BT),
+                    "git commit -m 'docs: run %snx build%s with node 22'" % (BT, BT),
+                    "gh pr create --title docs --body 'Run %spnpm nx build web%s under bash to reproduce'" % (BT, BT),
+                    self.B + "gh pr comment 5 --body 'see %sbody.md%s, tested on node 22'" % (BT, BT),
+                    self.B + "git commit -m 'fix %sparallel%s flag'" % (BT, BT),
+                    self.B + 'git commit -m "docs: node notes $(date +%F)"', self.B + 'echo "path is $(which node)"'):
+            self.assertFalse(decides(cmd), cmd)
+
+    def test_text_that_looks_like_a_substitution_passes(self):
+        # an escaped opener, an arrow before a bracket and a folder named like the head are not a run
+        for cmd in (self.B + 'git commit -m "docs: run \\%snode x\\%s in CI" -F /tmp/body.md' % (BT, BT),
+                    self.B + 'git commit -m "map a=>(node) result" -F /tmp/body.md',
+                    self.B + 'git commit -m "feat: a <(bash) b" -F /tmp/body.md',
+                    doc("cat > a/git/b.md <<'EOF'", "ran " + RUN) + '\ngit commit -m "$(git log -1)" -F a/git/b.md'):
+            self.assertFalse(decides(cmd), cmd)
+        self.assertTrue(decides(self.B + "echo <(node -v)"))  # control: a real process substitution
+
+    def test_an_executor_substitution_beside_data_naming_nx_waits(self):
+        # the intended widening: a data heredoc that names Nx, and a substitution that starts an executor
+        self.assertTrue(decides(self.B + 'echo "node $(node -v)"'))
+        self.assertTrue(decides(self.B + 'git commit -m "ran %sbash%s ok" -F /tmp/body.md' % (BT, BT)))  # a backtick pair too
+        self.assertFalse(decides(doc("cat > /tmp/notes.md <<'EOF'", "ran nothing") + '\necho "node $(node -v)"'))
+
+    def test_forms_not_seen(self):
+        # known misses: the head is not the program, or the written file comes after a separator in a quoted substitution
+        for tail in ("echo $(env ./t.sh)", "echo $(FOO=1 ./t.sh)", "echo $(time ./t.sh)", 'echo "$(true && ./t.sh)"',
+                     "echo $(. ./t.sh)", 'echo "$(env bash t.sh)"'):
+            self.assertFalse(decides(self.W + tail), tail)
+
+    def test_a_backslash_newline_in_the_run_is_not_seen_by_a_raw_match(self):
+        # a raw match reads the original text, where a backslash-newline splits `nx` in two; the scanned text joins it
+        cmd = "pnpm n\\\nx build web\nV=$(node -v)"
+        self.assertTrue(decides("pnpm n\\\nx build web"))  # control: without the executor substitution it waits
+        self.assertFalse(decides(cmd))
+
+    def test_reasons(self):
+        self.assertEqual(nxmatch.analyse_why(self.W + "echo $(bash t.sh)")[2], "a word that runs a program: bash")
+        self.assertEqual(nxmatch.analyse_why(self.W + "echo $( ./t.sh )")[2],
+                         "a substitution runs a file the call writes: t.sh")
+        self.assertIsNone(nxmatch.analyse_why("git commit -m 'run %snode x%s'" % (BT, BT))[2])  # control: single quotes
 
 
 class ScopeCheckAfterWrite(HookCase):
