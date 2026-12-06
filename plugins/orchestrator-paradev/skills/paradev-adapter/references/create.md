@@ -30,6 +30,15 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    `git -C <new worktree> merge-base --is-ancestor origin/<base> HEAD` holds (`<base>` is the `--base-branch` you
    passed, else the default branch), and record the base SHA (`git -C <new worktree> rev-parse HEAD`) as `base=<sha>` on the `seat` row
    (`orch-roster set`) and in the dispatch. If it fails, tell your partner; don't reset a seat's tree yourself.
+   **A brainstorm seat** (the `orchestrator` skill's `references/brainstorm-seat.md`): the project is the repo the
+   decisions concern most, else your own; the branch is `<domain>-brainstorm-<topic>-<n>`, still with
+   `--skip-branch-prefix`, and a later stretch is created only after the earlier seat is closed out; the base assert and
+   `base=` stay; add `role=brainstorm` to the row. Make it visible and focus it (§ Make a session visible), and tell
+   your partner which workspace to open. The landed check is the seat's first reply on screen; once your partner may be
+   at the pane, resend nothing. After that first reply, write `git status --porcelain --ignored` to a file beside the
+   brief as its close-out baseline, and name the file on the roster row and in your *Carried to the partner*. Never
+   start it as a second session in your own workspace: the own-workspace step reports any other terminal there as
+   presumed your partner's.
 5. Read the result before anything else. **`alreadyExists: true` means the create reused the existing workspace that
    holds that branch, and still started your agent in it with your prompt.** Observed: the result carries the
    existing workspace's id and name (your `--name` is dropped) and a new `agents[0].sessionId`, and that session runs
