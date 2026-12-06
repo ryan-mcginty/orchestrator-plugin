@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.3.6 (2026-12-06)
+
+### Fixes
+
+- request an on-demand reviewer by a path a read-back proves, and retry the sidebar mark on the --workspace row ([72b4026](https://github.com/ryan-mcginty/orchestrator-plugin/commit/72b4026aaefdab60fe6c998fb903ef1e9aff8012))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.3.5...v1.3.6
+
 ## 1.3.5 (2026-12-06)
 
 ### Fixes
