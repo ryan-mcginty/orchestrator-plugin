@@ -138,7 +138,8 @@ def cycle(ctx, arm_mode, reader, prior_age=None, prev_watch=None, own_pid=None):
             note = "NOT ARMED unhandled %s; --rearm to acknowledge" % ev["since_detail"]
         else:
             last = max([c["id"] for c in prwatch.human_comments(facts, 0)] or [0])
-            store.arm(facts["head"], facts["review"]["review_ids"], last, facts["checks"]["red"], now)
+            store.arm(facts["head"], facts["review"]["review_ids"], last, facts["checks"]["red"], now,
+                      red_keys=facts["checks"]["red_keys"])
             state = store.load()
             ev = prwatch.evaluate(facts, ctx.head, state["baseline"], now)
             armed = True

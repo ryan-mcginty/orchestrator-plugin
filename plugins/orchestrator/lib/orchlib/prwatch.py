@@ -180,7 +180,8 @@ def _context(node, path):
     """One context with its dedupe `key` and sort `ts`. The forge lists every run's context for a head, so a re-run or a
     superseded run shows up beside the newer one (see `_dedupe`). The key is the app, the workflow file (its id, else its
     name), the event and the check name, so a re-run or a superseded run of one check collapses and two checks of two
-    workflow files or two apps that share a name do not."""
+    workflow files or two apps that share a name do not. The key is stored in the baseline as `red_keys`: changing its
+    shape re-fires every acknowledged red once."""
     typename = need(node, "__typename", path)
     if typename == "CheckRun":
         for key in ("name", "status", "conclusion", "isRequired", "startedAt", "checkSuite"):
@@ -242,12 +243,14 @@ def _checks(contexts):
                 "all_pend": [c["name"] for c in ordered if c["state"] == "pend"],
                 "all_names": sorted((c["name"], c["state"]) for c in contexts)}
     if not contexts:
-        return dict({"kind": "none", "total": 0, "passing": 0, "pending": 0, "failing": 0, "red": []}, **all_part)
+        return dict({"kind": "none", "total": 0, "passing": 0, "pending": 0, "failing": 0, "red": [], "red_keys": []},
+                    **all_part)
     required = [c for c in contexts if c["required"]]
     kind, counted = ("required", required) if required else ("all", contexts)
     return dict({"kind": kind, "total": len(counted), "passing": sum(c["state"] == "pass" for c in counted),
                  "pending": sum(c["state"] == "pend" for c in counted), "failing": sum(c["state"] == "red" for c in counted),
-                 "red": [c["name"] for c in counted if c["state"] == "red"]}, **all_part)
+                 "red": [c["name"] for c in counted if c["state"] == "red"],
+                 "red_keys": [c["key"] for c in counted if c["state"] == "red"]}, **all_part)
 
 
 def _page_info(conn, path):
@@ -554,7 +557,11 @@ def evaluate(facts, want_head, baseline, now=None):
     if k["kind"] == "required" and k["failing"] > 0:
         trig.append(("CHECK", "required red: %s" % ",".join(clean(x) for x in k["red"][:RED_CAP])))
     elif k["kind"] == "all" and base:
-        fresh = [x for x in k["red"] if x not in base["red"]]
+        if isinstance(base.get("red_keys"), list):  # two checks that share a name are two baseline entries
+            known = {tuple(key) for key in base["red_keys"]}
+            fresh = [x for x, key in zip(k["red"], k["red_keys"]) if tuple(key) not in known]
+        else:  # a baseline with names only (an older plugin armed it) is read by name until the next arm
+            fresh = [x for x in k["red"] if x not in base["red"]]
         if fresh:
             trig.append(("CHECK", "new red: %s" % ",".join(clean(x) for x in fresh[:RED_CAP])))
     parts, since_parts = [], []
