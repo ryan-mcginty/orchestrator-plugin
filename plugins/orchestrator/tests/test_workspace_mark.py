@@ -4,6 +4,11 @@
 update` the way the real CLI does (the entry's new name as JSON). `orch-inbox` and `orch-questions` are the real core
 commands. Nothing here touches a real workspace.
 """
+import contextlib
+import hashlib
+import importlib.machinery
+import importlib.util
+import io
 import json
 import os
 import shutil
@@ -107,7 +112,7 @@ class MarkCase(unittest.TestCase):
     def env(self, **extra):
         env = dict(os.environ)
         for key in list(env):
-            if key.startswith(("CLAUDE_PLUGIN_", "CLAUDE_CODE_SESSION_ID", "SUPERSET_", "STUB_")):
+            if key.startswith(("CLAUDE_PLUGIN_", "CLAUDE_CODE_SESSION_ID", "SUPERSET_", "STUB_", "ORCH_MARK_")):
                 del env[key]
         env.update({
             "PATH": os.pathsep.join([self.stubdir, CORE_BIN] + [
@@ -385,11 +390,18 @@ class HookCase(MarkCase):
     def lock_path(self):
         return workspacemark.retry_lock_path(HOOK, {"CLAUDE_PLUGIN_DATA": self.data}, self.records, SESSION)
 
-    def hold_retry_lock(self, session=SESSION):
+    def hold_retry_lock(self, session=SESSION, workspace=None):
+        extra = (workspace,) if workspace else ()
         fh = workspacemark.take_lock(workspacemark.retry_lock_path(HOOK, {"CLAUDE_PLUGIN_DATA": self.data},
-                                                                    self.records, session))
+                                                                    self.records, session, *extra))
         self.assertIsNotNone(fh)
         self.addCleanup(fh.close)
+
+    def patched(self, **fakes):
+        for name, fake in fakes.items():
+            real = getattr(workspacemark, name)
+            setattr(workspacemark, name, fake)
+            self.addCleanup(setattr, workspacemark, name, real)
 
     @staticmethod
     def form(event, answers=None, session=SESSION):
@@ -536,12 +548,6 @@ class CopilotRoundTests(HookCase):
                          "running")
         self.assertEqual(started, [])
 
-    def patched(self, **fakes):
-        for name, fake in fakes.items():
-            real = getattr(workspacemark, name)
-            setattr(workspacemark, name, fake)
-            self.addCleanup(setattr, workspacemark, name, real)
-
     def raw(self, data):
         return json.dumps(data)
 
@@ -650,6 +656,96 @@ class BinRetrierLineTests(HookCase):
 
     def test_started_line_says_it_is_not_a_task(self):
         self.assertIn("never holds a turn end or a re-seat", workspacemark.RETRIER_STARTED)
+
+
+class WorkspaceOverrideTests(HookCase):
+    """A by-hand `--workspace` run's retrier marks that row, not the env/cwd one, and has its own lock."""
+
+    def setUp(self):
+        HookCase.setUp(self)
+        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt},
+                             {"id": "ws2", "name": "b", "worktreePath": os.path.join(self.tmp, "otherwt")}])
+
+    def capture_popen(self):
+        started = []
+        real = workspacemark.subprocess.Popen
+        workspacemark.subprocess.Popen = lambda *a, **k: started.append(k)
+        self.addCleanup(setattr, workspacemark.subprocess, "Popen", real)
+        return started
+
+    def retry_entry(self, **extra):
+        self.ask()
+        proc = subprocess.run([sys.executable, HOOK, "--retry", self.records], capture_output=True, text=True,
+                              env=self.hook_env(ORCH_MARK_SESSION=SESSION, **extra), cwd=self.wt, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_retry_entry_marks_the_override_row(self):
+        self.retry_entry(ORCH_MARK_WORKSPACE="ws2")
+        self.assertEqual([u[2] for u in self.updates()], ["ws2"])
+        self.assertEqual(self.updates()[-1][5], "? b")
+
+    def test_retry_entry_without_the_override_marks_the_env_row(self):  # control
+        self.retry_entry()
+        self.assertEqual([u[2] for u in self.updates()], ["ws1"])
+        self.assertEqual(self.updates()[-1][5], "? dom-orchestrator")
+
+    def test_after_failure_hands_the_override_to_the_retrier(self):
+        self.patched(core_bin=lambda *_: "core", hook_sync=lambda *_a, **_k: (self.records, 1, None))
+        started = self.capture_popen()
+        stop = workspacemark.Stop(1, "x", transient=True)
+        env = {"CLAUDE_PLUGIN_DATA": self.data, "CLAUDE_CODE_SESSION_ID": SESSION}
+        self.assertEqual(workspacemark.after_failure(stop, HOOK, PARADEV, self.records, env, "ws2"),
+                         workspacemark.RETRIER_STARTED)
+        self.assertEqual(started[0]["env"]["ORCH_MARK_WORKSPACE"], "ws2")
+        self.assertEqual(started[0]["env"]["ORCH_MARK_SESSION"], SESSION)
+
+    def test_no_override_clears_an_inherited_one(self):
+        started = self.capture_popen()
+        env = {"CLAUDE_PLUGIN_DATA": self.data, "ORCH_MARK_WORKSPACE": "stale"}
+        self.assertEqual(workspacemark.start_retrier(HOOK, self.records, SESSION, env), "started")
+        self.assertNotIn("ORCH_MARK_WORKSPACE", started[0]["env"])
+
+    def test_an_env_row_retrier_is_no_coverage_for_the_override_row(self):
+        started = self.capture_popen()
+        self.hold_retry_lock()
+        env = {"CLAUDE_PLUGIN_DATA": self.data}
+        self.assertEqual(workspacemark.start_retrier(HOOK, self.records, SESSION, env, "ws2"), "started")
+        self.assertEqual(len(started), 1)
+
+    def test_an_override_retrier_is_coverage_for_its_row(self):  # control
+        started = self.capture_popen()
+        self.hold_retry_lock(workspace="ws2")
+        env = {"CLAUDE_PLUGIN_DATA": self.data}
+        self.assertEqual(workspacemark.start_retrier(HOOK, self.records, SESSION, env, "ws2"), "running")
+        self.assertEqual(started, [])
+
+    def test_the_hooks_lock_key_is_unchanged(self):
+        env = {"CLAUDE_PLUGIN_DATA": self.data}
+        key = "%s\0%s" % (os.path.realpath(self.records), SESSION)
+        want = hashlib.sha1(key.encode("utf-8")).hexdigest() + ".lock"
+        self.assertTrue(workspacemark.retry_lock_path(HOOK, env, self.records, SESSION).endswith(want))
+        self.assertTrue(workspacemark.retry_lock_path(HOOK, env, self.records, SESSION, None).endswith(want))
+        self.assertNotEqual(workspacemark.retry_lock_path(HOOK, env, self.records, SESSION, "ws2"),
+                            workspacemark.retry_lock_path(HOOK, env, self.records, SESSION))
+
+    def test_the_bin_hands_its_override_through(self):
+        seen = []
+
+        def after_failure(stop, hook_script, plugin_root, records, env, *extra):
+            seen.append(extra)
+            return "-> x"
+        def failing_mark(*_a, **_k):
+            raise workspacemark.Stop(1, "x", transient=True)
+        self.patched(holds=lambda *_a, **_k: True, count_by_hand=lambda *_a, **_k: 1, mark=failing_mark,
+                     after_failure=after_failure)
+        loader = importlib.machinery.SourceFileLoader("orch_workspace_mark_under_test", MARK)
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        bin_main = module.main
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = bin_main(["--dir", self.records, "--token", "tok", "--workspace", "ws2"])
+        self.assertEqual(code, 1)
+        self.assertEqual(seen, [("ws2",)])
 
 
 class RetryLoopTests(unittest.TestCase):

@@ -97,7 +97,8 @@ anything the hand-tuned version did.
 | Per-repo personal file | One person's overrides for one repo: defaults they change, per-repo personal keys, local skill paths. Precedence: shared profile, then personal policy, then this file, the last one winning; a personal line never overrides a shared `Rule` | `$CLAUDE_CONFIG_DIR/orchestrator-profiles/<host>/<owner>/<repo>.md`, written by setup |
 
 **Placement rule:** a sentence true in any repo goes in the core. One that names a tool, bot, channel or skill goes in
-the profile. One that is a choice one person made goes in the policy.
+the profile. One that is a choice one person made goes in the policy. A forge's own reviewer bot is a forge fact, not
+one repo's bot, so it sits in the core's forge-labelled part (`carrying-a-pr` § GitHub commands).
 
 **Presets: add-on plugins in the same marketplace.** Some material is tool-specific but not
 repo-specific, so it sits between core and profile. The placement rule is three-way:

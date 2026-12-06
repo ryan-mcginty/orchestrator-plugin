@@ -50,6 +50,12 @@ push, and treating one as the other either waits forever or pays for reviews nob
 | On demand (reviews only when requested) | Makes the last review stale; **nothing new arrives** | Request once, when the PR is otherwise ready; after a behaviour-changing push, request again, once (every review spends review quota or tokens: weigh a re-request against what the change could break, and batch the behaviour-changing fixes before it) |
 
 - **Never wait on a review nobody requested.** On an on-demand channel it never comes.
+- **A request counts once the forge lists it.** A request call can report success and attach nothing (on GitHub, the
+  REST request's response has listed no reviewer for a bot), and a call that fails goes the same way. Note the time
+  before you ask, then read the PR's review requests back at once (§ GitHub commands): the request attached when the
+  reviewer is listed as pending, or a request for it recorded at or after that time is (compare the timestamps as
+  text; an older request for the same reviewer within seconds of the noted time is ambiguous, so trust `pending`, or
+  ask again and read back). Neither means the fallback there; when that attaches nothing either, tell your partner: the review you would wait on never comes.
 - **Skip the request when the change has no behaviour to review** (docs, prose, comments) if the profile allows it,
   and say so where the repo's rules put such notes (by default, the PR description). With no profile line and a change
   that is not plainly text-only, whether the last review carries is your partner's call at the hand-off, never yours.
@@ -269,8 +275,34 @@ gh api graphql -F owner=<owner> -F repo=<repo> -F n=<N> -f query='
         | if .pageInfo.hasNextPage then "more than 100 threads: page before counting"
           else ([.nodes[] | select(.isResolved==false)] | length) end'
 
-# Request an on-demand reviewer (REST); the response's requested_reviewers must name it
-gh api -X POST repos/<owner>/<repo>/pulls/<N>/requested_reviewers -f 'reviewers[]=<reviewer login>'
+# Note the time first, then request an on-demand reviewer: a user's login, <org>/<team>, or @copilot for GitHub's
+# Copilot reviewer (github.com only). A call that fails (an older gh takes @copilot as a literal login) goes to the
+# read-back and the fallback the same way
+date -u +%Y-%m-%dT%H:%M:%SZ
+gh pr edit <N> --repo <owner>/<repo> --add-reviewer <login>
+# Read it back at once. The call's own output is no proof. Attached = a `pending` line for the reviewer, or a
+# `requested` line for it with a time at or after the noted one (a reviewer that already answered leaves the pending
+# list, and a re-request while one is pending may add no event, so read both). Match the full login or slug (a team
+# reads as its bare slug, without <org>/); an `unreadable` line is not the reviewer
+gh api graphql -F owner=<owner> -F repo=<repo> -F n=<N> -f query='
+  query($owner:String!,$repo:String!,$n:Int!){ repository(owner:$owner,name:$repo){ pullRequest(number:$n){
+    reviewRequests(first:100){ nodes{ requestedReviewer{
+      ... on User{ login } ... on Bot{ login } ... on Team{ slug } ... on Mannequin{ login } } } }
+    timelineItems(itemTypes:[REVIEW_REQUESTED_EVENT],last:20){ nodes{ ... on ReviewRequestedEvent{ createdAt
+      requestedReviewer{ ... on User{ login } ... on Bot{ login } ... on Team{ slug } ... on Mannequin{ login } } } } } } } }' \
+  --jq '.data.repository.pullRequest
+        | (.reviewRequests.nodes[] | "pending \(.requestedReviewer | (.login // .slug // "unreadable"))"),
+          (.timelineItems.nodes[] | "requested \(.createdAt) \(.requestedReviewer | (.login // .slug // "unreadable"))")'
+# Fallback when the read-back lacks it: requestReviews with the reviewer's node id, then the read-back again.
+# A bot's node id comes from its [bot] account (Copilot's reviewer: copilot-pull-request-reviewer)
+gh api 'users/<bot slug>%5Bbot%5D' --jq .node_id
+gh api graphql -F owner=<owner> -F repo=<repo> -F n=<N> -f query='
+  query($owner:String!,$repo:String!,$n:Int!){ repository(owner:$owner,name:$repo){ pullRequest(number:$n){ id } } }' \
+  --jq .data.repository.pullRequest.id
+# botIds for a bot (userIds, teamIds otherwise); union:true adds to the pending requests instead of replacing them
+gh api graphql -f pr=<pull request id> -f bot=<bot node id> -f query='
+  mutation($pr:ID!,$bot:ID!){ requestReviews(input:{pullRequestId:$pr, botIds:[$bot], union:true}){
+    pullRequest{ number } } }'
 
 # Has a review of the head landed? One read; line 2 holds the facts, you read the body yourself
 orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewer <prefix>
@@ -295,6 +327,12 @@ A bot's login can differ between the REST and GraphQL APIs (for example a `[bot]
 Match it with `startswith`, not `==`: an exact match against the wrong spelling never fires and looks exactly like
 "no review yet".
 
+**One product can run two bots under one REST login.** GitHub's Copilot does: the reviewer
+(`copilot-pull-request-reviewer[bot]`) and the coding agent (`copilot-swe-agent[bot]`) both read `Copilot` in REST. A
+review request to the coding agent's id attaches nothing, and the repository's `suggestedActors` lists the coding agent,
+so take the reviewer's id from its `[bot]` account (the node-id command above), never from the login `Copilot` or from
+`suggestedActors`, and match the read-back against the full `copilot-pull-request-reviewer`.
+
 ## Quick reference
 
 | Situation | Do this |
@@ -305,7 +343,7 @@ Match it with `startswith`, not `==`: an exact match against the wrong spelling 
 | Another round of nits | Act or decline; when only declines remain, stop pushing |
 | Waiting for CI | `orch-pr-watch ... --watch --until green --max-minutes <n>` as a background task; never the plain `--watch` |
 | BLOCKED (GitHub) with green checks | Diagnose: threads, behind count, a review not requested. Never poll the state |
-| On-demand reviewer | Request once when ready; again only after a behaviour-changing push (each one costs quota or tokens) |
+| On-demand reviewer | Request once when ready and read the request back (the call's own output is no proof); again only after a behaviour-changing push (each one costs quota or tokens) |
 | A review "landed" | Read its body: a refusal is not a review |
 | No checks listed | Nothing ran; say so |
 | After a rebase | Re-run the gates, then `--force-with-lease`; reviews per the profile's rebase slot |
