@@ -80,7 +80,8 @@ records each repo and its checkout path.
 - **Record a standing authorisation where it survives a clear** (your continuation's *Standing authorisations*). One
   held only in chat is gone after a clear, so a successor either re-asks or acts without it.
 - **Planning judgement is yours; editing a document to apply it is a seat's.** What to accept and how to rule is
-  adjudication. Editing a spec or plan to apply a ruling, applying review findings to a document and running re-review
+  adjudication. An exploration with your partner may be held by a brainstorm seat they chose; ruling on what it
+  decided stays yours (`references/brainstorm-seat.md` § A brainstorm seat). Editing a spec or plan to apply a ruling, applying review findings to a document and running re-review
   rounds go to a seat with a dispatch file. An in-process subagent is for a short read-only check whose loss at a seam
   costs nothing (a builder check, one review whose report goes to disk).
 - **One cheap read-only re-derivation of the single claim you are about to act on is adjudication, not
@@ -204,8 +205,9 @@ way, and what each note on the `footer:` or `mode:` line asks you to tell your p
   `/orch-ask <mode>`, or run `orch-questions mode --dir <records> --token <yours> --set <mode>` only on their
   explicit word naming the mode.
 - **`/orch-questions` puts up questions that are already on disk** (your partner asked for it). Every question another
-  skill's step puts to your partner, a brainstorm's clarifying questions included, goes the way `how` says: a prose
-  question is re-pasted in report after report and is answered only once it is a form or a disk question.
+  skill's step has *you* put to your partner, a brainstorm's clarifying questions included, goes the way `how` says: a prose
+  question is re-pasted in report after report and is answered only once it is a form or a disk question. A brainstorm
+  seat asks at its own pane (`references/brainstorm-seat.md` § A brainstorm seat).
 - **One case goes to disk in every mode, `form` included: a to-do that is your partner's to do** (an action in an app,
   a sheet run on another machine) **that your work or the record waits on, and that carries no decision.** File it with
   `add` as a question with options such as Done / Won't do / Later, because your partner does it later, away from the
@@ -415,7 +417,8 @@ moment it starts. It contains:
     deliverable from files without re-reading the trees (§ Planning the clear).
 
 When your partner settles a ruling that a live dispatch calls pending, correct the dispatch file (one home per fact)
-and tell each running seat in one line naming the file and the changed part. Use an override file only when the
+and tell each running seat in one line naming the file and the changed part (a brainstorm seat excepted: your partner
+tells it; `references/brainstorm-seat.md` § While it is live). Use an override file only when the
 dispatch must stay as sent, and then give the dispatch a pointer to it.
 
 **Before commissioning work, check worktrees and branches, not only open PRs.** A concurrent session's unpushed work
@@ -505,8 +508,11 @@ job in this repo. The rows that are the same in every repo:
 | --- | --- |
 | Any dispatched work | A seat, running `orchestrated-seat` (required in the dispatch, not retyped) |
 | Filing a tracker ticket | You, once your partner rules it should exist (`references/filing-a-ticket.md` § Filing a ticket) |
-| Planning, brainstorming and writing the plan | You, with the planning skills: it is the judgement you don't delegate |
+| Planning, writing the plan, and ruling on what a brainstorm decided | You, with the planning skills: it is the judgement you don't delegate. The brainstorm itself is yours with your partner, or a brainstorm seat's when your partner chooses one |
 
+- **A brainstorm seat.** Read `references/brainstorm-seat.md` (§ A brainstorm seat) when a brainstorm is due and a
+  `seat` row is live, before your first question; before you brief one; and when an inbox item or your *Carried to the
+  partner* names a decisions file.
 - **A skill step that says "ask the user" may be asking the wrong person.** Decide whether it's yours; if so, make the
   call and tell the seat, or the seat stalls at a confirmation prompt.
 - **A skill step ending in a push, a comment or a PR is the seat's and needs explicit authorisation in the
@@ -584,7 +590,8 @@ the rushed continuation that omits the dead ends; deciding early is what makes a
   (§ Merging and readiness).
 - **Before starting in-process work, ask whether it can end before the next seam.** If it can't, it is a seat's work.
 - **Not a boundary:** mid review round, gates running, a required check pending with no recorded re-check, a question out to your partner
-  mid-brainstorm. A successor would have to re-derive live state. A question recorded on disk is not "out": it is
+  mid-brainstorm (in your own session; one a brainstorm seat holds is carried by its decisions file and your *Carried to
+  the partner*, and does not block your clear). A successor would have to re-derive live state. A question recorded on disk is not "out": it is
   in the records folder, a successor lists it, and it does not block a clear. A pending check, or other forge or disk
   state that one later command re-reads in full, whose re-check command is recorded in the continuation's *In flight*
   (with "re-arm with a deadline if still pending") is recorded, not live: the successor re-reads it with that command,
@@ -671,6 +678,7 @@ the rushed continuation that omits the dead ends; deciding early is what makes a
 | Finished slice (merged, or nothing left to hand over). **A ready PR that hasn't merged isn't finished:** its seat holds the post-readiness watch (`carrying-a-pr`), so don't retire it | The seat retires for good. Close out its workspace (§ One workspace per slice) and start the next slice in a new one from the fresh default branch, from a dispatch. Reusing it carries stale context and a stale base into new work |
 | Mid-slice | Replace the session and keep the worktree. The successor starts from the seat's validated continuation, with a short override dispatch on top only when needed (a model change, a new ruling, a narrower stop). The branch, ignored state files and uncommitted work live in that worktree |
 | Mid-slice, no workspace backend | Your partner clears the seat and gives it the one-line pointer (`references/default-adapter.md` § Default adapter) |
+| A brainstorm seat whose decisions file is adjudicated | "Nothing left to hand over": steps 1-5 below do not apply. A later stretch is a new seat (`references/brainstorm-seat.md` § Closing it out) |
 
 - **Never create a new workspace to continue a half-done slice;** it starts without the branch state, plan files and
   uncommitted work. **Never brief a finished slice's seat with the next slice.**
@@ -803,6 +811,10 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
 - **A review seat closes out when its review is posted and verified** (the review id, its event and its comment
   count read back), not at merge. You read it back from the forge, filtered by the review id: the posting seat's own
   read-back has been wrong. Close it out then; don't keep it "for the next review".
+- **A seat with no PR of its own (a review seat, a brainstorm seat) closes out on conditions 2, 3 and 5, on `git status
+  --porcelain` being empty (the first half of condition 4) and on having no commit of its own: every commit on its
+  local head is on a remote ref.** A brainstorm seat adds its own conditions (`references/brainstorm-seat.md` §
+  Closing it out).
 - **Close out a workspace only when every condition holds, each re-checked right before acting,** because closing out
   deletes the folder:
   1. The PR has merged, read from the forge, not assumed. Ready-to-merge doesn't count: your partner merges, so the

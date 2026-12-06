@@ -47,7 +47,10 @@ What to do on each flag:
   terminal should follow; anything else, treat as `proc=gone`.
 - **`failed`:** the last turn stopped on an error (for example a usage limit). Read why before calling it a seam.
 - **`idle-no-report`:** a turn ended with no inbox item from the seat since the turn began, a one-line "hold" answer
-  included. It stays in `still` until a report arrives. Ask the seat for the report.
+  included. It stays in `still` until a report arrives. Ask the seat for the report. A seat whose name carries
+  `brainstorm` (else `orch-roster show`: `role=brainstorm`): `idle-no-report` is expected while its brainstorm is open
+  and re-flags after every prompt of your partner's, and `quiet` on an open turn is your partner reading. Read its
+  screen if anything; never send it a message (`references/brainstorm-seat.md` § While it is live).
 - **`long-tool`, `long-detached`:** a tool call or a detached process outlived `--long-minutes` (default 60).
 - **`local-detached`:** the seat's worktree is on a detached HEAD.
 - **PR rows:** `trigger`, `bang` and `pr-fail` mean the PR watch saw something to act on; `ready-unwatched` means a

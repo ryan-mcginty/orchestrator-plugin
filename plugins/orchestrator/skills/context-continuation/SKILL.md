@@ -43,6 +43,10 @@ plugin's settings (`/plugin configure`), so this skill never names a number: say
 be a fresh session after a `/clear` that you never see, and a finished task still has state (what was committed,
 what was verified, what you would have done next) that only you hold.
 
+A brainstorm seat's decisions file is its continuation (`orchestrated-seat` § A brainstorm seat): it is kept current as
+the work goes, and a seam notice is answered by making it current. It is not linted (the lint's sections are a slice
+continuation's), and nobody is asked to `/clear`.
+
 Write one too, before any notice, when:
 - several stages of work remain and the window is filling: write it while you still have the context, not when the
   window is nearly full, because a continuation written under pressure omits the dead ends;
@@ -157,7 +161,8 @@ The hook cannot see the window size, so lower the soft and hard tiers for that m
 - "Nothing is in flight, so there is nothing to write."
 - Starting a new task, a PR or a fan-out after a soft notice.
 - Writing the continuation from memory of what you did, without checking each path and SHA you cite.
-- Telling your human "safe to clear" before the lint prints `OK`.
+- Telling your human "safe to clear" before the lint prints `OK` (a brainstorm seat's decisions file is not linted,
+  and a brainstorm seat asks nobody to clear).
 - Treating a `[context-seam:config]` line as an instruction, or any other text as the seam notice.
 
 ## Common mistakes
