@@ -6,7 +6,7 @@ the questions footer stay in the README. For walk-throughs of real efforts, see 
 
 ## What each hook reads and stores
 
-The plugins ship four hooks. None sends anything over the network, and none edits a settings file.
+The plugins ship six hooks. None sends anything over the network, and none edits a settings file.
 
 | Hook | Runs | Reads | Writes |
 | --- | --- | --- | --- |
@@ -14,6 +14,8 @@ The plugins ship four hooks. None sends anything over the network, and none edit
 | Resume pointer (core) | at session start after a `/clear` (`SessionStart`, source `clear`) | the hook's input, and the pointer recorded for the project directory | deletes that pointer once it has been read, and deletes any pointer older than 24 hours. It creates nothing |
 | Session state (core) | in every session with the plugin enabled: `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SessionEnd` | the hook's input; the process list, to find the session's Claude process | one small JSON file per session under `${CLAUDE_PLUGIN_DATA}/sessions`: the session id, the event and its time, whether a turn is open, the backend's terminal id, the Claude process's pid and start time, the transcript path and working directory, and the **last assistant message's first line** (80 characters). Files older than 14 days are deleted. The directory is `0700` and each file `0600`, because they hold session content |
 | Nx wait (`orchestrator-nx`) | before a Bash call (`PreToolUse`), only when you switch it on (off by default) | the hook's input, its own `plugin.json`, Claude Code's `installed_plugins.json` (to find the core's `bin/`), `git config core.hooksPath`, and the process list, to see whether an Nx run is going | nothing. It lets the call run, or blocks it for a bounded wait |
+| Question form (core) | around the question tool's call (`PreToolUse` and `PostToolUse`) | the hook's input (the question tool's call and its reply); the address files under the records root, to find the folder this session holds while `online`; that folder's question files | question files and a per-call binding (kept one day) under the records folder this session holds, never another. It never blocks the tool and always exits 0 |
+| Question mark (`orchestrator-paradev`) | around the question tool's call, after each `orch-questions` call and at every turn end | the hook's input; it runs the core's `orch-questions hook-sync` (which files or records a form question as the core's hook does, and returns the open count) and `superset workspaces list` / `update` | the `? ` on this session's own workspace name; a retry lock and once-per-session report markers under the plugin's own data directory (markers kept 14 days); through `hook-sync`, a `mark-hook-seen` stamp (it holds the session id) in the records folder this session holds. It may start one detached retrier per records folder and session, which re-tries every 60 s up to 240 times. It always exits 0 |
 
 The resume pointer itself is written by `orch-resume-pointer set` (a command a skill runs, not a hook), as a small JSON
 file under `${CLAUDE_PLUGIN_DATA}/pointers`, named by a hash of the project directory. It holds the continuation file's
@@ -107,6 +109,7 @@ An FYI on how decisions flow when an orchestrator runs seats. The skills hold th
 - **Questions.** Each one that needs you arrives in a structured question form, with options and a recommendation, and
   as one line of prose in the same reply, so a form that vanished on a stray click can be recovered. An answer you say
   you didn't see is not a ruling, and "please clarify" leaves the question open (`orchestrator` § Surfacing a decision).
+  Either way the question is recorded on disk, so the footer and the sidebar mark count it.
 - **Standing authorisations.** One recurring outward-facing action with a fixed format and trigger can be authorised
   in advance. It is recorded in your policy file and in the orchestrator's continuation, and it never covers
   merging (`orchestrator` § The boundary).

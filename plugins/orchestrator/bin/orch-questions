@@ -32,6 +32,12 @@
                                             auto <-> footer, and from form or ? to auto. The holder only (exit 3
                                             names who holds the address)
   count                                     the footer segment (a status line's payload on stdin); exit 0 always
+  hook-sync                                 for a backend preset's hook: a hook payload on stdin. When its session is
+                                            the online holder the footer's lookup finds, files or records the question
+                                            tool's call as the core question hook does, then prints the records dir
+                                            and the open count, one per line (exit 0); otherwise exit 3, no output;
+                                            exit 1 with one line when it fails. The session id is the gate: it names
+                                            the holder's own session
   snippet [--payload-var <name>] [--leading-newline]
                                             the sh lines that add the segment to a status-line script (printed, never
                                             written)
@@ -41,15 +47,20 @@ that isn't where the command needs it).
 """
 import sys
 
-# `count` runs on every status-line render: it must import nothing but the light count module, so the rest loads
-# only after the subcommand is known.
-if len(sys.argv) > 1 and sys.argv[1] == "count":
+# `count` runs on every status-line render and `hook-sync` on every turn end of every session with a backend preset:
+# each imports nothing but the light count module until it knows it has work, so the rest loads only after that.
+if len(sys.argv) > 1 and sys.argv[1] in ("count", "hook-sync"):
     import os
 
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
     from orchlib import questioncount
 
-    sys.exit(questioncount.main(sys.argv[2:]))
+    if sys.argv[1] == "count":
+        sys.exit(questioncount.main(sys.argv[2:]))
+    _code, _out, _err = questioncount.hook_sync_main(sys.stdin.read(1 << 20), os.environ)
+    sys.stdout.write(_out)
+    sys.stderr.write(_err)
+    sys.exit(_code)
 
 import argparse
 import os
@@ -119,7 +130,9 @@ def cmd_list(args):
 
 
 def cmd_answer(args):
-    print(questions.answer(cliargs.records_dir(args.dir), args.item, args.token, args.choice, notes=args.notes, other=args.other))
+    records = cliargs.records_dir(args.dir)
+    print(questions.answer(records, args.item, args.token, args.choice, notes=args.notes, other=args.other))
+    sys.stderr.write(questions.mark_step(records) + "\n")
     return 0
 
 
@@ -129,8 +142,9 @@ def cmd_acted(args):
 
 
 def cmd_withdraw(args):
-    print(questions.withdraw(cliargs.records_dir(args.dir), args.item, args.reason, token=args.token, orphan=args.orphan))
-    sys.stderr.write(questions.MARK_STEP + "\n")
+    records = cliargs.records_dir(args.dir)
+    print(questions.withdraw(records, args.item, args.reason, token=args.token, orphan=args.orphan))
+    sys.stderr.write(questions.mark_step(records) + "\n")
     return 0
 
 

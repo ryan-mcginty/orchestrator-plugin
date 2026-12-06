@@ -38,6 +38,7 @@ class QuestionsCase(unittest.TestCase):
         os.makedirs(self.records)
         self.env = dict(os.environ, HOME=self.tmp, CLAUDE_CONFIG_DIR=os.path.join(self.tmp, "cfg"))
         self.env.pop("ORCH_MANAGED_SETTINGS", None)
+        self.env.pop("CLAUDE_CODE_SESSION_ID", None)  # the hooks verdict reads it: no session here unless a test sets one
         os.makedirs(self.env["CLAUDE_CONFIG_DIR"])
         with open(os.path.join(self.env["CLAUDE_CONFIG_DIR"], "orchestrator-policy.md"), "w") as fh:
             fh.write("- records-root: %s\n" % self.root)

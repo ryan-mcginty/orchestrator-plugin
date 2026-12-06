@@ -410,15 +410,71 @@ Superset CLI 2.0.9 and Superset.app 2.0.9, Claude Code 2.1.333.
   a folder ever collapsed, renamed or recoloured becomes a stored row, which only the app's own delete removes. The CLI
   has no folder command.
 
-## The question tool's multi-select answer (documented, not probed)
+## The question tool's multi-select answer (documented and probed)
 
-What the pick-list rule in `orch-questions` rests on. Read from Claude Code's Agent SDK documentation ("Handle approvals
-and user input", `https://code.claude.com/docs/en/agent-sdk/user-input.md`, read 2026-12-04), not observed in a session.
+What the pick-list rule in `orch-questions` and the question-form hook's mapping rest on. Read from Claude Code's Agent
+SDK documentation ("Handle approvals and user input", `https://code.claude.com/docs/en/agent-sdk/user-input.md`, read
+2026-12-04), then probed on Claude Code 2.1.337 (§ The question tool's hooks).
 
 - **Documented:** for a multi-select question the answer the app hands back is an array of labels, or the labels joined
   with `", "` in one string. A free-text "Other" answer is the user's own text as the value.
-- **Not documented, so not relied on:** the exact string Claude receives in the tool result for a multi-select answer;
-  how typed text is combined with ticked labels; what an empty selection returns.
+- **Probed:** the tool result's answer is one string. Two labels ticked and text typed came back as `"Apple, Plum,
+  kiwi"`: the labels in option order, then the typed text. A question left unanswered on a submitted form has no key.
+- **Not probed, so not relied on:** whether the labels follow the option order or the order they were ticked in, and
+  what a pick list answered with typed text alone returns.
 - **So the mapping is built to be exact whatever the shape:** `orch-questions` refuses a `multiSelect: true` question
-  whose label contains a comma or an edge space, the skill splits the answer on `,`, records each part that is an exact label as a
-  pick and puts any remainder in `--notes`. A pick list never carries "none".
+  whose label contains a comma or an edge space, the answer is split on `,`, each part that is an exact label is
+  recorded as a pick and any remainder goes in `notes`. A reply with no label leaves the question open. The hook files
+  a form's pick list as the form holds it; a pick list with a comma in any label (`add` refuses one, the tool does not)
+  cannot be split back reliably, so the hook records nothing and the question stays open with a by-hand line. A pick list never carries "none".
+
+## The question tool's hooks (probed)
+
+What the core's question-form hook and the paradev preset's mark hook rest on. Probed on Claude Code 2.1.337
+(macOS), interactive, with a throwaway plugin loaded with `--plugin-dir` in a scratch terminal; the raw captures are
+not kept in this repo.
+
+- **The events fire from a plugin.** `PreToolUse`, `PermissionRequest` and `PostToolUse` hooks with the matcher
+  `AskUserQuestion` in a plugin's `hooks.json` (exec form, `${CLAUDE_PLUGIN_ROOT}`) all run for the question tool.
+  `PermissionRequest` runs after `PreToolUse` and before the form is drawn.
+- **The input:** `tool_input` is `{questions: [{question, header, options: [{label, description}], multiSelect}]}`.
+  `PostToolUse` carries the same object in `tool_input` and `tool_response`, with `answers: {<question text>:
+  <string>}` and `annotations: {}` added. The answers are keyed by question text, so the hook binds a reply to the
+  question it filed through the call's `tool_use_id`, never by matching the text.
+- **The answer strings:** a picked label is the label (`"Red"`); text typed on a single-select is the text itself; a
+  pick list with two labels ticked and text typed is `"Apple, Plum, kiwi"` (the labels in option order, then the
+  text); a question left unanswered on a submitted form has no key.
+- **No `PostToolUse` without an answer.** A form dismissed with Esc fires no `PostToolUse`, no `PostToolUseFailure`
+  and no `Stop` (the turn is interrupted). The form's "Chat about this" choice fires no `PostToolUse` or
+  `PostToolUseFailure`; the model is told the user wants to clarify, and `Stop` fires. So a question filed before the
+  form stays open on disk in both cases, which is what the footer and the sidebar mark should show.
+- **The form waits for `PreToolUse`.** With a `PreToolUse` hook sleeping 6 s the screen read "running PreToolUse hook
+  · 7s" and the form was drawn only after the hook ended. A question the hook files is on disk before the form shows.
+- **`additionalContext` reaches the model** from both `PreToolUse` and `PostToolUse` (the model quoted both).
+- **A detached child outlives the hook.** A child started in a new session with its stdio on `/dev/null` kept running
+  after the hook returned, and the hook did not wait for it.
+- **The status line is hidden while the form is up.** The footer rows were not on screen under the form and came back
+  after the reply, so the asking pane's own footer cannot count a question while its form is up; the other panes'
+  footers and the sidebar mark do.
+- **The hook's environment** carries `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA` and, in a
+  Superset terminal, `SUPERSET_WORKSPACE_ID` and `SUPERSET_TERMINAL_ID`; its working directory is the session's.
+  `superset` is on its `PATH`; no plugin's `bin/` is (§ Nx wait hook). `CLAUDE_CONFIG_DIR` is not exported when it is
+  unset.
+
+## The sidebar's question mark and the app's attention dot (read)
+
+Superset.app 2.0.14, CLI 2.0.14, Claude Code 2.1.337. Read in the app's bundled code, not seen, except where marked.
+
+- The `? ` in front of an orchestrator's row is part of the workspace name, written by `orch-workspace-mark`. The app
+  draws no question glyph on a sidebar row: a row's lead is a creating or working spinner, a status dot, a pull
+  request icon, or a grey idle dot. The app's own question components (`QuestionForm`, `MessageCircleQuestionMark`)
+  render in its chat pane, not on a sidebar row.
+- The app's own attention signal is a pulsing yellow dot with the tooltip "Needs input". It shows while the last hook
+  event of the terminal's agent maps to `PermissionRequest` (the host maps `PermissionRequest`, `Elicitation`,
+  `Notification` and `PreToolUse`, plus other harnesses' names, to it). `Stop` turns the dot green ("Ready for
+  review") until the terminal is seen, then idle. The events reach the app through the hook script it installs in the
+  user's Claude settings, which forwards `Notification` only for elicitation dialogs.
+- The question tool fires `PermissionRequest` (probed, § The question tool's hooks), so the host's mapping sees it
+  while a form is up; the dot itself was not watched. A session that ends its turn after recording a question on disk
+  shows ready-for-review, then idle, never "Needs input", and no CLI command sets the dot. The plugin relies on the
+  `? ` and the footer only.

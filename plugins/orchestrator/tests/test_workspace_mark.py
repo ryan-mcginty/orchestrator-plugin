@@ -18,6 +18,14 @@ CORE = os.path.dirname(HERE)
 CORE_BIN = os.path.join(CORE, "bin")
 PARADEV = os.path.join(os.path.dirname(CORE), "orchestrator-paradev")
 MARK = os.environ.get("ORCH_WORKSPACE_MARK_UNDER_TEST") or os.path.join(PARADEV, "bin", "orch-workspace-mark")
+HOOK = os.path.join(PARADEV, "hooks", "question_mark.py")
+sys.path.insert(0, os.path.join(PARADEV, "lib"))
+sys.path.insert(0, os.path.join(CORE, "lib"))
+
+import workspacemark
+from orchlib import address
+
+SESSION = "sess-1"
 
 STUB = textwrap.dedent(r'''
     #!/usr/bin/env python3
@@ -38,6 +46,14 @@ STUB = textwrap.dedent(r'''
             sys.stderr.write("error: update refused\n")
             sys.exit(1)
         name = args[args.index("--name") + 1]
+        if mode != "readback-mismatch":  # the list serves the new name from now on, as the real CLI does
+            with open(os.environ["STUB_WORKSPACES"]) as fh:
+                rows = json.load(fh)
+            for row in rows:
+                if row.get("id") == args[2]:
+                    row["name"] = name
+            with open(os.environ["STUB_WORKSPACES"], "w") as fh:
+                json.dump(rows, fh)
         print(json.dumps({"id": args[2], "name": "stale" if mode == "readback-mismatch" else name}))
         sys.exit(0)
     sys.stderr.write("stub: unexpected call %r\n" % args)
@@ -91,7 +107,7 @@ class MarkCase(unittest.TestCase):
     def env(self, **extra):
         env = dict(os.environ)
         for key in list(env):
-            if key.startswith(("CLAUDE_PLUGIN_OPTION_", "SUPERSET_", "STUB_")):
+            if key.startswith(("CLAUDE_PLUGIN_", "CLAUDE_CODE_SESSION_ID", "SUPERSET_", "STUB_")):
                 del env[key]
         env.update({
             "PATH": os.pathsep.join([self.stubdir, CORE_BIN] + [
@@ -337,6 +353,343 @@ class FailureTests(MarkCase):
         self.set_name("? dom-orchestrator")
         self.assertRan(self.mark(), 1)
         self.assertEqual(self.updates(), [])
+
+
+class HookCase(MarkCase):
+    """The preset's hook and the bin's retrier lines. The records live under a records root the policy names, and
+    the address records SESSION, so the core's `hook-sync` finds this session "here". The hook runs with a PATH that
+    holds only the `superset` stub and python3's own directory: a hook's PATH has no plugin `bin/`."""
+
+    def setUp(self):
+        MarkCase.setUp(self)
+        cfg = os.path.join(self.tmp, "cfg")
+        os.makedirs(cfg, exist_ok=True)
+        with open(os.path.join(cfg, "orchestrator-policy.md"), "w") as fh:
+            fh.write("- records-root: %s\n" % self.root)
+        addr = address.read(self.records)
+        address.set_state(self.records, "tok", addr["epoch"], "online", session=SESSION)
+        self.data = os.path.join(self.tmp, "plugin-data")
+
+    def hook_env(self, **extra):
+        extra.setdefault("SUPERSET_WORKSPACE_ID", "ws1")
+        env = self.env(CLAUDE_PLUGIN_DATA=self.data, **extra)
+        env["PATH"] = os.pathsep.join([self.stubdir, os.path.dirname(sys.executable)])
+        return env
+
+    def hook(self, data, **extra):
+        proc = subprocess.run([sys.executable, HOOK], input=json.dumps(data), capture_output=True, text=True,
+                              env=self.hook_env(**extra), cwd=self.wt, timeout=120)
+        self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+        return proc.stdout
+
+    def lock_path(self):
+        return workspacemark.retry_lock_path(HOOK, {"CLAUDE_PLUGIN_DATA": self.data}, self.records, SESSION)
+
+    def hold_retry_lock(self, session=SESSION):
+        fh = workspacemark.take_lock(workspacemark.retry_lock_path(HOOK, {"CLAUDE_PLUGIN_DATA": self.data},
+                                                                    self.records, session))
+        self.assertIsNotNone(fh)
+        self.addCleanup(fh.close)
+
+    @staticmethod
+    def form(event, answers=None, session=SESSION):
+        item = {"question": "Which way?", "header": "Pick", "multiSelect": False,
+                "options": [{"label": "A", "description": "a"}, {"label": "B", "description": "b"}]}
+        data = {"session_id": session, "hook_event_name": event, "tool_name": "AskUserQuestion",
+                "tool_use_id": "toolu_1", "tool_input": {"questions": [item]}}
+        if answers is not None:
+            data["tool_response"] = {"answers": answers}
+        return data
+
+    @staticmethod
+    def bash(command, session=SESSION):
+        return {"session_id": session, "hook_event_name": "PostToolUse", "tool_name": "Bash",
+                "tool_input": {"command": command}}
+
+
+class QuestionMarkHookTests(HookCase):
+    def test_pre_files_and_marks_then_post_unmarks(self):
+        said = json.loads(self.hook(self.form("PreToolUse")))["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("on disk before the form showed", said)  # the preset says it when the core's hook is not loaded
+        self.assertEqual(len(os.listdir(os.path.join(self.records, "questions", "open"))), 1)  # filed by hook-sync
+        self.assertEqual(self.updates()[-1][5], "? dom-orchestrator")
+        self.set_name("? dom-orchestrator")
+        self.hook(self.form("PostToolUse", {"Which way?": "A"}))
+        self.assertEqual(self.updates()[-1][5], "dom-orchestrator")
+
+    def test_bash_without_orch_questions_runs_nothing(self):
+        self.ask()
+        self.hook(self.bash("git status"))
+        self.assertEqual(self.calls(), [])
+        self.hook(self.bash("orch-questions add --dir x"))  # control: the filter lets this one through
+        self.assertEqual(self.updates()[-1][5], "? dom-orchestrator")
+
+    def test_turn_end_and_stop_failure_mark(self):
+        for event in ("Stop", "StopFailure"):
+            self.ask()
+            self.set_name("dom-orchestrator")
+            self.hook({"session_id": SESSION, "hook_event_name": event})
+            self.assertEqual(self.updates()[-1][5], "? dom-orchestrator", event)
+
+    def test_not_the_holder_runs_no_superset(self):
+        self.ask()
+        self.assertEqual(self.hook({"session_id": "other", "hook_event_name": "Stop"}), "")
+        self.assertEqual(self.calls(), [])
+
+    def test_subagent_form_is_ignored(self):
+        self.hook(dict(self.form("PreToolUse"), agent_id="a1"))
+        self.assertEqual(self.calls(), [])
+
+    def test_marks_while_a_retrier_holds_the_lock(self):  # the lock serialises retriers, never a hook's mark
+        self.hold_retry_lock()
+        self.ask()
+        self.hook({"session_id": SESSION, "hook_event_name": "Stop"})
+        self.assertEqual(self.updates()[-1][5], "? dom-orchestrator")
+
+    def test_transient_failure_prints_nothing(self):
+        self.hold_retry_lock()  # a retrier "runs", so the hook starts none (no process outlives the test)
+        self.ask()
+        self.assertEqual(self.hook({"session_id": SESSION, "hook_event_name": "Stop"}, STUB_MODE="list-fails"), "")
+
+    def test_deterministic_failure_said_once_per_channel(self):
+        pre = self.hook(self.form("PreToolUse"), SUPERSET_WORKSPACE_ID="nope")
+        line = json.loads(pre)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("the sidebar mark failed", line)
+        self.assertIn("orch-workspace-mark --dir %s" % self.records, line)
+        self.assertEqual(self.hook(self.form("PreToolUse"), SUPERSET_WORKSPACE_ID="nope"), "")
+        stop = self.hook({"session_id": SESSION, "hook_event_name": "Stop"}, SUPERSET_WORKSPACE_ID="nope")
+        self.assertIn("the sidebar mark failed", json.loads(stop)["systemMessage"])
+
+    def test_old_core_without_hook_sync_is_said_once(self):
+        old = os.path.join(self.tmp, "oldcore")
+        os.makedirs(os.path.join(old, "bin"))
+        with open(os.path.join(old, "bin", "orch-questions"), "w") as fh:
+            fh.write("import sys\nsys.stderr.write(\"usage: invalid choice: 'hook-sync'\\n\")\nsys.exit(2)\n")
+        os.makedirs(os.path.join(self.tmp, "cfg", "plugins"), exist_ok=True)
+        with open(os.path.join(self.tmp, "cfg", "plugins", "installed_plugins.json"), "w") as fh:
+            json.dump({"plugins": {"orchestrator@m": [{"scope": "user", "installPath": old}]}}, fh)
+        out = self.hook({"session_id": SESSION, "hook_event_name": "Stop"})
+        self.assertIn("gave no hook-sync answer", json.loads(out)["systemMessage"])
+        self.assertEqual(self.hook({"session_id": SESSION, "hook_event_name": "Stop"}), "")
+
+    def test_failing_hook_sync_is_not_called_old(self):
+        bad = os.path.join(self.tmp, "badcore")
+        os.makedirs(os.path.join(bad, "bin"))
+        with open(os.path.join(bad, "bin", "orch-questions"), "w") as fh:
+            fh.write("import sys\nsys.stderr.write('orch-questions: hook-sync failed: OSError: [Errno 20] x\\n')\n"
+                     "sys.exit(1)\n")
+        os.makedirs(os.path.join(self.tmp, "cfg", "plugins"), exist_ok=True)
+        with open(os.path.join(self.tmp, "cfg", "plugins", "installed_plugins.json"), "w") as fh:
+            json.dump({"plugins": {"orchestrator@m": [{"scope": "user", "installPath": bad}]}}, fh)
+        message = json.loads(self.hook({"session_id": SESSION, "hook_event_name": "Stop"}))["systemMessage"]
+        self.assertIn("hook-sync failed: OSError", message)
+        self.assertNotIn("update it", message)
+
+    def test_retrier_with_an_unwritable_lock_is_not_started(self):
+        blocker = os.path.join(self.tmp, "data-is-a-file")
+        open(blocker, "w").close()
+        got = workspacemark.start_retrier(os.path.join(self.tmp, "nowhere", "hooks", "question_mark.py"), self.records,
+                                          SESSION, {"CLAUDE_PLUGIN_DATA": blocker})
+        self.assertTrue(got.startswith("unavailable"), got)
+
+    def test_temp_fallback_is_per_user(self):
+        path = workspacemark.data_dir(os.path.join(self.tmp, "hooks", "question_mark.py"), {})
+        self.assertTrue(path.endswith("orchestrator-paradev-%d" % os.getuid()), path)
+
+    def test_retry_entry_exits_at_once_when_the_lock_is_held(self):
+        self.hold_retry_lock()
+        self.ask()
+        proc = subprocess.run([sys.executable, HOOK, "--retry", self.records], capture_output=True, text=True,
+                              env=self.hook_env(ORCH_MARK_SESSION=SESSION), timeout=30)
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(self.calls(), [])
+
+    def test_retry_entry_marks_and_exits(self):
+        self.ask()
+        proc = subprocess.run([sys.executable, HOOK, "--retry", self.records], capture_output=True, text=True,
+                              env=self.hook_env(ORCH_MARK_SESSION=SESSION), timeout=30)
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(self.updates()[-1][5], "? dom-orchestrator")
+
+
+class CopilotRoundTests(HookCase):
+    """The first Copilot review's findings on the mark side (numbers follow addendum 3), each red before its fix."""
+
+    def fake_popen(self):
+        started = []
+        real = workspacemark.subprocess.Popen
+        workspacemark.subprocess.Popen = lambda *a, **k: started.append(a)
+        self.addCleanup(setattr, workspacemark.subprocess, "Popen", real)
+        return started
+
+    def test_3_a_lock_held_for_another_session_is_no_coverage(self):
+        started = self.fake_popen()
+        self.hold_retry_lock("predecessor")
+        env = {"CLAUDE_PLUGIN_DATA": self.data}
+        self.assertEqual(workspacemark.start_retrier(HOOK, self.records, SESSION, env), "started")
+        self.assertEqual(len(started), 1)
+
+    def test_3_a_lock_held_for_this_session_is_coverage(self):  # control
+        started = self.fake_popen()
+        self.hold_retry_lock(SESSION)
+        self.assertEqual(workspacemark.start_retrier(HOOK, self.records, SESSION, {"CLAUDE_PLUGIN_DATA": self.data}),
+                         "running")
+        self.assertEqual(started, [])
+
+    def patched(self, **fakes):
+        for name, fake in fakes.items():
+            real = getattr(workspacemark, name)
+            setattr(workspacemark, name, fake)
+            self.addCleanup(setattr, workspacemark, name, real)
+
+    def raw(self, data):
+        return json.dumps(data)
+
+    def failing_mark(self, count, line=None):
+        def mark(*_a, **_k):
+            raise workspacemark.Stop(1, "the rename failed", transient=True)
+        self.patched(core_bin=lambda *_: "core", hook_sync=lambda *_a, **_k: (self.records, count, line), mark=mark)
+
+    def test_4_a_retrier_that_cannot_start_is_said_even_without_the_report_store(self):
+        self.failing_mark(1)
+
+        def no_store(*_a, **_k):
+            raise OSError("read-only")
+        self.patched(start_retrier=lambda *_: "unavailable: no lock dir", report_once=no_store)
+        out = workspacemark.run_hook(self.raw({"session_id": SESSION, "hook_event_name": "Stop"}), HOOK, PARADEV, {})
+        self.assertIn("no retrier", out["systemMessage"])
+        self.assertIn("no lock dir", out["systemMessage"])
+
+    def test_4_a_started_retrier_says_nothing(self):  # control
+        self.failing_mark(1)
+        self.patched(start_retrier=lambda *_: "started")
+        self.assertIsNone(workspacemark.run_hook(self.raw({"session_id": SESSION, "hook_event_name": "Stop"}), HOOK,
+                                                 PARADEV, {}))
+
+    def test_5_a_count_that_moves_before_the_write_does_not_end_the_retrier_wrong(self):
+        state = {"name": "dom"}
+        counts = iter([0, 1, 1, 1, 1, 1])
+        marked = []
+
+        def sync(*_a, **_k):
+            return self.records, next(counts), None
+
+        def mark(count, *_a, **_k):
+            marked.append(count)
+            state["name"] = ("? dom" if count > 0 else "dom")
+            return "x", state["name"]
+        self.patched(core_bin=lambda *_: "core", hook_sync=sync, mark=mark, entries=lambda **_k: [state],
+                     find=lambda es, _w: es[0])
+        attempt = workspacemark.retry_attempt("core", json.dumps({"session_id": SESSION}), self.records)
+        self.assertEqual(attempt(), "done")
+        self.assertEqual(state["name"], "? dom")  # the count that moved is on the row before `done`
+        self.assertEqual(marked[0], 0)
+        self.assertEqual(marked[-1], 1)
+
+    def test_5_a_row_that_never_matches_loops_instead_of_done(self):
+        self.patched(hook_sync=lambda *_a, **_k: (self.records, 1, None), mark=lambda *a, **k: ("x", "dom"),
+                     entries=lambda **_k: [{"name": "dom"}], find=lambda es, _w: es[0])
+        self.assertEqual(workspacemark.retry_attempt("core", "{}", self.records)(), "again")
+
+    def test_8_the_preset_emits_the_line_it_was_handed_even_when_the_mark_fails(self):
+        self.failing_mark(1, line="LINE FOR THE MODEL")
+        self.patched(start_retrier=lambda *_: "started")
+        out = workspacemark.run_hook(self.raw(self.form("PreToolUse")), HOOK, PARADEV, {})
+        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], "LINE FOR THE MODEL")
+
+    def test_8_hook_sync_reads_two_lines_or_three(self):
+        calls = []
+
+        class Proc:
+            returncode = 0
+            stderr = ""
+
+            def __init__(self, out):
+                self.stdout = out
+        for out, want in (("r\n2\n", ("r", 2, None)), ("r\n2\n" + json.dumps("said") + "\n", ("r", 2, "said"))):
+            real = workspacemark.subprocess.run
+            workspacemark.subprocess.run = lambda *a, _out=out, **k: calls.append(k) or Proc(_out)
+            self.addCleanup(setattr, workspacemark.subprocess, "run", real)
+            self.assertEqual(workspacemark.hook_sync("core", "{}", {}), want)
+        self.assertNotIn("ORCH_HOOK_SYNC_CONTEXT", calls[0]["env"])
+        workspacemark.hook_sync("core", "{}", {}, context=True)
+        self.assertEqual(calls[-1]["env"].get("ORCH_HOOK_SYNC_CONTEXT"), "1")
+
+
+class BinRetrierLineTests(HookCase):
+    def steps(self, proc):
+        return [l for l in proc.stderr.splitlines() if l.startswith("-> ")]
+
+    def test_transient_without_session_id(self):
+        self.ask()
+        proc = self.mark(STUB_MODE="list-fails")
+        self.assertRan(proc, 1)
+        self.assertEqual(self.steps(proc), [workspacemark.NO_SESSION])
+
+    def test_transient_not_here(self):
+        self.ask()
+        proc = self.mark(STUB_MODE="list-fails", CLAUDE_CODE_SESSION_ID="other")
+        self.assertEqual(self.steps(proc), [workspacemark.NOT_HERE])
+
+    def test_transient_here_with_a_retrier_running(self):
+        self.hold_retry_lock()
+        self.ask()
+        proc = self.mark(STUB_MODE="list-fails", CLAUDE_CODE_SESSION_ID=SESSION, CLAUDE_PLUGIN_DATA=self.data)
+        self.assertEqual(self.steps(proc), [workspacemark.RETRIER_RUNNING])
+
+    def test_deterministic_needs_a_fix(self):
+        self.ask()
+        proc = self.mark(ws="nope", CLAUDE_CODE_SESSION_ID=SESSION)
+        self.assertRan(proc, 1)
+        self.assertEqual(self.steps(proc), [workspacemark.NEEDS_FIX])
+
+    def test_refused_prints_no_step(self):
+        proc = self.mark(token="nobody")
+        self.assertRan(proc, 3)
+        self.assertEqual(self.steps(proc), [])
+
+    def test_started_line_says_it_is_not_a_task(self):
+        self.assertIn("never holds a turn end or a re-seat", workspacemark.RETRIER_STARTED)
+
+
+class RetryLoopTests(unittest.TestCase):
+    def run_retry(self, results, attempts=5):
+        calls, sleeps = [], []
+
+        def attempt():
+            calls.append(1)
+            return results[len(calls) - 1]
+
+        out = workspacemark.retry(attempt, sleeps.append, interval=60, attempts=attempts)
+        return out, len(calls), sleeps
+
+    def test_success_on_the_third_attempt(self):
+        self.assertEqual(self.run_retry(["again", "again", "done"]), ("done", 3, [60, 60]))
+
+    def test_counted_bound(self):
+        self.assertEqual(self.run_retry(["again"] * 5), ("again", 5, [60] * 4))
+
+    def test_refused_and_failed_stop_at_once(self):
+        self.assertEqual(self.run_retry(["refused"])[:2], ("refused", 1))
+        self.assertEqual(self.run_retry(["failed"])[:2], ("failed", 1))
+
+    def test_bad_bounds(self):
+        for kwargs in ({"interval": 0}, {"attempts": 0}):
+            with self.assertRaises(ValueError):
+                workspacemark.retry(lambda: "done", lambda s: None, **kwargs)
+
+    def test_bin_and_hook_resolve_one_lock(self):  # a cached install: the bin's environment has no plugin data dir
+        base = os.path.join(os.sep, "x", "cfg", "plugins", "cache", "m", "orchestrator-paradev", "1.0")
+        hook = os.path.join(base, "hooks", "question_mark.py")
+        tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        records = os.path.join(tmp, "rec")
+        os.makedirs(records)
+        os.symlink(records, os.path.join(tmp, "link"))
+        from_hook = workspacemark.retry_lock_path(hook, {"CLAUDE_PLUGIN_DATA": "/elsewhere"}, records, "s")
+        from_bin = workspacemark.retry_lock_path(hook, {}, os.path.join(tmp, "link"), "s")
+        self.assertEqual(from_hook, from_bin)
+        self.assertTrue(from_hook.startswith(os.path.join(os.sep, "x", "cfg", "plugins", "data")))
 
 
 if __name__ == "__main__":

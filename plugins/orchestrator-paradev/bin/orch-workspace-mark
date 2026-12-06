@@ -13,79 +13,34 @@ In order, stopping at the first failure (nothing is renamed on any failure):
      that leading `? `. Otherwise leaves it. The tag set is never passed, so it is never replaced.
   5. Reads the update's JSON back and fails unless the returned `name` is the one it set.
 
-Prints `marked: <name>`, `unmarked: <name>` or `unchanged: <name>`.
+Prints `marked: <name>`, `unmarked: <name>` or `unchanged: <name>`. On exit 1, one `->` line on stderr after the
+reason: a transient failure (the `superset` call failed, timed out or was not confirmed) starts one detached retrier
+per records folder and session, gated on this session's id, that tries every 60 s up to 240 times; any other failure needs a fix
+first. The preset's hooks run the same mark at the question tool, after `orch-questions` calls and at every turn end.
 Exit codes: 0 done; 1 failed (nothing renamed, or the rename was not confirmed); 2 bad input; 3 the gate refused.
 """
 import argparse
-import json
 import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from paradevws import EXIT_BAD, EXIT_FAILED, EXIT_REFUSED, Stop, entries, find, run
+import workspacemark
+from paradevws import EXIT_BAD, EXIT_FAILED, EXIT_REFUSED, Stop
 
-PREFIX = "? "
-
-
-def holds(records, token):
-    proc = run(["orch-inbox", "address", "get", "--dir", records, "--token", token])
-    if proc.returncode != 0:
-        raise Stop(EXIT_REFUSED, "cannot read the address: %s" % (proc.stderr.strip() or proc.returncode))
-    fields = {}
-    for line in proc.stdout.splitlines():  # the last `holder:` line is the real one; an extra key may print earlier
-        key, sep, value = line.partition(": ")
-        if sep:
-            fields[key.strip()] = value.strip()
-    return fields.get("holder") == "yes" and fields.get("state") == "online"
-
-
-def open_count(records):
-    proc = run(["orch-questions", "list", "--dir", records, "--count"])
-    try:
-        if proc.returncode != 0:
-            raise ValueError(proc.stderr.strip() or proc.returncode)
-        return int(proc.stdout.strip())
-    except ValueError as exc:
-        raise Stop(EXIT_FAILED, "cannot count the open questions: %s" % exc)
-
-
-def rename(entry, name):
-    proc = run(["superset", "workspaces", "update", str(entry.get("id")), "--local", "--name", name, "--json"])
-    if proc.returncode != 0:
-        raise Stop(EXIT_FAILED, "the rename failed, so the name was not changed: %s"
-                   % (proc.stderr.strip() or proc.returncode))
-    try:
-        back = json.loads(proc.stdout)
-    except ValueError:
-        back = None
-    if not isinstance(back, dict) or back.get("name") != name:
-        raise Stop(EXIT_FAILED, "the update did not confirm the name %r" % name)
+HOOK = os.path.join(ROOT, "hooks", "question_mark.py")
 
 
 def mark(args):
     records = os.path.abspath(args.dir)
     if not args.token:
         raise Stop(EXIT_BAD, "--token must be non-empty")
-    if not holds(records, args.token):
+    if not workspacemark.holds(records, args.token):
         raise Stop(EXIT_REFUSED, "--token does not hold the address in %s; only that orchestrator marks its row"
                    % records)
-    count = open_count(records)
-    entry = find(entries(), args.workspace)
-    name = entry.get("name")
-    if not isinstance(name, str):
-        raise Stop(EXIT_FAILED, "the workspace has no name")
-    if count > 0 and not name.startswith(PREFIX):
-        rename(entry, PREFIX + name)
-        print("marked: %s" % (PREFIX + name))
-    elif count == 0 and name.startswith(PREFIX):
-        if not name[len(PREFIX):]:
-            raise Stop(EXIT_FAILED, "the name is only the prefix; not renaming it to an empty name")
-        rename(entry, name[len(PREFIX):])
-        print("unmarked: %s" % name[len(PREFIX):])
-    else:
-        print("unchanged: %s" % name)
+    status, name = workspacemark.mark(workspacemark.count_by_hand(records), args.workspace)
+    print("%s: %s" % (status, name))
     return 0
 
 
@@ -99,6 +54,9 @@ def main(argv):
         return mark(args)
     except Stop as stop:
         sys.stderr.write("orch-workspace-mark: %s\n" % stop)
+        if stop.code == EXIT_FAILED:
+            sys.stderr.write(workspacemark.after_failure(stop, HOOK, ROOT, os.path.abspath(args.dir), os.environ)
+                             + "\n")
         return stop.code
 
 

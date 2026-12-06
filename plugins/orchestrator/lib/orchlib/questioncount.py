@@ -155,6 +155,49 @@ def _pick_here(readable, session):
     return (winners[0], False) if len(winners) == 1 else (None, True)
 
 
+def here_records(env, session):
+    """The records folder whose address names `session` and is `online` (its real path), by the footer's own lookup;
+    else None: no session id, no records root, no address naming it, a tie, or a state other than `online`. The
+    question hooks act only for this folder, so a session that is not "here" files and marks nothing."""
+    if not isinstance(session, str) or not session:
+        return None
+    root = records_root(env)
+    if root is None:
+        return None
+    here, _unknown = _pick_here([d for d in scan(root) if not d.unreadable], session)
+    if here is None or here.state != "online":
+        return None
+    return os.path.realpath(here.path)
+
+
+def hook_sync_main(raw, env):
+    """`orch-questions hook-sync` on the hook payload `raw`: `(exit code, stdout, stderr)`. 0 with two lines (the
+    records folder, its open count) when the payload's session is here, and a third, the model's line as a JSON
+    string, when the preset asked for it (`ORCH_HOOK_SYNC_CONTEXT`) and this call said it first; 3 and nothing when it is not; 2 for a payload
+    that is not a JSON object; 1 and one line for any other failure, so a preset's hook reads a reason, never a
+    traceback. The question module loads only once the session is here: this runs at every turn end."""
+    try:
+        payload = json.loads(raw or "null")
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        return 2, "", "orch-questions: hook-sync reads a hook payload (a JSON object) on stdin\n"
+    try:
+        if here_records(env, payload.get("session_id")) is None:
+            return 3, "", ""
+        from orchlib import questions  # questions imports this module
+
+        synced = questions.hook_sync(env, payload)
+    except Exception as exc:  # one line for the preset's hook, which reports it
+        return 1, "", "orch-questions: hook-sync failed: %s: %s\n" % (type(exc).__name__, exc)
+    if synced is None:
+        return 3, "", ""
+    out = "%s\n%d\n" % synced[:2]
+    if synced[2] and env.get("ORCH_HOOK_SYNC_CONTEXT"):  # a third line only for a preset that asks: an older one reads two
+        out += json.dumps(synced[2]) + "\n"
+    return 0, out, ""
+
+
 def _read_address(domain):
     """Fill `domain` from its address file. A file that cannot be read or understood marks it unreadable. A path that
     is not a regular file (a directory on a case-insensitive filesystem, say) is no address."""

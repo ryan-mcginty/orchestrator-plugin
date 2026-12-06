@@ -25,9 +25,10 @@ mode in one line, and ends. Ask nothing.
    file then outranks the policy's `ask-mode`, and `/orch-ask` is how to change it afterwards.
 3. **Say the new mode in one line, and what it means, and that it applies from the next question:**
    - `auto`: the form when no seat is running; otherwise on disk with the footer row, plus one notification when the
-     question blocks or the footer is not showing.
+     question blocks or the footer is not showing. Either way the question is on disk, so the footer and the backend's
+     mark count it.
    - `footer`: on disk with the footer row, plus one notification when the question blocks or the footer is not
      showing; the form only when no seat is running and the footer is not showing.
-   - `form`: always the form, even with seats running, so nothing watches the seats while a form is open (a to-do of your partner's is still filed on disk).
+   - `form`: always the form, even with seats running, so nothing watches the seats while a form is open (the hooks file each form question on disk; a to-do of your partner's is filed with `add`).
 4. **Exit 3** from the command repeats step 1's answer (it names the session that holds the address); exit 2 says
    what it printed. Neither changes anything.
