@@ -1,13 +1,20 @@
-"""The one place `gh` is started: no prompt, no colour, no stdin, undecodable bytes replaced, and a timeout.
-
-Shared by orch-profile-detect and orch-pr-watch so the two cannot drift: a runner that can prompt hangs to its
-timeout, and one that decodes strictly dies on a stray byte.
-"""
+"""The core plugin's one `gh` runner: the one place `gh` is looked up or started, with no prompt, no colour, no stdin,
+undecodable bytes replaced, and a timeout. orch-profile-detect, orch-pr-watch, orch-check-in and orch-prereqs all start
+`gh` here, so none can drift: a runner that can prompt hangs to its timeout, and one that decodes strictly dies on a
+stray byte. `tests/test_gh_runner.py` fails on a `gh` started anywhere else in the core. It is GitHub's CLI only: a
+second forge gets its own module beside this one."""
 from __future__ import annotations
 
+import shutil
 import subprocess
 
 NOT_FOUND = "gh not found"  # run_gh's reason when `gh` could not be started; prwatch tests for it by this name
+
+
+def which_gh(env):
+    """The path `gh` resolves to on `env`'s PATH, or None. `run_gh` starts `gh` by name and subprocess resolves a bare
+    name on the PATH of the `env` it is given, so the two agree when `env` carries a PATH."""
+    return shutil.which("gh", path=env.get("PATH"))
 
 
 def run_gh(run, env, argv, timeout):

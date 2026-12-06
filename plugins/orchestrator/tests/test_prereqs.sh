@@ -205,5 +205,12 @@ for pair in 1:1 86400:86400 86401:90 0:90; do
     check_not "ORCH_PREREQ_TIMEOUT=$v is not more" "timeout=$GOT" "timeout=${want}0"
 done
 
+# 7. The auth probe is started by name (the same `gh` the PATH lookup found), as `ghrun.run_gh` starts it: no prompt.
+newcase runner
+fake gh 'printf "%s|%s|%s\n" "$0" "$*" "${GH_PROMPT_DISABLED:-unset}" > "${0%/*}/../gh.args"; exit 0'
+OUT=$(GH_PROMPT_DISABLED='' PATH="$BINDIR" CLAUDE_CONFIG_DIR="$CFG" "$PY" "$BIN" 2>&1)
+check "the probe is authenticated" "$OUT" "ok gh authenticated"
+check "the probe's program, argv and prompt setting" "$(cat "$BINDIR/../gh.args" 2>&1)" "$BINDIR/gh|auth status|1"
+
 echo "test_prereqs: $CASES checks, $FAILS failed"
 [ "$FAILS" -eq 0 ]

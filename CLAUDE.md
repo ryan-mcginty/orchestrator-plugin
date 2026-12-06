@@ -75,6 +75,8 @@ Each rule names what enforces it; "review" means judgement only. The table in `C
 - **Layering.** New logic goes in `lib/`. A bin script or hook that already holds logic is moved when it is next
   changed for another reason. `lib/` has no argument parsing and no `sys.exit`, except `orchlib/cliargs.py`, which holds
   the argument helpers the bin scripts share. (review)
+- **One `gh` runner.** In the core plugin only `lib/orchlib/ghrun.py` looks up or starts `gh`; everything else calls it.
+  (`test_gh_runner`)
 - **Tests.** A claim is tested in the cheapest layer that can fail: a unit test of a `lib/` function, then a bin
   subprocess test, then a shell suite. A new guard ships with a planted violation that makes it fail. (review)
 - **Comments** say why the code is this shape, in the present tense, not its history. (review)

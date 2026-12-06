@@ -104,6 +104,12 @@ class Runner(object):
                 raise value
             return subprocess.CompletedProcess(argv, 0, value + "\n", "")
         if name == "gh":
+            if w.gh_raise is not None:
+                raise w.gh_raise
+            if w.gh_real is not None:  # the head read through a real child: `gh_real` is a folder holding a fake `gh`
+                env = dict(kw.get("env") or os.environ)
+                env["PATH"] = w.gh_real + os.pathsep + env["PATH"]
+                return subprocess.run(argv, **dict(kw, env=env))
             if w.gh_head is None:
                 return subprocess.CompletedProcess(argv, 1, "", "boom")
             return subprocess.CompletedProcess(argv, 0, w.gh_head + "\n", "")
@@ -154,6 +160,8 @@ class World(unittest.TestCase):
         self.lock_probe = []
         self.pr_mode = None
         self.gh_head = fx.HEAD
+        self.gh_raise = None
+        self.gh_real = None
         self.report_seq = 0
         self.runner = Runner(self)
         bindir = os.path.join(self.tmp, "bin")
@@ -1307,6 +1315,40 @@ class PrTests(World):
         gh = [argv for argv, _ in self.runner.calls if argv[0] == "gh"]
         self.assertEqual(len(gh), 1)
         self.assertEqual(gh[0][:3], ["gh", "pr", "view"])
+
+    def test_pr_unarmed_gh_argv(self):
+        self.pr(1, ready="yes")
+        self.run_check()
+        (argv, kw), = [call for call in self.runner.calls if call[0][0] == "gh"]
+        self.assertEqual(argv, ["gh", "pr", "view", "1", "--repo", fx.REPO, "--json", "headRefOid", "-q", ".headRefOid"])
+        self.assertEqual(kw["timeout"], 30)
+        # the head read starts gh through orchlib.ghrun, like orch-pr-watch: no prompt, no colour
+        env = kw.get("env") or {}
+        self.assertEqual(env.get("GH_PROMPT_DISABLED"), "1")
+        self.assertEqual(env.get("NO_COLOR"), "1")
+
+    def test_pr_unarmed_gh_raising_prints_unknown(self):
+        self.pr(1)
+        for exc in (subprocess.TimeoutExpired("gh", 30), OSError()):
+            with self.subTest(exc=type(exc).__name__):
+                self.gh_raise = exc
+                line = self.pr_line(self.run_check()[0])
+                self.assertIn("pr " + H + "1 unknown gh failed", line)
+
+    def test_pr_unarmed_head_read_under_forced_colour(self):
+        """The parsed head is the plain value under GH_FORCE_TTY and CLICOLOR_FORCE: a real child prints the plain head
+        whatever the environment, as gh does for a scalar `-q` read, and the call sets NO_COLOR itself."""
+        fake = os.path.join(self.tmp, "headbin")
+        os.makedirs(fake)
+        with open(os.path.join(fake, "gh"), "w") as fh:
+            fh.write("#!/bin/sh\nprintf '%%s\\n' %s\n" % fx.HEAD)
+        os.chmod(os.path.join(fake, "gh"), 0o755)
+        self.gh_real = fake
+        self.pr(1)
+        with mock.patch.dict(os.environ, {"GH_FORCE_TTY": "1", "CLICOLOR_FORCE": "1"}):
+            self.run_check()
+        argv = self.pr_calls[0]
+        self.assertEqual(argv[argv.index("--head") + 1], fx.HEAD)
 
     def test_pr_trigger_flags(self):
         self.gh_core(contexts=[check_run("ok")], reviewDecision="CHANGES_REQUESTED")

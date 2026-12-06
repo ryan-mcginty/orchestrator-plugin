@@ -76,6 +76,7 @@ The rules are in `CLAUDE.md` § Code standards. This table says what fails when 
 | Suppressions carry a code and a reason | `tools/lint.sh` | The scan runs without the linters, but only over the files `tools/lint.sh` names: a bash script or a shell file outside `tools/` and `plugins/*/tests/` is not scanned. |
 | Reuse before you write | review | No duplicate check in CI, by decision. |
 | Layering: logic in `lib/` | review | Known exceptions that hold logic outside `lib/`: `orch-reseat`. |
+| One `gh` runner: only `ghrun.py` starts `gh` in the core | `test_gh_runner` | A name built at run time (`"g" + "h"`), a command held in a variable and run later, an untracked file, a shell wrapper with options (`timeout 5 gh x`) and a command string passed to a callee outside the test's list are not caught. The preset plugins are not scanned. |
 | Tests in the cheapest layer; a guard ships with a planted violation | review | Judgement only. |
 | Comments say why | review | Judgement only. |
 | CLI errors and hook behaviour | review | Judgement only. |

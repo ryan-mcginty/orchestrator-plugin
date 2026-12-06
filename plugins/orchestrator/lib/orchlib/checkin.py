@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 
-from orchlib import address, inbox, procs, prwatchstate, roster, sessionstate
+from orchlib import address, ghrun, inbox, procs, prwatchstate, roster, sessionstate
 
 PROC_ROOT = "/proc"
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -483,13 +483,10 @@ def read_pr(records, row, now, runner):
         return _pr_unknown(number, "state unreadable")
     head = armed
     if head is None:
-        try:
-            proc = runner(["gh", "pr", "view", str(number), "--repo", repo, "--json", "headRefOid", "-q",
-                           ".headRefOid"], **_pipe(GH_TIMEOUT))
-            head = (proc.stdout or "").strip()
-            if proc.returncode != 0 or not _HEX.match(head):
-                return _pr_unknown(number, "gh failed")
-        except (OSError, subprocess.SubprocessError):
+        proc, _ = ghrun.run_gh(runner, os.environ, ["pr", "view", str(number), "--repo", repo, "--json", "headRefOid",
+                                                    "-q", ".headRefOid"], GH_TIMEOUT)
+        head = (proc.stdout or "").strip() if proc is not None else ""
+        if proc is None or proc.returncode != 0 or not _HEX.match(head):
             return _pr_unknown(number, "gh failed")
     argv = [sys.executable, PRWATCH, str(number), "--head", head, "--repo", repo, "--dir", records, "--reader",
             "check-in"]

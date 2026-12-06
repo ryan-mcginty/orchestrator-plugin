@@ -121,7 +121,7 @@ records each repo and its checkout path.
 - **After a merge, verify rather than assume:** the PR reads merged, and each ticket it should close reads closed.
   Merge output can look like failure, and a malformed closing keyword silently leaves tickets open.
 - **After every merge, read the merge state of every other open PR in the effort.** A sibling merge can turn a ready
-  PR conflicted, and nobody is looking at it (`carrying-a-pr` § Post-readiness watch). One
+  PR conflicted, and nobody is looking at it (`carrying-a-pr` § Post-readiness watch). On GitHub, one
   `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --dir <records> --reader orchestrator` per PR; a
   `mergeable=unknown` there means read again, not "clean".
 - **A turn ends on a wake source or a hand-off, never on a list of your own next steps.** This holds for every turn,
@@ -359,7 +359,7 @@ moment it starts. It contains:
 4. **The skills to run, by name, in full.** Naming a skill authorises its whole step list; exclude steps by name if
    you mean to. An "AUTHORISED: x, y, z" list reads as exhaustive, so the seat skips every skill step not on it.
 5. **The whole chain pre-authorised.** If the work ends in a push or a PR, authorise it in the same message. Where a
-   seat must wait for CI, name `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch --until green
+   seat must wait for CI on GitHub, name `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch --until green
    --max-minutes <n>`: the plain `--watch` never ends on green.
 6. **The seat model** and the models for its subagents (§ The seat's model), and **where the slice ends**.
 7. **Evidence, not conclusions:** paths, `file:line`, settled rulings and derived identifiers, each marked verified or
@@ -648,7 +648,7 @@ the rushed continuation that omits the dead ends; deciding early is what makes a
   stopped by the usage limit keeps its context and resumes at the reset; it needs no re-seat. Calling a usage stop a
   seam throws away a loaded context. **A usage-limit banner can be stale:** confirm with recent activity (new output,
   a changing token count) before deciding a seat is paused. A screen is a diagnosis for a flagged seat only.
-- **A seat that looks idle mid-shepherd may be waiting on a background watcher that never woke it.** Run `orch-check-in` first (below); then read the seat's PR with
+- **A seat that looks idle mid-shepherd may be waiting on a background watcher that never woke it.** Run `orch-check-in` first (below); then, on GitHub, read the seat's PR with
   `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --dir <records> --reader orchestrator`: its `watch=` field says
   whether the seat's watcher is running, silent or exited, and on what, and the log sits beside the state file.
   `watch=unrecorded` means no `--watch` record exists: no watcher was armed, one was armed without `--dir` (it writes
@@ -811,7 +811,7 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
      session otherwise.
   3. Anything in the worktree that is the only copy has been copied out and the copy checked.
   4. `git status --porcelain` in the worktree is empty, and the local head equals the merged PR's head (`git
-     rev-parse HEAD` against the PR's `headRefOid`; "ahead of the default branch" is never zero after a squash merge;
+     rev-parse HEAD` against the PR's head commit (GitHub: `headRefOid`); "ahead of the default branch" is never zero after a squash merge;
      if the forge advanced the branch past your head, fetch and check that every local commit is in the PR's head).
   5. No process the seat started is still running in the worktree (a dev server, a watcher, a test run): the archive
      deletes the folder under it.

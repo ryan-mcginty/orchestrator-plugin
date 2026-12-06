@@ -1,6 +1,6 @@
 ---
 name: carrying-a-pr
-description: Use when opening a pull request or carrying one to ready-to-merge - a review lands, a review bot leaves threads, another round of nits arrives after you pushed a fix, threads are unresolved, the forge reports BLOCKED, DIRTY or BEHIND with green checks, the branch needs rebasing onto the tip of the default branch, a rebase stops on a conflict, or you are about to overwrite a PR description.
+description: Use when opening a pull request or carrying one to ready-to-merge - a review lands, a review bot leaves threads, another round of nits arrives after you pushed a fix, threads are unresolved, the forge reports BLOCKED, DIRTY or BEHIND (GitHub's merge states) with green checks, the branch needs rebasing onto the tip of the default branch, a rebase stops on a conflict, or you are about to overwrite a PR description.
 ---
 
 # Carrying a PR
@@ -36,7 +36,7 @@ worktree holds it, leaving you on whatever branch you were on.
   defaults. Where the forge squash-merges with the body as the commit message, the body lands on the default branch,
   so it holds only what may live there.
 - **Before overwriting a PR body from a file, check the file is non-empty, and save the current body to disk first**
-  (`gh pr view <N> --json body --jq .body > <records>/pr-<N>-body.prev.md`). An empty or truncated generated file
+  (on GitHub, `gh pr view <N> --json body --jq .body > <records>/pr-<N>-body.prev.md`). An empty or truncated generated file
   replaces the description, and the forge keeps no history of it.
 
 ## The review channel
@@ -110,7 +110,8 @@ what is left instead of pushing again.
 ## Never wait on merge state
 
 **A blocked PR with green checks is waiting on you, not on time.** The forge's merge state (GitHub's
-`mergeStateStatus`) folds several causes into one word, and most of them never clear on their own:
+`mergeStateStatus`) folds several causes into one word, and most of them never clear on their own. The state
+values (BLOCKED, DIRTY, BEHIND) and the check behaviours below are GitHub's (GitHub Actions is its CI):
 
 | Cause behind BLOCKED, DIRTY or BEHIND | Clears by itself? | Do |
 | --- | --- | --- |
@@ -179,7 +180,8 @@ mergeable.
 
 ## Post-readiness watch
 
-Ready is not finished: until `mergedAt` is set, a sibling merge can leave the PR conflicted, a review can land, a
+Ready is not finished: until the PR reads merged (GitHub: `mergedAt` is set; the watcher below is GitHub's
+`orch-pr-watch`), a sibling merge can leave the PR conflicted, a review can land, a
 required check can flip, or the merge queue can eject it, and nothing else is looking. **A ready PR is watched until it
 merges, by its own seat.**
 
@@ -219,7 +221,7 @@ merges, by its own seat.**
 
 If the repo merges through a queue, a PR that is queued is not merged.
 
-- **Only `mergedAt` means merged.** A queued PR reads open, clean and approved, and the PRs ahead of it in the queue change the base its merge
+- **Only a merged timestamp (GitHub: `mergedAt`) means merged.** A queued PR reads open, clean and approved, and the PRs ahead of it in the queue change the base its merge
   lands on.
 - **What a push does to a queued PR depends on the forge and its queue settings** (some eject it, some refuse the
   push), and the profile's `merge-queue` item under *PR and tracker rules* records whether the repo uses a queue. Read
@@ -302,13 +304,13 @@ Match it with `startswith`, not `==`: an exact match against the wrong spelling 
 | Several findings | One push for everything you act on |
 | Another round of nits | Act or decline; when only declines remain, stop pushing |
 | Waiting for CI | `orch-pr-watch ... --watch --until green --max-minutes <n>` as a background task; never the plain `--watch` |
-| BLOCKED with green checks | Diagnose: threads, behind count, a review not requested. Never poll the state |
+| BLOCKED (GitHub) with green checks | Diagnose: threads, behind count, a review not requested. Never poll the state |
 | On-demand reviewer | Request once when ready; again only after a behaviour-changing push (each one costs quota or tokens) |
 | A review "landed" | Read its body: a refusal is not a review |
 | No checks listed | Nothing ran; say so |
 | After a rebase | Re-run the gates, then `--force-with-lease`; reviews per the profile's rebase slot |
-| A ready PR | Watch it until `mergedAt` (§ Post-readiness watch) |
-| A queued PR | Only `mergedAt` is merged; what a push does depends on the forge and queue; dequeuing and re-queueing are your partner's |
+| A ready PR | Watch it until it reads merged (GitHub: `mergedAt`; § Post-readiness watch) |
+| A queued PR | Only a merged timestamp (GitHub: `mergedAt`) is merged; what a push does depends on the forge and queue; dequeuing and re-queueing are your partner's |
 | A conflict | Resolve only when you can say which side is right; otherwise abort and ask |
 | Overwriting the description | Non-empty file, previous body saved to disk |
 
