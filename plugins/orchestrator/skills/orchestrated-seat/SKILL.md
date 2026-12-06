@@ -279,9 +279,10 @@ decisions file, § The stop rule); these are the departures from the sections ab
   you to re-read.
 - **Context seam** (§ Context seam): your decisions file is your continuation. Make it current, with each open decision
   carrying "explored so far", then report and stop. It is not linted, and you ask nobody to `/clear`
-  (`context-continuation`'s lint sections are a slice continuation's). Record no resume pointer. A later stretch is a
-  new seat; if your partner types after a seam stop, say that, and append only what they just said under *Open*.
-- **The first line of your stop report names the cause:** `all settled`, `done`, `pause` or `seam`.
+  (`context-continuation`'s lint sections are a slice continuation's, and the soft notice's ask to `/clear` does not
+  apply to you). Record no resume pointer. A later stretch is a
+  new seat; if your partner types after a seam stop, say that, and append only what they just said (under *Outside the brief* when it is off the brief, else *Open*).
+- **The first body line of your stop report, after the path line, names the cause:** `all settled`, `done`, `pause` or `seam`.
 - **Read-only wins over any step of the named skill,** excluded by name or not: no file in the tree, no commit, no
   server. Write your report draft outside the tree.
 

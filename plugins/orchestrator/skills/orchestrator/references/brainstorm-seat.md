@@ -76,11 +76,11 @@ Facts re-checked: each brief fact, holds or fails, with its stamp.
 
 The stretch stops when every Dn is settled, the partner says "pause" or "done" (or opts out), or a seam notice arrives.
 The seat then makes the file current, writes its report draft outside the tree, and sends an inbox item whose **first
-line names the cause** (`all settled`, `done`, `pause` or `seam`), with the counts (settled, open, outside the brief), the
+body line (after the path line) names the cause** (`all settled`, `done`, `pause` or `seam`), with the counts (settled, open, outside the brief), the
 file's path and the pointer "Adjudicate with the `orchestrator` skill's `references/brainstorm-seat.md` (§ Adjudicating a
 decisions file)"; it doorbells you, tells the partner what it reported, and ends the turn. The partner typing after a
 stop report reopens the brainstorm, except after a seam stop: the seat says a new stretch continues it and appends only
-what they just said, under *Open*. A later stretch is never a re-seat: it is a new brainstorm seat from a new brief.
+what they just said (under *Outside the brief* when it is off the brief, else *Open*); read what was appended before you act. A later stretch is never a re-seat: it is a new brainstorm seat from a new brief.
 
 ### Adjudicating a decisions file
 
