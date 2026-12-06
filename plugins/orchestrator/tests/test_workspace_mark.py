@@ -7,6 +7,7 @@ commands. Nothing here touches a real workspace.
 import contextlib
 import hashlib
 import importlib.machinery
+import importlib.util
 import io
 import json
 import os
@@ -730,14 +731,17 @@ class WorkspaceOverrideTests(HookCase):
     def test_the_bin_hands_its_override_through(self):
         seen = []
 
-        def after_failure(*args):
-            seen.append(args[5:])
+        def after_failure(stop, hook_script, plugin_root, records, env, *extra):
+            seen.append(extra)
             return "-> x"
         def failing_mark(*_a, **_k):
             raise workspacemark.Stop(1, "x", transient=True)
         self.patched(holds=lambda *_a, **_k: True, count_by_hand=lambda *_a, **_k: 1, mark=failing_mark,
                      after_failure=after_failure)
-        bin_main = importlib.machinery.SourceFileLoader("orch_workspace_mark_under_test", MARK).load_module().main
+        loader = importlib.machinery.SourceFileLoader("orch_workspace_mark_under_test", MARK)
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        bin_main = module.main
         with contextlib.redirect_stderr(io.StringIO()):
             code = bin_main(["--dir", self.records, "--token", "tok", "--workspace", "ws2"])
         self.assertEqual(code, 1)

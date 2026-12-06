@@ -53,8 +53,9 @@ push, and treating one as the other either waits forever or pays for reviews nob
 - **A request counts once the forge lists it.** A request call can report success and attach nothing (on GitHub, the
   REST request's response has listed no reviewer for a bot), and a call that fails goes the same way. Note the time
   before you ask, then read the PR's review requests back at once (§ GitHub commands): the request attached when the
-  reviewer is listed as pending, or a request for it recorded at or after that time is. Neither means the fallback
-  there; when that attaches nothing either, tell your partner: the review you would wait on never comes.
+  reviewer is listed as pending, or a request for it recorded at or after that time is (compare the timestamps as
+  text; an older request for the same reviewer within seconds of the noted time is ambiguous, so trust `pending`, or
+  ask again and read back). Neither means the fallback there; when that attaches nothing either, tell your partner: the review you would wait on never comes.
 - **Skip the request when the change has no behaviour to review** (docs, prose, comments) if the profile allows it,
   and say so where the repo's rules put such notes (by default, the PR description). With no profile line and a change
   that is not plainly text-only, whether the last review carries is your partner's call at the hand-off, never yours.

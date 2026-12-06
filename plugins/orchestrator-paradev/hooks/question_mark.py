@@ -10,9 +10,9 @@ failure starts one detached retrier per records folder and session (`--retry`, g
 attempts); a failure that needs a fix is said once per session, reason and channel: `additionalContext` for the
 model at the question tool, `systemMessage` for the partner at a turn end.
 
-`question_mark.py --retry <records>` is the retrier itself. It exits at once when another holds the lock. It marks the row `ORCH_MARK_WORKSPACE` names (set by a
-by-hand `--workspace` run), else the env/cwd row. The logic is
-`workspacemark`'s (`run_hook`, `run_retrier`); this file reads, prints and exits.
+`question_mark.py --retry <records>` is the retrier itself. It exits at once when another holds the lock. It marks the row
+`ORCH_MARK_WORKSPACE` names (set by a by-hand `--workspace` run), else the env/cwd row. The logic is `workspacemark`'s
+(`run_hook`, `run_retrier`); this file reads, prints and exits.
 
 The hook never blocks: every path exits 0, and nothing is printed but that one JSON object.
 """
