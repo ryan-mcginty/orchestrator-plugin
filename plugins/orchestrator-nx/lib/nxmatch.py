@@ -288,13 +288,16 @@ def keep_raw(piece, toks=None):
             or option_runs_program(toks) or assigns_variable(piece, toks))
 
 
-# The first word inside `$(`, `<(`, `>(` or a backtick pair: the program the substitution starts. `$(<f)` reads a file and
-# `$((` is arithmetic: neither has a word here. A closing backtick is consumed with its pair, so it opens nothing.
-SUB_HEAD = re.compile(r"(?:\$\(|[<>]\()\s*([^\s()`;&|<>'\"]+)|`\s*([^\s()`;&|<>'\"]+)[^`]*`")
+# The first word inside `$(` (group 1), `<(` or `>(` (group 2) or a backtick pair (group 3): the program the substitution
+# starts. `$(<f)` reads a file and `$((` is arithmetic: neither has a word here. A closing backtick is consumed with its
+# pair, so it opens nothing.
+HEAD = r"\s*([^\s()`;&|<>'\"]+)"
+SUB_HEAD = re.compile(r"\$\(" + HEAD + r"|[<>]\(" + HEAD + r"|`" + HEAD + r"[^`]*`")
 
 
-def in_single_quotes(piece, pos):
-    """The character at piece[pos] sits inside single quotes (a quote of the other kind does not open one)."""
+def quote_at(piece, pos):
+    """The quote (`'` or `"`) that piece[pos] sits inside, or None. A quote of the other kind does not open one, and a
+    backslash escapes the next character outside single quotes. Quotes are read as paired, as valid shell has them."""
     quote, i = None, 0
     while i < pos:
         c = piece[i]
@@ -304,14 +307,20 @@ def in_single_quotes(piece, pos):
         if c in "'\"" and quote in (None, c):
             quote = None if quote else c
         i += 1
-    return quote == "'"
+    return quote
 
 
 def sub_heads(piece):
-    """The basenames of the first words of the substitutions in `piece` that run: those outside single quotes, where
-    `$(` and a backtick are text."""
-    return [(m.group(1) or m.group(2)).rstrip("/").rsplit("/", 1)[-1] for m in SUB_HEAD.finditer(piece)
-            if not in_single_quotes(piece, m.start())]
+    """The basenames of the first words of the substitutions in `piece` that run. Not those whose opener is escaped, or
+    inside single quotes (`$(` and a backtick are text there), or inside any quotes for `<(` and `>(` (text in double
+    quotes too)."""
+    heads = []
+    for m in SUB_HEAD.finditer(piece):
+        quote = quote_at(piece, m.start())
+        if quote == "'" or (quote and m.group(2)) or escaped(piece, m.start()):
+            continue
+        heads.append(next(g for g in m.groups() if g).rstrip("/").rsplit("/", 1)[-1])
+    return heads
 
 
 def is_executor(base):
@@ -327,21 +336,22 @@ def runs_a_program(toks_per_piece):
         for word in toks or ():
             for part in {word, word.rsplit("=", 1)[-1]}:
                 base = part.rsplit("/", 1)[-1]
-                if base in EXECUTORS or base.startswith("python"):
+                if is_executor(base):
                     return base
     return "." if any(command_of(t)[:1] == ["."] for t in toks_per_piece if t is not None) else ""
 
 
-def written_files(text, pieces_toks):
+def written_files(text, pieces_toks, folders=True):
     """The names (basenames) of the files the call writes: redirect targets (spaced or not), the arguments of `tee`,
-    and the arguments of `cp` and `mv`, so a file reached by another path, or copied, is still linked."""
+    and the arguments of `cp` and `mv`, so a file reached by another path, or copied, is still linked. With `folders`,
+    also the folders they are written into."""
     found = redirect_targets(text)
     for toks in pieces_toks:
         cmd = command_of(toks) if toks is not None else []
         if cmd[:1] in (["tee"], ["cp"], ["mv"]):
             found += [t for t in cmd[1:] if not t.startswith("-")]
     names = {f.rstrip("/").rsplit("/", 1)[-1] for f in found if f.rstrip("/")}
-    for f in found:  # the folders a file is written into: `find scripts -exec`, `make -C dir` reach it without its name
+    for f in found if folders else ():  # `find scripts -exec`, `make -C dir` reach a file without its name
         names |= {part for part in f.split("/")[:-1] if part not in ("", ".", "..")}
     return names
 
@@ -488,9 +498,10 @@ def prune(command, cwd=None):
             if runs_by_convention(t, hooks, cwd):
                 return None, None, "a write to a file a tool runs by convention: %s" % t
     files = written_files(text, toks)
+    leaves = written_files(text, toks, folders=False)  # a substitution runs a file, not a folder
     for p in every:  # a substitution runs its first word even in a data program's arguments
         for head in sub_heads(p):
-            if head in files:
+            if head in leaves:
                 return None, None, "a substitution runs a file the call writes: %s" % head
     for p, t in zip(every, toks):
         words = {w.rstrip("/").rsplit("/", 1)[-1] for w in (t if t is not None else p.split())}
@@ -543,9 +554,18 @@ def open_lead_in(text):
 CUT = re.compile(r"[;&|]")
 
 
-def whole(part):
-    """A cut part that does not split a substitution: its brackets pair up and its backticks come in twos."""
-    return part.count("(") == part.count(")") and part.count(BACKTICK) % 2 == 0
+OPENING = re.compile(r"[$<>]\(")
+# A part that ends in the bare word nx: no arguments, so it prints help and holds no lane worth waiting for.
+BARE_NX = re.compile(r"(?:^|[\s/\"'=])nx(?:@\S*|[.]js)?$")
+
+
+def usable(part):
+    """A cut part worth handing on: not one that opens a substitution it does not close (it could name Nx and lose the
+    `serve` word that excludes a dev server), and not one that ends in a bare nx (a regex or a sentence that has `nx`
+    before a separator)."""
+    part = part.strip()
+    return bool(part) and len(OPENING.findall(part)) <= part.count(")") and part.count(BACKTICK) % 2 == 0 \
+        and not BARE_NX.search(part)
 
 
 def name_lines(kept):
@@ -560,8 +580,7 @@ def name_lines(kept):
         lead = []
     lines += lead
     try:
-        lines += [part.strip() for k in list(kept) + lead if CUT.search(k) for part in CUT.split(k)
-                  if part.strip() and whole(part)]
+        lines += [part.strip() for k in list(kept) + lead if CUT.search(k) for part in CUT.split(k) if usable(part)]
     except Exception:  # the parts only add waits
         pass
     return lines

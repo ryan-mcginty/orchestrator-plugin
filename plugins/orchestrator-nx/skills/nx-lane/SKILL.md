@@ -135,8 +135,9 @@ Known limits:
   body idiom `"$(cat <<'EOF' ... EOF )"`. Everything else is matched as before, including `docker exec c nx build` and
   `ssh host nx build`.
 - It still waits whenever the text could run Nx: an executor among the shell words (`bash`, `sh`, `zsh`, `eval`, `xargs`,
-  `node`, `python*` and the like, even after `sudo` or `env`; a quoted multi-word argument such as `-m "bump node"` is one word and does not count; the first word of a substitution outside single quotes is read too, so a data
-  heredoc that names Nx beside `echo "node $(node -v)"` waits), a heredoc owned by anything but a listed program, a
+  `node`, `python*` and the like, even after `sudo` or `env`; a quoted multi-word argument such as `-m "bump node"` is one word and does not count; the first word of a
+  substitution is read too, so a data heredoc that names Nx beside `echo "node $(node -v)"` or a backtick pair around
+  `bash` waits; text in single quotes, an escaped opener and `<(` in double quotes are not substitutions), a heredoc owned by anything but a listed program, a
   file the call writes and then uses in a piece that is not on the list (`cat > g.sh <<'EOF'` then `./g.sh`) or as the
   first word of a substitution in any piece (`echo $(./g.sh)`), a
   substitution (`$(`, a backtick, `<(`, `>(`) on a listed piece, an unquoted heredoc whose body has a substitution,
@@ -171,13 +172,12 @@ Known limits:
   such as `(nx cloud)` or `'nx cloud'` in text that is not on the data list waits too.
 - The match also reads each kept line, and its lead-in copy, cut at `;`, `&` and `|` inside quotes too, so a dev
   server and a build in one quoted string (`bash -c 'cd x && nx serve web && nx build'`,
-  `ssh host "nx build web && nx serve web"`) wait for the build. A part that would split a substitution
-  (`--projects="$(cat p | tr a b)"`) is not used. A cut only adds lines, so it never hides a run. It does make `nx`
-  straight before `;`, `&` or `|` inside quotes wait, since the part then ends in the word: a regex such as
-  `sed -n '/nx|turbo/p' f`, or `bash -c "echo starting nx; pnpm nx serve web"`. A bracket or a backtick is not a cut
-  point, so a scope (`git commit -m "fix(nx): x"`) does not wait, and neither is a quote, so a quoted `"nx"` (a JSON
-  key) does not wait. Not seen: a bare `nx` with no arguments (it prints help) closed by a quote, a bracket or a
-  backtick (`bash -c "nx"`, `(nx)`, `echo $(nx)`).
+  `ssh host "nx build web && nx serve web"`) wait for the build. A part that opens a substitution it does not
+  close (`--projects="$(cat p | tr a b)"`), or ends in a bare `nx` (a regex such as `sed -n '/nx|turbo/p' f`,
+  `pkill -f "nx.js|vite"`), is not used. A cut only adds lines, so it never hides a run. A bracket or a backtick is
+  not a cut point, so a scope (`git commit -m "fix(nx): x"`) does not wait, and neither is a quote, so a quoted
+  `"nx"` (a JSON key) does not wait. Not seen: a bare `nx` with no arguments (it prints help) closed by a quote, a
+  bracket or a backtick (`bash -c "nx"`, `(nx)`, `echo $(nx)`).
 - Wait-then-run is not atomic: two waiters can both see the lane clear and both start. Use `orch-nx-lane run` for the
   guarantee.
 - A background Bash call is waited for when it starts, not while it runs.

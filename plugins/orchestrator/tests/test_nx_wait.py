@@ -1031,7 +1031,9 @@ class CutCopies(HookCase):
         for cmd in ('bash -c "pnpm nx serve web && pnpm nx build web"', "sh -c 'pnpm nx serve web; pnpm nx build web'",
                     'ssh host "pnpm nx serve web && pnpm nx build web"', "bash -c 'cd x && nx serve web && nx build'",
                     "bash -c 'nx build && nx serve web'", 'bash -c "nx build web; nx serve web"',
-                    "sh -c 'nx run-many -t build && nx serve web'", 'ssh host "nx build web && nx serve web"'):
+                    "sh -c 'nx run-many -t build && nx serve web'", 'ssh host "nx build web && nx serve web"',
+                    'bash -c "(cd a; nx build web) && nx serve web"', "bash -c '(nx serve web && nx build)'",
+                    'bash -c "(nx build web; cd a) && nx serve web"'):
             self.assertTrue(decides(cmd), cmd)
 
     def test_a_lone_dev_server_still_passes(self):
@@ -1071,11 +1073,14 @@ class CutCopies(HookCase):
         for cmd in ('bash -c "nx"', "sh -c 'pnpm nx'", "(nx)", "echo $(nx)"):
             self.assertFalse(decides(cmd), cmd)
 
-    def test_nx_before_a_separator_inside_quotes_waits(self):
-        # a part that ends in `nx` reads as a run, so a regex or a sentence with `nx` before `;`, `&` or `|` waits
-        self.assertTrue(decides("sed -n '/nx|turbo/p' README.md"))
-        self.assertTrue(decides('bash -c "echo starting nx; pnpm nx serve web"'))
-        self.assertFalse(decides("sed -n '/turbo/p' README.md"))  # control: no nx before a separator
+    def test_a_part_that_ends_in_a_bare_nx_is_not_a_part(self):
+        # a regex or a sentence with `nx` before a separator is not a run: a bare nx prints help
+        for cmd in ("sed -n '/nx|turbo/p' README.md", 'bash -c "echo starting nx; pnpm nx serve web"', 'pkill -f "nx.js|vite"',
+                    'sometool --repo "nrwl/nx; echo"', 'sometool "node_modules/.bin/nx|cat"', 'tool --label "nx|x"',
+                    'ssh host "ls nx; pwd"'):
+            self.assertFalse(decides(cmd), cmd)
+        for cmd in ('bash -c "nx build; nx serve web"', 'bash -c "echo nx; nx build web"', "sed -n '/nx build|turbo/p' f"):
+            self.assertTrue(decides(cmd), cmd)  # controls: a part with arguments after nx is a run
 
     def test_cut_lines(self):
         lines = nxmatch.name_lines(['bash -c "nx build web; nx serve web"'])
@@ -1084,7 +1089,7 @@ class CutCopies(HookCase):
         self.assertEqual(nxmatch.name_lines([RUN]), [RUN, RUN])  # nothing to cut: no part added
         split = 'pnpm nx run --p="$(cat a | tr b c)" -t serve'
         self.assertEqual(nxmatch.name_lines([split])[:1], [split])
-        self.assertFalse([x for x in nxmatch.name_lines([split]) if x.endswith("$(cat a")])  # an unbalanced part is dropped
+        self.assertFalse([x for x in nxmatch.name_lines([split]) if x.endswith("$(cat a")])  # a part that opens a substitution is dropped
 
     def test_a_failed_cut_keeps_the_other_lines(self):
         from unittest import mock
@@ -1095,6 +1100,8 @@ class CutCopies(HookCase):
             split = search
         with mock.patch.object(nxmatch, "CUT", Boom()):
             self.assertEqual(nxmatch.name_lines(["a; b"]), ["a; b", "a; b"])
+        with mock.patch.object(nxmatch, "open_lead_in", Boom.search):
+            self.assertEqual(nxmatch.name_lines(["a; b"]), ["a; b", "a", "b"])  # no copies: the parts of the originals stay
         self.assertEqual(nxmatch.name_lines(["a; b"])[2:], ["a", "b", "a", "b"])  # control: unpatched, the parts are there
 
 
@@ -1143,9 +1150,19 @@ class SubstitutionRun(HookCase):
                     self.B + 'git commit -m "docs: node notes $(date +%F)"', self.B + 'echo "path is $(which node)"'):
             self.assertFalse(decides(cmd), cmd)
 
+    def test_text_that_looks_like_a_substitution_passes(self):
+        # an escaped opener, an arrow before a bracket and a folder named like the head are not a run
+        for cmd in (self.B + 'git commit -m "docs: run \\%snode x\\%s in CI" -F /tmp/body.md' % (BT, BT),
+                    self.B + 'git commit -m "map a=>(node) result" -F /tmp/body.md',
+                    self.B + 'git commit -m "feat: a <(bash) b" -F /tmp/body.md',
+                    doc("cat > a/git/b.md <<'EOF'", "ran " + RUN) + '\ngit commit -m "$(git log -1)" -F a/git/b.md'):
+            self.assertFalse(decides(cmd), cmd)
+        self.assertTrue(decides(self.B + "echo <(node -v)"))  # control: a real process substitution
+
     def test_an_executor_substitution_beside_data_naming_nx_waits(self):
         # the intended widening: a data heredoc that names Nx, and a substitution that starts an executor
         self.assertTrue(decides(self.B + 'echo "node $(node -v)"'))
+        self.assertTrue(decides(self.B + 'git commit -m "ran %sbash%s ok" -F /tmp/body.md' % (BT, BT)))  # a backtick pair too
         self.assertFalse(decides(doc("cat > /tmp/notes.md <<'EOF'", "ran nothing") + '\necho "node $(node -v)"'))
 
     def test_forms_not_seen(self):

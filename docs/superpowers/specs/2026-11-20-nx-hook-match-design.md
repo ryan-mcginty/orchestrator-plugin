@@ -176,21 +176,21 @@ a program off the data list now waits (a false wait, accepted: it only waits); a
 ### The cut copies
 
 The excludes drop a whole line, and the hook splits only outside quotes, so a dev server and a build in one quoted
-string (`bash -c 'cd x && nx serve web && nx build'`) shared a line and the build slipped the wait. The hook also hands
-`names-nx` each kept line and each lead-in copy cut at `;`, `&` and `|`, quotes or not, keeping a part only when its
-brackets pair up and its backticks come in twos (a part that splits a substitution could name Nx and lose the `serve`
-word that excludes a dev server). The originals still go, so a part only ever adds a wait to the text the match reads.
-A bracket is not a cut point (a commit scope `fix(nx)` would wait), and neither is a quote (a quoted `"nx"` would
-wait), so a bare `nx` closed by a bracket or a quote is not seen. A regex or a sentence with `nx` straight before `;`,
-`&` or `|` inside quotes waits.
+string (`bash -c 'cd x && nx serve web && nx build'`) share a line and the build is not waited for. The hook also hands
+`names-nx` each kept line and each lead-in copy cut at `;`, `&` and `|`, quotes or not. A part that opens a
+substitution it does not close, or has an odd number of backticks, is dropped: it could name Nx and lose the `serve`
+word that excludes a dev server. A part that ends in a bare `nx` is dropped too: it prints help, and a regex or a
+sentence with `nx` before a separator (`pkill -f "nx.js|vite"`) is not a run. The originals still go, so a part only
+ever adds a wait to the text the match reads. A bracket is not a cut point (a commit scope `fix(nx)` would wait), and
+neither is a quote (a quoted `"nx"` would wait), so a bare `nx` closed by a bracket or a quote is not seen.
 
 ### Substitutions
 
 A shell word keeps `$(` and backticks (`$(bash`), so the executor scan alone never saw a program a substitution
-starts. The match reads the first word of each `$(`, `<(`, `>(` and backtick pair, outside single quotes, where `$(` and
-a backtick are text. An executor there makes the call raw, and so does a file the call writes, in any piece, a
-data-list piece included, since a substitution runs it there (`echo $(./t.sh)`); `"$(cat f)"` runs `cat` and still
-passes. Only the first word counts, so a wrapper (`$(env ./t.sh)`) is not seen. A raw match reads the original text,
+starts. The match reads the first word of each `$(`, `<(`, `>(` and backtick pair. It skips an escaped opener, any
+opener in single quotes (text there), and `<(` or `>(` in double quotes (text there too). An executor there makes the call raw, and so does a file the call writes, in any piece, a
+data-list piece included, since a substitution runs it there (`echo $(./t.sh)`); `"$(cat f)"` runs `cat`, which is on
+the data list, and still passes. A folder the call writes into is not a file a substitution runs. Only the first word counts, so a wrapper (`$(env ./t.sh)`) is not seen. A raw match reads the original text,
 where a backslash-newline splits a word, so such a run is not seen there; a raw call with no Nx text still passes.
 
 ### `orch-notify`
