@@ -389,6 +389,17 @@ def doc(owner, *body, end="EOF"):
     return "\n".join([owner] + list(body) + [end])
 
 
+def decides(cmd):
+    """True when the hook would wait for `cmd`: `analyse_why`, then the real `names-nx` over `name_lines(kept)`. The hook's
+    decision without the hook process and the lane stub (no `nx_wait_extra_match`)."""
+    kept, _every, _why = nxmatch.analyse_why(cmd)
+    if not kept:
+        return False
+    env = dict(os.environ, PATH=os.path.join(CORE, "bin") + os.pathsep + os.environ["PATH"])
+    return subprocess.run([REAL_LANE, "names-nx"], input="\n".join(nxmatch.name_lines(kept)), capture_output=True,
+                          text=True, env=env).returncode == 0
+
+
 class DataSkip(HookCase):
     """A call whose Nx mentions are all data is not waited for; every call that runs Nx still waits. The lane is held
     throughout, so a wait shows as exit 2. Every test pairs its pass case with a control that waits (or the reverse)."""
@@ -999,6 +1010,91 @@ class OpenLeadIn(HookCase):
             self.assertEqual(nxmatch.name_lines([RUN]), [RUN])
         self.assertEqual(nxmatch.name_lines([RUN]), [RUN, RUN])  # control: unpatched, the copy is there
         self.assertEqual(nxmatch.name_lines(["echo $(nx x)"])[1], "echo $( nx x)")
+
+
+class CutCopies(HookCase):
+    """A dev server and a build in one quoted string or substitution share a line, and the lane's excludes drop a whole
+    line. The hook also hands `names-nx` the parts of each kept line cut at `;`, `&` and `|`. One case goes through the
+    hook; the rest through `decides`, which is the hook's decision without the process."""
+
+    def setUp(self):
+        super().setUp()
+        self.on()
+        self.env["STUB_WAIT"] = "held"
+
+    def test_the_hook_waits_for_a_build_beside_a_dev_server_in_one_string(self):
+        self.assertEqual(self.run_hook('bash -c "pnpm nx serve web && pnpm nx build web"').returncode, 2)
+        self.assertEqual(self.run_hook('bash -c "pnpm nx serve web && sleep 5"').returncode, 0)  # control: a lone dev server
+
+    def test_a_build_beside_a_dev_server_in_one_string_waits(self):
+        for cmd in ('bash -c "pnpm nx serve web && pnpm nx build web"', "sh -c 'pnpm nx serve web; pnpm nx build web'",
+                    'ssh host "pnpm nx serve web && pnpm nx build web"', "bash -c 'cd x && nx serve web && nx build'",
+                    "bash -c 'nx build && nx serve web'", 'bash -c "nx build web; nx serve web"',
+                    "sh -c 'nx run-many -t build && nx serve web'", 'ssh host "nx build web && nx serve web"'):
+            self.assertTrue(decides(cmd), cmd)
+
+    def test_a_lone_dev_server_still_passes(self):
+        for cmd in ('bash -c "pnpm nx serve web"', 'bash -c "pnpm nx serve web && sleep 5"', 'ssh host "pnpm nx serve web"',
+                    "(pnpm nx serve web)", 'bash -c "nx serve web; echo done"', "bash -c 'nx serve web & sleep 2'"):
+            self.assertFalse(decides(cmd), cmd)
+
+    def test_a_part_that_splits_a_substitution_is_not_a_part(self):
+        # `pnpm nx run-many --projects="$(cat .projects` would name nx without the `-t serve` that excludes the line
+        for cmd in ("pnpm nx run-many --projects=\"$(cat .projects | tr '\\n' ,)\" -t serve",
+                    'pnpm nx run-many --projects="$(jq -r .[] p.json | paste -sd, -)" -t serve',
+                    "pnpm nx run-many --projects=$(cat .projects) -t serve", "pnpm nx run $(cat .proj):serve"):
+            self.assertFalse(decides(cmd), cmd)
+        self.assertTrue(decides('pnpm nx run-many --projects="$(cat .projects | tr a b)" -t build'))  # control: a build
+
+    def test_a_scope_or_a_mention_in_brackets_passes(self):
+        # no bracket or backtick is a cut point, so a commit scope or a quoted mention is not read as a run
+        for cmd in ('gh pr create --title "fix(nx): cache inputs" --body "$(cat /tmp/body.md)"',
+                    'git commit -m "chore(nx): bump to $(cat .nx-version)"',
+                    'git commit -m "see %sgit log%s for the (nx) change"' % (BT, BT),
+                    'git commit -m "fix(nx): x" && node -v', 'git commit -m "fix(nx): cache inputs" > ~/commit.log 2>&1',
+                    """git log --oneline | grep "(nx)" | awk '{print $1}'""",
+                    'git log --oneline --grep="(nx)" | xargs -n1 echo',
+                    doc("python3 - <<'EOF'", "# the build tool (nx) is not run here", "print(1)"),
+                    doc("sometool <<'EOF'", "use the task runner (pnpm nx) for builds"), 'sometool "(nx)"', 'echo "(nx)"',
+                    "NX=$(which nx)", "echo $(command -v nx)",
+                    "git commit -m 'docs: mention %snx%s in the README' && node -v" % (BT, BT),
+                    doc("python3 - <<'EOF'", "(nx) is the build tool", "print(1)")):
+            self.assertFalse(decides(cmd), cmd)
+
+    def test_quotes_are_not_cut_points(self):
+        for cmd in ('git commit -m "fix (nx) cache"', "echo $(nxt)", "sometool '(nxfoo)'",
+                    doc("cat > package.json <<'EOF'", '{"devDependencies": {"nx": "21.0.0"}}'),
+                    doc("python3 - <<'EOF'", 'print("nx")')):
+            self.assertFalse(decides(cmd), cmd)
+        # a bare nx closed by a quote or a bracket is not seen: it prints help, and a cut there waits on a quoted "nx"
+        for cmd in ('bash -c "nx"', "sh -c 'pnpm nx'", "(nx)", "echo $(nx)"):
+            self.assertFalse(decides(cmd), cmd)
+
+    def test_nx_before_a_separator_inside_quotes_waits(self):
+        # a part that ends in `nx` reads as a run, so a regex or a sentence with `nx` before `;`, `&` or `|` waits
+        self.assertTrue(decides("sed -n '/nx|turbo/p' README.md"))
+        self.assertTrue(decides('bash -c "echo starting nx; pnpm nx serve web"'))
+        self.assertFalse(decides("sed -n '/turbo/p' README.md"))  # control: no nx before a separator
+
+    def test_cut_lines(self):
+        lines = nxmatch.name_lines(['bash -c "nx build web; nx serve web"'])
+        self.assertIn('bash -c " nx build web', lines)  # only the lead-in copy has this part: the copy is cut too
+        self.assertIn('nx serve web"', lines)
+        self.assertEqual(nxmatch.name_lines([RUN]), [RUN, RUN])  # nothing to cut: no part added
+        split = 'pnpm nx run --p="$(cat a | tr b c)" -t serve'
+        self.assertEqual(nxmatch.name_lines([split])[:1], [split])
+        self.assertFalse([x for x in nxmatch.name_lines([split]) if x.endswith("$(cat a")])  # an unbalanced part is dropped
+
+    def test_a_failed_cut_keeps_the_other_lines(self):
+        from unittest import mock
+
+        class Boom:
+            def search(self, _text):
+                raise RuntimeError("cut bug")
+            split = search
+        with mock.patch.object(nxmatch, "CUT", Boom()):
+            self.assertEqual(nxmatch.name_lines(["a; b"]), ["a; b", "a; b"])
+        self.assertEqual(nxmatch.name_lines(["a; b"])[2:], ["a", "b", "a", "b"])  # control: unpatched, the parts are there
 
 
 class ScopeCheckAfterWrite(HookCase):

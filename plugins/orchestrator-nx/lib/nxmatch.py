@@ -504,11 +504,30 @@ def open_lead_in(text):
     return OPENER.sub(r"\1 ", text)
 
 
+# Where a part of a line ends: the characters that end a command, read inside quotes too. A bracket or a backtick is not
+# one (a scope like `fix(nx)` stays whole), and neither is a quote (a quoted "nx" stays joined to its quotes).
+CUT = re.compile(r"[;&|]")
+
+
+def whole(part):
+    """A cut part that does not split a substitution: its brackets pair up and its backticks come in twos."""
+    return part.count("(") == part.count(")") and part.count(BACKTICK) % 2 == 0
+
+
 def name_lines(kept):
-    """The lines handed to `names-nx`: the kept lines, then a copy of each with the blanks put in. Both go, because a
-    blank can also create an exclude match (`(nx serve`) that would drop a line holding a real run; with the originals
-    present the copy only ever adds a wait. A failure making the copies leaves the originals alone."""
+    """The lines handed to `names-nx`: the kept lines, a copy of each with the blanks put in, and the parts of both cut at
+    `CUT`. All go, because a blank or a cut can also create an exclude match (`(nx serve`) that would drop a line holding
+    a real run; with the originals present every copy and part only ever adds a wait. The parts let a build sit beside a
+    dev server in one quoted string (the excludes drop a whole line). A failure making a set leaves the rest."""
+    lines = list(kept)
     try:
-        return list(kept) + [open_lead_in(k) for k in kept]
-    except Exception:
-        return list(kept)
+        lead = [open_lead_in(k) for k in kept]
+    except Exception:  # the copies only add waits: without them the match is the originals' alone
+        lead = []
+    lines += lead
+    try:
+        lines += [part.strip() for k in list(kept) + lead if CUT.search(k) for part in CUT.split(k)
+                  if part.strip() and whole(part)]
+    except Exception:  # the parts only add waits
+        pass
+    return lines
