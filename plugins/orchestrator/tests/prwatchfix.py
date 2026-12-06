@@ -2,6 +2,7 @@
 2026-11-23 (tests/fixtures/prwatch/), with owner/repo/logins/oids anonymised. Required-check, merge-queue and fork
 shapes are SYNTHETIC and unvalidated (this repo has none)."""
 import copy
+import itertools
 import json
 import os
 import subprocess
@@ -17,6 +18,7 @@ REPO = "example-org/example-repo"
 HEAD = "a" * 40
 OLD = "b" * 40
 BASE = "c" * 40
+_SUITES = itertools.count(1)
 
 
 def load(name):
@@ -29,17 +31,21 @@ def envelope(pr):
 
 
 def check_run(name="build", status="COMPLETED", conclusion="SUCCESS", required=False, started="2026-12-01T00:00:00Z",
-              workflow="CI", event="pull_request", workflow_id=None, app=None, no_app=False, no_id=False):
+              workflow="CI", event="pull_request", workflow_id=None, app=None, no_app=False, no_id=False,
+              suite=None):
     """`started=None` is a queued run; `workflow=None` a check from a non-Actions app (no workflowRun). `workflow` is the
     label of a workflow file; its id is `workflow_id`, else a hash of the label (two labels, two files); `no_id` makes the
-    id null. `app` defaults to the Actions app for a workflow run; `no_app` writes a null app.
-    The shape (startedAt, checkSuite.app.slug, checkSuite.workflowRun.{event, workflow.{databaseId, name}}) was read live
-    on 2026-12-05."""
+    id null. `app` defaults to the Actions app for a workflow run; `no_app` writes a null app. `suite` is the check
+    suite's node id: same-named jobs of one workflow run share one; by default every call gets its own, so two calls of
+    one key read as a superseded run.
+    The shape (startedAt, checkSuite.{id, app.slug, workflowRun.{event, workflow.{databaseId, name}}}) was read live
+    on 2026-12-05; `checkSuite.id` on 2026-12-05/06."""
     wid = None if no_id else workflow_id if workflow_id is not None else zlib.crc32((workflow or "").encode())
     run = None if workflow is None else {"event": event, "workflow": {"databaseId": wid, "name": workflow}}
     slug = app or ("github-actions" if workflow is not None else "example-app")
     return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion, "isRequired": required,
-            "startedAt": started, "checkSuite": {"app": None if no_app else {"slug": slug}, "workflowRun": run}}
+            "startedAt": started, "checkSuite": {"id": suite if suite is not None else "CS_%d" % next(_SUITES),
+                                                 "app": None if no_app else {"slug": slug}, "workflowRun": run}}
 
 
 def superseded_pr_meta():
@@ -52,7 +58,10 @@ def superseded_pr_meta():
             ("leak", "SUCCESS", "04:33:08Z", "CI", True), ("unit-macos", "SUCCESS", "04:33:16Z", "CI", True),
             ("lane-macos", "SUCCESS", "04:33:16Z", "CI", True), ("acceptance", "SUCCESS", "04:33:16Z", "CI", False),
             ("release", "SKIPPED", "04:41:27Z", "CI", False)]
-    return [check_run(n, conclusion=c, started=day + t, workflow=w, required=r) for n, c, t, w, r in rows]
+    suites = {}  # live, each pr-meta run is its own suite and every CI context shares one
+    return [check_run(n, conclusion=c, started=day + t, workflow=w, required=r,
+                      suite=suites.setdefault(("CI" if w == "CI" else "pr-meta", t if w != "CI" else ""), "CS_PM%d" % len(suites)))
+            for n, c, t, w, r in rows]
 
 
 def status_ctx(name="ci/x", state="SUCCESS", required=False, created="2026-12-01T00:00:00Z"):

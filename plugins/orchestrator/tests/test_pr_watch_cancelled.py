@@ -123,7 +123,7 @@ class CheckKeyTests(unittest.TestCase):
             checks(node)
 
     def test_an_absent_queried_key_is_a_parse_fail(self):
-        cuts = [("checkSuite",), ("checkSuite", "app"), ("checkSuite", "app", "slug"), ("checkSuite", "workflowRun"),
+        cuts = [("checkSuite",), ("checkSuite", "id"), ("checkSuite", "app"), ("checkSuite", "app", "slug"), ("checkSuite", "workflowRun"),
                 ("checkSuite", "workflowRun", "event"), ("checkSuite", "workflowRun", "workflow"),
                 ("checkSuite", "workflowRun", "workflow", "databaseId"), ("checkSuite", "workflowRun", "workflow", "name")]
         for cut in cuts:
@@ -146,7 +146,7 @@ class QueryPinTests(unittest.TestCase):
     """No fake `gh` validates a query, so a brace moved one token passes every other test and breaks every read after
     release. These pin the shared node text, that every query splices it in, and the balance of each whole query."""
 
-    FRAGMENT = "checkSuite{app{slug} workflowRun{event workflow{databaseId name}}} isRequired(pullRequestNumber:$n)}"
+    FRAGMENT = "checkSuite{id app{slug} workflowRun{event workflow{databaseId name}}} isRequired(pullRequestNumber:$n)}"
 
     def test_node_text_is_the_expected_fragment(self):
         self.assertIn(self.FRAGMENT, prwatch._NODE)
