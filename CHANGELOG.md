@@ -2,6 +2,16 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.3.4 (2026-12-06)
+
+### Fixes
+
+- tell apart same-named checks of two workflows or apps in orch-pr-watch ([0c8939a](https://github.com/ryan-mcginty/orchestrator-plugin/commit/0c8939a5ed3d86dfbcadf7afe8b434f45aaec0df))
+- file every orchestrator question on disk and keep the sidebar mark current with hooks; never hold a lane across a wait on the partner ([fadcc02](https://github.com/ryan-mcginty/orchestrator-plugin/commit/fadcc02901d68ca0dca07ca8435d090f482d5b5d))
+- start every gh call in the core through one runner ([8140624](https://github.com/ryan-mcginty/orchestrator-plugin/commit/81406248206b1179959965311c50dfd5588ffe6d))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.3.3...v1.3.4
+
 ## 1.3.3 (2026-12-05)
 
 ### Fixes
