@@ -257,7 +257,8 @@ them either stalls work or hands back what is yours.
 - **Each question is one decision,** in one or two plain sentences saying what is being decided. The identifier that
   names what is decided (a PR number, a file) stays in the question. Each option's description carries its trade-off
   and the one fact that matters. Evidence and how-to (paths, commands, SHAs, logs) go in the option descriptions, in `--context` (a disk question) or in the prose mirror (a form question), never in the question text.
-- **Give the options real trade-offs, including cost; put a recommendation first and label it.** Options without
+- **Give the options real trade-offs, including cost; put a recommendation first and label it** (a brainstorm seat's
+  confirmation recommends nothing: `references/brainstorm-seat.md` § Adjudicating a decisions file). Options without
   costs make your partner re-derive them.
 - **Batch non-blocking decisions.** One form with several choices is one interruption; five forms is five.
 - **Never use the form to ask whether to proceed, whether the plan is good, or for anything already yours.** That

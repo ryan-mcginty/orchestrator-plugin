@@ -19,7 +19,7 @@ uncommitted change in it:
 A seat with no PR (a review seat, a brainstorm seat): conditions 1 and the PR-head half of 4 do not apply;
 `git -C <worktree> status --porcelain` is empty and every local commit is on a remote ref; a brainstorm seat's `git -C
 <worktree> rev-parse HEAD` must also equal the `base=` on its roster row (it commits nothing). A brainstorm seat's `git status --porcelain --ignored` equals the baseline file written at its start; on a
-difference, read each new entry and copy out any only copy first.
+difference in the `--ignored` listing alone, read each new entry and copy out any only copy first.
 
 Then `superset workspaces archive <workspace id> --local --json`, as a background task when the worktree holds large
 dependency trees: it deletes the folder, and a large delete blocks your session for its whole run. Check that the id

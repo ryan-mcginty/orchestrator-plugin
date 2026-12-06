@@ -1,4 +1,4 @@
-# A brainstorm seat
+# The brainstorm seat pattern
 
 The rules of this pattern; reached from `orchestrator` § Skill-driven work. The default stays: you brainstorm with your
 partner. A brainstorm seat is optional, a separate session that holds a long exploration with them while seats are
@@ -27,7 +27,7 @@ of deliverables, never whole files, and each other repo's checkout path in a mul
 to reopen, cited by path; the decisions file's absolute path, `<records>/brainstorms/<topic>-<n>.md` (`<n>` is the
 stretch, 1 first; a later stretch cites the earlier file), or with no records folder an absolute path outside every
 worktree, which the seat sends as its message; the exploration skill by name with its excluded steps by name; the stop
-rule. Drop the `orchestrator` § Dispatching items that assume a build (the slice's gates, push, PR and merge items).
+rule. Drop the `orchestrator` § Dispatching items that assume a build: items 1, 5, 12, 13, 14, 15 and 17 (item 1's "report once" is replaced by the stop rule); item 16 holds.
 
 ### Starting it
 
@@ -76,7 +76,8 @@ Facts re-checked: each brief fact, holds or fails, with its stamp.
 
 The stretch stops when every Dn is settled, the partner says "pause" or "done" (or opts out), or a seam notice arrives.
 The seat then makes the file current, writes its report draft outside the tree, and sends an inbox item whose **first
-body line (after the path line) names the cause** (`all settled`, `done`, `pause` or `seam`), with the counts (settled, open, outside the brief), the
+line is `cause: <all settled|done|pause|seam>`** (this departs from the Report contract's part order; the doorbell
+repeats it after the path), then the counts (settled, open, outside the brief), the
 file's path and the pointer "Adjudicate with the `orchestrator` skill's `references/brainstorm-seat.md` (§ Adjudicating a
 decisions file)"; it doorbells you, tells the partner what it reported, and ends the turn. The partner typing after a
 stop report reopens the brainstorm, except after a seam stop: the seat says a new stretch continues it and appends only
@@ -93,9 +94,9 @@ what they just said (under *Outside the brief* when it is off the brief, else *O
 4. **Confirm.** First one single-select: "Record any of the <n> decisions from the <topic> brainstorm as your
    rulings?" with "Pick which to record" / "Not yet: nothing is recorded". On "Pick", a pick list per group of four
    decisions: each option's label is the id only (`D1`), its description the partner's quoted answer and the seat's
-   restatement. **Recommend no pick:** this is a provenance check only the partner can answer. Offer no "say which in
+   restatement. **Recommend no pick, here or in the companion and yes/no questions** (the stated exception to § Surfacing a decision's "label the recommendation"): this is a provenance check only the partner can answer. Offer no "say which in
    your own words" option. A last group of one is a yes/no single-select; a group they record none of is withdrawn with
-   that reason. `<n>` counts only the decisions that passed step 2.
+   that reason. `<n>` counts only the decisions that passed step 2; with `<n>` = 0, skip the confirmation.
 5. **Record** each confirmed decision as one *Rulings settled* line: the ruling's own one-line text (the restatement
    they saw), the confirming question's id, and the file path for the reason. Unpicked decisions stay data.
 6. **Open decisions:** one question per stop report: "Continue the brainstorm / Decide the rest here / Drop them".
@@ -121,6 +122,7 @@ Only when the file is adjudicated (the confirmation answered, "Not yet" included
 the brainstorm"; or it was "Continue" and the seat stopped on a seam or its session is gone. Retire it as "nothing left to hand over": § Retiring a seat's steps 1-5 do not apply.
 Read its screen once for a draft in the prompt row: text there is a draft only when the seat's last turn did not end on
 its stop report or something was typed since; a draft means hold and tell your partner. Conditions are § One workspace
-per slice's for a seat with no PR, plus `git status --porcelain --ignored` equal to the baseline file. On a difference,
-read each new entry, copy out any only copy, then archive. After the archive delete the branch when it holds no commit
+per slice's for a seat with no PR, plus `git status --porcelain --ignored` equal to the baseline file. On a difference in the `--ignored` listing alone (a `!!` entry),
+read each new entry, copy out any only copy, then archive; an untracked or modified entry fails the empty-status
+condition: stop and tell your partner. After the archive delete the branch when it holds no commit
 of its own: `git rev-parse <branch>` equals the row's `base=`. Without a backend, `orch-roster retire` only.

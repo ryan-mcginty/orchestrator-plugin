@@ -45,7 +45,7 @@ what was verified, what you would have done next) that only you hold.
 
 A brainstorm seat's decisions file is its continuation (`orchestrated-seat` § A brainstorm seat): it is kept current as
 the work goes, and a seam notice is answered by making it current. It is not linted (the lint's sections are a slice
-continuation's), and nobody is asked to `/clear`.
+continuation's), and nobody is asked to `/clear`, at either notice.
 
 Write one too, before any notice, when:
 - several stages of work remain and the window is filling: write it while you still have the context, not when the
