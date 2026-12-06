@@ -38,7 +38,7 @@ plugin's settings (`/plugin configure`), so this skill never names a number: say
 
 ## When to write it
 
-**A seam notice always produces a written, linted continuation, whatever is left to do.** "The task is nearly done",
+**A seam notice always produces a written, linted continuation, whatever is left to do** (a brainstorm seat's decisions file, below, is the one exception). "The task is nearly done",
 "nothing is in flight" and "it was small" are reasons the file is short, not reasons to skip it. The next holder may
 be a fresh session after a `/clear` that you never see, and a finished task still has state (what was committed,
 what was verified, what you would have done next) that only you hold.

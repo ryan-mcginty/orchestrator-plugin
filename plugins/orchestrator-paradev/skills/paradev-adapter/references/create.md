@@ -36,7 +36,7 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    `base=` stay; add `role=brainstorm` to the row. Make it visible and focus it (§ Make a session visible), and tell
    your partner which workspace to open. The landed check is the seat's first reply on screen; once your partner may be
    at the pane, resend nothing. After that first reply, write `git status --porcelain --ignored` to a file beside the
-   brief as its close-out baseline, and name the file on the roster row and in your *Carried to the partner*. Never
+   brief as its close-out baseline, and name the file on the roster row as `baseline=<path>` and in your *Carried to the partner*. Never
    start it as a second session in your own workspace: the own-workspace step reports any other terminal there as
    presumed your partner's.
 5. Read the result before anything else. **`alreadyExists: true` means the create reused the existing workspace that

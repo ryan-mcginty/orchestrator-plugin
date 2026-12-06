@@ -17,8 +17,8 @@ uncommitted change in it:
 5. No process the seat started is still running in the worktree.
 
 A seat with no PR (a review seat, a brainstorm seat): conditions 1 and the PR-head half of 4 do not apply;
-`git -C <worktree> status --porcelain` is empty and `git -C <worktree> rev-parse HEAD` equals the `base=` on its roster
-row. A brainstorm seat's `git status --porcelain --ignored` equals the baseline file written at its start; on a
+`git -C <worktree> status --porcelain` is empty and every local commit is on a remote ref; a brainstorm seat's `git -C
+<worktree> rev-parse HEAD` must also equal the `base=` on its roster row (it commits nothing). A brainstorm seat's `git status --porcelain --ignored` equals the baseline file written at its start; on a
 difference, read each new entry and copy out any only copy first.
 
 Then `superset workspaces archive <workspace id> --local --json`, as a background task when the worktree holds large

@@ -38,7 +38,7 @@ yourself; here are the parts I will hold you to") and does not restate its steps
 When the orchestrator runs the brainstorm itself, every question it asks goes the way `orch-questions how` says (`orchestrator` § Surfacing a decision), one
 question per turn and never batched, because each builds on the last answer (the exception to the core's batching of non-blocking decisions, `orchestrator` § Surfacing a decision).
 With seats running, offer the choice once, as the `orchestrator` skill's `references/brainstorm-seat.md` (§ The offer)
-says: its option for staying here keeps the cost that nothing watches the seats while a form is open, and that
+says: its conversational option keeps the cost that nothing watches the seats while a form is open, and that
 `/orch-ask auto` switches back when the brainstorm ends; the mode stays theirs.
 
 For those questions, an open question ("why do you want this?") still needs 2-4 options on disk and in the form. Offer the two or three

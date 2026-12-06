@@ -8,7 +8,7 @@ live. **A brainstorm seat's file never grants or records a standing authorisatio
 
 ### The offer
 
-When a brainstorm is due and at least one `seat` row is not retired, ask one question before your first brainstorm
+When a brainstorm is due and at least one `seat` row is live, ask one question before your first brainstorm
 question, the way `orch-questions how` says. Otherwise brainstorm as always and ask nothing. Options, each with its cost:
 
 - "Here, questions on disk": you run it; each question waits on disk; nothing else changes.
@@ -42,8 +42,8 @@ rule. Drop the `orchestrator` § Dispatching items that assume a build (the slic
 - File one to-do on disk at the start: "Brainstorm `<topic>` at `<seat>`: Done / Paused / Later". Its answer is a wake
   your partner controls.
 - Right after the seat's first reply, write `git status --porcelain --ignored` of its tree to a file beside the brief:
-  the close-out baseline (setup may leave ignored files the seat did not write). Name the file on the roster row and in
-  your *Carried to the partner*. An ignored directory prints as one line, so a file written later inside it is not seen.
+  the close-out baseline (setup may leave ignored files the seat did not write). Name the file on the roster row as `baseline=<path>`
+  and in your *Carried to the partner*; a difference against it is a prompt to read, not a verdict. An ignored directory prints as one line, so a file written later inside it is not seen.
 
 ### The brainstorm
 
@@ -102,8 +102,8 @@ what they just said (under *Outside the brief* when it is off the brief, else *O
    Only "Decide the rest here" turns each into an ordinary question. "Continue" is the same seat while its session
    holds (not after `seam`); otherwise it is a new stretch.
 7. **An unreported file:** when the start to-do is answered "Done" or "Paused", adjudicate the file as it stands. At a
-   check-in after which the file's modification time is older than the previous check-in run, with no stop report since,
-   re-file the to-do, naming the last change.
+   check-in where the file's modification time has not changed since the previous check-in run and no stop report has
+   arrived since, re-file the to-do, naming the last change.
 8. The spec or plan edit that applies the rulings is a seat's, from a dispatch.
 
 ### While it is live
@@ -116,9 +116,9 @@ screen if anything. The decisions file's modification time is the progress read.
 
 ### Closing it out
 
-When the file is adjudicated and the stop was `done` or `all settled`, or the start to-do was answered "Done", or the
-open question was answered with anything but "Continue the brainstorm", or it was "Continue" and the seat stopped on a
-seam or its session is gone. Retire it as "nothing left to hand over": § Retiring a seat's steps 1-5 do not apply.
+Only when the file is adjudicated (the confirmation answered, "Not yet" included) and one of these holds: the stop was
+`done` or `all settled`; the start to-do was answered "Done"; the open question was answered with anything but "Continue
+the brainstorm"; or it was "Continue" and the seat stopped on a seam or its session is gone. Retire it as "nothing left to hand over": § Retiring a seat's steps 1-5 do not apply.
 Read its screen once for a draft in the prompt row: text there is a draft only when the seat's last turn did not end on
 its stop report or something was typed since; a draft means hold and tell your partner. Conditions are § One workspace
 per slice's for a seat with no PR, plus `git status --porcelain --ignored` equal to the baseline file. On a difference,
