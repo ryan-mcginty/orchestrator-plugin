@@ -87,8 +87,8 @@ resolve with no reply hides the reasoning.
 `review-bot` is the only reviewer; there is no human reviewer.
 
 - **Kind:** on demand. It reviews only when requested, and a push brings no new review.
-- **Request:** `gh api -X POST repos/acme/acme-widgets/pulls/<N>/requested_reviewers -f 'reviewers[]=review-bot[bot]'`,
-  then confirm `review_requested` on the PR's timeline.
+- **Request:** `carrying-a-pr`'s request, read-back and fallback (§ GitHub commands) with the reviewer `review-bot`,
+  a bot: the read-back must name it before you wait on its review.
 - **When:** once, when the PR is otherwise ready (checks green, local review adjudicated, threads resolved). Again,
   once, only after a later push changes behaviour (code, tests, config, CI); batch those fixes first.
 - **Skip:** a change with no behaviour to review (docs, prose, comments). Say so in the PR description.
