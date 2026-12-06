@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.3.5 (2026-12-06)
+
+### Fixes
+
+- make the wait hook see a build quoted beside a dev server and a written script run in a substitution ([4ee669e](https://github.com/ryan-mcginty/orchestrator-plugin/commit/4ee669ea1a65e37705eec007f32a9114e6e76280))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.3.4...v1.3.5
+
 ## 1.3.4 (2026-12-06)
 
 ### Fixes
