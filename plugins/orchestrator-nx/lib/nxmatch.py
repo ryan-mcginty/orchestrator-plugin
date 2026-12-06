@@ -288,6 +288,36 @@ def keep_raw(piece, toks=None):
             or option_runs_program(toks) or assigns_variable(piece, toks))
 
 
+# The first word inside `$(`, `<(`, `>(` or a backtick pair: the program the substitution starts. `$(<f)` reads a file and
+# `$((` is arithmetic: neither has a word here. A closing backtick is consumed with its pair, so it opens nothing.
+SUB_HEAD = re.compile(r"(?:\$\(|[<>]\()\s*([^\s()`;&|<>'\"]+)|`\s*([^\s()`;&|<>'\"]+)[^`]*`")
+
+
+def in_single_quotes(piece, pos):
+    """The character at piece[pos] sits inside single quotes (a quote of the other kind does not open one)."""
+    quote, i = None, 0
+    while i < pos:
+        c = piece[i]
+        if c == "\\" and quote != "'":
+            i += 2
+            continue
+        if c in "'\"" and quote in (None, c):
+            quote = None if quote else c
+        i += 1
+    return quote == "'"
+
+
+def sub_heads(piece):
+    """The basenames of the first words of the substitutions in `piece` that run: those outside single quotes, where
+    `$(` and a backtick are text."""
+    return [(m.group(1) or m.group(2)).rstrip("/").rsplit("/", 1)[-1] for m in SUB_HEAD.finditer(piece)
+            if not in_single_quotes(piece, m.start())]
+
+
+def is_executor(base):
+    return base in EXECUTORS or base.startswith("python")
+
+
 def runs_a_program(toks_per_piece):
     """The first executor among the shell words (the words the tokeniser yields, so a quoted multi-word argument is one
     word and `-m "bump node"` is not read as `node`, while a quoted `"bash"` is), or `.` as a first word; "" when none.
@@ -437,7 +467,7 @@ def prune(command, cwd=None):
         owner = [t for p, t in zip(every, toks) if re.search(r"<<HD%d(?!\d)" % k, p)]
         if len(owner) != 1 or not is_data(owner[0]):
             return None, None, "a heredoc fed to a program that is not on the data list"
-    runner = runs_a_program(toks)
+    runner = runs_a_program(toks) or next((h for p in every for h in sub_heads(p) if is_executor(h)), "")
     if runner:
         return None, None, "a word that runs a program: %s" % runner
     for p, t, f in zip(every, toks, fed):  # a piece that is not on the list may run what a pipe hands it
@@ -458,6 +488,10 @@ def prune(command, cwd=None):
             if runs_by_convention(t, hooks, cwd):
                 return None, None, "a write to a file a tool runs by convention: %s" % t
     files = written_files(text, toks)
+    for p in every:  # a substitution runs its first word even in a data program's arguments
+        for head in sub_heads(p):
+            if head in files:
+                return None, None, "a substitution runs a file the call writes: %s" % head
     for p, t in zip(every, toks):
         words = {w.rstrip("/").rsplit("/", 1)[-1] for w in (t if t is not None else p.split())}
         hit = (files & words) | {w for w in words if any(g in w for g in "*?[") and any(fnmatch.fnmatchcase(f, w) for f in files)}

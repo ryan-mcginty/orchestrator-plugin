@@ -912,6 +912,7 @@ class RawReason(HookCase):
         ("echo x > Makefile", "a write to a file a tool runs by convention: Makefile"),
         ("echo x > d/f\nsometool d", "a later piece names a file or folder the call writes: d"),
         ("cat x | 'oops", "a piece fed by | or || that is not on the data list: 'oops"),
+        ("echo x > t.sh\necho $(./t.sh)", "a substitution runs a file the call writes: t.sh"),
     )
 
     def test_each_route_names_its_reason(self):
@@ -1095,6 +1096,75 @@ class CutCopies(HookCase):
         with mock.patch.object(nxmatch, "CUT", Boom()):
             self.assertEqual(nxmatch.name_lines(["a; b"]), ["a; b", "a; b"])
         self.assertEqual(nxmatch.name_lines(["a; b"])[2:], ["a", "b", "a", "b"])  # control: unpatched, the parts are there
+
+
+class SubstitutionRun(HookCase):
+    """A substitution runs its first word, even in the arguments of a program on the data list. The match reads that
+    first word of each `$(`, `<(`, `>(` and backtick pair, outside single quotes: an executor makes the call raw, and so
+    does a file the call writes. One case goes through the hook; the rest through `decides`."""
+
+    W = doc("cat > t.sh <<'EOF'", RUN) + "\n"  # a script that runs Nx
+    B = doc("cat > /tmp/body.md <<'EOF'", "ran " + RUN + " green") + "\n"  # a message body that reports an Nx run
+
+    def setUp(self):
+        super().setUp()
+        self.on()
+        self.env["STUB_WAIT"] = "held"
+
+    def test_the_hook_waits_for_a_script_run_in_a_substitution(self):
+        self.assertEqual(self.run_hook(self.W + "echo $( ./t.sh )").returncode, 2)
+        self.assertEqual(self.run_hook(doc("cat > t.sh <<'EOF'", "echo hi") + "\necho $( ./t.sh )").returncode, 0)  # control
+
+    def test_a_written_script_run_in_a_substitution_waits(self):
+        for tail in ("echo $(bash t.sh)", 'echo "$(sh t.sh)"', "echo %sbash t.sh%s" % (BT, BT), "echo $( ./t.sh )",
+                     "echo %s./t.sh%s" % (BT, BT), "orch-notify scope --dir $(bash t.sh) --check", "diff <(./t.sh) a",
+                     'echo "$(./t.sh)"', """git commit -m "don't run %st.sh%s" """ % (BT, BT)):  # a real run in double quotes
+            self.assertTrue(decides(self.W + tail), tail)
+
+    def test_controls_pass(self):
+        for cmd in (doc("cat > t.sh <<'EOF'", "echo hi") + "\necho $(bash t.sh)",  # raw, and no Nx text
+                    "echo $(bash --version)",
+                    self.B + 'gh pr comment 5 --body "$(cat /tmp/body.md)"',  # names the written file but runs cat
+                    doc("cat > f <<'EOF'", RUN) + '\ngit commit -m "use bash" -F f',
+                    'echo "$(git log -1 --format=%s)" > /tmp/s.txt',
+                    self.B + "gh pr comment 5 --body 'see %sbody.md%s'" % (BT, BT),
+                    self.W + "git add t.sh && git commit -m 'add %st.sh%s'" % (BT, BT),
+                    self.W + "echo %sdate%s t.sh" % (BT, BT),
+                    self.W + """git commit -m "don't forget" -m 'add %st.sh%s'""" % (BT, BT)):
+            self.assertFalse(decides(cmd), cmd)
+
+    def test_a_quoted_message_naming_a_program_in_backticks_passes(self):
+        # a backticked word in single quotes is text, so a program's name beside it does not make the call raw
+        for cmd in ("git commit -m 'ci: run %snx affected%s in parallel'" % (BT, BT),
+                    "git commit -m 'docs: run %snx build%s with node 22'" % (BT, BT),
+                    "gh pr create --title docs --body 'Run %spnpm nx build web%s under bash to reproduce'" % (BT, BT),
+                    self.B + "gh pr comment 5 --body 'see %sbody.md%s, tested on node 22'" % (BT, BT),
+                    self.B + "git commit -m 'fix %sparallel%s flag'" % (BT, BT),
+                    self.B + 'git commit -m "docs: node notes $(date +%F)"', self.B + 'echo "path is $(which node)"'):
+            self.assertFalse(decides(cmd), cmd)
+
+    def test_an_executor_substitution_beside_data_naming_nx_waits(self):
+        # the intended widening: a data heredoc that names Nx, and a substitution that starts an executor
+        self.assertTrue(decides(self.B + 'echo "node $(node -v)"'))
+        self.assertFalse(decides(doc("cat > /tmp/notes.md <<'EOF'", "ran nothing") + '\necho "node $(node -v)"'))
+
+    def test_forms_not_seen(self):
+        # known misses: the head is not the program, or the written file comes after a separator in a quoted substitution
+        for tail in ("echo $(env ./t.sh)", "echo $(FOO=1 ./t.sh)", "echo $(time ./t.sh)", 'echo "$(true && ./t.sh)"',
+                     "echo $(. ./t.sh)", 'echo "$(env bash t.sh)"'):
+            self.assertFalse(decides(self.W + tail), tail)
+
+    def test_a_backslash_newline_in_the_run_is_not_seen_by_a_raw_match(self):
+        # a raw match reads the original text, where a backslash-newline splits `nx` in two; the scanned text joins it
+        cmd = "pnpm n\\\nx build web\nV=$(node -v)"
+        self.assertTrue(decides("pnpm n\\\nx build web"))  # control: without the executor substitution it waits
+        self.assertFalse(decides(cmd))
+
+    def test_reasons(self):
+        self.assertEqual(nxmatch.analyse_why(self.W + "echo $(bash t.sh)")[2], "a word that runs a program: bash")
+        self.assertEqual(nxmatch.analyse_why(self.W + "echo $( ./t.sh )")[2],
+                         "a substitution runs a file the call writes: t.sh")
+        self.assertIsNone(nxmatch.analyse_why("git commit -m 'run %snode x%s'" % (BT, BT))[2])  # control: single quotes
 
 
 class ScopeCheckAfterWrite(HookCase):
