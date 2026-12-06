@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.3.7 (2026-12-06)
+
+### Fixes
+
+- key orch-pr-watch's red baseline by check and read same-named jobs of one run together ([63af6f2](https://github.com/ryan-mcginty/orchestrator-plugin/commit/63af6f2fab3553ff068c661ee530d5b86a7a5236))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.3.6...v1.3.7
+
 ## 1.3.6 (2026-12-06)
 
 ### Fixes
