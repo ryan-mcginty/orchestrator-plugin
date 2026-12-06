@@ -21,6 +21,7 @@ PREFIX = "? "
 HOOK_TIMEOUT = 8
 RETRY_INTERVAL = 60
 RETRY_ATTEMPTS = 240
+WORKSPACE_ENV = "ORCH_MARK_WORKSPACE"  # the row a by-hand --workspace run hands its retrier; a hook's has none
 
 
 def holds(records, token, timeout=60):
@@ -116,10 +117,15 @@ def data_dir(script_path, env):
             or os.path.join(tempfile.gettempdir(), "orchestrator-paradev-%d" % os.getuid()))
 
 
-def retry_lock_path(script_path, env, records, session):
-    """One lock per records folder and session: a retrier sleeping for a predecessor session is no coverage for its
-    successor, which starts its own (the predecessor's exits at its next attempt, on the changed session)."""
-    digest = hashlib.sha1(("%s\0%s" % (os.path.realpath(records), session)).encode("utf-8")).hexdigest()
+def retry_lock_path(script_path, env, records, session, workspace=None):
+    """One lock per records folder, session and row: a retrier sleeping for a predecessor session is no coverage for
+    its successor, which starts its own (the predecessor's exits at its next attempt, on the changed session), and a
+    retrier for the env/cwd row is no coverage for a `--workspace` row. With no workspace the key is records and
+    session alone, the key every hook's retrier uses."""
+    key = "%s\0%s" % (os.path.realpath(records), session)
+    if workspace:
+        key += "\0" + workspace
+    digest = hashlib.sha1(key.encode("utf-8")).hexdigest()
     return os.path.join(data_dir(script_path, env), "mark-retry", digest + ".lock")
 
 
@@ -144,15 +150,19 @@ def lock_held(path):
     return False
 
 
-def start_retrier(hook_script, records, session, env):
-    """Start the detached retrier for `records` and `session` unless one holds its lock. Returns `started`, `running`, or
+def start_retrier(hook_script, records, session, env, workspace=None):
+    """Start the detached retrier for `records`, `session` and row unless one holds its lock. Returns `started`, `running`, or
     `unavailable: <why>` when the lock cannot be written or the child cannot start (a retrier there could never take
     the lock). The child gets the session id in its environment, never a token, and holds nothing of the caller's:
-    no stdio, own session, so a hook or a command that starts it never waits on it."""
+    no stdio, own session, so a hook or a command that starts it never waits on it. `workspace` (the bin's
+    `--workspace`) is handed to the child as `ORCH_MARK_WORKSPACE`."""
     try:
-        if lock_held(retry_lock_path(hook_script, env, records, session)):
+        if lock_held(retry_lock_path(hook_script, env, records, session, workspace)):
             return "running"
         child_env = dict(env, ORCH_MARK_SESSION=session)
+        child_env.pop(WORKSPACE_ENV, None)  # the row is this call's to name, never one inherited from the caller
+        if workspace:
+            child_env[WORKSPACE_ENV] = workspace
         subprocess.Popen([sys.executable, hook_script, "--retry", records], env=child_env, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
     except OSError as exc:
@@ -221,10 +231,11 @@ NOT_HERE = ("-> no retrier (this session is not the online holder the hooks act 
 NEEDS_FIX = "-> the mark cannot succeed until that is fixed; then run this command once"
 
 
-def after_failure(stop, hook_script, plugin_root, records, env):
+def after_failure(stop, hook_script, plugin_root, records, env, workspace=None):
     """The one `->` line the bin prints after an exit-1 failure. Transient: start the retrier, gated on this
     session's id (from the Bash tool's environment), and only when that session is the online holder the hooks act
-    for, since the retrier's every attempt is gated the same way. Deterministic: say it needs a fix first."""
+    for, since the retrier's every attempt is gated the same way. Deterministic: say it needs a fix first. `workspace`
+    is the bin's `--workspace`; the retrier marks that row."""
     if not stop.transient:
         return NEEDS_FIX
     session = env.get("CLAUDE_CODE_SESSION_ID")
@@ -237,7 +248,7 @@ def after_failure(stop, hook_script, plugin_root, records, env):
         synced = None
     if synced is None or os.path.realpath(synced[0]) != os.path.realpath(records):
         return NOT_HERE
-    started = start_retrier(hook_script, records, session, env)
+    started = start_retrier(hook_script, records, session, env, workspace)
     if started.startswith("unavailable"):
         return "-> no retrier (%s): run this command again later" % started
     return RETRIER_STARTED if started == "started" else RETRIER_RUNNING
@@ -336,17 +347,20 @@ def run_hook(raw, hook_script, plugin_root, env):
 
 
 def run_retrier(records, hook_script, plugin_root, env, sleep=time.sleep):
-    """The detached retrier for `records`: one per folder (its lock), gated on the session id it was started with
-    (`ORCH_MARK_SESSION`); stops once the row is right, the session no longer holds the address online, a failure
+    """The detached retrier for `records`: one per folder, session and row (its lock), gated on the session id it was
+    started with (`ORCH_MARK_SESSION`), marking the row `ORCH_MARK_WORKSPACE` names when a `--workspace` run started
+    it, else the env/cwd row; stops once the row is right, the session no longer holds the address online, a failure
     needs a fix, or the attempts run out."""
     session = env.get("ORCH_MARK_SESSION")
     core = core_bin(plugin_root, env)
     if not session or not core:
         return
-    lock = take_lock(retry_lock_path(hook_script, env, records, session))
+    workspace = env.get(WORKSPACE_ENV) or None
+    lock = take_lock(retry_lock_path(hook_script, env, records, session, workspace))
     if lock is None:
-        return  # one retrier per records folder and session
-    attempt = retry_attempt(core, json.dumps({"session_id": session, "hook_event_name": "Retry"}), records, env)
+        return  # one retrier per records folder, session and row
+    attempt = retry_attempt(core, json.dumps({"session_id": session, "hook_event_name": "Retry"}), records, env,
+                            workspace)
     with lock:
         retry(attempt, sleep)
 
@@ -354,7 +368,7 @@ def run_retrier(records, hook_script, plugin_root, env, sleep=time.sleep):
 VERIFY_ROUNDS = 3
 
 
-def retry_attempt(core, payload, records, env=None):
+def retry_attempt(core, payload, records, env=None, workspace=None):
     """The retrier's `attempt()`: read the count, mark, then read the count and the row again, and say `done` only
     when the row matches the count read after the write. A question filed between the first read and the write
     would otherwise leave the form open with no mark (the stale count wins the write). A mismatch re-marks at once,
@@ -373,11 +387,11 @@ def retry_attempt(core, payload, records, env=None):
             if count is None:
                 return "refused"  # a re-seat, a clear, a close: this session no longer holds the address online
             for _ in range(VERIFY_ROUNDS):
-                mark(count, None, timeout=HOOK_TIMEOUT)
+                mark(count, workspace, timeout=HOOK_TIMEOUT)
                 count = synced()
                 if count is None:
                     return "refused"
-                name = find(entries(timeout=HOOK_TIMEOUT), None).get("name")
+                name = find(entries(timeout=HOOK_TIMEOUT), workspace).get("name")
                 if isinstance(name, str) and name.startswith(PREFIX) == (count > 0):
                     return "done"  # the row matches the count read after the write (0 open needs no prefix)
             return "again"
