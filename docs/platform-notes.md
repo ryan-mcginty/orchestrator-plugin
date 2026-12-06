@@ -275,21 +275,26 @@ throwaway PR for the mergeability sequence; the raw runs are not kept in this re
   same run (`UNKNOWN` re-reads for up to 60 s, then prints `mergeable=unknown`), and `CONFLICTING` at once. Residual: a
   base push in the few seconds before the confirming read can still give a stale value; the next read catches it.
 - **The rollup lists every run's context for one head, and a `needs:`-gated job has no check run until the job it needs
-  ends** (read-only GraphQL on this repo's merged PRs, 2026-12-05). A re-run or a superseded run (a title edit cancels
+  ends** (read-only GraphQL on this repo's merged PRs, 2026-12-05, and on a public repository's runs, 2026-12-05/06). A superseded run (a title edit cancels
   and restarts the PR-metadata workflow) leaves two contexts of one name on the head, one of them CANCELLED, so a
   count over the raw list reads red on a green head.
   `orch-pr-watch` keeps the newest context per (app, workflow file, event, check name) by `startedAt` (a queued run, with
   no start yet, is the newest; a settled run with no start time is the oldest) and per context name by `createdAt` for a
   status. The workflow file is its `databaseId`, else its name when the id is null, so two workflow files that share a
   `name:` and a job name stay two checks; the app is `checkSuite.app.slug`, so two apps that post one check name stay
-  two. **Probed:** `CheckRun.startedAt`, `checkSuite.app.slug` (`github-actions`) and `checkSuite.workflowRun.{event,
-  workflow.{databaseId, name}}` exist and carry those values; every duplicate seen was a `pr-meta` pair; a superseding
+  two. Contexts of one Actions check that share a check suite (`checkSuite.id`) are the same-named jobs of one workflow
+  run (two jobs that share a `name:`; a matrix leg carries its matrix values in its name, so matrix legs do not collide)
+  and read as one check: any pending leg is pending, else any red leg is red. The newest-started context picks the run,
+  so a superseded run (another suite) replaces the older one; a re-run attempt reuses the suite and the forge lists only
+  the latest attempt's check runs. A non-Actions check keeps the newest only, because an app may post a re-run into the
+  same suite (not probed). **Probed:** `CheckRun.startedAt`, `checkSuite.app.slug` (`github-actions`) and `checkSuite.workflowRun.{event,
+  workflow.{databaseId, name}}` exist and carry those values; every duplicate seen on this repo was a `pr-meta` pair; same-named jobs of one workflow run are listed one context each under one `checkSuite.id`; a re-run attempt keeps its suite and the earlier attempt's check runs are no longer listed (carried-over jobs get new check runs); superseding runs of one check on this repo carry distinct suites; a superseding
   workflow run was created three seconds before the run it replaced was cancelled, and its check run started three
   seconds after; the rollup's own `state` read `FAILURE` on such a head. **Not probed:** a run cancelled before it started (the rule above is the safe reading); a check from a
   non-Actions app (no `workflowRun`: keyed on its app and name); two workflow files sharing a name; a null workflow id;
-  a null `workflow` inside a run (the schema says non-null, so it is a parse failure, not a key); same-named jobs of one
-  workflow (a static-name matrix): they still collapse to the newest-started, so a failed leg
-  behind a later passing leg can read green; a renamed `pull_request_target` workflow file, which gets a new id and so
+  a null `workflow` inside a run (the schema says non-null, so it is a parse failure, not a key); what the rollup lists while a
+  re-run is in flight; a late leg of an older run that starts after every leg of a newer run of the same workflow and
+  event (the older run's suite wins, as before); a renamed `pull_request_target` workflow file, which gets a new id and so
   errs red; and whether a superseding run's check run is listed before the run it replaces is cancelled. So a lone
   CANCELLED run with no later run reads red in the counts and the post-readiness trigger, and a read inside that few-second window costs one wake: re-read,
   then re-arm.
