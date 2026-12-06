@@ -233,17 +233,24 @@ def _dedupe(contexts):
     """One context per key. The newest by `ts` picks the run (a tie keeps the later node), so a superseded run collapses.
     When the winner has a `suite` (an Actions run), every context of its key in that suite is a sibling leg of one run
     (same-named jobs), and the survivor takes the reduced state: any pending leg is pending, else any red leg is red.
-    Survivors keep the order they were listed in."""
+    A key that is part red and part pending reads pending until the pending leg settles, so arming in that window
+    acknowledges nothing for it. A sibling leg that is required makes the check required. Survivors keep the order they
+    were listed in."""
     newest, legs = {}, {}
     for i, c in enumerate(contexts):
         cur = newest.get(c["key"])
         if cur is None or c["ts"] >= contexts[cur]["ts"]:
             newest[c["key"]] = i
         if c["suite"] is not None:
-            legs.setdefault((c["key"], c["suite"]), []).append(c["state"])
+            legs.setdefault((c["key"], c["suite"]), []).append(c)
     keep = set(newest.values())
-    return [dict(c, state=max(legs.get((c["key"], c["suite"]), [c["state"]]), key=_WORST.index))
-            for i, c in enumerate(contexts) if i in keep]
+    out = []
+    for i, c in enumerate(contexts):
+        if i in keep:
+            group = legs.get((c["key"], c["suite"]), [c])
+            out.append(dict(c, state=max((g["state"] for g in group), key=_WORST.index),
+                            required=any(g["required"] for g in group)))
+    return out
 
 
 def _checks(contexts):
@@ -571,8 +578,9 @@ def evaluate(facts, want_head, baseline, now=None):
     if k["kind"] == "required" and k["failing"] > 0:
         trig.append(("CHECK", "required red: %s" % ",".join(clean(x) for x in k["red"][:RED_CAP])))
     elif k["kind"] == "all" and base:
-        if isinstance(base.get("red_keys"), list):  # two checks that share a name are two baseline entries
-            known = {tuple(key) for key in base["red_keys"]}
+        stored = base.get("red_keys")
+        if isinstance(stored, list) and all(isinstance(key, list) for key in stored):  # two checks that share a name are two baseline entries
+            known = {tuple(key) for key in stored}
             fresh = [x for x, key in zip(k["red"], k["red_keys"]) if tuple(key) not in known]
         else:  # a baseline with names only (an older plugin armed it) is read by name until the next arm
             fresh = [x for x in k["red"] if x not in base["red"]]

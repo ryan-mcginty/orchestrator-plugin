@@ -83,6 +83,15 @@ class BaselineKeyTests(unittest.TestCase):
         got = triggers(baseline(["cov"]), check_run("cov", conclusion="FAILURE"), check_run("new", conclusion="FAILURE"))
         self.assertIn(("CHECK", "new red: new"), got)
 
+    def test_green_at_arm_then_red_fires_by_key(self):
+        self.assertIn(("CHECK", "new red: build"), triggers(baseline([], []), build_a("FAILURE")))
+
+    def test_malformed_red_keys_read_by_name(self):
+        for bad in ([5], [None], "abc"):
+            with self.subTest(bad=bad):
+                got = triggers(baseline(["build"], bad), build_a("FAILURE"))
+                self.assertFalse([t for t in got if t[0] == "CHECK"])
+
     def test_null_red_keys_reads_by_name(self):
         got = triggers(baseline(["build"], None), build_a("FAILURE"))
         self.assertFalse([t for t in got if t[0] == "CHECK"])
@@ -144,6 +153,10 @@ class SiblingLegTests(unittest.TestCase):
 
     def test_passing_first_then_failed_is_red(self):
         self.assertEqual(counts(leg("SUCCESS", 1), leg("FAILURE", 2))["failing"], 1)
+
+    def test_a_required_leg_makes_the_check_required(self):
+        k = checks(leg("FAILURE", 1, required=True), leg("SUCCESS", 2), check_run("other", required=True))
+        self.assertEqual((k["kind"], k["failing"], k["red"]), ("required", 1, ["test"]))
 
     def test_both_pass(self):
         self.assertEqual(counts(leg("SUCCESS", 1), leg("SUCCESS", 2)), {"total": 1, "passing": 1, "pending": 0, "failing": 0})
