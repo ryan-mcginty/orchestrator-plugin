@@ -161,7 +161,7 @@ When the call was matched raw, the message also names the first route taken, aft
 substitution, a heredoc without a body or terminator, a heredoc fed to a program off the data list, a word that runs a
 program, a piece fed by `|` or `||` off the list, the body idiom handed to a program off the list, a write to a `~` or expansion
 target, a write in a call that changes directory, `core.hooksPath` in the text, a write to a file a tool runs by
-convention, a later piece naming a written file or folder, an error in the match pass). A call judged on its own text
+convention, a substitution running a written file, a later piece naming a written file or folder, an error in the match pass). A call judged on its own text
 adds no line.
 
 ### The lead-in after an opener or a quote
@@ -172,6 +172,26 @@ kept line and a copy with a blank after every such character (the copy alone
 could create an exclude match, `(nx serve`, that hides a real run on its line). The lane's own definition is not
 widened: it also builds the process match, where a wider lead-in would change who holds the lane. A quoted mention in
 a program off the data list now waits (a false wait, accepted: it only waits); a data program's piece is dropped first.
+
+### The cut copies
+
+The excludes drop a whole line, and the hook splits only outside quotes, so a dev server and a build in one quoted
+string (`bash -c 'cd x && nx serve web && nx build'`) shared a line and the build slipped the wait. The hook also hands
+`names-nx` each kept line and each lead-in copy cut at `;`, `&` and `|`, quotes or not, keeping a part only when its
+brackets pair up and its backticks come in twos (a part that splits a substitution could name Nx and lose the `serve`
+word that excludes a dev server). The originals still go, so a part only ever adds a wait to the text the match reads.
+A bracket is not a cut point (a commit scope `fix(nx)` would wait), and neither is a quote (a quoted `"nx"` would
+wait), so a bare `nx` closed by a bracket or a quote is not seen. A regex or a sentence with `nx` straight before `;`,
+`&` or `|` inside quotes waits.
+
+### Substitutions
+
+A shell word keeps `$(` and backticks (`$(bash`), so the executor scan alone never saw a program a substitution
+starts. The match reads the first word of each `$(`, `<(`, `>(` and backtick pair, outside single quotes, where `$(` and
+a backtick are text. An executor there makes the call raw, and so does a file the call writes, in any piece, a
+data-list piece included, since a substitution runs it there (`echo $(./t.sh)`); `"$(cat f)"` runs `cat` and still
+passes. Only the first word counts, so a wrapper (`$(env ./t.sh)`) is not seen. A raw match reads the original text,
+where a backslash-newline splits a word, so such a run is not seen there; a raw call with no Nx text still passes.
 
 ### `orch-notify`
 
