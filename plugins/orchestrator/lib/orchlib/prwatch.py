@@ -125,8 +125,9 @@ def need(obj, key, path):
 _QUEUE = ("mq:timelineItems(itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT,REMOVED_FROM_MERGE_QUEUE_EVENT],last:1)"
           "{nodes{__typename ... on AddedToMergeQueueEvent{createdAt} ... on RemovedFromMergeQueueEvent{createdAt}}}")
 _NO_QUEUE = "mq:timelineItems(itemTypes:[REVIEW_REQUESTED_EVENT],last:0){nodes{__typename}}"
-_NODE = ("nodes{__typename ... on CheckRun{name status conclusion startedAt checkSuite{workflowRun{event workflow{name}}} "
-         "isRequired(pullRequestNumber:$n)} ... on StatusContext{context state createdAt isRequired(pullRequestNumber:$n)}}")
+_NODE = ("nodes{__typename ... on CheckRun{name status conclusion startedAt checkSuite{app{slug} workflowRun{event "
+         "workflow{databaseId name}}} isRequired(pullRequestNumber:$n)} ... on StatusContext{context state createdAt "
+         "isRequired(pullRequestNumber:$n)}}")
 _CORE = (
     "query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$n){"
     " state mergedAt mergeable mergeStateStatus reviewDecision headRefOid headRefName"
@@ -177,19 +178,30 @@ def _pull_request(data, path="pullRequest"):
 
 def _context(node, path):
     """One context with its dedupe `key` and sort `ts`. The forge lists every run's context for a head, so a re-run or a
-    superseded run shows up beside the newer one (see `_dedupe`)."""
+    superseded run shows up beside the newer one (see `_dedupe`). The key is the app, the workflow file (its id, else its
+    name), the event and the check name, so a re-run or a superseded run of one check collapses and two checks of two
+    workflow files or two apps that share a name do not."""
     typename = need(node, "__typename", path)
     if typename == "CheckRun":
         for key in ("name", "status", "conclusion", "isRequired", "startedAt", "checkSuite"):
             need(node, key, path)
         concl = node["conclusion"]
         state = "red" if concl in RED else "pass" if concl in PASSING else "pend"
+        suite_path = path + ".checkSuite"
         suite = node["checkSuite"]
-        run = suite.get("workflowRun") if isinstance(suite, dict) else None  # null for a check from a non-Actions app
-        workflow = ((run.get("workflow") or {}).get("name") if isinstance(run, dict) else None) or "-"
-        event = (run.get("event") if isinstance(run, dict) else None) or "-"
+        app = need(suite, "app", suite_path)  # null for a check posted without an app
+        app = "-" if app is None else need(app, "slug", suite_path + ".app")
+        run = need(suite, "workflowRun", suite_path)  # null for a check from a non-Actions app
+        if run is None:
+            workflow = event = "-"
+        else:
+            run_path = suite_path + ".workflowRun"
+            event = need(run, "event", run_path)
+            wf = need(run, "workflow", run_path)
+            wid, wname = need(wf, "databaseId", run_path + ".workflow"), need(wf, "name", run_path + ".workflow")
+            workflow = "id:%s" % wid if wid is not None else "name:%s" % wname  # the id is nullable, the name is not
         return {"name": node["name"], "state": state, "required": bool(node["isRequired"]),
-                "key": ("run", workflow, event, node["name"]), "ts": _ts(node["startedAt"], state)}
+                "key": ("run", app, workflow, event, node["name"]), "ts": _ts(node["startedAt"], state)}
     if typename == "StatusContext":
         for key in ("context", "state", "isRequired", "createdAt"):
             need(node, key, path)
