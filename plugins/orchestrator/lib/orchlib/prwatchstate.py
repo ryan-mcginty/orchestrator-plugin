@@ -122,10 +122,16 @@ class Store:
                 raise
             return result
 
-    def arm(self, head, review_ids, last_comment_id, red, now):
+    def arm(self, head, review_ids, last_comment_id, red, now, red_keys=None):
+        """`red` holds the red check names, which an older plugin reads; `red_keys` the red checks' dedupe keys, which
+        `prwatch.evaluate` compares instead when present, so two checks that share a name are two entries. A key is one
+        entry for all of its legs and re-runs: a key red at arm time does not fire again. None writes a baseline with
+        names only, read by name."""
         def change(st):
             st["baseline"] = {"head": head, "armed_at": iso(now), "review_ids": sorted(review_ids),
                               "last_comment_id": last_comment_id, "red": sorted(red)}
+            if red_keys is not None:
+                st["baseline"]["red_keys"] = sorted(list(k) for k in red_keys)
         self._update(change)
 
     def record_read(self, reader, fields, now):

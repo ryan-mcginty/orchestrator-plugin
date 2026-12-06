@@ -125,7 +125,7 @@ def need(obj, key, path):
 _QUEUE = ("mq:timelineItems(itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT,REMOVED_FROM_MERGE_QUEUE_EVENT],last:1)"
           "{nodes{__typename ... on AddedToMergeQueueEvent{createdAt} ... on RemovedFromMergeQueueEvent{createdAt}}}")
 _NO_QUEUE = "mq:timelineItems(itemTypes:[REVIEW_REQUESTED_EVENT],last:0){nodes{__typename}}"
-_NODE = ("nodes{__typename ... on CheckRun{name status conclusion startedAt checkSuite{app{slug} workflowRun{event "
+_NODE = ("nodes{__typename ... on CheckRun{name status conclusion startedAt checkSuite{id app{slug} workflowRun{event "
          "workflow{databaseId name}}} isRequired(pullRequestNumber:$n)} ... on StatusContext{context state createdAt "
          "isRequired(pullRequestNumber:$n)}}")
 _CORE = (
@@ -177,10 +177,13 @@ def _pull_request(data, path="pullRequest"):
 
 
 def _context(node, path):
-    """One context with its dedupe `key` and sort `ts`. The forge lists every run's context for a head, so a re-run or a
-    superseded run shows up beside the newer one (see `_dedupe`). The key is the app, the workflow file (its id, else its
-    name), the event and the check name, so a re-run or a superseded run of one check collapses and two checks of two
-    workflow files or two apps that share a name do not."""
+    """One context with its dedupe `key` and sort `ts`. The forge lists every run's context for a head, so a superseded
+    run shows up beside the newer one (see `_dedupe`). The key is the app, the workflow file (its id, else its
+    name), the event and the check name, so a superseded run of one check collapses and two checks of two
+    workflow files or two apps that share a name do not. The key is stored in the baseline as `red_keys`: changing its
+    shape re-fires every acknowledged red once. An Actions check also carries its check suite (`suite`): the same-named
+    jobs of one workflow run share one, a superseded run is another, and a re-run attempt reuses it (the forge lists only
+    the latest attempt's check runs; see `_dedupe`)."""
     typename = need(node, "__typename", path)
     if typename == "CheckRun":
         for key in ("name", "status", "conclusion", "isRequired", "startedAt", "checkSuite"):
@@ -191,9 +194,11 @@ def _context(node, path):
         suite = node["checkSuite"]
         app = need(suite, "app", suite_path)  # null for a check posted without an app
         app = "-" if app is None else need(app, "slug", suite_path + ".app")
+        sid = need(suite, "id", suite_path)
         run = need(suite, "workflowRun", suite_path)  # null for a check from a non-Actions app
         if run is None:
             workflow = event = "-"
+            sid = None  # a non-Actions app may re-run into the same suite (not probed): newest wins
         else:
             run_path = suite_path + ".workflowRun"
             event = need(run, "event", run_path)
@@ -201,14 +206,15 @@ def _context(node, path):
             wid, wname = need(wf, "databaseId", run_path + ".workflow"), need(wf, "name", run_path + ".workflow")
             workflow = "id:%s" % wid if wid is not None else "name:%s" % wname  # the id is nullable, the name is not
         return {"name": node["name"], "state": state, "required": bool(node["isRequired"]),
-                "key": ("run", app, workflow, event, node["name"]), "ts": _ts(node["startedAt"], state)}
+                "key": ("run", app, workflow, event, node["name"]), "ts": _ts(node["startedAt"], state),
+                "suite": sid}
     if typename == "StatusContext":
         for key in ("context", "state", "isRequired", "createdAt"):
             need(node, key, path)
         st = node["state"]
         state = "red" if st in STATUS_RED else "pass" if st == "SUCCESS" else "pend"
         return {"name": node["context"], "state": state, "required": bool(node["isRequired"]),
-                "key": ("status", node["context"]), "ts": _ts(node["createdAt"], state)}
+                "key": ("status", node["context"]), "ts": _ts(node["createdAt"], state), "suite": None}
     raise ParseFail("%s.__typename=%s" % (path, typename))
 
 
@@ -220,15 +226,31 @@ def _ts(started, state):
     return "9999" if state == "pend" else ""
 
 
+_WORST = ("pass", "red", "pend")
+
+
 def _dedupe(contexts):
-    """One context per key, the newest by `ts` (a tie keeps the later node), in the order the survivors were listed."""
-    best = {}
+    """One context per key. The newest by `ts` picks the run (a tie keeps the later node), so a superseded run collapses.
+    When the winner has a `suite` (an Actions run), every context of its key in that suite is a sibling leg of one run
+    (same-named jobs), and the survivor takes the reduced state: any pending leg is pending, else any red leg is red.
+    A key that is part red and part pending reads pending until the pending leg settles, so arming in that window
+    acknowledges nothing for it. A sibling leg that is required makes the check required. Survivors keep the order they
+    were listed in."""
+    newest, legs = {}, {}
     for i, c in enumerate(contexts):
-        cur = best.get(c["key"])
+        cur = newest.get(c["key"])
         if cur is None or c["ts"] >= contexts[cur]["ts"]:
-            best[c["key"]] = i
-    keep = set(best.values())
-    return [c for i, c in enumerate(contexts) if i in keep]
+            newest[c["key"]] = i
+        if c["suite"] is not None:
+            legs.setdefault((c["key"], c["suite"]), []).append(c)
+    keep = set(newest.values())
+    out = []
+    for i, c in enumerate(contexts):
+        if i in keep:
+            group = legs.get((c["key"], c["suite"]), [c])
+            out.append(dict(c, state=max((g["state"] for g in group), key=_WORST.index),
+                            required=any(g["required"] for g in group)))
+    return out
 
 
 def _checks(contexts):
@@ -242,12 +264,14 @@ def _checks(contexts):
                 "all_pend": [c["name"] for c in ordered if c["state"] == "pend"],
                 "all_names": sorted((c["name"], c["state"]) for c in contexts)}
     if not contexts:
-        return dict({"kind": "none", "total": 0, "passing": 0, "pending": 0, "failing": 0, "red": []}, **all_part)
+        return dict({"kind": "none", "total": 0, "passing": 0, "pending": 0, "failing": 0, "red": [], "red_keys": []},
+                    **all_part)
     required = [c for c in contexts if c["required"]]
     kind, counted = ("required", required) if required else ("all", contexts)
     return dict({"kind": kind, "total": len(counted), "passing": sum(c["state"] == "pass" for c in counted),
                  "pending": sum(c["state"] == "pend" for c in counted), "failing": sum(c["state"] == "red" for c in counted),
-                 "red": [c["name"] for c in counted if c["state"] == "red"]}, **all_part)
+                 "red": [c["name"] for c in counted if c["state"] == "red"],
+                 "red_keys": [c["key"] for c in counted if c["state"] == "red"]}, **all_part)
 
 
 def _page_info(conn, path):
@@ -554,7 +578,12 @@ def evaluate(facts, want_head, baseline, now=None):
     if k["kind"] == "required" and k["failing"] > 0:
         trig.append(("CHECK", "required red: %s" % ",".join(clean(x) for x in k["red"][:RED_CAP])))
     elif k["kind"] == "all" and base:
-        fresh = [x for x in k["red"] if x not in base["red"]]
+        stored = base.get("red_keys")
+        if isinstance(stored, list) and all(isinstance(key, list) for key in stored):  # two checks that share a name are two baseline entries
+            known = {tuple(key) for key in stored}
+            fresh = [x for x, key in zip(k["red"], k["red_keys"]) if tuple(key) not in known]
+        else:  # a baseline with names only (an older plugin armed it) is read by name until the next arm
+            fresh = [x for x in k["red"] if x not in base["red"]]
         if fresh:
             trig.append(("CHECK", "new red: %s" % ",".join(clean(x) for x in fresh[:RED_CAP])))
     parts, since_parts = [], []
