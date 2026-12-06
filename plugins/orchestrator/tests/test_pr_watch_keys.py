@@ -13,7 +13,7 @@ sys.path.insert(0, HERE)
 from orchlib import prwatch, prwatchstate
 import prwatchfix as fx
 from prwatchfix import check_run, core, status_ctx
-from test_pr_watch_green import CFG, Wait, checks, facts_of
+from test_pr_watch_green import Wait, checks, facts_of
 from test_pr_watch import NOW, Scratch, WatchCase
 
 KEY_A = ["run", "github-actions", "id:1", "pull_request", "build"]
