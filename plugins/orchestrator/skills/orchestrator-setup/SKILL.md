@@ -98,7 +98,7 @@ the same key and keeping every other line.
 | --- | --- | --- |
 | `merge` | Who merges a PR that is ready to merge? | (a) you, every time; nothing is delegated. (b) you, and an explicit "merge it" on a hand-off lets the orchestrator run that one PR's prepared, head-pinned merge and then verify it |
 | `reseat-roster` | May the orchestrator re-seat its own roster seats (a fresh session in the same workspace) without asking each time? | (a) no, ask each time. (b) yes, own roster seats only, never any other action |
-| `reseat-self` | May the orchestrator re-seat itself at a boundary? It needs a backend that launches sessions. | (a) no. (b) yes |
+| `reseat-self` | May the orchestrator re-seat itself at a boundary, so nobody has to `/clear` it? It needs a backend that launches sessions. | (a) no. (b) yes; recommend it, and list it first, when a backend preset that launches sessions is installed |
 | `standing-authorisations` | Which recurring outward-facing actions, each with a fixed format and trigger, are authorised in advance? | (a) none. (b) a list, one line per action with its trigger |
 | `records-root` | Where do efforts keep their records folders (one per effort, created at `<root>/<domain>`)? | (a) `$HOME/orch-records`. (b) a directory of your own, outside any repo |
 | `ask-mode` | How should the orchestrator ask you a question by default? You can switch it live with `/orch-ask`. | (a) `auto`: the form when no seat is running, otherwise on disk with the footer row, plus one notification when the question blocks or the footer is not showing; writes `- ask-mode: auto`. (b) `footer`: always on disk, the form only when no seat runs and the footer is not showing; writes `- ask-mode: footer`. (c) `form`: always the form, even with seats running, so nothing watches the seats while a form is open (a to-do of your partner's is still filed on disk); writes `- ask-mode: form` |
@@ -107,7 +107,10 @@ the same key and keeping every other line.
 | `attribution` | What attribution lines go on commits and PR bodies? | (a) none in commits, the harness default in PR bodies. (b) the harness defaults in both. (c) your own lines. A repo's own rule (its CLAUDE.md or profile) overrides this answer |
 
 Self-re-seat and re-seating roster seats are standing authorisations, so their default is off. Never infer an answer
-from the person's silence or from a default: an unanswered question writes no line.
+from the person's silence or from a default: an unanswered question writes no line, and an absent `reseat-self` line
+means no, so a plugin update never changes what a person never chose. The one recommendation: when a backend preset
+that launches sessions is installed (the Paradev preset, `orchestrator-paradev`), say so and recommend `reseat-self:
+yes`, still as the person's answer to give.
 
 Show the plan's diff, wait for a yes, then apply with the plan's fingerprint. Tell the person the file is read by
 the `orchestrator` and `orchestrated-seat` skills, and that a later run replaces only the lines whose key it asks
