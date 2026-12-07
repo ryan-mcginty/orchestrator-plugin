@@ -124,7 +124,8 @@ records each repo and its checkout path.
 - **After every merge, read the merge state of every other open PR in the effort.** A sibling merge can turn a ready
   PR conflicted, and nobody is looking at it (`carrying-a-pr` § Post-readiness watch). On GitHub, one
   `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --dir <records> --reader orchestrator` per PR; a
-  `mergeable=unknown` there means read again, not "clean".
+  `mergeable=unknown` there means read again, not "clean". In a repo whose merges are followed by a commit of their
+  own (a release job), read after that commit lands: a seat told to rebase now rebases twice.
 - **A turn ends on a wake source or a hand-off, never on a list of your own next steps.** This holds for every turn,
   not only after a merge. Once the item in front of you is done (after the post-merge reads, a hand-back or a
   dispatch), do the next item you own that is unblocked now, in the same turn: one slice's plan up to its next
