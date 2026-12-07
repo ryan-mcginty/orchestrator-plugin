@@ -483,13 +483,14 @@ The core's `prose_ask.py` runs at `Stop`, calls a Haiku child process on a nomin
   `claude` on `PATH`. `--bare` is unusable (it never reads the OAuth login). With `disableAllHooks` and no setting
   sources the child ran 0 hooks of a counter plugin; without the settings it ran 3 and saw `ORCH_PROSE_ASK_JUDGE`.
 - **Timeouts:** the judge's 10 seconds sit inside the hook's 20 (`hooks.json`).
+- **The wait is visible (probed, interactive):** a Stop hook that sleeps 5 s shows "(running Stop hook · Ns)" and a spinner under the reply, and its `systemMessage` renders when it returns. Not measured: whether a prompt typed during the hook is held.
 - **Two `Stop` hooks in one plugin run in parallel:** the check and the session-state hook do not wait for each other,
   so the check reads `prompt_at` (set at the prompt, not at `Stop`) rather than anything the `Stop` event writes.
   Not validated for a turn that began with no prompt, where the session-state hook moves `prompt_at` at that Stop.
 - **A question file's name keeps its creation stamp across every move** (§ The question tool's hooks), so "a
   question was filed" is read from names in all four folders, including a form answered inside the turn.
-- **Not validated:** whether a message typed mid-turn fires `UserPromptSubmit` and moves `prompt_at`; how the line
-  renders and whether the wait shows to the partner (see the probe note in the PR).
+- **Not validated:** whether a message typed mid-turn fires `UserPromptSubmit` and moves `prompt_at`; whether a prompt typed
+  during the hook is held.
 
 ## The sidebar's question mark and the app's attention dot (read)
 

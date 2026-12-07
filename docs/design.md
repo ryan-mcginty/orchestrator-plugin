@@ -171,7 +171,7 @@ block, no continuation. Its own failure exits 0 and prints nothing.
 - **Recursion guard:** the child runs with `--settings '{"disableAllHooks":true}'`, `--setting-sources ""`, no tools
   and no slash commands, so it fires none of this plugin's hooks (measured: 0 hook runs against 3 without the
   settings). It also carries `ORCH_PROSE_ASK_JUDGE=1`, and the hook exits 0 first thing when that is set.
-- **Timeouts:** the judge's wait is 10 seconds; the hook's `timeout` in `hooks.json` is 20.
+- **Timeouts:** the judge's wait is 10 seconds; the hook's `timeout` in `hooks.json` is 20. The wait shows: while the judge runs the partner sees "(running Stop hook)" and a spinner after the reply (probed on 2.1.337: 2.5 to 4.7 s measured, 10 s at most), on about one Stop in five. Accepted by the owner. Not measured: whether a prompt typed during the hook is held. If the wait annoys, the fix is a detached judge with the warning shown at the next prompt.
 - **What is written:** one line per nominated turn to `<plugin data>/prose-ask/fires.jsonl` (directory 0700, file
   0600, lines kept 14 days): the time, an id, the session id, the six gate flags, the family and up to 200 characters
   of one sentence, up to four open question headers and the open count, then the judge's verdict (`ASK`, `CUT`, `OK`,
