@@ -146,6 +146,30 @@ class BootCase(unittest.TestCase):
         self.assertTrue(any(l.startswith("previous: alpha-1a state=reseating since=") for l in out), out)
         self.assertFalse([l for l in out if "WARNING" in l], out)
 
+    def test_same_name_and_ref_with_a_new_session_says_the_name_may_be_stale(self):
+        """After a /clear ListAgents can still show the pre-clear name, so the new holder may be recording a dead one."""
+        self.assertEqual(self.boot("--ref", "r1", "--session", "s1").returncode, 0)
+        out = self.lines(self.boot("--ref", "r1", "--session", "s2"))
+        hint = [l for l in out if l.startswith("-> the name may be the pre-clear one")]
+        self.assertEqual(len(hint), 1, out)
+        self.assertIn("ListAgents", hint[0])
+        self.assertIn("orch-inbox address rename --token <token> --name <name> --ref <ref> --session s2", hint[0])
+        at = out.index(hint[0])
+        self.assertTrue(out[at - 1].startswith(("previous:", "WARNING")), out)
+
+    def test_no_stale_name_hint_when_session_name_or_ref_differ_or_is_unknown(self):
+        self.assertEqual(self.boot("--ref", "r1", "--session", "s1").returncode, 0)
+        cases = {"same session": (("--ref", "r1", "--session", "s1"), "alpha-1a"),
+                 "other ref": (("--ref", "r2", "--session", "s2"), "alpha-1a"),
+                 "other name": (("--ref", "r1", "--session", "s2"), "alpha-2b"),
+                 "no new session": (("--ref", "r1", "--session", ""), "alpha-1a")}
+        for label, (extra, name) in cases.items():
+            with self.subTest(label):
+                proc = self.boot(*extra, name=name)
+                self.assertNotIn("the name may be the pre-clear one", proc.stdout)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(self.boot("--ref", "r1", "--session", "s1", name="alpha-1a").returncode, 0)
+
     def test_online_takeover_warns(self):
         first = self.boot("--ref", "r1", "--session", "s1")
         self.assertEqual(first.returncode, 0)
