@@ -18,6 +18,7 @@ VERSION = 1
 SESSION_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 PRUNE_AFTER = 14 * 86400
 TERMINALS_KEPT = 5
+PRINT_ENTRYPOINT = "sdk-cli"  # the entrypoint of the headless (print-mode) runs probed on Claude Code 2.1.335
 LOCK_TRIES = 200
 LOCK_WAIT = 0.01  # about 2 s in all: a dropped stop or prompt leaves the turn wrong until the next event
 MAX_COUNT = 10 ** 6
@@ -242,7 +243,13 @@ def _build(prior, payload, env, at, event, found):
 
     old_marker = prior.get("marker") if isinstance(prior.get("marker"), dict) else {}
     entry = env.get("CLAUDE_CODE_ENTRYPOINT") or old_marker.get("entrypoint") or None
-    state["marker"] = {"scratchpad": bool(payload.get("scratchpad_dir")) or old_marker.get("scratchpad") is True,
+    if payload.get("scratchpad_dir") or old_marker.get("scratchpad") is True:
+        scratchpad = True
+    elif entry == PRINT_ENTRYPOINT:
+        scratchpad = False
+    else:
+        scratchpad = None  # an absent key proves nothing: later Claude Code versions omit it for interactive sessions
+    state["marker"] = {"scratchpad": scratchpad,
                        "entrypoint": sanitise(entry, 64) if entry else None}
     return state
 
@@ -344,11 +351,12 @@ def load_all(data_dir):
 
 
 def interactive(state):
-    """True for an interactive session, False for a headless one, None when the state carries no marker.
+    """True for an interactive session, False for a headless one, None when the state cannot tell.
 
     Probed rule (Claude Code 2.1.335): `scratchpad_dir` is in the stdin of every interactive event and of no
-    headless one. The entrypoint also separates them there, but IDE and desktop entrypoints were not probed, so it
-    is not used.
+    headless one, and the headless runs carry the print-mode entrypoint. A later version omits `scratchpad_dir` from
+    interactive sessions, so `record` marks a session headless only on the print-mode entrypoint and otherwise leaves
+    it unknown.
     """
     marker = state.get("marker") if isinstance(state, dict) else None
     if not isinstance(marker, dict) or not isinstance(marker.get("scratchpad"), bool):

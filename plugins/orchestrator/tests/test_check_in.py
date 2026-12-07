@@ -466,6 +466,15 @@ class SessionChoiceTests(World):
         self.assertIn("activity-unknown", flags_of(line))
         self.assertEqual(code, 1)
 
+    def test_interactive_state_without_scratchpad_key_is_chosen(self):
+        """Hook state written from a payload with no `scratchpad_dir` (interactive entrypoint) still names the seat."""
+        self.seat("a")
+        self.state("S1", terminal="T-a", at=100, scratchpad=None, last="unknown-line")
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("unknown-line", line)
+        self.assertNotIn("activity=unknown", line)
+
     def test_unproven_marker_two_files_is_ambiguous(self):
         self.seat("a")
         self.state("S1", terminal="T-a", at=100, scratchpad=None)

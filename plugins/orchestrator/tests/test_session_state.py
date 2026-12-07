@@ -170,6 +170,27 @@ class RecordTests(StateCase):
         sessionstate.record(self.dir, data, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}, T0, self.ps, ppid=500)
         self.assertEqual(self.state()["marker"], {"scratchpad": False, "entrypoint": "sdk-cli"})
 
+    def test_marker_absent_key_with_interactive_entrypoint_is_unknown(self):
+        """A payload with no `scratchpad_dir` and the interactive entrypoint proves nothing: unknown, not headless."""
+        data = payload("SessionStart", source="startup")
+        del data["scratchpad_dir"]
+        sessionstate.record(self.dir, data, {"CLAUDE_CODE_ENTRYPOINT": "cli"}, T0, self.ps, ppid=500)
+        self.assertEqual(self.state()["marker"], {"scratchpad": None, "entrypoint": "cli"})
+        self.assertIsNone(sessionstate.interactive(self.state()))
+
+    def test_marker_absent_key_and_entrypoint_is_unknown(self):
+        data = payload("SessionStart", source="startup")
+        del data["scratchpad_dir"]
+        sessionstate.record(self.dir, data, {}, T0, self.ps, ppid=500)
+        self.assertEqual(self.state()["marker"], {"scratchpad": None, "entrypoint": None})
+
+    def test_marker_unknown_upgrades_when_the_key_appears(self):
+        data = payload("SessionStart", source="startup")
+        del data["scratchpad_dir"]
+        sessionstate.record(self.dir, data, {"CLAUDE_CODE_ENTRYPOINT": "cli"}, T0, self.ps, ppid=500)
+        self.rec("Stop", 5, env={"CLAUDE_CODE_ENTRYPOINT": "cli"})
+        self.assertEqual(self.state()["marker"]["scratchpad"], True)
+
     def test_ps_runs_under_c_utc_env(self):
         self.rec("SessionStart", 0, source="startup", env={"LANG": "fr_FR.UTF-8", "TZ": "Asia/Tokyo"})
         self.assertEqual(len(self.ps.calls), 1)
@@ -507,6 +528,19 @@ class HookProcessTests(unittest.TestCase):
         proc = subprocess.run([sys.executable, HOOK], input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               env=env, universal_newlines=True, timeout=30)
         return proc
+
+    def test_hook_entry_point_interactive_payload_without_scratchpad_dir_is_not_headless(self):
+        """The shape the reporter saw: interactive entrypoint, no `scratchpad_dir` in the hook's stdin."""
+        data = tempfile.mkdtemp(prefix="sessstate-hook-")
+        self.addCleanup(shutil.rmtree, data, True)
+        env = {"CLAUDE_PLUGIN_DATA": data, "SUPERSET_TERMINAL_ID": "T1", "CLAUDE_CODE_ENTRYPOINT": "cli"}
+        stdin = payload("Stop")
+        del stdin["scratchpad_dir"]
+        proc = self.run_hook(json.dumps(stdin), env)
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
+        with open(os.path.join(data, "sessions", SID + ".json"), encoding="utf-8") as fh:
+            state = json.load(fh)
+        self.assertIsNot(sessionstate.interactive(state), False, state["marker"])
 
     def test_hook_prints_nothing_and_exits_0(self):
         data = tempfile.mkdtemp(prefix="sessstate-hook-")
