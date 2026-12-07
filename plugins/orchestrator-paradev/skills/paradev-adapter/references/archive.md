@@ -16,11 +16,17 @@ uncommitted change in it:
    commit is in the PR's head).
 5. No process the seat started is still running in the worktree.
 
+A seat with no PR (a review seat, a brainstorm seat): conditions 1 and the PR-head half of 4 do not apply;
+`git -C <worktree> status --porcelain` is empty and every local commit is on a remote ref; a brainstorm seat's `git -C
+<worktree> rev-parse HEAD` must also equal the `base=` on its roster row (it commits nothing). A brainstorm seat's `git status --porcelain --ignored` equals the baseline file written at its start; on a
+difference in the `--ignored` listing alone, read each new entry and copy out any only copy first.
+
 Then `superset workspaces archive <workspace id> --local --json`, as a background task when the worktree holds large
 dependency trees: it deletes the folder, and a large delete blocks your session for its whole run. Check that the id
 is in `deleted` and that `failed` is empty, then run `orch-roster --dir <records> retire <name> archived=<iso>`, which keeps the workspace id in the file's `retired` row; copy it to the history file under its own `##` heading when the record is trimmed (`orchestrator` § *Writing the record*): an
 effort's close-out finds archived workspaces only by those ids. The branch survives an archive; delete it only if your
-partner's policy says so.
+partner's policy says so. One stated exception: a brainstorm seat's branch is deleted after the archive when `git
+rev-parse <branch>` equals the row's `base=`, because it then holds nothing.
 
 ## Closing out the effort
 

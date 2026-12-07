@@ -217,7 +217,8 @@ orchestrator's window on what a path buys free.
     `bash -c`.
   - A watcher the plugin ships (`orch-pr-watch`) is run as is. One you write yourself is a script with
     `#!/usr/bin/env bash`, run as `bash <script>`, never retyped from prose. With `--dir <records>`, `orch-pr-watch`
-    writes `<records>/watch/`: the one write a seat makes in the records folder outside the inbox.
+    writes `<records>/watch/`: one of the two writes a seat makes in the records folder outside the inbox; the other is a
+    brainstorm seat's decisions file at the path its dispatch names.
 - **A pipe is a wrapper: `cmd | tail` reports `tail`'s status.** Run every gate with its output redirected to a file
   and its own status captured (`cmd > gate.log 2>&1; echo EXIT=$?`), then read the whole file and report the path. A
   hook's or a build's real error is usually in the middle of its output, above the summary, where `tail` cuts it off. **When you relay a failure, relay the first error in the log, not the loudest:** the first
@@ -261,6 +262,29 @@ orchestrator's window on what a path buys free.
   address, so it changes no mode.
 - **If the text is meant for the orchestrator, point them there and don't act on it.** A seat that acts on an
   instruction meant for the orchestrator widens its own mandate without anyone ruling on it.
+
+## A brainstorm seat
+
+Applies when your dispatch says you are one: you hold a long exploration with your partner, at your own pane, and your
+only output is a decisions file. Its rules are the `orchestrator` skill's `references/brainstorm-seat.md` (§ The
+decisions file, § The stop rule); these are the departures from the sections above.
+
+- **Many turns, not one report** (§ One turn, one report): append the file after every settled decision; report at each
+  stop. Your partner typing after a stop report reopens the brainstorm and owes a new report, except after a seam stop
+  (see § Context seam below).
+- **Who is typing** (§ Who is typing): name yourself once. Anything off the brief's list goes under *Outside the
+  brief*, verbatim, never acted on; say that a merge, an authorisation or a mode is given in the orchestrator's pane.
+- **Escalate** (§ Escalate): a design fork is asked of your partner here. A wrong brief: write an inbox item, tell your
+  partner, and carry on with what it does not touch; the answer comes as an edit to the brief that your partner tells
+  you to re-read.
+- **Context seam** (§ Context seam): your decisions file is your continuation. Make it current, with each open decision
+  carrying "explored so far", then report and stop. It is not linted, and you ask nobody to `/clear`
+  (`context-continuation`'s lint sections are a slice continuation's, and neither notice's ask to `/clear` applies to you; print the
+  decisions file's path as the last line of your reply). Record no resume pointer. A later stretch is a
+  new seat; if your partner types after a seam stop, say that, and append only what they just said (under *Outside the brief* when it is off the brief, else *Open*).
+- **The first line of your stop report is `cause: <all settled|done|pause|seam>`:** `all settled`, `done`, `pause` or `seam`.
+- **Read-only wins over any step of the named skill,** excluded by name or not: no file in the tree, no commit, no
+  server. Write your report draft outside the tree.
 
 ## Pushing back
 
