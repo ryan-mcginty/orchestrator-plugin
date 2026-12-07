@@ -133,7 +133,8 @@ Deliver the report like this:
    `orch-inbox write --dir <records> --from <your seat name> --file <report>`, with exactly the `--from` your dispatch names, on every
    report. It prints the item's absolute path. The report went when `orch-inbox write` exited 0 and printed a path; a
    later claim may move the item, so never re-check the path and never retry a write that printed one. No path, or a
-   non-zero exit: retry once, then tell your human with the report's local path.
+   non-zero exit: retry once, then tell your human with the report's local path. A path printed beside a non-zero
+   exit: check that the item exists, and do not write it again.
    Otherwise write it at the path the dispatch gives. The file is the source of truth; the message is a doorbell.
    A send can report success and still never reach the orchestrator's model: a session in a different permission
    mode holds the message for its human, who may let it expire, and a session can refuse peer messages outright.

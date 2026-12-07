@@ -413,10 +413,13 @@ def _same_login(a, b):
     return bool(a) and bool(b) and (a.startswith(b) or b.startswith(a))
 
 
-def _newest_request(requests, want):
+def _newest_request(requests, want, prefix=False):
     """(at, login) of the newest review request whose login matches `want` (any login when `want` is empty), else
-    (None, None). With a prefix that matches two logins the one asked last is shown, by name."""
-    asked = [q for q in requests if not want or _same_login(q["login"], want)]
+    (None, None). `prefix`: `want` is a `--reviewer` prefix, matched one way as the review pool is (so a full login
+    pins its own request); otherwise it is a review's login, matched either way round. With a prefix that matches two
+    logins the one asked last is shown, by name."""
+    asked = [q for q in requests if not want
+             or (_login_key(q["login"]).startswith(_login_key(want)) if prefix else _same_login(q["login"], want))]
     if not asked:
         return None, None
     newest = max(asked, key=lambda q: q["at"])
@@ -448,7 +451,7 @@ def review_facts(repo, n, core, run, env=None, reviewer=None):
     pool = [r for r in reviews if r["login"] and r["login"].casefold() != author
             and (not reviewer or r["login"].casefold().startswith(reviewer.casefold()))]
     if not pool:
-        at, who = _newest_request(core["requests"], reviewer)
+        at, who = _newest_request(core["requests"], reviewer, prefix=True)
         return {"login": None, "review_ids": ids, "requested": at, "requested_by": who}
     top = max(pool, key=lambda r: r["at"])
     cid, oids = top["commit"], core["commits"]

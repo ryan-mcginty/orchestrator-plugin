@@ -472,6 +472,13 @@ class ReviewFactsTests(unittest.TestCase):
                                      ("copilot-swe-agent", "2026-11-23T10:00:00Z")])
         self.assertEqual((rf["requested"], rf["requested_by"]), ("2026-11-23T10:00:00Z", "copilot-swe-agent"))
 
+    def test_a_full_login_pins_its_request_and_the_match_is_case_folded(self):
+        reqs = [("copilot-swe-agent", "2026-11-23T09:00:00Z"), ("copilot", "2026-11-23T10:00:00Z")]
+        rf, _ = self.facts([], reviewer="copilot-swe-agent", commits=[fx.HEAD], requests=reqs)
+        self.assertEqual(rf["requested_by"], "copilot-swe-agent")  # the shorter login is not a match for the longer one
+        rf, _ = self.facts([], reviewer="COPILOT-SWE", commits=[fx.HEAD], requests=reqs)
+        self.assertEqual(rf["requested_by"], "copilot-swe-agent")
+
     def test_team_request_reads_as_its_slug(self):
         reqs = [("Core Reviewers", "2026-11-23T09:00:00Z", "Team", "core-reviewers")]
         rf, _ = self.facts([], commits=[fx.HEAD], requests=reqs)
@@ -1280,6 +1287,7 @@ class ArmNoteTests(unittest.TestCase):
         self.assertEqual(note(True, "running 3m", self.rec("b" * 40), self.HEAD),
                          "armed on aaaaaaa, the watcher is on bbbbbbb: run --watch on this head")
         self.assertIsNone(note(False, "running 3m", self.rec("b" * 40), self.HEAD))
+        self.assertIsNone(note(True, "running 3m", {"pid": 4242}, self.HEAD))  # an old record with no head: no claim
 
 
 class CliArmNoteTests(CliCase):

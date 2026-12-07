@@ -113,7 +113,8 @@ def _question_file(path):
     """A question file read as the one shape every reader may rely on, or `BadInput`. The id is the file name's stem
     by construction (`_publish_new` sets it), so a missing one is filled in from the name and one that differs, or is
     not a string, is refused: a mismatch would let a form bind an id the name does not carry. `question`, `answer`
-    and `withdrawn` are objects when present; `null` reads as absent, as `bootrows` reads it."""
+    and `withdrawn` are objects when present; `null` reads as absent, as `bootrows` reads it. A refused file is an
+    `unreadable` row, and the writers (`_move`, `mark_notified`) refuse it too: repair or delete it by hand."""
     data = _read_json(path)
     stem = os.path.basename(path)[:-len(".json")]
     if "id" not in data:

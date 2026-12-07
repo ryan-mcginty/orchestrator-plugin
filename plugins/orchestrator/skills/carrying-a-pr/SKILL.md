@@ -184,8 +184,9 @@ mergeable.
 
 ## Commits and pushes
 
-- **A push is done when the remote reads your head:** `git ls-remote <remote> refs/heads/<branch>` prints `git
-  rev-parse HEAD`. Start a watcher only after that read-back (a watch once armed on a head that was never pushed).
+- **A push is done when the remote reads your head:** `git ls-remote <remote> refs/heads/<branch>` prints the sha
+  `git rev-parse HEAD` prints. Start a watcher only after that read-back: a watcher armed on an unpushed head watches
+  nothing.
 - **In a subagent, address the worktree explicitly:** `git -C <absolute worktree> ...`, and assert `git -C <worktree>
   rev-parse --show-toplevel --abbrev-ref HEAD` before each commit and push. A subagent's shell resets its directory
   between calls and worktrees share one `.git`, so a command that succeeds may have run in the wrong tree.

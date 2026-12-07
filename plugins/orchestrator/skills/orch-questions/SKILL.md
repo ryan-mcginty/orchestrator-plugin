@@ -15,8 +15,9 @@ the footer said questions wait. Rules and commands only; `orchestrator` § Surfa
 2. **`orch-questions list --dir <records>`.** Handle its rows in this order:
    - `orphan-withdrawn`: say what was taken and why, then `orch-questions acted <id> --dir <records> --token <yours>`.
    - `unreadable`: a file this tool cannot read (not JSON, a field of the wrong shape, or an `id` that differs from
-     the file name), in any folder; the boot header counts it under its folder. No command clears it, and `acted`
-     does not apply: tell the partner its `path`, and repair or delete it by hand once they agree.
+     the file name), in `open/`, `answered/` or an orphan withdrawal; the boot header counts it under its folder. No
+     command clears it (`answer`, `withdraw` and `acted` refuse it), so tell the partner its `path`, and repair or
+     delete it by hand once they agree.
    - `answered`: act on each, then `acted`.
    - `open`, oldest first: put up at most four per form, **one form question per file** (two questions with the same
      text go in separate forms), the file's `question` object as given. Print each one's `context` line first, so the

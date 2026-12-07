@@ -30,26 +30,26 @@ def arm_note(armed, view_text, record, head):
         return None
     if not prwatchstate.is_post_readiness(view_text):
         return "armed with no watcher: run --watch"
-    if not prwatch.same_head((record or {}).get("head"), head):
-        return "armed on %s, the watcher is on %s: run --watch on this head" % (
-            head[:7], ((record or {}).get("head") or "?")[:7])
+    watched = (record or {}).get("head")
+    if watched and not prwatch.same_head(watched, head):  # a record with no head cannot be compared: no claim
+        return "armed on %s, the watcher is on %s: run --watch on this head" % (head[:7], watched[:7])
     return None
 
 
-def other_home_note(ctx, args, script_path):
+def other_home_note(ctx, script_path):
     """A baseline missing from this home may sit in the plugin data dir (the seat armed without --dir).
     `script_path` is the running script's real path: the data dir is found from the install layout it sits in."""
     if not ctx.store.records:
         return ""
-    found = prwatchstate.pointer.data_dir_for(args.data_dir, os.environ, script_path)
+    found = prwatchstate.pointer.data_dir_for(ctx.args.data_dir, os.environ, script_path)
     if not found:
         return ""
     other = prwatchstate.Store(os.path.join(found, "pr-watch"), None, ctx.repo, ctx.n)
     return "; a state file for this PR exists in the plugin data dir" if os.path.exists(other.path) else ""
 
 
-def cycle(ctx, arm_mode, reader, script_path, prior_age=None, prev_watch=None, own_pid=None):
-    """One read, evaluated and rendered. Returns {"lines", "ev", "facts", "refused", "armed", "mergeable_age"}.
+def cycle(ctx, arm_mode, reader, script_path, prior_age=None, prev_watch=None):
+    """One read, evaluated and rendered. Returns {"lines", "ev", "facts", "refused", "armed", "now"}.
     Raises prwatch.GhFail / prwatch.ParseFail / ValueError (an unreadable state file)."""
     args, store = ctx.args, ctx.store
     now = clock()
@@ -81,7 +81,7 @@ def cycle(ctx, arm_mode, reader, script_path, prior_age=None, prev_watch=None, o
         lines.append(note)
     flags = list(ev["flags"])
     if ev["baseline"] == "none":
-        flags = [f + other_home_note(ctx, args, script_path) if f.startswith("baseline=none") else f for f in flags]
+        flags = [f + other_home_note(ctx, script_path) if f.startswith("baseline=none") else f for f in flags]
     if watch_flag:
         flags.append(watch_flag)
     # asked on every cycle, not only a one-shot's: a `--watch --arm` run writes its own record before its first read
