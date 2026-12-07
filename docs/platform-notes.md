@@ -466,6 +466,23 @@ not kept in this repo.
   `superset` is on its `PATH`; no plugin's `bin/` is (§ Nx wait hook). `CLAUDE_CONFIG_DIR` is not exported when it is
   unset.
 
+## The prose-ask log hook (Stop; what it relies on)
+
+The core's `prose_ask.py` runs at `Stop` and only writes a local file. What it relies on, on Claude Code 2.1.337
+(the payload fields from the session-state hook's probe, § Hook inputs for the session-state hook):
+
+- **The `Stop` payload** carries `session_id`, `hook_event_name`, `last_assistant_message` (the final text of the
+  turn) and, on a second `Stop` of one turn after another hook continued it, `stop_hook_active: true`. A subagent's
+  payload carries `agent_id`; the hook ignores it.
+- **The hook's output is nothing.** It prints no `systemMessage`, `additionalContext` or `decision`, so the turn
+  and the screen are untouched; its failure exits 0 and prints nothing. Two `Stop` hooks in one plugin run in
+  parallel: the log hook and the session-state hook do not wait for each other, so the log reads `prompt_at` (set at
+  the prompt, not at `Stop`) rather than anything the `Stop` event writes.
+- **A question file's name keeps its creation stamp across every move** (§ The question tool's hooks), so "a
+  question was filed this turn" is read from names in all four folders, including a form answered inside the turn.
+- **Not validated:** whether a message typed mid-turn fires `UserPromptSubmit` and moves `prompt_at` (the log then
+  reads a later turn start). Nothing is rendered, so there is no interactive rendering to validate.
+
 ## The sidebar's question mark and the app's attention dot (read)
 
 Superset.app 2.0.14, CLI 2.0.14, Claude Code 2.1.337. Read in the app's bundled code, not seen, except where marked.

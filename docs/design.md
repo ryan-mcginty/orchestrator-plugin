@@ -149,6 +149,27 @@ skill" table becomes the profile's role map.
 - **Auto-compact:** the hook words its warning from the actual auto-compact setting. It never claims "auto-compact is
   off" unless it is.
 
+## The prose-ask log (decided behaviour)
+
+The core skill puts every ask of the partner on disk as a question. A turn-end hook (`hooks/prose_ask.py`, at `Stop`)
+checks the final message of an orchestrator session for a sentence that asks the partner for something (waiting on
+them, needing their approval, a direct question, a to-do for them) when no open question names it, and **logs** it. It
+changes nothing the partner or the model sees: no output, no continuation, no block. Its own failure exits 0.
+
+- **Scope:** only the session an `online` address names (`here_records`); a seat, a subagent, a plain session and a
+  `reseating` orchestrator are outside it. The `prose_ask_check` option (default on) turns it off; with it off nothing
+  runs, so old lines stay until the file is deleted.
+- **What is written:** one line per fire to `<plugin data>/prose-ask/fires.jsonl` (directory 0700, file 0600, lines
+  kept 14 days): the time, the session id, whether each of six gates fired (a zero-open-questions gate, an
+  unnamed-ask gate and the same with nothing filed this turn, each with and without the any-question family), the
+  family and up to 200 characters of one sentence, up to four open question headers, and the open count. Never the
+  message.
+- **Why a log:** no regex gate is precise enough to show anyone anything (the best was right under half the time), so
+  the hook records every gate's flags and a later slice chooses the gate and any visible action from that data.
+- **Limits:** the final message only (the last 20000 characters); English only; a to-do or a label-first hand-back is
+  mostly unmatched; a unit that names one open header and one unfiled item is excused whole; "filed this turn" is a
+  question file stamped in the turn.
+
 ## `orchestrator-setup` (decided behaviour)
 
 - Writes the **personal policy file** (`~/.claude/`) by asking the questions: merge authority, standing authorisations
