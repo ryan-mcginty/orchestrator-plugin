@@ -1,6 +1,7 @@
 """Which text of a Bash call could run Nx: the splitting, data and raw-match decisions of the Nx wait hook.
 
-`analyse(command, cwd)` returns (kept pieces, all pieces); the hook hands the kept pieces to `orch-nx-lane names-nx`.
+`analyse(command, cwd)` returns (kept pieces, all pieces); the hook hands the kept pieces, through `name_lines` (copies and
+parts that only add waits, and a lone wrapper line replaced by its payload), to `orch-nx-lane names-nx`.
 The module only decides what text to feed it. It does no I/O of its own beyond `git config` for the hooks folder.
 """
 from __future__ import annotations
@@ -754,7 +755,7 @@ def unwrap(line, cwd=None, depth=0):
 def name_lines(kept, cwd=None):
     """The lines handed to `names-nx`: the kept lines, a copy of each with the blanks put in, and the parts of both cut at
     `CUT`. All go, because a blank or a cut can also create an exclude match (`(nx serve`) that would drop a line holding
-    a real run; with the originals present every copy and part only ever adds a wait. The parts let a build sit beside a
+    a real run; with the originals present every copy and part only ever adds a wait (a wrapper line is replaced, below). The parts let a build sit beside a
     dev server in one quoted string (the excludes drop a whole line). A failure making a set leaves the rest.
 
     A wrapper line (`unwrap`) is first replaced by its payload's lines, but only when it is the call's one kept piece: the

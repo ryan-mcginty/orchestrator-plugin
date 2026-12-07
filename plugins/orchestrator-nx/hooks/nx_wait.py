@@ -17,7 +17,8 @@ Which text "names nx" is decided by `orch-nx-lane names-nx` (one definition, in 
 command into pieces at `&&`, `||`, `;`, `|`, `&` and newlines, drops the lane-wrapped ones, and drops text that is data:
 a piece whose program is on a short list of programs whose arguments are data (`cat`, `echo`, `grep`, `git commit`...),
 heredoc bodies owned by such a program, and the `$(cat <<'EOF' ... EOF)` commit-message idiom. Kept text goes to
-`names-nx` unchanged, with copies beside it (lib/nxmatch.py `name_lines`) that only add matches. Anything that could
+`names-nx` with copies beside it (lib/nxmatch.py `name_lines`) that only add matches; a shell, ssh or subshell wrapper that
+is the call's one kept piece is first replaced by the command it runs, judged with the payload's `cwd`. Anything that could
 run Nx (an executor among the shell words, a file the call writes and then uses, or the first word of a
 substitution, a write to a file a tool runs by convention, a substitution, an option that names a program, an unterminated
 heredoc) makes the call match raw (the original text through `pieces`), and an exception in the passes falls back

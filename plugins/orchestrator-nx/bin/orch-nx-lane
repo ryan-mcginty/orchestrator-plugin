@@ -40,7 +40,10 @@
 #    one (a target with another name, `nx dev web`, or an option before serve, `nx --verbose serve web`). Exclude it.
 #  - The excludes read words, so a few builds started outside the lane are hidden: a word nx before serve or mcp
 #    anywhere (`nx test nx serve`), a `<x>:serve` word after a space (`--configuration a:serve`), and a second -t
-#    after the first (`-t serve -t lint`).
+#    after the first (`-t serve -t lint`). A wrapper (`bash -c`, `ssh`, a `( ... )` group) decides as the command it runs
+#    typed on its own, so each miss above is a miss inside a wrapper too; the exceptions keep the line's old decision
+#    (a payload that ends in a bare nx, a nesting more than four deep, a wrapper that is not the call's only piece, and
+#    a wrapper with a word outside its string that runs on this machine).
 #  - A node process that renames its title (process.title) is not seen.
 #  - A lock directory shared across users (uids) is not supported: keep ORCH_LANE_DIR per user, as the default is.
 #  - The lane tracks the command's pid, not its process tree. A grandchild of a killed command can outlive the lock,
