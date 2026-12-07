@@ -475,22 +475,42 @@ class SessionChoiceTests(World):
         self.assertIn("unknown-line", line)
         self.assertNotIn("activity=unknown", line)
 
-    def test_unproven_marker_two_files_is_ambiguous(self):
+    def test_unknown_markers_ended_holder_yields_to_the_live_one(self):
+        """With a terminal on the row, the rank separates the live holder from an ended earlier session, so an unknown
+        marker (a Claude Code that sends no `scratchpad_dir`) does not make a cleared seat ambiguous."""
+        self.seat("a")
+        self.state("S1", terminal="T-a", at=300, event="end", reason="clear", proc="gone", scratchpad=None,
+                   last="ended-line")
+        self.state("S2", terminal="T-a", at=100, scratchpad=None, last="live-line")
+        lines, _ = self.run_check()
+        line = self.line(lines, "a")
+        self.assertIn("live-line", line)
+        self.assertNotIn("ambiguous", line)
+
+    def test_unknown_markers_two_live_holders_same_second_is_ambiguous(self):
         self.seat("a")
         self.state("S1", terminal="T-a", at=100, scratchpad=None)
-        self.state("S2", terminal="T-a", at=200, scratchpad=None)
+        self.state("S2", terminal="T-a", at=100, scratchpad=None)
         lines, _ = self.run_check()
         self.assertIn("activity=ambiguous(2)", self.line(lines, "a"))
 
-    def test_mixed_marker_two_files_is_ambiguous(self):
+    def test_mixed_marker_with_a_terminal_is_ranked(self):
         self.seat("a")
-        self.state("S1", terminal="T-a", at=100, scratchpad=True, last="true-line")
-        self.state("S2", terminal="T-a", at=200, scratchpad=None)
+        self.state("S1", terminal="T-a", at=200, scratchpad=True, last="true-line")
+        self.state("S2", terminal="T-a", at=100, scratchpad=None, last="unknown-line")  # `at` is seconds ago
         lines, _ = self.run_check()
-        self.assertIn("activity=ambiguous(2)", self.line(lines, "a"))
-        self.state("S2", terminal="T-a", at=200, scratchpad=False)
+        self.assertIn("unknown-line", self.line(lines, "a"))
+        self.state("S2", terminal="T-a", at=100, scratchpad=False)  # a headless child is skipped before ranking
         lines, _ = self.run_check()
         self.assertIn("true-line", self.line(lines, "a"))
+
+    def test_unknown_marker_without_a_terminal_is_ambiguous(self):
+        """Only a worktree match: nothing ranks holder against ended, so an unknown marker stays ambiguous."""
+        info = self.seat("a", terminal=False)
+        self.state("S1", terminal=None, cwd=info["worktree"], at=100, scratchpad=None)
+        self.state("S2", terminal=None, cwd=info["worktree"], at=200, scratchpad=True)
+        lines, _ = self.run_check()
+        self.assertIn("activity=ambiguous(2)", self.line(lines, "a"))
 
     def test_no_terminal_cwd_fallback_two_files_ambiguous(self):
         info = self.seat("a", terminal=False)

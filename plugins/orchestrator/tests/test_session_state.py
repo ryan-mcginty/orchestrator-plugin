@@ -178,6 +178,18 @@ class RecordTests(StateCase):
         self.assertEqual(self.state()["marker"], {"scratchpad": None, "entrypoint": "cli"})
         self.assertIsNone(sessionstate.interactive(self.state()))
 
+    def test_marker_absent_key_with_any_sdk_entrypoint_is_headless(self):
+        for entry in ("sdk-cli", "sdk-ts", "sdk-py"):
+            with self.subTest(entry):
+                data = payload("SessionStart", source="startup")
+                del data["scratchpad_dir"]
+                sessionstate.record(self.dir, data, {"CLAUDE_CODE_ENTRYPOINT": entry}, T0, self.ps, ppid=500)
+                self.assertIs(sessionstate.interactive(self.state()), False)
+
+    def test_normalise_keeps_an_unknown_marker_unknown(self):
+        prior = {"marker": {"scratchpad": None, "entrypoint": "cli"}}
+        self.assertEqual(sessionstate._normalise(prior)["marker"], {"scratchpad": None, "entrypoint": "cli"})
+
     def test_marker_absent_key_and_entrypoint_is_unknown(self):
         data = payload("SessionStart", source="startup")
         del data["scratchpad_dir"]
