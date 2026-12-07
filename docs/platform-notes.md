@@ -466,22 +466,30 @@ not kept in this repo.
   `superset` is on its `PATH`; no plugin's `bin/` is (§ Nx wait hook). `CLAUDE_CONFIG_DIR` is not exported when it is
   unset.
 
-## The prose-ask log hook (Stop; what it relies on)
+## The prose-ask check hook (Stop; what it relies on)
 
-The core's `prose_ask.py` runs at `Stop` and only writes a local file. What it relies on, on Claude Code 2.1.337
-(the payload fields from the session-state hook's probe, § Hook inputs for the session-state hook):
+The core's `prose_ask.py` runs at `Stop`, calls a Haiku child process on a nominated turn and may print one
+`systemMessage`. What it relies on, on Claude Code 2.1.337 (the payload fields from the session-state hook's probe,
+§ Hook inputs for the session-state hook):
 
 - **The `Stop` payload** carries `session_id`, `hook_event_name`, `last_assistant_message` (the final text of the
   turn) and, on a second `Stop` of one turn after another hook continued it, `stop_hook_active: true`. A subagent's
   payload carries `agent_id`; the hook ignores it.
-- **The hook's output is nothing.** It prints no `systemMessage`, `additionalContext` or `decision`, so the turn
-  and the screen are untouched; its failure exits 0 and prints nothing. Two `Stop` hooks in one plugin run in
-  parallel: the log hook and the session-state hook do not wait for each other, so the log reads `prompt_at` (set at
-  the prompt, not at `Stop`) rather than anything the `Stop` event writes.
+- **The output is one `{"systemMessage": ...}` line on an ASK verdict, else nothing.** It never prints
+  `additionalContext` or `decision`; its failure exits 0 and prints nothing.
+- **The child process:** `claude -p --model haiku --tools "" --no-session-persistence --disable-slash-commands
+  --output-format json --setting-sources "" --settings '{"disableAllHooks":true}' --strict-mcp-config` with the
+  prompt on stdin. The alias `haiku` resolves to the current Haiku. The binary is `CLAUDE_CODE_EXECPATH`, else
+  `claude` on `PATH`. `--bare` is unusable (it never reads the OAuth login). With `disableAllHooks` and no setting
+  sources the child ran 0 hooks of a counter plugin; without the settings it ran 3 and saw `ORCH_PROSE_ASK_JUDGE`.
+- **Timeouts:** the judge's 10 seconds sit inside the hook's 20 (`hooks.json`).
+- **Two `Stop` hooks in one plugin run in parallel:** the check and the session-state hook do not wait for each other,
+  so the check reads `prompt_at` (set at the prompt, not at `Stop`) rather than anything the `Stop` event writes.
+  Not validated for a turn that began with no prompt, where the session-state hook moves `prompt_at` at that Stop.
 - **A question file's name keeps its creation stamp across every move** (§ The question tool's hooks), so "a
-  question was filed this turn" is read from names in all four folders, including a form answered inside the turn.
-- **Not validated:** whether a message typed mid-turn fires `UserPromptSubmit` and moves `prompt_at` (the log then
-  reads a later turn start). Nothing is rendered, so there is no interactive rendering to validate.
+  question was filed" is read from names in all four folders, including a form answered inside the turn.
+- **Not validated:** whether a message typed mid-turn fires `UserPromptSubmit` and moves `prompt_at`; how the line
+  renders and whether the wait shows to the partner (see the probe note in the PR).
 
 ## The sidebar's question mark and the app's attention dot (read)
 

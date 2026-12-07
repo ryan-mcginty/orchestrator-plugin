@@ -10,7 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import config, proseask, sessionstate
+from orchlib import config, proseask, questioncount, sessionstate
 
 FIX = os.path.join(HERE, "fixtures", "prose_ask")
 
@@ -143,20 +143,73 @@ class GateCase(unittest.TestCase):
         self.assertFalse(any(v for v in g.values()))
 
 
+JUDGED = {"verdict": "ASK", "latency_ms": 1200, "tokens": 900, "error": None}
+
+
 class LineCase(unittest.TestCase):
     def test_fire_line_cuts_unit_and_headers_and_keeps_nothing_else(self):
         rows = [{"id": "q-1", "created": "2026-12-07T00:00:00Z",
                  "question": {"header": "h" * 90, "question": "Which?", "options": []}} for _ in range(6)]
         text = "Intro. " + "The design is waiting on your approval " + "word " * 100 + "now."
-        line = proseask.fire_line(text, proseask.open_questions(rows), False, 0, "s")
-        self.assertEqual(sorted(line), ["family", "gates", "n_open", "open", "session", "t", "unit"])
+        opened = proseask.open_questions(rows)
+        found = proseask.candidate(text, opened, False)
+        line = proseask.fire_line(found, opened, JUDGED, 0, "s", "abc")
+        self.assertEqual(sorted(line), sorted(proseask.LINE_KEYS))
         self.assertLessEqual(len(line["unit"]), 200)
         self.assertEqual(len(line["open"]), 4)
         self.assertTrue(all(len(h) <= 60 for h in line["open"]))
-        self.assertEqual(line["n_open"], 6)
+        self.assertEqual((line["n_open"], line["id"], line["judge"], line["warned"]), (6, "abc", "ASK", True))
 
-    def test_no_gate_no_line(self):
-        self.assertIsNone(proseask.fire_line("All green.", [], False, 0, "s"))
+    def test_the_judge_field_reads_a_verdict_a_timeout_or_an_error(self):
+        found = proseask.candidate("The design is waiting on your approval.", [], False)
+        for judged, want, warned in ((dict(JUDGED, verdict="CUT"), "CUT", False), (dict(JUDGED, verdict="OK"), "OK", False),
+                                     ({"verdict": None, "latency_ms": 10000, "error": "timeout"}, "timeout", False),
+                                     ({"verdict": None, "latency_ms": None, "error": "exit"}, "error", False)):
+            line = proseask.fire_line(found, [], judged, 0, "s", "i")
+            self.assertEqual((line["judge"], line["warned"]), (want, warned))
+
+    def test_only_gate_Bq_nominates(self):
+        self.assertIsNone(proseask.candidate("All green.", [], False))
+        rows = [{"id": "q-1", "question": {"header": "Design approval", "question": "Approve?", "options": []}}]
+        self.assertIsNone(proseask.candidate("The design is waiting on your approval, see Design approval.",
+                                             proseask.open_questions(rows), False))  # an open question names it
+        self.assertEqual(proseask.candidate("Does this layout look right?", [], False)[1], "anyq")
+
+    def test_the_warning_is_one_line_naming_the_cut_sentence(self):
+        text = proseask.warning("x" * 500 + "\nsecond\x1b[31m line")
+        self.assertNotIn("\n", text)
+        self.assertNotIn("\x1b", text)
+        self.assertLess(len(text), 260)
+        self.assertIn("not in /orch-questions", text)
+
+
+class FiledSinceCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.records = self.tmp.name
+
+    def file_question(self, stamp, folder="open"):
+        directory = os.path.join(self.records, "questions", folder)
+        os.makedirs(directory, exist_ok=True)
+        open(os.path.join(directory, "q-%s.000000Z-1-abcd1234.json" % stamp), "w").close()
+
+    def test_unparseable_since_and_an_unlistable_records_folder_are_unknown_not_false(self):
+        self.assertIsNone(questioncount.filed_since(self.records, "garbage"))
+        self.assertIsNone(questioncount.filed_since(self.records, None))
+        self.assertIsNone(questioncount.filed_since(self.records, "2026-12-07T00:00:00Z"))  # no folder exists
+
+    def test_a_listed_folder_answers_true_or_false_and_strict_excludes_the_same_second(self):
+        self.file_question("20261207T000005", folder="answered")
+        self.assertIs(questioncount.filed_since(self.records, "2026-12-07T00:00:06Z"), False)
+        self.assertIs(questioncount.filed_since(self.records, "2026-12-07T00:00:05Z"), True)
+        self.assertIs(questioncount.filed_since(self.records, "2026-12-07T00:00:05Z", strict=True), False)
+        self.assertIs(questioncount.filed_since(self.records, "2026-12-07T00:00:04Z", strict=True), True)
+
+    def test_a_malformed_since_feeds_B2_as_null_through_the_gates(self):
+        os.makedirs(os.path.join(self.records, "questions", "open"))
+        filed = questioncount.filed_since(self.records, "not a time")
+        self.assertIsNone(proseask.gates("The design is waiting on your approval.", [], filed)["B2"])
 
 
 class ConfigCase(unittest.TestCase):

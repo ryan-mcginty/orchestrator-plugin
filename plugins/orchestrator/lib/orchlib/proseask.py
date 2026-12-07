@@ -9,33 +9,41 @@ measured rates, so change them together with a new measurement.
 """
 from __future__ import annotations
 
+import calendar
 import contextlib
 import fcntl
 import json
 import os
 import re
+import tempfile
 import time
+import uuid
 
-from orchlib import sessionstate
+from orchlib import proseaskjudge, sessionstate
 
 YOU = r"(?:your|you)"
 # "core": waiting on the partner, needs their approval, "tell me", direct questions to them.
 CORE = {
     "waiting_on_you": r"\b(?:waiting|waits?)\s+(?:for|on)\s+" + YOU + r"\b|^\W*(?:still\s+)?waiting on you\W*:",
-    "needs_your": r"\b(?:only\s+)?needs?\s+your\s+(?:ok|okay|approval|go|go-ahead|decision|answer|ruling|word|sign-?off|call|pick|review|merge)\b",
+    "needs_your": (r"\b(?:only\s+)?needs?\s+your\s+"
+                   r"(?:ok|okay|approval|go|go-ahead|decision|answer|ruling|word|sign-?off|call|pick|review|merge)\b"),
     "tell_me": r"\b(?:let me know|tell me (?:which|whether|if|when|what|how)|say the word)\b",
-    "direct_question": r"\b(?:should I|shall I|do you want|would you like|want me to|which (?:one|option) do you|what should I|is it ok(?:ay)? (?:to|if))\b[^?\n]{0,200}\?",
+    "direct_question": (r"\b(?:should I|shall I|do you want|would you like|want me to|which (?:one|option) do you"
+                        r"|what should I|is it ok(?:ay)? (?:to|if))\b[^?\n]{0,200}\?"),
     "once_you": r"\bonce you (?:approve|confirm|decide|say so|give the go|merge|restart|reply|answer)\b",
 }
 # "wide": shapes the core misses (awaiting, please <verb>, blocked on you, ready for your <noun>, a to-do for them).
 WIDE = {
     "awaiting_your": r"\bawait(?:s|ing)?\s+" + YOU + r"\b",
-    "please_verb": r"\bplease\s+(?:approve|confirm|merge|review|restart|run|check|decide|answer|pick|choose|reply|look|test|try|reload|type|paste|open)\b",
+    "please_verb": (r"\bplease\s+(?:approve|confirm|merge|review|restart|run|check|decide|answer|pick|choose|reply"
+                    r"|look|test|try|reload|type|paste|open)\b"),
     "blocked_on_you": r"\bblock(?:ed|s|ing)?\s+on\s+" + YOU + r"\b",
     "ready_for_your": r"\bready for your\s+(?:review|approval|ok|go|merge|look|eyes|call|decision|sign-?off|pass|test)\b",
     "your_call": r"\byour (?:call|pick|choice|decision)\s*[:?]|^\W*your (?:call|pick)\b",
     "could_you": r"\b(?:could|can|would|will) you\b[^?\n]{0,200}\?",
-    "you_need_to": r"\byou(?:'ll)? (?:need|have|want) to\s+(?:approve|confirm|merge|review|restart|run|check|decide|answer|pick|choose|reply|look|test|reload|type|paste|open|log|sign|install|set|re-?auth|click|grant|update)\b",
+    "you_need_to": (r"\byou(?:'ll)? (?:need|have|want) to\s+(?:approve|confirm|merge|review|restart|run|check|decide"
+                    r"|answer|pick|choose|reply|look|test|reload|type|paste|open|log|sign|install|set|re-?auth|click"
+                    r"|grant|update)\b"),
 }
 # "anyq": any unit that ends in a question mark (a brainstorm's clarifying question has no marker words).
 ANYQ = {"any_question": r"\?\W*$"}
@@ -46,7 +54,8 @@ WITH_ANYQ = ("core", "wide", "anyq")
 
 NEG = re.compile(r"\b(?:nothing|no|not|none|never|without|neither|nor)\b|n't\b", re.I)
 PAST_GOV = re.compile(r"\b(?:was|were|had been|wasn't|weren't)\s+(?:still\s+|also\s+)?$", re.I)  # right before the match
-PAST_CL = re.compile(r"\b(?:earlier|already answered|you answered|you said|you gave|you chose|you picked|answered)\b", re.I)
+PAST_CL = re.compile(
+    r"\b(?:earlier|already answered|you answered|you said|you gave|you chose|you picked|answered)\b", re.I)
 COND_CL = re.compile(r"\b(?:if|when|after|once)\b.*\bI(?:'ll| will)\b", re.I)
 CLAUSE_SPLIT = re.compile(r";|:\s|, but\b|\band\b|\s[—–-]{1,2}\s", re.I)
 FENCE = re.compile(r"```.*?```", re.S)
@@ -76,8 +85,9 @@ def _str(value):
 
 
 def open_questions(rows):
-    """The open-question facts the excusal needs, from `questions._list` rows: id, header and a bag of the content
-    words of the header, text, options and context. Rows that are unreadable or not objects are skipped."""
+    """The open-question facts from `questions._list` rows: id, header, text, option labels (the judge reads these)
+    and a bag of the content words of the header, text, options and context (the excusal reads this). Rows that are
+    unreadable or not objects are skipped."""
     out = []
     for row in rows or []:
         if not isinstance(row, dict) or row.get("unreadable") or not isinstance(row.get("question"), dict):
@@ -86,7 +96,8 @@ def open_questions(rows):
         opts = " ".join("%s %s" % (_str(o.get("label")), _str(o.get("description")))
                         for o in q.get("options") or [] if isinstance(o, dict))
         header = _str(q.get("header"))
-        out.append({"id": _str(row.get("id")), "header": header,
+        labels = [_str(o.get("label")) for o in q.get("options") or [] if isinstance(o, dict)]
+        out.append({"id": _str(row.get("id")), "header": header, "text": _str(q.get("question")), "options": labels,
                     "bag": words(" ".join([header, _str(q.get("question")), opts, _str(row.get("context"))]))})
     return out
 
@@ -211,27 +222,53 @@ MAX_UNIT = 200
 MAX_OPEN_LISTED = 4
 MAX_TEXT = 20000  # characters of the message's tail the detector reads: bounds the patterns' cost
 GATE_ORDER = ("A", "B", "B2", "Aq", "Bq", "B2q")
-LINE_KEYS = ("t", "session", "gates", "family", "unit", "open", "n_open")
+LINE_KEYS = ("t", "id", "session", "gates", "family", "unit", "open", "n_open", "judge", "latency_ms", "warned")
+OUTCOME_KEYS = ("t", "outcome_of", "filed", "stops")
+PENDING_NAME = "pending.json"
+OUTCOME_STOPS = 3  # a fire's outcome is final at its third later Stop in the session...
+OUTCOME_SECONDS = 30 * 60  # ...or after 30 minutes, whichever comes first
+MAX_PENDING = 20  # fires awaited per session
+WARN_UNIT = 120
+HOOK_TIMEOUT = 20  # hooks.json: the judge's wait (proseaskjudge.TIMEOUT_SECONDS) plus the lock waits and file work
 
 
 def _cut(text, limit):
     return sessionstate.sanitise(re.sub(r"\s+", " ", text).strip(), limit)
 
 
-def fire_line(text, opened, filed, now, session):
-    """The log line for this final message, or None when no gate fires. Keys are exactly `LINE_KEYS`: `t`, `session`,
-    `gates` (all six gates, each true, false or null when unknowable), `family` and `unit` of one unit (the first
-    unexcused ask unit, else the first), `open` (up to four open headers, each cut to 60 characters) and `n_open`.
-    Text is cut after control and escape characters are removed. Nothing else of the message is kept."""
+def _iso(now):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+
+
+def candidate(text, opened, filed):
+    """(gates, family, unit) for a turn the pre-filter nominates (gate Bq: an ask, of the wide net, that no open
+    question names), else None. `unit` is the first unexcused ask unit."""
     fired = gates(text, opened, filed)
-    if not any(fired[g] for g in GATE_ORDER):
+    if not fired["Bq"]:
         return None
-    asks = detect(text, WITH_ANYQ)
-    pick = next((a for a in asks if not excused(a[1], opened)), asks[0] if asks else None)
-    return {"t": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "session": session,
-            "gates": {g: fired[g] for g in GATE_ORDER}, "family": pick[0].split(":")[0] if pick else None,
-            "unit": _cut(pick[1], MAX_UNIT) if pick else "",
-            "open": [_cut(q["header"], MAX_HEADER) for q in opened[:MAX_OPEN_LISTED]], "n_open": len(opened)}
+    pick = next(a for a in detect(text, WITH_ANYQ) if not excused(a[1], opened))
+    return fired, pick[0].split(":")[0], pick[1]
+
+
+def fire_line(found, opened, judged, now, session, fire_id):
+    """The log line for a nominated turn: `found` from `candidate`, `judged` from `proseaskjudge.run`. Keys are exactly
+    `LINE_KEYS`: `t`, `id`, `session`, `gates` (all six, each true, false or null when unknowable), `family` and `unit`
+    (cut to 200 characters), `open` (up to four open headers, each cut to 60) and `n_open`, then the judge's `judge`
+    (ASK, CUT, OK, error or timeout), `latency_ms` and `warned`. Text is cut after control and escape characters are
+    removed. Nothing else of the message is kept."""
+    fired, family, unit = found
+    verdict = judged["verdict"]
+    return {"t": _iso(now), "id": fire_id, "session": session, "gates": {g: fired[g] for g in GATE_ORDER},
+            "family": family, "unit": _cut(unit, MAX_UNIT),
+            "open": [_cut(q["header"], MAX_HEADER) for q in opened[:MAX_OPEN_LISTED]], "n_open": len(opened),
+            "judge": verdict or ("timeout" if judged["error"] == "timeout" else "error"),
+            "latency_ms": judged["latency_ms"], "warned": verdict == "ASK"}
+
+
+def warning(unit):
+    """The one line the partner sees on an ASK verdict."""
+    return ('Prose-ask check: "%s" asks you for something, but no open question names it, so it is not in '
+            '/orch-questions.' % _cut(unit, WARN_UNIT))
 
 
 @contextlib.contextmanager
@@ -268,6 +305,8 @@ def _due(path, now):
             first = fh.readline()
     except OSError:
         return False
+    if not first:
+        return False  # an empty file (everything expired) has nothing to drop
     stamp = _stamp(first)
     return stamp is None or stamp < time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - KEEP_SECONDS))
 
@@ -287,14 +326,21 @@ def _prune_locked(path, now):
         os.unlink(tmp)
     except OSError:
         pass
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | sessionstate.NOFOLLOW, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.writelines(kept)
-    os.replace(tmp, path)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | sessionstate.NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.writelines(kept)
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)  # gone after a successful replace; removes the leftover of a failed write
+        except OSError:
+            pass
 
 
 def prune_log(data_dir, now):
-    """Drop log lines older than 14 days. Costs one file open and one line read when nothing is due."""
+    """Drop log lines older than 14 days (a line with no valid `t` counts as old). Costs one file open and one line
+    read when nothing is due."""
     directory = os.path.join(data_dir, LOG_DIR)
     path = os.path.join(directory, LOG_NAME)
     if not _due(path, now) or not sessionstate.safe_dir(directory):
@@ -304,53 +350,154 @@ def prune_log(data_dir, now):
             _prune_locked(path, now)
 
 
+def _append(directory, line):
+    """Append one JSON line to the log; the caller holds the lock. The file is 0600 on every write."""
+    fd = os.open(os.path.join(directory, LOG_NAME), os.O_WRONLY | os.O_APPEND | os.O_CREAT | sessionstate.NOFOLLOW,
+                 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        os.write(fd, (json.dumps(line, ensure_ascii=False) + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
+
+
 def log_fire(data_dir, line, now):
     """Append `line` to the fire log: the directory 0700 (a symlink or another user's directory is refused), the file
     0600 on every write, the append one `write` under the lock. The prune is `prune_log`'s, run before this."""
     directory = os.path.join(data_dir, LOG_DIR)
     if not sessionstate.safe_dir(directory):
         return
-    path = os.path.join(directory, LOG_NAME)
+    with _locked(directory) as held:
+        if held:
+            _append(directory, line)
+
+
+def _read_pending(directory):
+    """{session: [{id, t, stops}]} from the pending file, {} when it is missing or not that shape."""
+    try:
+        with open(os.path.join(directory, PENDING_NAME), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out = {}
+    for session, fires in data.items():
+        rows = [f for f in fires if isinstance(f, dict) and isinstance(f.get("id"), str) and _stamp(json.dumps(f))
+                and isinstance(f.get("stops"), int)] if isinstance(fires, list) else []
+        if rows:
+            out[session] = rows
+    return out
+
+
+def _write_pending(directory, pending, now):
+    cutoff = _iso(now - KEEP_SECONDS)
+    pending = {s: [f for f in fires if f["t"] >= cutoff] for s, fires in pending.items()}
+    path = os.path.join(directory, PENDING_NAME)
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | sessionstate.NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({s: f for s, f in pending.items() if f}, fh)
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def await_outcome(data_dir, session, fire_id, now):
+    """Record that fire `fire_id` of `session` awaits its outcome (`settle`), at most `MAX_PENDING` per session."""
+    directory = os.path.join(data_dir, LOG_DIR)
+    if not sessionstate.safe_dir(directory):
+        return
+    with _locked(directory) as held:
+        if held:
+            pending = _read_pending(directory)
+            fires = pending.setdefault(session, [])
+            fires.append({"id": fire_id, "t": _iso(now), "stops": 0})
+            pending[session] = fires[-MAX_PENDING:]
+            _write_pending(directory, pending, now)
+
+
+def settle(data_dir, records, session, now):
+    """At a Stop of `session`: count it for each fire still awaiting its outcome and, for a fire whose question was
+    filed strictly after it, or that reached `OUTCOME_STOPS` later Stops or `OUTCOME_SECONDS`, append
+    `{t, outcome_of, filed, stops}` to the log and forget it. Reads no lock when nothing awaits this session."""
+    from orchlib import questioncount
+
+    directory = os.path.join(data_dir, LOG_DIR)
+    if session not in _read_pending(directory):
+        return
     with _locked(directory) as held:
         if not held:
             return
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | sessionstate.NOFOLLOW, 0o600)
-        try:
-            os.fchmod(fd, 0o600)
-            os.write(fd, (json.dumps(line, ensure_ascii=False) + "\n").encode("utf-8"))
-        finally:
-            os.close(fd)
+        pending = _read_pending(directory)
+        keep = []
+        for fire in pending.get(session, []):
+            fire["stops"] += 1
+            began = calendar.timegm(time.strptime(fire["t"], "%Y-%m-%dT%H:%M:%SZ"))
+            filed = questioncount.filed_since(records, fire["t"], strict=True)
+            if filed or fire["stops"] >= OUTCOME_STOPS or now - began >= OUTCOME_SECONDS:
+                _append(directory, {"t": _iso(now), "outcome_of": fire["id"], "filed": filed is True,
+                                    "stops": fire["stops"]})
+            else:
+                keep.append(fire)
+        pending[session] = keep
+        _write_pending(directory, pending, now)
 
 
-def decide(env, payload, now, data_dir, manifest_path):
-    """Log a fire for this Stop payload when it is the orchestrator pane's and a gate fires; return the line written,
-    else None. Reads in the cheapest-first order and stops at the first "no": the payload, the option, the pane
-    (`questioncount.here_records`), the prune, the detector, then the open questions. Writes only the log.
+def _judge(text, opened, env, judge):
+    with tempfile.TemporaryDirectory() as scratch:
+        return judge(proseaskjudge.build_prompt(text, opened), env, scratch)
 
-    "Filed this turn" is a question file stamped at or after the turn's start (`prompt_at`); it is unknown (B2 and B2q
-    are null) with no readable `prompt_at`, and on a second Stop of one turn (`stop_hook_active`), where another Stop
-    hook's timing can move `prompt_at`."""
+
+def decide(env, payload, now, data_dir, manifest_path, judge=proseaskjudge.run):
+    """Handle this Stop payload in the orchestrator pane. Returns `(line, warning)`: the fire line logged (None when the
+    turn is not nominated or the log could not be written) and the partner-visible text (None unless the judge said
+    ASK). Reads in the cheapest-first order and stops at the first "no": the payload, the option, the pane
+    (`questioncount.here_records`), the prune, the outcomes of earlier fires (`settle`), the detector, the open
+    questions, then the judge (a child process, at most `proseaskjudge.TIMEOUT_SECONDS`).
+
+    "Filed this turn" (B2, B2q) is a question file stamped at or after the turn's start (`prompt_at`); it is unknown
+    (null) with no readable `prompt_at` and on a second Stop of one turn (`stop_hook_active`). It is also unreliable
+    for a turn that began with no prompt, where the session-state hook moves `prompt_at` at that Stop in parallel;
+    the outcome metric does not use it."""
     from orchlib import config, questioncount, questions
 
     if not isinstance(payload, dict) or payload.get("hook_event_name") != "Stop" or payload.get("agent_id"):
-        return None
+        return None, None
     session, text = payload.get("session_id"), payload.get("last_assistant_message")
-    if not isinstance(session, str) or not isinstance(text, str) or not text.strip():
-        return None
+    if not isinstance(session, str):
+        return None, None
     if not config.prose_ask_enabled(env, manifest_path):
-        return None
+        return None, None
     records = questioncount.here_records(env, session)
     if records is None:
-        return None
-    prune_log(data_dir, now)
+        return None, None
+    try:
+        prune_log(data_dir, now)
+        settle(data_dir, records, session, now)
+    except (OSError, ValueError):
+        pass  # a log that cannot be pruned or settled must not stop the line being written
+    if not isinstance(text, str) or not text.strip():
+        return None, None
     text = text[-MAX_TEXT:]
     if not detect(text, WITH_ANYQ):
-        return None
+        return None, None
     opened = open_questions(questions.read_open(records))
     began = sessionstate.prompt_at(data_dir, session)
-    filed = None if began is None or payload.get("stop_hook_active") is True else questioncount.filed_since(records, began)
-    line = fire_line(text, opened, filed, now, session)
-    if line is None:
-        return None
-    log_fire(data_dir, line, now)
-    return line
+    second_stop = payload.get("stop_hook_active") is True
+    filed = None if began is None or second_stop else questioncount.filed_since(records, began)
+    found = candidate(text, opened, filed)
+    if found is None:
+        return None, None
+    judged = _judge(text, opened, env, judge)
+    line = fire_line(found, opened, judged, now, session, uuid.uuid4().hex[:12])
+    try:
+        log_fire(data_dir, line, now)
+        await_outcome(data_dir, session, line["id"], now)
+    except OSError:
+        return None, None
+    return line, (warning(found[2]) if line["warned"] else None)

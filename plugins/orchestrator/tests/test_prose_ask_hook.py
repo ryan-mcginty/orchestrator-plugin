@@ -1,6 +1,7 @@
-"""Tests for the prose-ask log hook (`hooks/prose_ask.py`) run as a subprocess with the Stop payload Claude Code sends
+"""Tests for the prose-ask hook (`hooks/prose_ask.py`) run as a subprocess with the Stop payload Claude Code sends
 (probed: `session_id`, `hook_event_name`, `last_assistant_message`, `prompt_id`, `stop_hook_active`; a subagent's
-payload also carries `agent_id`). The hook only logs: stdout and stderr stay empty on every path and the exit is 0.
+payload also carries `agent_id`). The exit is 0 and stderr empty on every path; stdout is empty except for the one
+`systemMessage` line of an ASK verdict. The judge is a fake `claude` script (`CLAUDE_CODE_EXECPATH`).
 
 HOME and CLAUDE_CONFIG_DIR point into a scratch dir; CLAUDE_PLUGIN_DATA holds the log; PATH holds only python3.
 """
@@ -19,8 +20,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
 HOOK = os.path.join(PLUGIN, "hooks", "prose_ask.py")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
+sys.path.insert(0, HERE)
 
-from orchlib import address, proseask, questions
+from orchlib import address, proseask, proseaskjudge, questions
+from fakeclaude import FAKE
 
 SESSION = "sess-1"
 ASK = "The release design is still waiting for your approval."
@@ -50,19 +53,43 @@ class HookCase(unittest.TestCase):
         address.set_state(self.records, "tok", 0, "online", name="orch-01", session=SESSION)
         self.log = os.path.join(self.data, "prose-ask", "fires.jsonl")
 
-    def run_hook(self, data, env=None, hook=HOOK):
+    def run_hook(self, data, env=None, hook=HOOK, stdout=""):
+        """Run the hook; its stdout must equal `stdout` (empty unless a warning is expected) and is returned."""
         stdin = data if isinstance(data, str) else json.dumps(data)
         proc = subprocess.run([sys.executable, hook], input=stdin, capture_output=True, text=True, timeout=60,
                               env=env or self.env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(proc.stdout, "")
         self.assertEqual(proc.stderr, "")
+        if stdout is not None:
+            self.assertEqual(proc.stdout, stdout)
+        return proc.stdout
 
-    def lines(self):
+    def judge(self, mode):
+        """Install a fake `claude` that answers `mode` (a verdict word, `sleep`, `fail` or `garbage`)."""
+        self.fake = os.path.join(self.tmp, "fake")
+        os.makedirs(self.fake, exist_ok=True)
+        path = os.path.join(self.fake, "claude")
+        with open(path, "w") as fh:
+            fh.write(FAKE)
+        os.chmod(path, 0o755)
+        with open(os.path.join(self.fake, "mode"), "w") as fh:
+            fh.write(mode)
+        self.env["CLAUDE_CODE_EXECPATH"] = path
+
+    def judge_called(self):
+        return os.path.exists(os.path.join(self.fake, "seen.json"))
+
+    def rows(self):
         if not os.path.exists(self.log):
             return []
         with open(self.log, encoding="utf-8") as fh:
             return [json.loads(ln) for ln in fh if ln.strip()]
+
+    def lines(self):
+        return [r for r in self.rows() if "outcome_of" not in r]
+
+    def outcomes(self):
+        return [r for r in self.rows() if "outcome_of" in r]
 
     def open_question(self, header, text="Which way?"):
         item = {"question": text, "header": header, "multiSelect": False,
@@ -192,6 +219,9 @@ class FireCase(HookCase):
         self.run_hook(stop())
         self.assertLess(time.time() - began, 12)
         self.assertNoLine()
+        fcntl.flock(fd, fcntl.LOCK_UN)  # control: the same setup writes a line once the lock is free
+        self.run_hook(stop())
+        self.assertEqual(len(self.lines()), 1)
 
     def test_concurrent_stops_each_leave_one_line_and_the_prune_loses_none(self):
         os.makedirs(os.path.dirname(self.log))
@@ -250,6 +280,165 @@ class FireCase(HookCase):
         os.symlink(target, os.path.join(self.data, "prose-ask"))
         self.run_hook(stop())
         self.assertEqual(os.listdir(target), [])
+        os.unlink(os.path.join(self.data, "prose-ask"))  # control: without the symlink the same stop writes a line
+        self.run_hook(stop())
+        self.assertEqual(len(self.lines()), 1)
+
+
+def warning_of(out):
+    return json.loads(out)
+
+
+class JudgeCase(HookCase):
+    def test_an_ask_verdict_prints_one_system_message_line_and_nothing_else(self):
+        self.judge("ASK")
+        out = self.run_hook(stop(), stdout=None)
+        self.assertEqual(out.count("\n"), 1)
+        self.assertEqual(list(warning_of(out)), ["systemMessage"])  # no additionalContext, no decision, no block
+        self.assertIn("waiting for your approval", warning_of(out)["systemMessage"])
+        (line,) = self.lines()
+        self.assertEqual((line["judge"], line["warned"]), ("ASK", True))
+        self.assertIsInstance(line["latency_ms"], int)
+        self.assertRegex(line["id"], r"^[0-9a-f]{12}$")
+
+    def test_a_cut_or_ok_verdict_logs_without_warning(self):
+        for verdict in ("CUT", "OK"):
+            self.judge(verdict)
+            self.run_hook(stop(session=SESSION))
+        self.assertEqual([(ln["judge"], ln["warned"]) for ln in self.lines()], [("CUT", False), ("OK", False)])
+
+    def test_a_failed_garbled_or_missing_judge_is_an_error_with_no_warning(self):
+        for mode in ("fail", "garbage", "maybe"):
+            self.judge(mode)
+            self.run_hook(stop())
+        self.assertEqual([(ln["judge"], ln["warned"]) for ln in self.lines()], [("error", False)] * 3)
+        del self.env["CLAUDE_CODE_EXECPATH"]
+        self.run_hook(stop())  # no binary at all
+        self.assertEqual(self.lines()[-1]["judge"], "error")
+
+    def test_a_slow_judge_times_out_inside_the_hook_timeout_with_no_warning(self):
+        self.judge("sleep")
+        began = time.time()
+        self.run_hook(stop())
+        self.assertLess(time.time() - began, proseask.HOOK_TIMEOUT)
+        (line,) = self.lines()
+        self.assertEqual((line["judge"], line["warned"]), ("timeout", False))
+        self.assertGreaterEqual(line["latency_ms"], proseaskjudge.TIMEOUT_SECONDS * 1000 - 500)
+
+    def test_the_judge_child_never_starts_a_judge(self):
+        self.judge("ASK")
+        self.env[proseaskjudge.CHILD_ENV] = "1"
+        self.run_hook(stop())
+        self.assertNoLine()
+        self.assertFalse(self.judge_called())
+
+    def test_the_hook_timeout_exceeds_the_judge_timeout(self):
+        with open(os.path.join(PLUGIN, "hooks", "hooks.json")) as fh:
+            hooks = json.load(fh)["hooks"]["Stop"]
+        (entry,) = [h for grp in hooks for h in grp["hooks"] if h["args"][0].endswith("prose_ask.py")]
+        self.assertEqual(entry["timeout"], proseask.HOOK_TIMEOUT)
+        self.assertGreater(entry["timeout"], proseaskjudge.TIMEOUT_SECONDS + 5)
+
+    def test_the_judge_is_not_called_for_an_unnominated_named_or_disabled_turn(self):
+        self.judge("ASK")
+        self.run_hook(stop("All checks are green and the slice is merged."))
+        self.open_question("Release")
+        self.run_hook(stop())  # names the open question's header
+        self.assertFalse(self.judge_called())
+        env = dict(self.env, CLAUDE_PLUGIN_OPTION_PROSE_ASK_CHECK="false")
+        self.run_hook(stop("Waiting on your merge of an unrelated thing."), env=env)
+        self.assertFalse(self.judge_called())
+
+    def test_the_judge_reads_the_open_questions_and_the_message(self):
+        self.judge("OK")
+        self.open_question("Merge order", text="Which PR goes first?")
+        self.run_hook(stop(ASK))
+        with open(os.path.join(self.fake, "seen.json")) as fh:
+            seen = json.load(fh)
+        self.assertIn("Merge order: Which PR goes first? [A; B]", seen["stdin"])
+        self.assertIn(ASK, seen["stdin"])
+        self.assertEqual(seen["marker"], "1")
+
+
+class OutcomeCase(HookCase):
+    PLAIN = "All checks are green and the slice is merged."
+
+    def pending(self):
+        with open(os.path.join(os.path.dirname(self.log), proseask.PENDING_NAME)) as fh:
+            return json.load(fh)
+
+    def test_a_question_filed_after_the_fire_settles_it_at_the_next_stop_warned_or_not(self):
+        for verdict in ("ASK", "OK"):
+            self.judge(verdict)
+            self.run_hook(stop(session=SESSION), stdout=None)
+            time.sleep(1.1)  # stamps have a one-second grain; the question must be strictly after the fire
+            self.open_question("Other " + verdict)
+            self.run_hook(stop(self.PLAIN))
+        fires = self.lines()
+        self.assertEqual([(o["outcome_of"], o["filed"], o["stops"]) for o in self.outcomes()],
+                         [(fires[0]["id"], True, 1), (fires[1]["id"], True, 1)])
+        self.assertEqual([ln["warned"] for ln in fires], [True, False])  # the unwarned fire is scored too
+        self.assertEqual(set(self.outcomes()[0]), set(proseask.OUTCOME_KEYS))
+
+    def test_a_question_filed_before_the_fire_does_not_count(self):
+        self.judge("OK")
+        self.open_question("Before")
+        self.run_hook(stop(ASK + " Tell me which."))
+        self.run_hook(stop(self.PLAIN))
+        self.run_hook(stop(self.PLAIN))
+        self.run_hook(stop(self.PLAIN))
+        self.assertEqual([(o["filed"], o["stops"]) for o in self.outcomes()], [(False, 3)])
+
+    def test_an_unfiled_fire_settles_false_at_the_third_later_stop(self):
+        self.judge("OK")
+        self.run_hook(stop())
+        for n in (1, 2):
+            self.run_hook(stop(self.PLAIN))
+            self.assertEqual(self.outcomes(), [], n)
+        self.run_hook(stop(self.PLAIN))
+        (out,) = self.outcomes()
+        self.assertEqual((out["filed"], out["stops"], out["outcome_of"]), (False, 3, self.lines()[0]["id"]))
+        self.run_hook(stop(self.PLAIN))
+        self.assertEqual(len(self.outcomes()), 1)  # settled once
+
+    def test_an_unfiled_fire_settles_after_thirty_minutes(self):
+        self.judge("OK")
+        self.run_hook(stop())
+        pending = self.pending()
+        old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 31 * 60))
+        pending[SESSION][0]["t"] = old
+        with open(os.path.join(os.path.dirname(self.log), proseask.PENDING_NAME), "w") as fh:
+            json.dump(pending, fh)
+        self.run_hook(stop(self.PLAIN))
+        (out,) = self.outcomes()
+        self.assertEqual((out["filed"], out["stops"]), (False, 1))
+
+    def test_another_sessions_stop_settles_nothing(self):
+        self.judge("OK")
+        self.run_hook(stop())
+        for _ in range(4):  # no address names sess-2, so these Stops are not this pane's
+            self.run_hook(stop(self.PLAIN, session="sess-2"))
+        self.assertEqual(self.outcomes(), [])
+
+    def test_two_fires_are_settled_each_by_its_own_id(self):
+        self.judge("OK")
+        self.run_hook(stop())
+        self.run_hook(stop())  # settles nothing yet: stops=1 for the first
+        first, second = self.lines()
+        self.assertNotEqual(first["id"], second["id"])
+        self.run_hook(stop(self.PLAIN))
+        self.run_hook(stop(self.PLAIN))
+        self.assertEqual([o["outcome_of"] for o in self.outcomes()][:1], [first["id"]])
+
+    def test_the_pending_file_is_private_and_pruned_by_age(self):
+        self.judge("OK")
+        self.run_hook(stop())
+        path = os.path.join(os.path.dirname(self.log), proseask.PENDING_NAME)
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        with open(path, "w") as fh:
+            json.dump({"gone": [{"id": "x", "t": "2000-01-01T00:00:00Z", "stops": 0}]}, fh)
+        self.run_hook(stop())
+        self.assertNotIn("gone", self.pending())
 
 
 class SilentCase(HookCase):
