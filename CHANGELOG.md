@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.5.0 (2026-12-07)
+
+### Features
+
+- warn when an orchestrator turn asks the partner for something no open question names ([ba0cee7](https://github.com/ryan-mcginty/orchestrator-plugin/commit/ba0cee7fa7d95725eb9c01c92b38b11687224f32))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.4.0...v1.5.0
+
 ## 1.4.0 (2026-12-07)
 
 ### Features
