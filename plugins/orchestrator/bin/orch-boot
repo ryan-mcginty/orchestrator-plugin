@@ -10,8 +10,8 @@ goes to stdout, one item per line; the token is printed once, in line 1, and onl
 line under a row says what to do with it. On a closed address it stops (exit 3) and goes online only with
 `--reopen`, which is the partner's call.
 
-When `previous:` is online with the same name and ref but another session id, a `->` line after it says the name may be the
-pre-clear one (ListAgents can lag a `/clear`) and prints the `orch-inbox address rename` form.
+When `previous:` is online with the same name and ref but another session id, a `->` line after it says the name may
+be the pre-clear one (ListAgents can lag a `/clear`) and prints the `orch-inbox address rename` form.
 
 After the `previous:` lines it prints one standalone `->` line (not indented: it belongs to no row) naming the workspace
 backend's own-workspace step, when the backend's adapter skill is installed at user scope; the generic wording when the

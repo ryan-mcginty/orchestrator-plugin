@@ -359,8 +359,8 @@ def interactive(state):
 
     Probed rule (Claude Code 2.1.335): `scratchpad_dir` is in the stdin of every interactive event and of no
     headless one, and the headless runs carry the print-mode entrypoint. A later version omits `scratchpad_dir` from
-    interactive sessions, so `record` marks a session headless only on the print-mode entrypoint and otherwise leaves
-    it unknown.
+    interactive sessions, so `record` marks a session headless only on an `sdk-*` (print-mode) entrypoint and
+    otherwise leaves it unknown.
     """
     marker = state.get("marker") if isinstance(state, dict) else None
     if not isinstance(marker, dict) or not isinstance(marker.get("scratchpad"), bool):
