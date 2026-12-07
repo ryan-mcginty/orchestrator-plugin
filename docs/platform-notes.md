@@ -466,6 +466,34 @@ not kept in this repo.
   `superset` is on its `PATH`; no plugin's `bin/` is (§ Nx wait hook). `CLAUDE_CONFIG_DIR` is not exported when it is
   unset.
 
+## The prose-ask check hook (Stop; what it relies on)
+
+The core's `prose_ask.py` runs at `Stop`, calls a Haiku child process on a nominated turn and may print one
+`systemMessage`. What it relies on, on Claude Code 2.1.337 (the payload fields from the session-state hook's probe,
+§ Hook inputs for the session-state hook):
+
+- **The `Stop` payload** carries `session_id`, `hook_event_name`, `last_assistant_message` (the final text of the
+  turn) and, on a second `Stop` of one turn after another hook continued it, `stop_hook_active: true`. A subagent's
+  payload carries `agent_id`; the hook ignores it.
+- **The output is one `{"systemMessage": ...}` line on an ASK verdict, else nothing.** It never prints
+  `additionalContext` or `decision`; its failure exits 0 and prints nothing.
+- **The child process:** `claude -p --model haiku --tools "" --no-session-persistence --disable-slash-commands
+  --output-format json --setting-sources "" --settings '{"disableAllHooks":true}' --strict-mcp-config` with the
+  prompt on stdin. The alias `haiku` resolves to the current Haiku. The binary is `CLAUDE_CODE_EXECPATH`, else
+  `claude` on `PATH`. `--bare` is unusable (it never reads the OAuth login). With `disableAllHooks` and no setting
+  sources the child ran 0 hooks of a counter plugin; without the settings it ran 3 and saw `ORCH_PROSE_ASK_JUDGE`.
+- **Timeouts:** the judge's 10 seconds sit inside the hook's 20 (`hooks.json`).
+- **The wait is visible (probed, interactive):** a Stop hook that sleeps 5 s shows "(running Stop hook · Ns)" and a spinner under the reply, and its `systemMessage` renders when it returns. Not measured: whether a prompt typed during the hook is held.
+- **Two `Stop` hooks in one plugin run in parallel:** the check and the session-state hook do not wait for each other,
+  so the check reads `prompt_at` (set at the prompt, not at `Stop`) rather than anything the `Stop` event writes.
+  Not validated for a turn that began with no prompt, where the session-state hook moves `prompt_at` at that Stop.
+- **A question file's name keeps its creation stamp across every move** (§ The question tool's hooks), so "a
+  question was filed" is read from names in all four folders, including a form answered inside the turn.
+- **Not validated:** a run through a real session's Stop (the judge was run through its module and the hook through
+  a fake `claude`; the hook itself was run once against the real binary, see the PR); that `CLAUDE_CODE_EXECPATH` is
+  in a hook's environment (the hook falls back to `claude` on `PATH`); whether a message typed mid-turn fires `UserPromptSubmit` and moves `prompt_at`; whether a prompt typed
+  during the hook is held.
+
 ## The sidebar's question mark and the app's attention dot (read)
 
 Superset.app 2.0.14, CLI 2.0.14, Claude Code 2.1.337. Read in the app's bundled code, not seen, except where marked.

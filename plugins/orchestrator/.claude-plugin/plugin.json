@@ -25,6 +25,12 @@
       "title": "Context-seam warning on",
       "description": "Turn the context-seam warning hook on or off.",
       "default": true
+    },
+    "prose_ask_check": {
+      "type": "boolean",
+      "title": "Prose-ask check on",
+      "description": "In an orchestrator session, when a turn's final message looks like it asks you for something no open question names, call Haiku (a claude -p child process, sent the message's last 6000 characters and the open questions) to judge it and, if it is an ask, show you one warning line. Each such turn is logged to prose-ask/fires.jsonl in the plugin data folder for 14 days (up to 200 characters of the sentence and up to four open question headers). Pending scores are in prose-ask/pending.json. Off: the hook does nothing; delete the folder to clear it.",
+      "default": true
     }
   }
 }

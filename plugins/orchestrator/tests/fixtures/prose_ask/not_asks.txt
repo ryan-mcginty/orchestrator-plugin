@@ -1,0 +1,8 @@
+# Sentences no family may flag.
+Nothing is waiting on you.
+It was waiting on your approval until you gave it.
+Your earlier answer was waiting on your restart.
+The build finished and all checks are green.
+I merged the slice and archived the workspace.
+No approval is needed for this one.
+The seat is waiting for CI.

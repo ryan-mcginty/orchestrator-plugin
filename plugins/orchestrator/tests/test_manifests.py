@@ -73,7 +73,8 @@ class ManifestTests(unittest.TestCase):
 
     def test_core_user_config(self):
         cfg = load(plugin_json("orchestrator"))["userConfig"]
-        self.assertEqual(sorted(cfg), ["seam_hard", "seam_soft", "seam_warn_enabled"])
+        self.assertEqual(sorted(cfg), ["prose_ask_check", "seam_hard", "seam_soft", "seam_warn_enabled"])
+        self.assertEqual((cfg["prose_ask_check"]["type"], cfg["prose_ask_check"]["default"]), ("boolean", True))
         self.assertEqual((cfg["seam_soft"]["type"], cfg["seam_soft"]["default"]), ("number", int(SOFT)))
         self.assertEqual((cfg["seam_hard"]["type"], cfg["seam_hard"]["default"]), ("number", int(HARD)))
         self.assertEqual(
@@ -89,7 +90,7 @@ class ManifestTests(unittest.TestCase):
             names = [d if isinstance(d, str) else d.get("name") for d in deps]
             self.assertIn("orchestrator", names, name)
             cfg = load(plugin_json(name)).get("userConfig", {})
-            self.assertFalse({"seam_soft", "seam_hard", "seam_warn_enabled"} & set(cfg), name)
+            self.assertFalse({"seam_soft", "seam_hard", "seam_warn_enabled", "prose_ask_check"} & set(cfg), name)
 
     def test_every_plugin_carries_the_same_semver_version(self):
         versions = {name: load(plugin_json(name)).get("version") for name in PLUGINS}
@@ -116,6 +117,18 @@ class ManifestTests(unittest.TestCase):
             manifest = load(plugin_json(name))
             self.assertEqual(manifest["name"], name)
             self.assertTrue(manifest.get("description"), name)
+
+    def test_prose_ask_hook_registered_on_stop_only(self):
+        hooks = load(os.path.join(ROOT, "plugins", "orchestrator", "hooks", "hooks.json"))["hooks"]
+        script = "${CLAUDE_PLUGIN_ROOT}/hooks/prose_ask.py"
+        for event, group in hooks.items():
+            found = [h for g in group for h in g["hooks"] if h.get("args") == [script]]
+            if event == "Stop":
+                self.assertEqual(len(found), 1, "Stop must run the prose-ask hook once")
+                self.assertEqual(found[0]["command"], "python3")
+                self.assertTrue(found[0].get("timeout"), "the hook needs a timeout")
+            else:
+                self.assertEqual(found, [], "the prose-ask hook runs only at Stop, not %s" % event)
 
     def test_session_state_hook_registered_on_five_events(self):
         hooks = load(os.path.join(ROOT, "plugins", "orchestrator", "hooks", "hooks.json"))["hooks"]

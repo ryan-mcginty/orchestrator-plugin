@@ -1,0 +1,20 @@
+# One final-message sentence per line; each must be flagged by the core+wide families (generic paraphrases).
+The release design is still waiting for your approval.
+**PR 522** is still ready at abc123 and waiting on your "merge it".
+CI is not green on the old head, but PR 5 is now waiting for your approval.
+No blockers remain; the design is still waiting for your approval.
+I did not push yet: slice 2 only needs your OK on the wording.
+PR 12 was rebased onto main and is now waiting on your approval.
+The seat gave its report; PR 9 needs your OK.
+The design is still waiting for your approval; when you give it I'll dispatch the seat.
+Tell me when it's done and I'll continue.
+The design is awaiting your approval.
+Please approve the design.
+Blocked on you: the app restart.
+PR 4 is ready for your review.
+Your call: merge now or hold.
+Could you restart the app?
+You need to restart the app before I continue.
+The installer is at v2.1.337 and is still waiting for your approval.
+Should I merge PR 38 now?
+Waiting on you: Step 2, restart the app.

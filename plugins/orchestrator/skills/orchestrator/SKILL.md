@@ -239,7 +239,7 @@ them either stalls work or hands back what is yours.
   information, not as questions. Before a reply ends, read it for any sentence saying your partner must approve,
   answer, decide or do something: each names an open question's header from `orch-questions list` (a form question in this same reply is on disk too, filed by the hooks), or is cut. A question already open on disk is put up again only with the same question object (the hooks reuse its
   file); a changed one is a new question: withdraw the old one. A sentence asking
-  whether to proceed, whether the plan is good, or about anything already yours is cut, not asked.
+  whether to proceed, whether the plan is good, or about anything already yours is cut, not asked. A turn-end hook logs a final sentence that looks like an ask no open question names; it does not change the turn.
 - **Re-check that each item is still open** before forming it. A list copied from memory or an old continuation goes
   stale.
 - **More than four items:** send a second form. The form holds at most four questions; never bundle several items

@@ -182,6 +182,28 @@ check "orch-prereqs runs from the cache and exits 0" 0 env PATH="$CORE/bin:$PATH
 # A name nothing runs under is free: exit 1 (busy would be 0). The control for "busy" is the nx call below.
 check "orch-lane busy on an unused name reads free (exit 1)" 1 env PATH="$CORE/bin:$PATH" orch-lane busy --match no-such-process-name-xyz
 
+# The prose-ask hook runs from the cache on a synthetic Stop payload: scratch HOME, config dir and data dir, so it
+# neither reads the real policy nor writes the real log. The judge is a fake `claude` that answers ASK, so no model is
+# called. It must exit 0, print nothing for a session no address names, and for the orchestrator's session print one
+# systemMessage line and log one line.
+PAH="$WORK/prose-home"; PREC="$PAH/orch-records/effort"; PDATA="$WORK/prose-data"; mkdir -p "$PREC" "$WORK/prose-cfg"
+PTOK=$(env PATH="$CORE/bin:$PATH" HOME="$PAH" CLAUDE_CONFIG_DIR="$WORK/prose-cfg" orch-inbox token)
+env PATH="$CORE/bin:$PATH" HOME="$PAH" CLAUDE_CONFIG_DIR="$WORK/prose-cfg" orch-inbox address set --dir "$PREC" --token "$PTOK" \
+    --epoch 0 --state online --name acceptance-prose --session acc-prose >/dev/null 2>&1
+printf '#!/bin/sh\ncat >/dev/null\necho '"'"'{"result":"ASK","usage":{"input_tokens":1}}'"'"'\n' > "$WORK/fake-claude"
+chmod +x "$WORK/fake-claude"
+prose_hook() { # prose_hook <session id>: the hook's stdout+stderr go to $WORK/prose.out
+    printf '{"hook_event_name":"Stop","session_id":"%s","last_assistant_message":"The release design is still waiting for your approval."}' "$1" |
+        env HOME="$PAH" CLAUDE_CONFIG_DIR="$WORK/prose-cfg" CLAUDE_PLUGIN_DATA="$PDATA" CLAUDE_PLUGIN_ROOT="$CORE" \
+            CLAUDE_CODE_EXECPATH="$WORK/fake-claude" python3 "$CORE/hooks/prose_ask.py" > "$WORK/prose.out" 2>&1
+}
+check "the prose-ask hook exits 0 and prints nothing for a session no address names" 0 prose_hook acc-other
+[ ! -e "$PDATA/prose-ask/fires.jsonl" ] && [ ! -s "$WORK/prose.out" ] && pass "no log line and no output for a session no address names" || fail "no log line and no output for a session no address names" "$(head -c 200 "$WORK/prose.out")"
+check "the prose-ask hook exits 0 for the orchestrator's session" 0 prose_hook acc-prose
+grep -q '^{"systemMessage": "Prose-ask check' "$WORK/prose.out" && pass "the prose-ask hook prints one systemMessage for the orchestrator's session" || fail "the prose-ask hook prints one systemMessage for the orchestrator's session" "$(head -c 200 "$WORK/prose.out")"
+contains "the prose-ask hook logs the ask for the orchestrator's session" "$PDATA/prose-ask/fires.jsonl" '"session": "acc-prose"'
+contains "the prose-ask log carries the judge's verdict" "$PDATA/prose-ask/fires.jsonl" '"judge": "ASK"'
+
 for p in orchestrator-nx orchestrator-paradev orchestrator-superpowers; do
     check "install $p" 0 cfgrun claude plugin install "$p@$MP" </dev/null
 done

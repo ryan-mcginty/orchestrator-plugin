@@ -149,6 +149,46 @@ skill" table becomes the profile's role map.
 - **Auto-compact:** the hook words its warning from the actual auto-compact setting. It never claims "auto-compact is
   off" unless it is.
 
+## The prose-ask check (decided behaviour)
+
+The core skill puts every ask of the partner on disk as a question. A turn-end hook (`hooks/prose_ask.py`, at `Stop`)
+checks the final message of an orchestrator session for a sentence that asks the partner for something (waiting on
+them, needing their approval, a direct question, a to-do for them) when no open question names it. A regex gate only
+nominates the turn; a Haiku call decides. On an ASK verdict the partner sees one `systemMessage` line naming the
+sentence (cut to 120 characters) and saying it is not in `/orch-questions`. Nothing reaches the model: no context, no
+block, no continuation. Its own failure exits 0 and prints nothing.
+
+- **Scope:** only the session an `online` address names (`here_records`); a seat, a subagent, a plain session and a
+  `reseating` orchestrator are outside it. The `prose_ask_check` option (default on) turns the whole hook off; with it
+  off nothing runs, so old lines stay until the file is deleted.
+- **The gate:** the unnamed-ask gate with the any-question family (`Bq`): an ask sentence that no open question names
+  by id, header, content overlap or its generic forms. Measured on a replay of real turns it nominates about 18% of
+  orchestrator Stops and holds 18 of 19 known incidents. A turn it does not nominate costs no call and no line.
+- **The judge:** `orchlib/proseaskjudge.py` runs `claude -p --model haiku` as a child process with the rule, the open
+  questions (header, text, option labels) and the last 6000 characters of the message on **stdin** (never the
+  command line). Verdict is exactly one of `ASK`, `CUT`, `OK`; anything else, a non-zero exit, a missing binary or a
+  timeout is no warning, logged as `error` or `timeout`. About 1 to 4k tokens and 2.5 to 5 seconds a call.
+- **Recursion guard:** the child runs with `--settings '{"disableAllHooks":true}'`, `--setting-sources ""`, no tools
+  and no slash commands, so it fires none of this plugin's hooks (measured: 0 hook runs against 3 without the
+  settings). It also carries `ORCH_PROSE_ASK_JUDGE=1`, and the hook exits 0 first thing when that is set.
+- **Timeouts:** the judge's wait is 10 seconds; the hook's `timeout` in `hooks.json` is 20. The wait shows: while the judge runs the partner sees "(running Stop hook)" and a spinner after the reply (probed on 2.1.337: 2.5 to 4.7 s measured, 10 s at most), on about one Stop in five. Accepted by the owner. Not measured: whether a prompt typed during the hook is held. If the wait annoys, the fix is a detached judge with the warning shown at the next prompt.
+- **What is written:** one line per nominated turn to `<plugin data>/prose-ask/fires.jsonl` (directory 0700, file
+  0600, lines kept 14 days): the time, an id, the session id, the six gate flags, the family and up to 200 characters
+  of one sentence, up to four open question headers and the open count, then the judge's verdict (`ASK`, `CUT`, `OK`,
+  `error`, `timeout`), its latency and `warned`. Never the whole message. What leaves the machine is the judge's
+  prompt (the message's last 6000 characters and the open questions), sent by the `claude` binary under your own login. Warned and unwarned turns are logged alike.
+- **Filed afterwards (the metric):** a fire waits in `prose-ask/pending.json` (0600). At each later Stop of the same
+  session the hook counts it and, once a question was filed strictly after the fire, or after 3 Stops, or after 30
+  minutes, appends `{"t", "outcome_of": <id>, "filed", "stops"}`. Any question filed in the records folder counts,
+  whoever filed it, and one filing credits every fire then awaiting; a second Stop of one turn counts as a Stop. Unwarned fires are scored the same way, so they are
+  the baseline for the warned ones. Judging the numbers is a follow-up, not a gate on shipping.
+- **Limits:** the final message only (the last 20000 characters; a Stop payload over 1 MiB is dropped whole); English
+  only; a to-do or a label-first hand-back is mostly unmatched; a unit that names one open header and one unfiled item
+  is excused whole; the quoted sentence is the gate's first unnamed ask, which can differ from the one the judge weighed
+  (a follow-up); the child runs with `--setting-sources ""`, so it uses the stored login and not credentials a settings
+  file supplies (a failed call logs `error`); the gate misses what it misses, and the judge only sees what the gate nominates. "Filed this turn"
+  (gates `B2`, `B2q`) is a question file stamped in the turn; for a turn that began with no prompt it is unreliable.
+
 ## `orchestrator-setup` (decided behaviour)
 
 - Writes the **personal policy file** (`~/.claude/`) by asking the questions: merge authority, standing authorisations
