@@ -1,0 +1,76 @@
+"""One read of a PR, evaluated and rendered: the part of `orch-pr-watch` both its one-shot read and its watch loop run.
+
+Lives in `lib/` so the rules it applies (arming, the lines it prints) are testable and changeable apart from the
+script's argument parsing and loop. The test-only hooks (`ORCH_PR_WATCH_TEST_*`) and the clock are read here and
+imported back by the script."""
+import os
+import subprocess
+import time
+
+from orchlib import prwatch, prwatchstate
+
+TEST_PREFIX = "ORCH_PR_WATCH_TEST_"  # test-only hooks: SPACING, QUEUE_WAIT, NOW, SETTLE, BLOCKED_HOLD, NO_CHECKS_WAIT (seconds), MAX_READS
+
+
+def hook(name, cast=float):
+    value = os.environ.get(TEST_PREFIX + name)
+    return None if value is None else cast(value)
+
+
+def clock():
+    forced = hook("NOW")
+    return time.time() if forced is None else forced
+
+
+def other_home_note(ctx, args, script_path):
+    """A baseline missing from this home may sit in the plugin data dir (the seat armed without --dir).
+    `script_path` is the running script's real path: the data dir is found from the install layout it sits in."""
+    if not ctx.store.records:
+        return ""
+    found = prwatchstate.pointer.data_dir_for(args.data_dir, os.environ, script_path)
+    if not found:
+        return ""
+    other = prwatchstate.Store(os.path.join(found, "pr-watch"), None, ctx.repo, ctx.n)
+    return "; a state file for this PR exists in the plugin data dir" if os.path.exists(other.path) else ""
+
+
+def cycle(ctx, arm_mode, reader, script_path, prior_age=None, prev_watch=None, own_pid=None):
+    """One read, evaluated and rendered. Returns {"lines", "ev", "facts", "refused", "armed", "mergeable_age"}.
+    Raises prwatch.GhFail / prwatch.ParseFail / ValueError (an unreadable state file)."""
+    args, store = ctx.args, ctx.store
+    now = clock()
+    facts = prwatch.read_pr(ctx.repo, ctx.n, subprocess.run, sleep=time.sleep, reviewer=args.reviewer,
+                            prior_mergeable_age=prior_age, spacing=hook("SPACING"), queue_wait=hook("QUEUE_WAIT"))
+    state = store.load()
+    ev = prwatch.evaluate(facts, ctx.head, state["baseline"], now)
+    armed, note, refused = False, None, False
+    if arm_mode:
+        if not prwatch.same_head(facts["head"], ctx.head):
+            note, refused = "NOT ARMED head moved: head=%s wanted=%s" % (facts["head"][:7], ctx.head[:7]), True
+        elif arm_mode == "arm" and ev["since"]:
+            note = "NOT ARMED unhandled %s; --rearm to acknowledge" % ev["since_detail"]
+        else:
+            last = max([c["id"] for c in prwatch.human_comments(facts, 0)] or [0])
+            store.arm(facts["head"], facts["review"]["review_ids"], last, facts["checks"]["red"], now,
+                      red_keys=facts["checks"]["red_keys"])
+            state = store.load()
+            ev = prwatch.evaluate(facts, ctx.head, state["baseline"], now)
+            armed = True
+    record = state["watch"]
+    text, watch_flag = prwatchstate.watch_view(record, now, bool(record) and prwatchstate.pid_alive(record["pid"]))
+    prev = state["readers"].get(reader)
+    view = {"now": now, "baseline": state["baseline"], "watch": text, "prev_watch": prev_watch, "armed": armed,
+            "read": None if not prev else now - prwatchstate.epoch(prev["at"])}
+    shown = prwatch.render(ctx.repo, ctx.n, facts, ev, ctx.head, view)
+    lines = [shown["line1"], shown["line2"]] + ["TRIGGER %s %s" % (n, d) for n, d in ev["triggers"]]
+    if note:
+        lines.append(note)
+    flags = list(ev["flags"])
+    if ev["baseline"] == "none":
+        flags = [f + other_home_note(ctx, args, script_path) if f.startswith("baseline=none") else f for f in flags]
+    if watch_flag:
+        flags.append(watch_flag)
+    lines += ["! " + f for f in flags] + prwatch.change_lines(shown["fields"], prev)
+    if not refused:
+        store.record_read(reader, shown["fields"], now)
+    return {"lines": lines, "ev": ev, "facts": facts, "refused": refused, "armed": armed, "now": now}
