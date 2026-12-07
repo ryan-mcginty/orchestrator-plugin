@@ -30,7 +30,7 @@ PLUGIN_ROOT = os.environ.get("CLAUDE_PLUGIN_ROOT") or os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "lib"))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
 
-from orchlib import config, handhook
+from orchlib import config, handhook, seamhint
 
 TIER_TOKENS = 20_000
 # Only the tail of the transcript is read: this runs after every tool call and a long session's JSONL reaches many
@@ -232,6 +232,9 @@ def main():
             "workstream at this size. At {h:,} this becomes a hard stop. The context-continuation skill holds the "
             "procedure: invoke it now."
         ).format(t=tokens, s=soft, c=compaction_sentence(state), h=hard)
+        hint = seamhint.reseat_self_hint(env)
+        if hint:
+            message += "\n" + hint
         system_message = (
             "context seam: ~{t:,} input tokens (warn threshold {s:,}; hard stop at {h:,}). Ask the session for its "
             "continuation file, then /clear once you have validated it, unless this is an orchestrator that re-seats itself; "
