@@ -311,6 +311,9 @@ throwaway PR for the mergeability sequence; the raw runs are not kept in this re
   current head), so the newest review can be the author's own: the tool never shows the PR author's review as line 2.
 - A review request is a `ReviewRequestedEvent` whose reviewer is a `Bot` node for an on-demand bot; its REST login
   carries a `[bot]` suffix the GraphQL login lacks, so logins are matched by prefix.
+  With no review of the wanted reviewer, line 2 still names the newest matching request (`requested=` and
+  `requested-by=`); a team reads as its slug (its name when it has none). When a `--reviewer` prefix matches two
+  logins, the one asked last is shown, by name: pass the full login to pin one.
 - `gh api` writes a multi-line hint to stderr on some reads, and a missing PR exits 1 with a `NOT_FOUND` error on
   stdout: stdout is parsed, and a failing call is classified from its exit code and stderr (below).
 - **A permanent `gh` failure ends the watch at once** (`orch-pr-watch --watch`; the classifier is `prwatch.gh_json`).

@@ -99,10 +99,18 @@ def core(**kw):
     pr["reviewThreads"] = {"pageInfo": {"hasNextPage": False, "endCursor": None},
                            "nodes": [{"isResolved": r} for r in threads]}
     pr["comments"] = {"nodes": comments}
+    def reviewer(login, typename, slug):
+        if typename != "Team":
+            return {"__typename": typename, "login": login}
+        who = {"__typename": "Team", "name": login}
+        if slug:
+            who["slug"] = slug
+        return who
+
+    # a request is (login, iso, typename="Bot", slug=None); for a Team `login` is its display name
     pr["rr"] = {"nodes": [{"__typename": "ReviewRequestedEvent", "createdAt": at,
-                           "requestedReviewer": ({"__typename": t, "login": login} if t != "Team" else
-                                                 {"__typename": "Team", "name": login})}
-                          for (login, at, *t) in [(r[0], r[1], r[2] if len(r) > 2 else "Bot") for r in requests]]}
+                           "requestedReviewer": reviewer(login, typename, slug)}
+                          for (login, at, typename, slug) in [(r + ("Bot", None)[len(r) - 2:])[:4] for r in requests]]}
     names = {"added": "AddedToMergeQueueEvent", "removed": "RemovedFromMergeQueueEvent"}
     pr["mq"] = {"nodes": [{"__typename": names[k], "createdAt": at} for k, at in queue[-1:]]}
     return envelope(pr)

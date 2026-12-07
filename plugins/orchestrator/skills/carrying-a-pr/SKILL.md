@@ -305,6 +305,7 @@ gh api graphql -f pr=<pull request id> -f bot=<bot node id> -f query='
     pullRequest{ number } } }'
 
 # Has a review of the head landed? One read; line 2 holds the facts, you read the body yourself
+# (with no review, line 2 still names the newest matching request)
 orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewer <prefix>
 # Wait for the checks on your head (needs no baseline; exits 17 GREEN, 13 CHECK, 18 NO-CHECKS, 20 TIMEOUT)
 orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --watch --until green --max-minutes <n>

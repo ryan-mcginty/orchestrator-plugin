@@ -139,7 +139,7 @@ _CORE = (
     " reviewThreads(first:100){pageInfo{hasNextPage endCursor} nodes{isResolved}}"
     " comments(last:100){nodes{databaseId body author{__typename login}}}"
     " rr:timelineItems(itemTypes:[REVIEW_REQUESTED_EVENT],last:50){nodes{__typename ... on ReviewRequestedEvent{"
-    "createdAt requestedReviewer{__typename ... on User{login} ... on Bot{login} ... on Team{name} ... on Mannequin{login}}}}}"
+    "createdAt requestedReviewer{__typename ... on User{login} ... on Bot{login} ... on Team{slug name} ... on Mannequin{login}}}}}"
     " %s }}}")
 CORE_QUERY = _CORE % _QUEUE
 CORE_QUERY_NO_QUEUE = _CORE % _NO_QUEUE
@@ -355,7 +355,7 @@ def _read_once(repo, n, run, env, with_queue):
     for e in need(pr["rr"], "nodes", p + ".rr"):
         at = need(e, "createdAt", p + ".rr.nodes")
         who = need(e, "requestedReviewer", p + ".rr.nodes")
-        login = None if who is None else (who.get("login") or who.get("name"))
+        login = None if who is None else (who.get("login") or who.get("slug") or who.get("name"))  # a team reads as its slug
         if login:
             requests.append({"login": login, "at": at})
     queue_last = None
@@ -413,6 +413,16 @@ def _same_login(a, b):
     return bool(a) and bool(b) and (a.startswith(b) or b.startswith(a))
 
 
+def _newest_request(requests, want):
+    """(at, login) of the newest review request whose login matches `want` (any login when `want` is empty), else
+    (None, None). With a prefix that matches two logins the one asked last is shown, by name."""
+    asked = [q for q in requests if not want or _same_login(q["login"], want)]
+    if not asked:
+        return None, None
+    newest = max(asked, key=lambda q: q["at"])
+    return newest["at"], newest["login"]
+
+
 def review_facts(repo, n, core, run, env=None, reviewer=None):
     """Facts about the newest review by someone other than the PR's author (the author's thread replies are reviews
     too, and are not the review of anything). `review_ids` lists every submitted review, the author's included."""
@@ -438,7 +448,8 @@ def review_facts(repo, n, core, run, env=None, reviewer=None):
     pool = [r for r in reviews if r["login"] and r["login"].casefold() != author
             and (not reviewer or r["login"].casefold().startswith(reviewer.casefold()))]
     if not pool:
-        return {"login": None, "review_ids": ids}
+        at, who = _newest_request(core["requests"], reviewer)
+        return {"login": None, "review_ids": ids, "requested": at, "requested_by": who}
     top = max(pool, key=lambda r: r["at"])
     cid, oids = top["commit"], core["commits"]
     idx = next((i for i, o in enumerate(oids) if cid and o.startswith(cid)), None)
@@ -446,9 +457,9 @@ def review_facts(repo, n, core, run, env=None, reviewer=None):
         after = len(oids) - 1 - idx
     else:
         after = "gone" if core["commits_total"] <= 100 else "unknown"
-    asked = [q["at"] for q in core["requests"] if _same_login(q["login"], top["login"])]
+    asked, _ = _newest_request(core["requests"], top["login"])
     return {"login": top["login"], "state": top["state"], "commit": (cid or "-")[:7], "commit_full": cid,
-            "submitted": top["at"], "requested": max(asked) if asked else None, "commits_after": after,
+            "submitted": top["at"], "requested": asked, "commits_after": after,
             "body_chars": len(top["body"]), "review_ids": ids}
 
 
@@ -668,7 +679,8 @@ def render(repo, n, facts, ev, want_head, view):
                  % (clean(rf["login"]), clean(rf["state"]), rf["commit"], rf["submitted"], _t(rf["requested"]), arrived,
                     rf["commits_after"], rf["body_chars"], new))
     else:
-        line2 = "review=none head-arrived=%s new-since-baseline=%s" % (arrived, new)
+        line2 = ("review=none requested=%s requested-by=%s head-arrived=%s new-since-baseline=%s"
+                 % (_t(rf.get("requested")), clean(rf.get("requested_by")) or "-", arrived, new))
     return {"fields": dict(fields), "line1": line1, "line2": line2}
 
 

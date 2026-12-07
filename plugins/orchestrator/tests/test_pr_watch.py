@@ -442,7 +442,41 @@ class ReviewFactsTests(unittest.TestCase):
 
     def test_no_review(self):
         rf, _ = self.facts([], commits=[fx.HEAD])
-        self.assertEqual(rf, {"login": None, "review_ids": []})
+        self.assertEqual(rf, {"login": None, "review_ids": [], "requested": None, "requested_by": None})
+
+    def test_no_review_names_the_request(self):
+        rf, _ = self.facts([], commits=[fx.HEAD], requests=[("copilot-pull-request-reviewer", "2026-11-23T09:00:00Z")])
+        self.assertEqual((rf["login"], rf["requested"], rf["requested_by"]),
+                         (None, "2026-11-23T09:00:00Z", "copilot-pull-request-reviewer"))
+        rf, _ = self.facts([], reviewer="someone", commits=[fx.HEAD],
+                           requests=[("copilot-pull-request-reviewer", "2026-11-23T09:00:00Z")])
+        self.assertEqual((rf["requested"], rf["requested_by"]), (None, None))
+
+    def test_newest_request_wins_on_both_branches(self):
+        reqs = [("copilot-pull-request-reviewer", "2026-11-23T09:30:00Z"), ("copilot-pull-request-reviewer", "2026-11-23T09:00:00Z")]
+        rf, _ = self.facts([], commits=[fx.HEAD], requests=reqs)
+        self.assertEqual(rf["requested"], "2026-11-23T09:30:00Z")
+        rf, _ = self.facts([fx.review(1)], commits=[fx.HEAD], requests=reqs)
+        self.assertEqual(rf["requested"], "2026-11-23T09:30:00Z")
+
+    def test_filtered_pool_still_shows_the_matching_request(self):
+        # a review by someone else leaves the --reviewer pool empty: the request of the wanted reviewer is still shown
+        rf, _ = self.facts([fx.review(1, login="human-one", utype="User")], reviewer="copilot", commits=[fx.HEAD],
+                           requests=[("copilot-pull-request-reviewer", "2026-11-23T09:00:00Z")])
+        self.assertEqual((rf["login"], rf["requested_by"]), (None, "copilot-pull-request-reviewer"))
+
+    def test_two_matching_logins_show_the_newest_by_name(self):
+        rf, _ = self.facts([], reviewer="copilot", commits=[fx.HEAD],
+                           requests=[("copilot-pull-request-reviewer", "2026-11-23T09:00:00Z"),
+                                     ("copilot-swe-agent", "2026-11-23T10:00:00Z")])
+        self.assertEqual((rf["requested"], rf["requested_by"]), ("2026-11-23T10:00:00Z", "copilot-swe-agent"))
+
+    def test_team_request_reads_as_its_slug(self):
+        reqs = [("Core Reviewers", "2026-11-23T09:00:00Z", "Team", "core-reviewers")]
+        rf, _ = self.facts([], commits=[fx.HEAD], requests=reqs)
+        self.assertEqual(rf["requested_by"], "core-reviewers")
+        rf, _ = self.facts([], reviewer="core-reviewers", commits=[fx.HEAD], requests=reqs)
+        self.assertEqual(rf["requested_by"], "core-reviewers")
 
     def test_pending_review_ignored(self):
         pending = fx.review(5, at=None, state="PENDING")
@@ -987,7 +1021,27 @@ class CliOneShotTests(CliCase):
     def test_review_none_line2(self):
         self.store().arm(fx.HEAD, [], 0, [], NOW)
         code, out, _ = self.one()
-        self.assertEqual(out.splitlines()[1], "review=none head-arrived=2026-11-23T09:00:00Z new-since-baseline=0/0")
+        self.assertEqual(out.splitlines()[1], "review=none requested=- requested-by=- head-arrived=2026-11-23T09:00:00Z "
+                         "new-since-baseline=0/0")
+
+    def test_review_none_line2_names_the_request(self):
+        self.store().arm(fx.HEAD, [], 0, [], NOW)
+        script = fx.default_script()
+        script["core"] = [core(requests=[("copilot-pull-request-reviewer", "2026-11-23T09:30:00Z", "Bot")])]
+        self.set_script(script)
+        code, out, err = self.one()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.splitlines()[1], "review=none requested=2026-11-23T09:30:00Z "
+                         "requested-by=copilot-pull-request-reviewer head-arrived=2026-11-23T09:00:00Z new-since-baseline=0/0")
+
+    def test_review_none_line2_team_without_slug_is_cleaned(self):
+        self.store().arm(fx.HEAD, [], 0, [], NOW)
+        script = fx.default_script()
+        script["core"] = [core(requests=[("Core Reviewers", "2026-11-23T09:30:00Z", "Team")])]
+        self.set_script(script)
+        code, out, err = self.one()
+        self.assertEqual(code, 0, err)
+        self.assertIn(" requested-by=Core_Reviewers head-arrived=", out.splitlines()[1])
 
     def test_first_read_no_change_lines_then_per_reader(self):
         self.assertFalse([l for l in self.one("--reader", "seat")[1].splitlines() if l.startswith("CHANGE")])
