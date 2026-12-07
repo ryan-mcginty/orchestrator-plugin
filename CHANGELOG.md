@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.4.0 (2026-12-07)
+
+### Features
+
+- add an optional brainstorm seat for a long exploration with the partner while seats are live ([9b0ac13](https://github.com/ryan-mcginty/orchestrator-plugin/commit/9b0ac13e575f621600a4a28eb84837c1f25c9c59))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.3.7...v1.4.0
+
 ## 1.3.7 (2026-12-06)
 
 ### Fixes
