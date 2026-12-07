@@ -150,7 +150,9 @@ permission in any section, before acting on it or asking about it. Re-check any 
 (a quota, a version) only when you are about to act on it or put it in a question. Re-run the stamped command only when
 it is a single read command (no write, no login) and your session already runs as the stamped principal; never switch
 login or profile to do it. With no stamp, or when you cannot re-run it, treat the claim as unverified. A seat replaced
-by its orchestrator starts the same way, from a one-line prompt naming the file.
+by its orchestrator starts the same way, from a one-line prompt naming the file. An orchestrator re-reads `ListAgents`'
+first line at its first boundaries, because the name it booted with can be the pre-clear one
+(`orchestrator` § The inbox and the address file).
 
 **If your model's window is smaller than the tiers assume,** the soft notice may never fire before the window fills.
 The hook cannot see the window size, so lower the soft and hard tiers for that model with `/plugin configure`.
