@@ -197,7 +197,9 @@ merges, by its own seat.**
   `.log`, where `<home>` is `<records>/watch` with `--dir`, else the plugin data dir's `pr-watch`). With neither a
   task nor a deadline, say "not watching".
 - **The command:** `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch --arm`, with `--dir <records>` when an
-  orchestrator gave you one. `--arm` once, when the ready report goes out on a new head. A successor on the same head
+  orchestrator gave you one. `--arm` once, when the ready report goes out on a new head. `--arm` without `--watch` only
+  takes the baseline: it starts nothing, and its `ARMED` line is not a watcher (it prints `! armed with no watcher`
+  when none runs). A successor on the same head
   runs `--watch` with no `--arm`. After a trigger you handled on the same head, `--rearm`: a plain `--arm` over an
   unhandled new review or comment refuses (`NOT ARMED`), so a re-seat can't discard it.
 - **The session that handles the watcher's exit arms it,** never a subagent: once a subagent has returned, nothing
@@ -205,6 +207,12 @@ merges, by its own seat.**
 - **Control first:** its `ARMED` line, read from the task's output while the watcher runs, must show the PR, the head
   it armed on, and the checks it can see (`checks=none` means the repo ran none). If it doesn't, it can't see the PR:
   stop it and fix that before ending your turn.
+  The `ARMED` line comes from the **background task's** output, never from a foreground call. After it, a read proves
+  the watcher is running: `orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo>` (with `--dir
+  <records>` when you have one) prints `watch=running <age>` with no `green` or `review` word. `running green` is the CI
+  wait; `silent`, `exited` or `unrecorded` is not proven. The read adds to the `ARMED` line and does not replace it:
+  the record is written before the first read, so `running` can show for a watcher that then ends `REFUSED` or prints
+  `NOT ARMED`.
 - **Triggers:** merged (done, no re-arm); conflicted, or a required check red (a round: rebase or fix, re-gate, one push); a new
   review or comment (read it, then act or decline); the head changed (readiness is void; a push
   you didn't make goes to your partner); a queue ejection (§ Merge queue); closed unmerged (report).

@@ -6,6 +6,7 @@ HOME and CLAUDE_CONFIG_DIR point into scratch dirs; nothing here calls the real 
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -17,7 +18,7 @@ CLI = os.path.join(PLUGIN, "bin", "orch-pr-watch")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
-from orchlib import ghrun, prwatch, profiledetect
+from orchlib import ghrun, prwatch, prwatchcycle, profiledetect
 import prwatchfix as fx
 from prwatchfix import Handler, core, check_run, status_ctx
 from gitfix import git
@@ -1257,6 +1258,70 @@ class CliArmTests(CliCase):
 import select
 import signal
 import time
+
+
+class ArmNoteTests(unittest.TestCase):
+    """`arm_note`: an arm that nothing keeps watching says so on its own line."""
+
+    NO_WATCHER = "armed with no watcher: run --watch"
+    HEAD = "a" * 40
+
+    def rec(self, head):
+        return {"pid": 4242, "head": head}
+
+    def test_table(self):
+        note = prwatchcycle.arm_note
+        for view in ("exited GREEN 16s ago", "unrecorded", "running green 3m", "running review 3m", "silent 2m"):
+            with self.subTest(view):
+                self.assertEqual(note(True, view, self.rec(self.HEAD), self.HEAD), self.NO_WATCHER)
+                self.assertIsNone(note(False, view, self.rec(self.HEAD), self.HEAD))
+        self.assertIsNone(note(True, "running 3m", self.rec(self.HEAD), self.HEAD))  # control: a live watcher on this head
+        self.assertIsNone(note(True, "running 3m", self.rec("a" * 7), self.HEAD))  # a prefix is the same head
+        self.assertEqual(note(True, "running 3m", self.rec("b" * 40), self.HEAD),
+                         "armed on aaaaaaa, the watcher is on bbbbbbb: run --watch on this head")
+        self.assertIsNone(note(False, "running 3m", self.rec("b" * 40), self.HEAD))
+
+
+class CliArmNoteTests(CliCase):
+    NO_WATCHER = "! armed with no watcher: run --watch"
+
+    def live_watcher(self, head, until="any"):
+        self.store().watch_started(os.getpid(), head, NOW, NOW + 400, until)  # this test's pid: alive for the CLI's check
+
+    def test_a_one_shot_arm_or_rearm_with_no_watcher_says_so(self):
+        for flag in ("--arm", "--rearm"):
+            with self.subTest(flag):
+                os.path.exists(self.state) and shutil.rmtree(self.state)
+                code, out, err = self.one(flag)
+                self.assertEqual(code, 0, err)
+                self.assertTrue(out.startswith("ARMED "), out)
+                self.assertIn(self.NO_WATCHER, out.splitlines())
+
+    def test_a_live_watcher_on_another_head_is_named(self):
+        self.live_watcher("b" * 40)
+        code, out, err = self.one("--arm")
+        self.assertEqual(code, 0, err)
+        self.assertIn("! armed on aaaaaaa, the watcher is on bbbbbbb: run --watch on this head", out.splitlines())
+
+    def test_a_live_watcher_on_this_head_and_a_plain_read_print_no_note(self):
+        self.live_watcher(fx.HEAD)
+        out = self.one("--arm")[1]
+        self.assertIn("watch=running", out)  # control: the watcher is seen
+        self.assertNotIn("armed with no watcher", out)
+        self.assertNotIn("the watcher is on", out)
+        shutil.rmtree(self.state)
+        out = self.one()[1]  # a read that arms nothing
+        self.assertNotIn("armed with no watcher", out)
+
+    def test_a_watch_run_that_arms_prints_no_such_note(self):
+        s = fx.default_script()
+        s["core"] = [core(state="MERGED", mergedAt="2026-11-23T01:00:00Z")]
+        self.set_script(s)
+        code, out, err = self.cli("1", "--head", fx.HEAD, "--repo", fx.REPO, "--state-dir", self.state, "--watch",
+                                  "--interval", "0", "--arm")
+        self.assertEqual(code, 10, err)
+        self.assertTrue(out.startswith("ARMED "), out)  # control: it did arm
+        self.assertNotIn("armed with no watcher", out)
 
 
 class WatchCase(CliCase):

@@ -22,6 +22,20 @@ def clock():
     return time.time() if forced is None else forced
 
 
+def arm_note(armed, view_text, record, head):
+    """The `!` line for an arm that no post-readiness watcher backs, else None. `--arm` without `--watch` only takes
+    the baseline, and its `ARMED` line shows the same whether a watcher exists or not; the view of the watcher record
+    (`watch_view`'s text) says whether one does, and the record's head whether it watches this head."""
+    if not armed:
+        return None
+    if not prwatchstate.is_post_readiness(view_text):
+        return "armed with no watcher: run --watch"
+    if not prwatch.same_head((record or {}).get("head"), head):
+        return "armed on %s, the watcher is on %s: run --watch on this head" % (
+            head[:7], ((record or {}).get("head") or "?")[:7])
+    return None
+
+
 def other_home_note(ctx, args, script_path):
     """A baseline missing from this home may sit in the plugin data dir (the seat armed without --dir).
     `script_path` is the running script's real path: the data dir is found from the install layout it sits in."""
@@ -70,6 +84,11 @@ def cycle(ctx, arm_mode, reader, script_path, prior_age=None, prev_watch=None, o
         flags = [f + other_home_note(ctx, args, script_path) if f.startswith("baseline=none") else f for f in flags]
     if watch_flag:
         flags.append(watch_flag)
+    # asked on every cycle, not only a one-shot's: a `--watch --arm` run writes its own record before its first read
+    # (`watch_started`), so it reads `running` on its own head and the note stays silent for it
+    unwatched = arm_note(armed, text, record, ctx.head)
+    if unwatched:
+        flags.append(unwatched)
     lines += ["! " + f for f in flags] + prwatch.change_lines(shown["fields"], prev)
     if not refused:
         store.record_read(reader, shown["fields"], now)
