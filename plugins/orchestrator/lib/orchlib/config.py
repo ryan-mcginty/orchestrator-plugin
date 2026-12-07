@@ -14,6 +14,7 @@ import sys
 SOFT_VAR = "CLAUDE_PLUGIN_OPTION_SEAM_SOFT"
 HARD_VAR = "CLAUDE_PLUGIN_OPTION_SEAM_HARD"
 ENABLED_VAR = "CLAUDE_PLUGIN_OPTION_SEAM_WARN_ENABLED"
+PROSE_ASK_VAR = "CLAUDE_PLUGIN_OPTION_PROSE_ASK_CHECK"
 
 
 def config_dir(env):
@@ -106,6 +107,18 @@ def thresholds(env, manifest_path):
     if enabled is None:
         enabled = defaults.get("enabled", True)
     return soft, hard, enabled
+
+
+def prose_ask_enabled(env, manifest_path):
+    """Whether the prose-ask log is on: the option when set, else the manifest default, else on (an unreadable
+    manifest must not silently turn a default-on check off)."""
+    value = _bool(env.get(PROSE_ASK_VAR))
+    if value is not None:
+        return value
+    cfg = (_load_json(manifest_path) or {}).get("userConfig")
+    opt = cfg.get("prose_ask_check") if isinstance(cfg, dict) else None
+    default = opt.get("default") if isinstance(opt, dict) else None
+    return default if isinstance(default, bool) else True
 
 
 def manifest_readable(manifest_path):

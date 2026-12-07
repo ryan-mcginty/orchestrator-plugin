@@ -1,14 +1,16 @@
 """Tests for the prose-ask detector (`lib/orchlib/proseask.py`): units, families, clause exclusions, excusals and the
 six gates. The fixtures are generic paraphrases; no real sentence is tracked."""
+import json
 import os
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import proseask
+from orchlib import config, proseask, sessionstate
 
 FIX = os.path.join(HERE, "fixtures", "prose_ask")
 
@@ -139,6 +141,56 @@ class GateCase(unittest.TestCase):
     def test_plain_report_fires_nothing(self):
         g = proseask.gates("All checks are green and the slice is merged.", [], filed=False)
         self.assertFalse(any(v for v in g.values()))
+
+
+class LineCase(unittest.TestCase):
+    def test_fire_line_cuts_unit_and_headers_and_keeps_nothing_else(self):
+        rows = [{"id": "q-1", "created": "2026-12-07T00:00:00Z",
+                 "question": {"header": "h" * 90, "question": "Which?", "options": []}} for _ in range(6)]
+        text = "Intro. " + "The design is waiting on your approval " + "word " * 100 + "now."
+        line = proseask.fire_line(text, proseask.open_questions(rows), False, 0, "s")
+        self.assertEqual(sorted(line), ["family", "gates", "n_open", "open", "session", "t", "unit"])
+        self.assertLessEqual(len(line["unit"]), 200)
+        self.assertEqual(len(line["open"]), 4)
+        self.assertTrue(all(len(h) <= 60 for h in line["open"]))
+        self.assertEqual(line["n_open"], 6)
+
+    def test_no_gate_no_line(self):
+        self.assertIsNone(proseask.fire_line("All green.", [], False, 0, "s"))
+
+
+class ConfigCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def manifest(self, body):
+        self.count = getattr(self, "count", 0) + 1
+        path = os.path.join(self.tmp.name, "plugin%d.json" % self.count)
+        with open(path, "w") as fh:
+            fh.write(body)
+        return path
+
+    def test_option_beats_manifest_and_manifest_beats_nothing(self):
+        on = self.manifest(json.dumps({"userConfig": {"prose_ask_check": {"default": True}}}))
+        off = self.manifest(json.dumps({"userConfig": {"prose_ask_check": {"default": False}}}))
+        self.assertTrue(config.prose_ask_enabled({}, on))
+        self.assertFalse(config.prose_ask_enabled({}, off))
+        self.assertFalse(config.prose_ask_enabled({config.PROSE_ASK_VAR: "false"}, on))
+        self.assertTrue(config.prose_ask_enabled({config.PROSE_ASK_VAR: "true"}, off))
+
+    def test_an_unreadable_manifest_leaves_the_default_on(self):
+        self.assertTrue(config.prose_ask_enabled({}, self.manifest("not json")))
+        self.assertTrue(config.prose_ask_enabled({}, os.path.join(self.tmp.name, "missing.json")))
+
+    def test_prompt_at_reads_the_state_file_and_refuses_an_unsafe_id(self):
+        os.makedirs(sessionstate.sessions_dir(self.tmp.name))
+        with open(os.path.join(sessionstate.sessions_dir(self.tmp.name), "s-1.json"), "w") as fh:
+            json.dump({"prompt_at": "2026-12-07T01:02:03Z"}, fh)
+        self.assertEqual(sessionstate.prompt_at(self.tmp.name, "s-1"), "2026-12-07T01:02:03Z")
+        self.assertIsNone(sessionstate.prompt_at(self.tmp.name, "s-2"))
+        self.assertIsNone(sessionstate.prompt_at(self.tmp.name, "../s-1"))
+        self.assertIsNone(sessionstate.prompt_at(self.tmp.name, None))
 
 
 if __name__ == "__main__":

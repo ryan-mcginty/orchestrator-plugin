@@ -206,6 +206,12 @@ def _list(records, folder):
     return rows
 
 
+def read_open(records):
+    """Open questions, oldest first, with no lock and no repair: for a reader that runs at every turn end and may only
+    be a moment stale (an answered file can show here for milliseconds). Unreadable rows carry `unreadable`."""
+    return _list(records, "open")
+
+
 def list_open(records):
     """Open questions, oldest first. Repairs first (so it takes the lock exclusively)."""
     with address.locked(records):

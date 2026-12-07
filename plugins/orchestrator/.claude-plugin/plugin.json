@@ -25,6 +25,12 @@
       "title": "Context-seam warning on",
       "description": "Turn the context-seam warning hook on or off.",
       "default": true
+    },
+    "prose_ask_check": {
+      "type": "boolean",
+      "title": "Prose-ask log on",
+      "description": "In an orchestrator session, write to a local file (prose-ask/fires.jsonl in the plugin data folder, kept 14 days) one line for a turn's final sentence that asks you for something when no open question names it: up to 200 characters of that sentence and up to four open question headers. Nothing is shown to you or the model. Off: nothing runs, so delete the file to clear it.",
+      "default": true
     }
   }
 }

@@ -1,15 +1,22 @@
 """Prose-ask detector: does a turn's final message ask the partner for something that no open question names?
 
 The core skill says every such ask is a question on disk. This module finds the sentences that look like one, drops
-those an open question already names, and reports which of six gates fire. Pure functions: no file or process access
-(the log and the hook's flow are below `gates`, in this module, behind explicit arguments).
+those an open question already names, and reports which of six gates fire. The detector and `gates` are pure
+functions; the log and the hook's flow (`decide`) are below them and take every path and environment as arguments.
 
 The patterns and exclusions are the ones measured on a replay of real turns; a narrower or wider pattern changes the
 measured rates, so change them together with a new measurement.
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import json
+import os
 import re
+import time
+
+from orchlib import sessionstate
 
 YOU = r"(?:your|you)"
 # "core": waiting on the partner, needs their approval, "tell me", direct questions to them.
@@ -69,8 +76,8 @@ def _str(value):
 
 
 def open_questions(rows):
-    """The open-question facts the excusal needs, from `questions._list` rows: id, header, created and a bag of the
-    content words of the header, text, options and context. Rows that are unreadable or not objects are skipped."""
+    """The open-question facts the excusal needs, from `questions._list` rows: id, header and a bag of the content
+    words of the header, text, options and context. Rows that are unreadable or not objects are skipped."""
     out = []
     for row in rows or []:
         if not isinstance(row, dict) or row.get("unreadable") or not isinstance(row.get("question"), dict):
@@ -79,7 +86,7 @@ def open_questions(rows):
         opts = " ".join("%s %s" % (_str(o.get("label")), _str(o.get("description")))
                         for o in q.get("options") or [] if isinstance(o, dict))
         header = _str(q.get("header"))
-        out.append({"id": _str(row.get("id")), "header": header, "created": _str(row.get("created")),
+        out.append({"id": _str(row.get("id")), "header": header,
                     "bag": words(" ".join([header, _str(q.get("question")), opts, _str(row.get("context"))]))})
     return out
 
@@ -192,3 +199,158 @@ def gates(text, opened, filed):
         out["B" + suffix] = b
         out["B2" + suffix] = None if filed is None else (b and not filed)
     return out
+
+
+# --- the fire log and the hook's flow -------------------------------------------------------------------------------
+
+LOG_DIR = "prose-ask"
+LOG_NAME = "fires.jsonl"
+LOCK_NAME = "fires.lock"
+KEEP_SECONDS = 14 * 24 * 3600
+MAX_UNIT = 200
+MAX_OPEN_LISTED = 4
+MAX_TEXT = 20000  # characters of the message's tail the detector reads: bounds the patterns' cost
+GATE_ORDER = ("A", "B", "B2", "Aq", "Bq", "B2q")
+LINE_KEYS = ("t", "session", "gates", "family", "unit", "open", "n_open")
+
+
+def _cut(text, limit):
+    return sessionstate.sanitise(re.sub(r"\s+", " ", text).strip(), limit)
+
+
+def fire_line(text, opened, filed, now, session):
+    """The log line for this final message, or None when no gate fires. Keys are exactly `LINE_KEYS`: `t`, `session`,
+    `gates` (all six gates, each true, false or null when unknowable), `family` and `unit` of one unit (the first
+    unexcused ask unit, else the first), `open` (up to four open headers, each cut to 60 characters) and `n_open`.
+    Text is cut after control and escape characters are removed. Nothing else of the message is kept."""
+    fired = gates(text, opened, filed)
+    if not any(fired[g] for g in GATE_ORDER):
+        return None
+    asks = detect(text, WITH_ANYQ)
+    pick = next((a for a in asks if not excused(a[1], opened)), asks[0] if asks else None)
+    return {"t": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "session": session,
+            "gates": {g: fired[g] for g in GATE_ORDER}, "family": pick[0].split(":")[0] if pick else None,
+            "unit": _cut(pick[1], MAX_UNIT) if pick else "",
+            "open": [_cut(q["header"], MAX_HEADER) for q in opened[:MAX_OPEN_LISTED]], "n_open": len(opened)}
+
+
+@contextlib.contextmanager
+def _locked(directory):
+    """Yield True holding an exclusive lock on the log's sibling lock file, or False when it stays held (the caller
+    skips its write: a dropped log line is cheaper than a stalled turn end)."""
+    fd = os.open(os.path.join(directory, LOCK_NAME), os.O_CREAT | os.O_RDWR | sessionstate.NOFOLLOW, 0o600)
+    try:
+        held = False
+        for _ in range(sessionstate.LOCK_TRIES):
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held = True
+                break
+            except OSError:
+                time.sleep(sessionstate.LOCK_WAIT)
+        yield held
+    finally:
+        os.close(fd)
+
+
+def _stamp(row):
+    try:
+        stamp = json.loads(row).get("t")
+    except (ValueError, AttributeError):
+        return None
+    return stamp if isinstance(stamp, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", stamp) else None
+
+
+def _due(path, now):
+    """Whether the log's first line (the oldest: lines are appended in time order) is past the 14 days or unreadable."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            first = fh.readline()
+    except OSError:
+        return False
+    stamp = _stamp(first)
+    return stamp is None or stamp < time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - KEEP_SECONDS))
+
+
+def _prune_locked(path, now):
+    cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - KEEP_SECONDS))
+    try:
+        with open(path, encoding="utf-8") as fh:
+            rows = fh.readlines()
+    except OSError:
+        return
+    kept = [r for r in rows if (_stamp(r) or "") >= cutoff and _stamp(r)]  # a line with no valid `t` is dropped
+    if len(kept) == len(rows):
+        return
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | sessionstate.NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.writelines(kept)
+    os.replace(tmp, path)
+
+
+def prune_log(data_dir, now):
+    """Drop log lines older than 14 days. Costs one file open and one line read when nothing is due."""
+    directory = os.path.join(data_dir, LOG_DIR)
+    path = os.path.join(directory, LOG_NAME)
+    if not _due(path, now) or not sessionstate.safe_dir(directory):
+        return
+    with _locked(directory) as held:
+        if held:
+            _prune_locked(path, now)
+
+
+def log_fire(data_dir, line, now):
+    """Append `line` to the fire log: the directory 0700 (a symlink or another user's directory is refused), the file
+    0600 on every write, the append one `write` under the lock. The prune is `prune_log`'s, run before this."""
+    directory = os.path.join(data_dir, LOG_DIR)
+    if not sessionstate.safe_dir(directory):
+        return
+    path = os.path.join(directory, LOG_NAME)
+    with _locked(directory) as held:
+        if not held:
+            return
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | sessionstate.NOFOLLOW, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            os.write(fd, (json.dumps(line, ensure_ascii=False) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+
+
+def decide(env, payload, now, data_dir, manifest_path):
+    """Log a fire for this Stop payload when it is the orchestrator pane's and a gate fires; return the line written,
+    else None. Reads in the cheapest-first order and stops at the first "no": the payload, the option, the pane
+    (`questioncount.here_records`), the prune, the detector, then the open questions. Writes only the log.
+
+    "Filed this turn" is a question file stamped at or after the turn's start (`prompt_at`); it is unknown (B2 and B2q
+    are null) with no readable `prompt_at`, and on a second Stop of one turn (`stop_hook_active`), where another Stop
+    hook's timing can move `prompt_at`."""
+    from orchlib import config, questioncount, questions
+
+    if not isinstance(payload, dict) or payload.get("hook_event_name") != "Stop" or payload.get("agent_id"):
+        return None
+    session, text = payload.get("session_id"), payload.get("last_assistant_message")
+    if not isinstance(session, str) or not isinstance(text, str) or not text.strip():
+        return None
+    if not config.prose_ask_enabled(env, manifest_path):
+        return None
+    records = questioncount.here_records(env, session)
+    if records is None:
+        return None
+    prune_log(data_dir, now)
+    text = text[-MAX_TEXT:]
+    if not detect(text, WITH_ANYQ):
+        return None
+    opened = open_questions(questions.read_open(records))
+    began = sessionstate.prompt_at(data_dir, session)
+    filed = None if began is None or payload.get("stop_hook_active") is True else questioncount.filed_since(records, began)
+    line = fire_line(text, opened, filed, now, session)
+    if line is None:
+        return None
+    log_fire(data_dir, line, now)
+    return line

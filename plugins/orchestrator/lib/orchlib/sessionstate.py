@@ -263,7 +263,7 @@ def record(data_dir, payload, env, now, ps=default_ps, ppid=None):
     else:
         return
     directory = sessions_dir(data_dir)
-    if not _safe_dir(directory):
+    if not safe_dir(directory):
         return
     starts = event in ("start", "resume", "clear", "compact", "fork")
     found = _claude_process(ps, os.getppid() if ppid is None else ppid) if starts else None  # before the lock
@@ -301,8 +301,8 @@ def record(data_dir, payload, env, now, ps=default_ps, ppid=None):
         os.close(lock_fd)
 
 
-def _safe_dir(directory):
-    """Create the sessions dir 0700, or accept ours; refuse a symlink or a directory another user owns."""
+def safe_dir(directory):
+    """Create a state dir (sessions, the prose-ask log) 0700, or accept ours; refuse a symlink or a directory another user owns."""
     try:
         os.makedirs(directory, mode=0o700, exist_ok=True)
         info = os.lstat(directory)
@@ -312,6 +312,16 @@ def _safe_dir(directory):
     except OSError:
         return False
     return True
+
+
+def prompt_at(data_dir, session):
+    """When the session's current turn began (the state file's `prompt_at`, `YYYY-MM-DDTHH:MM:SSZ`), or None: no
+    file, an unsafe session id, or a value that is not text."""
+    if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
+        return None
+    state = _read(os.path.join(sessions_dir(data_dir), session + ".json"))
+    value = state.get("prompt_at") if state else None
+    return value if isinstance(value, str) else None
 
 
 def load_all(data_dir):

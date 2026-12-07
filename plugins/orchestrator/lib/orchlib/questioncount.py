@@ -54,6 +54,27 @@ def id_epoch(name):
         return None
 
 
+def filed_since(records, since):
+    """Whether any question was filed at or after `since` (`YYYY-MM-DDTHH:MM:SSZ`), in any folder: a question keeps its
+    creation stamp in its file name across every move, so one filed and answered inside the turn still counts. Reads
+    names only. False when `since` is unreadable or no folder lists."""
+    try:
+        floor = calendar.timegm(time.strptime(since, "%Y-%m-%dT%H:%M:%SZ"))
+    except (TypeError, ValueError):
+        return False
+    for folder in FOLDERS:
+        try:
+            names = os.listdir(os.path.join(questions_dir(records), folder))
+        except OSError:
+            continue
+        for name in names:
+            if ID_RE.match(name):
+                stamp = id_epoch(name)
+                if stamp is not None and stamp >= floor:
+                    return True
+    return False
+
+
 def read_policy(env):
     """{key: value} for the policy keys the footer reads (`records-root`, `ask-mode`), from one read of the global
     policy. Empty when the file is missing or unreadable."""

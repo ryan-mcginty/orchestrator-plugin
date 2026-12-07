@@ -76,6 +76,14 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/session_state.py"
             ],
             "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/prose_ask.py"
+            ],
+            "timeout": 15
           }
         ]
       }
