@@ -614,7 +614,7 @@ def strip_redirects(toks):
             target, i = "", i + 1
         if runs_here(target):
             raise Whole("a redirection target that runs here")
-        redirs.append(m.group(1) + m.group(2) + (target if target.startswith("&") else shlex.quote(target)))
+        redirs.append(m.group(1) + m.group(2) + (target if target.startswith("&") or not target else shlex.quote(target)))
     return words, redirs
 
 
@@ -703,6 +703,8 @@ def group_payload(line):
 
 def payload_of(line):
     """(the text a wrapper line runs, the wrapper's output redirections), or None when the line is not a wrapper."""
+    if "$'" in line or '$"' in line:
+        raise Whole("shlex does not read $'...' or $\"...\" quoting as the shell does")
     got = group_payload(line)
     if got is not None:
         return got[1], got[0]
@@ -719,18 +721,20 @@ def payload_of(line):
     dropped, payload = got
     if any(runs_here(word) for word in dropped):
         raise Whole("a dropped word runs here")
+    if redirs and "#" in payload:
+        raise Whole("a comment in the payload would swallow the redirections put back on it")
     return payload, redirs
 
 
 def lone(kept):
-    """The kept pieces without the `1` or `2` that `2>&1` leaves when it is split at `&`."""
+    """The kept pieces without a lone `1` or `2`: the digit `2>&1` leaves when the call is split at `&`."""
     return [k for k in kept if k.strip() not in ("1", "2")]
 
 
 def unwrap(line, cwd=None, depth=0):
     """The lines a wrapper line stands for: its payload's kept pieces, each unwrapped in turn. `[line]` when it is not a
     wrapper, when text the unwrap would drop could run here, when the nesting is deeper than UNWRAP_DEPTH, or when a
-    piece ends in a bare nx (a payload the line shows to `names-nx` whole, as before). The payload is a command of its own:
+    piece ends in a bare nx (`names-nx` then reads the line whole). The payload is a command of its own:
     `analyse_why` judges it with the call's directory and the wrapper's output redirections put back on it, so a write to
     a hooks folder or a build file is judged as typed bare. Only a lone kept piece is unwrapped (`name_lines`)."""
     if depth >= UNWRAP_DEPTH:
@@ -755,12 +759,13 @@ def unwrap(line, cwd=None, depth=0):
 def name_lines(kept, cwd=None):
     """The lines handed to `names-nx`: the kept lines, a copy of each with the blanks put in, and the parts of both cut at
     `CUT`. All go, because a blank or a cut can also create an exclude match (`(nx serve`) that would drop a line holding
-    a real run; with the originals present every copy and part only ever adds a wait (a wrapper line is replaced, below). The parts let a build sit beside a
+    a real run; with the originals present every copy and part only ever adds a wait. The parts let a build sit beside a
     dev server in one quoted string (the excludes drop a whole line). A failure making a set leaves the rest.
 
     A wrapper line (`unwrap`) is first replaced by its payload's lines, but only when it is the call's one kept piece: the
     outer call can run what a payload prints or writes (`bash -c "echo nx build" | sh`), and then the payload is not judged
-    alone. A failure unwrapping keeps the lines as they are, so an error costs a wait and never removes one."""
+    alone. A wrapper line is the one thing replaced rather than added to. A failure unwrapping keeps the lines as they are,
+    so an error costs a wait and never removes one."""
     try:
         if len(lone(kept)) == 1:
             kept = [line for k in kept for line in unwrap(k, cwd)]

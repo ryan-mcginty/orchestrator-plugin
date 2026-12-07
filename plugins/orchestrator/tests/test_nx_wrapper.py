@@ -66,8 +66,8 @@ class Table(RepoCase):
         self.assertEqual(len({r[0] for r in rows}), 163)
         self.assertGreater(sum(1 for r in rows if r[4]), 100)  # wait controls: builds, guard rows, the known miss
         self.assertGreater(sum(1 for r in rows if not r[4]), 25)  # the logged dev-server lines and the rest of the class
-        self.assertGreater(sum(1 for r in rows if r[6] and not r[4]), 20)  # rows the rule changes against the old decision
-        # a wait the old code lacked is only ever one the bare form has: the rule adds waits, never a wait for nothing
+        self.assertGreater(sum(1 for r in rows if r[6] and not r[4]), 20)  # rows whose decision the rule changes
+        # a wait the line did not have without the rule is only ever one the bare form has: the rule adds waits, never a wait for nothing
         self.assertEqual([r[0] for r in rows if r[4] and not r[6] and not r[5]], [])
         self.assertEqual([r[0] for r in rows if r[4] and not r[6]], ["120 s-bash-bare-redirect"])
 
@@ -81,7 +81,7 @@ class Table(RepoCase):
             self.assertTrue(decides(line, cwd), line)
 
     def test_the_known_miss_is_the_one_false_wait(self):
-        # a wrapper nested in a `cd` list keeps the old decision: a wait its bare form does not have, the safe side
+        # a wrapper nested in a `cd` list stays decided as written: a wait its bare form does not have, the safe side
         misses = [r for r in nx_wrapper_rows.ROWS if r[0].endswith("KNOWN-MISS")]
         self.assertEqual(len(misses), 1)
         _label, cwd, line, bare, waits, bare_waits, _head = misses[0]
@@ -180,7 +180,7 @@ class NameLines(unittest.TestCase):
         self.assertNotIn(line, nxmatch.name_lines([line, "1"]))
 
     def test_a_failing_unwrap_keeps_the_lines_it_was_given(self):
-        # an error costs a wait and never removes one: with the unwrap broken the old lines still go out
+        # an error costs a wait and never removes one: with the unwrap broken the lines go out as written
         line = 'bash -c "%s"' % BUILD
         with mock.patch.object(nxmatch, "unwrap", side_effect=RuntimeError("bug")):
             self.assertIn(line, nxmatch.name_lines([line]))
@@ -188,6 +188,36 @@ class NameLines(unittest.TestCase):
     def test_without_a_wrapper_the_lines_are_as_before(self):
         self.assertEqual(nxmatch.name_lines([BUILD]), [BUILD, BUILD])
         self.assertEqual(nxmatch.name_lines([BUILD], "/nonexistent"), [BUILD, BUILD])
+
+
+class ShellReading(RepoCase):
+    """Shapes where shlex reads a payload differently from the shell: the wrapper stays whole, so a wait is kept."""
+
+    PAIRS = (
+        # a `#` comment ends the payload, so the wrapper's redirection would sit inside it
+        ("bash -c \"echo 'nx build web' # c\" > .husky/pre-commit", "echo 'nx build web' > .husky/pre-commit"),
+        ("ssh host \"echo 'nx build web' # c\" > .husky/pre-commit", "echo 'nx build web' > .husky/pre-commit"),
+        # ANSI-C and locale quoting, which shlex does not know
+        ("bash -c $'nx build web'", "nx build web"),
+        ("ssh host $'nx build web'", "nx build web"),
+        ('bash -c $"nx build web"', "nx build web"),
+    )
+
+    def test_a_wrapper_whose_bare_form_waits_keeps_waiting(self):
+        cwd = self.cwds["plain"]
+        for line, bare in self.PAIRS:
+            self.assertTrue(decides(bare, cwd), bare)
+            self.assertTrue(decides(line, cwd), line)
+
+    def test_they_are_left_whole_and_a_plain_comment_or_quote_is_not(self):
+        for line, _bare in self.PAIRS:
+            self.assertEqual(nxmatch.unwrap(line), [line], line)
+        # controls: no redirection after a comment, and a plain quoted string, are unwrapped
+        self.assertEqual(nxmatch.unwrap("(%s # c)" % SERVE), [SERVE])
+        self.assertEqual(nxmatch.unwrap("bash -c 'cost is $5 for %s'" % SERVE), ["cost is $5 for " + SERVE])
+
+    def test_a_redirection_cut_at_an_ampersand_gets_no_invented_target(self):
+        self.assertEqual(nxmatch.unwrap("bash -c '%s' 2>" % BUILD), [BUILD + " 2>"])
 
 
 class CallDirectory(RepoCase):
@@ -222,12 +252,12 @@ class Hook(HookCase, RepoCase):
         self.assertEqual(self.run_hook(CallDirectory.WRITE, cwd=self.cwds["plain"]).returncode, 0)  # control
 
     def test_a_broken_unwrap_never_breaks_the_session(self):
-        # the hook's own failure exits 0 or waits, it never crashes: with `unwrap` raising, the old line still waits
+        # the hook's own failure exits 0 or waits, it never crashes: with `unwrap` raising, the line is decided as written
         shim = os.path.join(self.root, "lib", "nxmatch.py")
         with open(shim, "a") as fh:
             fh.write("\n\ndef unwrap(line, cwd=None, depth=0):\n    raise RuntimeError('planted')\n")
         self.assertEqual(self.run_hook('bash -c "%s"' % BUILD).returncode, 2)
-        self.assertEqual(self.run_hook('bash -c "%s"' % SERVE).returncode, 2)  # the old false wait, never a crash or a pass
+        self.assertEqual(self.run_hook('bash -c "%s"' % SERVE).returncode, 2)  # decided as written: a wait, never a crash or a pass
 
 
 if __name__ == "__main__":

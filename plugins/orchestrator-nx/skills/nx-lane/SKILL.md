@@ -93,7 +93,7 @@ variable). Set it in `settings.json`'s `env` block, which reaches Bash calls and
   `serve` or `mcp` anywhere (`nx test nx serve`), a `<x>:serve` word after a space (`--configuration a:serve`), and a
   second `-t` after the first (`nx run-many -t serve -t lint`). A build run through the lane still holds the lock.
   A wrapper (`bash -c`, `ssh`, a `( ... )` group) decides as the command it runs typed on its own, so each miss above is
-  a miss inside a wrapper too. The exceptions keep the decision the line had before: a payload that ends in a bare
+  a miss inside a wrapper too. The exceptions are decided as the line is written: a payload that ends in a bare
   `nx`, a nesting more than four deep, a wrapper that is not the call's only piece (it is piped on, or sits in a list
   with other commands, so the outer call may run what it prints or writes), a wrapper inside a payload that holds other
   pieces (`bash -c "cd app && bash -c 'nx run web:serve'"` still waits), and a wrapper with a word that runs on this
@@ -180,8 +180,8 @@ Known limits:
   server and a build in one quoted string (`bash -c 'cd x && nx serve web && nx build'`,
   `ssh host "nx build web && nx serve web"`) wait for the build. A part that opens a substitution it does not
   close (`--projects="$(cat p | tr a b)"`), or ends in a bare `nx` (a regex such as `sed -n '/nx|turbo/p' f`,
-  `pkill -f "nx.js|vite"`), is not used. A cut only adds lines, so it never hides a run (a wrapper is replaced by its payload first: see the
-  known misses above). A bracket or a backtick is
+  `pkill -f "nx.js|vite"`), is not used. A cut adds lines and removes none, so it never hides a run; only a wrapper line is replaced, by its
+  payload (see the known misses above). A bracket or a backtick is
   not a cut point, so a scope (`git commit -m "fix(nx): x"`) does not wait, and neither is a quote, so a quoted
   `"nx"` (a JSON key) does not wait. Not seen: a bare `nx` with no arguments (it prints help) closed by a quote, a
   bracket or a backtick (`bash -c "nx"`, `(nx)`, `echo $(nx)`).
