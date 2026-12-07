@@ -1083,8 +1083,8 @@ class CutCopies(HookCase):
             self.assertTrue(decides(cmd), cmd)  # controls: a part with arguments after nx is a run
 
     def test_cut_lines(self):
-        lines = nxmatch.name_lines(['bash -c "nx build web; nx serve web"'])
-        self.assertIn('bash -c " nx build web', lines)  # only the lead-in copy has this part: the copy is cut too
+        lines = nxmatch.name_lines(['x "nx build web; nx serve web"'])  # not a wrapper: a wrapper line is unwrapped first
+        self.assertIn('x " nx build web', lines)  # only the lead-in copy has this part: the copy is cut too
         self.assertIn('nx serve web"', lines)
         self.assertEqual(nxmatch.name_lines([RUN]), [RUN, RUN])  # nothing to cut: no part added
         split = 'pnpm nx run --p="$(cat a | tr b c)" -t serve'

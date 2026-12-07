@@ -144,9 +144,9 @@ def run(argv, text=None, timeout=None):
         raise Note("could not run %s: %s" % (os.path.basename(argv[0]), exc))
 
 
-def relevant(lane, kept, every, extra):
+def relevant(lane, kept, every, extra, cwd=None):
     if kept:
-        res = run([lane, "names-nx"], "\n".join(nxmatch.name_lines(kept)))
+        res = run([lane, "names-nx"], "\n".join(nxmatch.name_lines(kept, cwd)))
         if res.returncode == 0:
             return True
         if res.returncode != 1:
@@ -192,13 +192,14 @@ def main():
         return 0
     if nxmatch is None:
         raise Note("lib/nxmatch.py cannot be imported from %s" % PLUGIN_ROOT)
-    kept, every, why = nxmatch.analyse_why(command, payload.get("cwd") if isinstance(payload.get("cwd"), str) else None)
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    kept, every, why = nxmatch.analyse_why(command, cwd)
     if not every:
         return 0
     lane = os.path.join(PLUGIN_ROOT, "bin", "orch-nx-lane")
     if not os.path.isfile(lane):
         raise Note("%s is missing" % lane)
-    if not relevant(lane, kept, every, extra):
+    if not relevant(lane, kept, every, extra, cwd):
         return 0
     res = run([lane, "wait", "--timeout", str(secs)])
     if res.returncode == 0:

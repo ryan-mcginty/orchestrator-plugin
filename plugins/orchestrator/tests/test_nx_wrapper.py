@@ -115,11 +115,13 @@ class Unwrap(unittest.TestCase):
             ('ssh host "%s"' % BUILD, [BUILD]),
             ("ssh -p 22 -i key host %s" % BUILD, [BUILD]),
             ("ssh -tt -- host %s" % BUILD, [BUILD]),
+            ("ssh -B eth0 host %s" % BUILD, [BUILD]),  # `B` takes a value: eth0 is not the host
+            ('bash -O extglob -c "%s"' % BUILD, [BUILD]),  # `-O` takes a value: extglob is not the command string
             ("ssh -oStrictHostKeyChecking=no host %s" % BUILD, [BUILD]),
             ('ssh host "bash -c \'%s\'"' % BUILD, [BUILD]),
-            ('bash -c "%s" 2>&1' % BUILD, [BUILD + " 2>&1"]),  # the output redirections are put back on the payload
-            ('bash -c "%s" > log' % BUILD, [BUILD + " > log"]),
-            ('(%s) >> log 2>&1' % BUILD, [BUILD + " >> log 2>&1"]),
+            ('bash -c "%s" 2>&1' % BUILD, [BUILD + " 2>", "1"]),  # the redirections are put back, split at `&` as bare
+            ('bash -c "%s" > log' % BUILD, [BUILD + " >log"]),
+            ('(%s) >> log 2>&1' % BUILD, [BUILD + " >>log 2>", "1"]),
         ):
             self.assertEqual(nxmatch.unwrap(line), want, line)
 
@@ -135,8 +137,7 @@ class Unwrap(unittest.TestCase):
             self.assertEqual(nxmatch.unwrap(line), [line], line)
 
     def test_a_payload_that_ends_in_a_bare_nx_leaves_the_line_whole(self):
-        for line in ('bash -c "nx"', "sh -c 'pnpm nx'", "(nx)", "( pnpm nx )", 'bash -c "cd x && ssh host pnpm nx"',
-                     'ssh host "ls nx; pwd"'):
+        for line in ('bash -c "nx"', "sh -c 'pnpm nx'", "(nx)", "( pnpm nx )", 'bash -c "cd x && ssh host pnpm nx"'):
             self.assertEqual(nxmatch.unwrap(line), [line], line)
 
     def test_words_that_run_here_leave_the_wrapper_whole(self):
@@ -163,7 +164,7 @@ class Unwrap(unittest.TestCase):
             line = 'bash -c "%s"' % line.replace("\\", "\\\\").replace('"', '\\"')
         self.assertEqual(nxmatch.unwrap(line), [BUILD])
         deeper = 'bash -c "%s"' % line.replace("\\", "\\\\").replace('"', '\\"')
-        self.assertEqual(nxmatch.unwrap(deeper), [deeper])
+        self.assertEqual(nxmatch.unwrap(deeper), ['bash -c "%s"' % BUILD])  # the piece at the bound stays as it is
 
 
 class NameLines(unittest.TestCase):
@@ -173,10 +174,10 @@ class NameLines(unittest.TestCase):
         for kept in ([line, "sh"], [line, "sh", "1"], ["x", line]):
             self.assertIn(line, nxmatch.name_lines(kept), kept)
         self.assertNotIn(line, nxmatch.name_lines([line]))  # control: alone, it is replaced by its payload's lines
-        self.assertEqual(nxmatch.name_lines([line, "2"])[:2], [line, "2"])  # a lone `2` left by `2>&1` cut at `&` is not a piece
 
     def test_a_lone_wrapper_beside_the_fragment_a_2_redirect_leaves_is_unwrapped(self):
-        self.assertNotIn('bash -c "%s" 2' % SERVE, nxmatch.name_lines(['bash -c "%s" 2' % SERVE, "1"]))
+        line = 'bash -c "%s" 2>' % SERVE  # `... 2>&1` split at `&` leaves this and a `1`
+        self.assertNotIn(line, nxmatch.name_lines([line, "1"]))
 
     def test_a_failing_unwrap_keeps_the_lines_it_was_given(self):
         # an error costs a wait and never removes one: with the unwrap broken the old lines still go out

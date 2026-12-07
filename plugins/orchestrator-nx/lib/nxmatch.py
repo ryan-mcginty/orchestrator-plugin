@@ -568,11 +568,203 @@ def usable(part):
         and not BARE_NX.search(part)
 
 
-def name_lines(kept):
+# A wrapper runs its payload: `bash -c "<payload>"`, `ssh host <payload>`, `( <payload> )`. The excludes of `names-nx` end a
+# word at a blank or the end of the line, so a dev server closed by the wrapper's own quote or bracket (`... web:serve"`)
+# is not excluded; unwrapping gives the payload typed on its own, which the excludes read as they read any bare command.
+SHELLS = frozenset(("bash", "sh", "zsh"))
+SHELL_ARG_OPTS = frozenset(("-o", "+o", "-O", "+O"))
+SHELL_FLAGS = frozenset(("--login", "--noprofile", "--norc", "--posix"))
+SSH_VALUE_LETTERS = frozenset("BbcDEeFIiJLlmOoPpQRSWw")  # OpenSSH's option letters that take a value
+REDIRECT = re.compile(r"^(\d*|&)(>>?|<|>&|<&|>\||&>>?)(.*)$")
+UNWRAP_DEPTH = 4
+# a word nx as `names-nx` reads one, anywhere in the text
+NX_WORD = re.compile(r"(?:^|[\s/\"'=])nx(?:@\S*|[.]js)?(?=\s|$)")
+RUNS_HERE = re.compile(r"\$\(|`|<\(|>\(")
+
+
+class Whole(Exception):
+    """The wrapper is left whole: text the unwrap would drop could run something on this machine."""
+
+
+def runs_here(word):
+    """A word the unwrap drops that this machine would still run, or that names nx (a substitution, a backtick, a
+    process substitution, a word nx): `ssh -o "ProxyCommand ..."` and `> "$(...)"` run here, not in the payload."""
+    return bool(RUNS_HERE.search(word) or NX_WORD.search(word))
+
+
+def strip_redirects(toks):
+    """(the words without their redirections, the output redirections as text). A redirection that reads (`<`, `<<<`) or
+    whose target runs here leaves the wrapper whole. A bare operator at the end had its target cut off at a separator
+    (`2>&1` split at `&`)."""
+    words, redirs, i = [], [], 0
+    while i < len(toks):
+        m = REDIRECT.match(toks[i])
+        if not m or i == 0:
+            words.append(toks[i])
+            i += 1
+            continue
+        if "<" in m.group(2):
+            raise Whole("an input redirection")
+        if m.group(3):
+            target, i = m.group(3), i + 1
+        elif i + 1 < len(toks):
+            target, i = toks[i + 1], i + 2
+        else:
+            target, i = "", i + 1
+        if runs_here(target):
+            raise Whole("a redirection target that runs here")
+        redirs.append(m.group(1) + m.group(2) + (target if target.startswith("&") else shlex.quote(target)))
+    return words, redirs
+
+
+def shell_payload(toks):
+    """(the words the unwrap drops, the payload) of `bash|sh|zsh <flags> -c <string>`, or None. Words after the string are
+    positional arguments the string can run (`"$@"`), so then it is not one."""
+    if os.path.basename(toks[0]) not in SHELLS:
+        return None
+    i = 1
+    while i < len(toks):
+        word = toks[i]
+        if word in SHELL_ARG_OPTS:
+            i += 2
+        elif word in SHELL_FLAGS:
+            i += 1
+        elif re.match(r"^-[A-Za-z]+$", word):
+            if "c" in word[1:]:
+                return (toks[1:i + 1], toks[i + 1]) if i + 2 == len(toks) else None
+            i += 1
+        else:
+            return None
+    return None
+
+
+def ssh_payload(toks):
+    """(the words the unwrap drops, the remote command) of `ssh <options> [--] host <words>`, or None. ssh joins the remote
+    words with blanks, as the remote shell reads them. A remote command that starts with `-` is an option OpenSSH reads
+    after the host."""
+    if os.path.basename(toks[0]) != "ssh":
+        return None
+    i = 1
+    while i < len(toks):
+        word = toks[i]
+        if word == "--":
+            i += 1
+            break
+        if not word.startswith("-") or len(word) == 1:
+            break
+        for j, ch in enumerate(word[1:], 1):
+            if ch in SSH_VALUE_LETTERS:
+                if not word[j + 1:]:
+                    i += 1  # the option's value is the next word
+                break
+        i += 1
+    if i >= len(toks) - 1:
+        return None
+    if toks[i + 1].startswith("-"):
+        raise Whole("ssh options after the host")
+    return toks[1:i + 1], " ".join(toks[i + 1:])
+
+
+def group_payload(line):
+    """(the output redirections after it, the text inside) of one `( ... )` group that is the whole line, or None."""
+    text = line.strip()
+    if not text.startswith("("):
+        return None
+    depth, quote, i = 0, None, 0
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c in "'\"":
+            quote = c
+        elif c == "\\":
+            i += 1
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                rest, redirs = text[i + 1:].strip(), []
+                if rest:
+                    try:
+                        words, redirs = strip_redirects(["x"] + shlex.split(rest))
+                    except ValueError:
+                        return None
+                    if words != ["x"]:
+                        return None
+                return redirs, text[1:i]
+        i += 1
+    return None
+
+
+def payload_of(line):
+    """(the text a wrapper line runs, the wrapper's output redirections), or None when the line is not a wrapper."""
+    got = group_payload(line)
+    if got is not None:
+        return got[1], got[0]
+    try:
+        toks = shlex.split(line)
+    except ValueError:
+        return None
+    toks, redirs = strip_redirects(toks) if toks else ([], [])
+    if not toks:
+        return None
+    got = shell_payload(toks) or ssh_payload(toks)
+    if got is None:
+        return None
+    dropped, payload = got
+    if any(runs_here(word) for word in dropped):
+        raise Whole("a dropped word runs here")
+    return payload, redirs
+
+
+def lone(kept):
+    """The kept pieces without the `1` or `2` that `2>&1` leaves when it is split at `&`."""
+    return [k for k in kept if k.strip() not in ("1", "2")]
+
+
+def unwrap(line, cwd=None, depth=0):
+    """The lines a wrapper line stands for: its payload's kept pieces, each unwrapped in turn. `[line]` when it is not a
+    wrapper, when text the unwrap would drop could run here, when the nesting is deeper than UNWRAP_DEPTH, or when a
+    piece ends in a bare nx (a payload the line shows to `names-nx` whole, as before). The payload is a command of its own:
+    `analyse_why` judges it with the call's directory and the wrapper's output redirections put back on it, so a write to
+    a hooks folder or a build file is judged as typed bare. Only a lone kept piece is unwrapped (`name_lines`)."""
+    if depth >= UNWRAP_DEPTH:
+        return [line]
+    try:
+        got = payload_of(line)
+    except Whole:
+        return [line]
+    if got is None:
+        return [line]
+    payload, redirs = got
+    kept = analyse_why(payload + "".join(" " + r for r in redirs), cwd)[0]
+    out = []
+    for piece in kept:
+        for under in unwrap(piece.strip(), cwd, depth + 1) if len(lone(kept)) == 1 else [piece.strip()]:
+            if BARE_NX.search(under.strip()):
+                return [line]
+            out.append(under)
+    return out
+
+
+def name_lines(kept, cwd=None):
     """The lines handed to `names-nx`: the kept lines, a copy of each with the blanks put in, and the parts of both cut at
     `CUT`. All go, because a blank or a cut can also create an exclude match (`(nx serve`) that would drop a line holding
     a real run; with the originals present every copy and part only ever adds a wait. The parts let a build sit beside a
-    dev server in one quoted string (the excludes drop a whole line). A failure making a set leaves the rest."""
+    dev server in one quoted string (the excludes drop a whole line). A failure making a set leaves the rest.
+
+    A wrapper line (`unwrap`) is first replaced by its payload's lines, but only when it is the call's one kept piece: the
+    outer call can run what a payload prints or writes (`bash -c "echo nx build" | sh`), and then the payload is not judged
+    alone. A failure unwrapping keeps the lines as they are, so an error costs a wait and never removes one."""
+    try:
+        if len(lone(kept)) == 1:
+            kept = [line for k in kept for line in unwrap(k, cwd)]
+    except Exception:  # the unwrap only removes waits: without it the match is the lines as they are
+        pass
     lines = list(kept)
     try:
         lead = [open_lead_in(k) for k in kept]
