@@ -489,7 +489,9 @@ The core's `prose_ask.py` runs at `Stop`, calls a Haiku child process on a nomin
   Not validated for a turn that began with no prompt, where the session-state hook moves `prompt_at` at that Stop.
 - **A question file's name keeps its creation stamp across every move** (§ The question tool's hooks), so "a
   question was filed" is read from names in all four folders, including a form answered inside the turn.
-- **Not validated:** whether a message typed mid-turn fires `UserPromptSubmit` and moves `prompt_at`; whether a prompt typed
+- **Not validated:** a run through a real session's Stop (the judge was run through its module and the hook through
+  a fake `claude`; the hook itself was run once against the real binary, see the PR); that `CLAUDE_CODE_EXECPATH` is
+  in a hook's environment (the hook falls back to `claude` on `PATH`); whether a message typed mid-turn fires `UserPromptSubmit` and moves `prompt_at`; whether a prompt typed
   during the hook is held.
 
 ## The sidebar's question mark and the app's attention dot (read)

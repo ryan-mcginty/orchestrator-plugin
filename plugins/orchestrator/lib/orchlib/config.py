@@ -110,7 +110,7 @@ def thresholds(env, manifest_path):
 
 
 def prose_ask_enabled(env, manifest_path):
-    """Whether the prose-ask log is on: the option when set, else the manifest default, else on (an unreadable
+    """Whether the prose-ask check (the whole hook) is on: the option when set, else the manifest default, else on (an unreadable
     manifest must not silently turn a default-on check off)."""
     value = _bool(env.get(PROSE_ASK_VAR))
     if value is not None:

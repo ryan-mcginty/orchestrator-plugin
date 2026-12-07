@@ -325,6 +325,16 @@ class JudgeCase(HookCase):
         self.assertEqual((line["judge"], line["warned"]), ("timeout", False))
         self.assertGreaterEqual(line["latency_ms"], proseaskjudge.TIMEOUT_SECONDS * 1000 - 500)
 
+    def test_an_unwritable_log_still_shows_the_warning_and_registers_no_outcome(self):
+        self.judge("ASK")
+        target = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(target)
+        os.makedirs(self.data)
+        os.symlink(target, os.path.join(self.data, "prose-ask"))  # the log directory is refused
+        out = self.run_hook(stop(), stdout=None)
+        self.assertIn("systemMessage", warning_of(out))
+        self.assertEqual(os.listdir(target), [])
+
     def test_the_judge_child_never_starts_a_judge(self):
         self.judge("ASK")
         self.env[proseaskjudge.CHILD_ENV] = "1"
@@ -409,6 +419,18 @@ class OutcomeCase(HookCase):
         pending[SESSION][0]["t"] = old
         with open(os.path.join(os.path.dirname(self.log), proseask.PENDING_NAME), "w") as fh:
             json.dump(pending, fh)
+        self.run_hook(stop(self.PLAIN))
+        (out,) = self.outcomes()
+        self.assertEqual((out["filed"], out["stops"]), (False, 1))
+
+    def test_a_question_filed_after_the_thirty_minutes_is_not_credited(self):
+        self.judge("OK")
+        self.run_hook(stop())
+        pending = self.pending()
+        pending[SESSION][0]["t"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 40 * 60))
+        with open(os.path.join(os.path.dirname(self.log), proseask.PENDING_NAME), "w") as fh:
+            json.dump(pending, fh)
+        self.open_question("Late")  # stamped after the fire, but 40 minutes on
         self.run_hook(stop(self.PLAIN))
         (out,) = self.outcomes()
         self.assertEqual((out["filed"], out["stops"]), (False, 1))

@@ -167,7 +167,7 @@ block, no continuation. Its own failure exits 0 and prints nothing.
 - **The judge:** `orchlib/proseaskjudge.py` runs `claude -p --model haiku` as a child process with the rule, the open
   questions (header, text, option labels) and the last 6000 characters of the message on **stdin** (never the
   command line). Verdict is exactly one of `ASK`, `CUT`, `OK`; anything else, a non-zero exit, a missing binary or a
-  timeout is no warning, logged as `error` or `timeout`. About 1k tokens and 2.5 to 5 seconds a call.
+  timeout is no warning, logged as `error` or `timeout`. About 1 to 4k tokens and 2.5 to 5 seconds a call.
 - **Recursion guard:** the child runs with `--settings '{"disableAllHooks":true}'`, `--setting-sources ""`, no tools
   and no slash commands, so it fires none of this plugin's hooks (measured: 0 hook runs against 3 without the
   settings). It also carries `ORCH_PROSE_ASK_JUDGE=1`, and the hook exits 0 first thing when that is set.
@@ -175,14 +175,18 @@ block, no continuation. Its own failure exits 0 and prints nothing.
 - **What is written:** one line per nominated turn to `<plugin data>/prose-ask/fires.jsonl` (directory 0700, file
   0600, lines kept 14 days): the time, an id, the session id, the six gate flags, the family and up to 200 characters
   of one sentence, up to four open question headers and the open count, then the judge's verdict (`ASK`, `CUT`, `OK`,
-  `error`, `timeout`), its latency and `warned`. Never the message. Warned and unwarned turns are logged alike.
+  `error`, `timeout`), its latency and `warned`. Never the whole message. What leaves the machine is the judge's
+  prompt (the message's last 6000 characters and the open questions), sent by the `claude` binary under your own login. Warned and unwarned turns are logged alike.
 - **Filed afterwards (the metric):** a fire waits in `prose-ask/pending.json` (0600). At each later Stop of the same
   session the hook counts it and, once a question was filed strictly after the fire, or after 3 Stops, or after 30
-  minutes, appends `{"t", "outcome_of": <id>, "filed", "stops"}`. Unwarned fires are scored the same way, so they are
+  minutes, appends `{"t", "outcome_of": <id>, "filed", "stops"}`. Any question filed in the records folder counts,
+  whoever filed it, and one filing credits every fire then awaiting; a second Stop of one turn counts as a Stop. Unwarned fires are scored the same way, so they are
   the baseline for the warned ones. Judging the numbers is a follow-up, not a gate on shipping.
 - **Limits:** the final message only (the last 20000 characters; a Stop payload over 1 MiB is dropped whole); English
   only; a to-do or a label-first hand-back is mostly unmatched; a unit that names one open header and one unfiled item
-  is excused whole; the gate misses what it misses, and the judge only sees what the gate nominates. "Filed this turn"
+  is excused whole; the quoted sentence is the gate's first unnamed ask, which can differ from the one the judge weighed
+  (a follow-up); the child runs with `--setting-sources ""`, so it uses the stored login and not credentials a settings
+  file supplies (a failed call logs `error`); the gate misses what it misses, and the judge only sees what the gate nominates. "Filed this turn"
   (gates `B2`, `B2q`) is a question file stamped in the turn; for a turn that began with no prompt it is unreliable.
 
 ## `orchestrator-setup` (decided behaviour)

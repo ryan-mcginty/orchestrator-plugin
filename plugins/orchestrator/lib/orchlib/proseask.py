@@ -362,14 +362,16 @@ def _append(directory, line):
 
 
 def log_fire(data_dir, line, now):
-    """Append `line` to the fire log: the directory 0700 (a symlink or another user's directory is refused), the file
-    0600 on every write, the append one `write` under the lock. The prune is `prune_log`'s, run before this."""
+    """Append `line` to the fire log and say whether it was written: the directory 0700 (a symlink or another user's
+    directory is refused), the file 0600 on every write, the append one `write` under the lock. The prune is
+    `prune_log`'s, run before this."""
     directory = os.path.join(data_dir, LOG_DIR)
     if not sessionstate.safe_dir(directory):
-        return
+        return False
     with _locked(directory) as held:
         if held:
             _append(directory, line)
+        return held
 
 
 def _read_pending(directory):
@@ -424,7 +426,8 @@ def await_outcome(data_dir, session, fire_id, now):
 def settle(data_dir, records, session, now):
     """At a Stop of `session`: count it for each fire still awaiting its outcome and, for a fire whose question was
     filed strictly after it, or that reached `OUTCOME_STOPS` later Stops or `OUTCOME_SECONDS`, append
-    `{t, outcome_of, filed, stops}` to the log and forget it. Reads no lock when nothing awaits this session."""
+    `{t, outcome_of, filed, stops}` to the log and forget it. Any question filed in the records folder counts, whoever
+    filed it, and one filing credits every fire then awaiting. Reads no lock when nothing awaits this session."""
     from orchlib import questioncount
 
     directory = os.path.join(data_dir, LOG_DIR)
@@ -438,7 +441,8 @@ def settle(data_dir, records, session, now):
         for fire in pending.get(session, []):
             fire["stops"] += 1
             began = calendar.timegm(time.strptime(fire["t"], "%Y-%m-%dT%H:%M:%SZ"))
-            filed = questioncount.filed_since(records, fire["t"], strict=True)
+            in_window = now - began < OUTCOME_SECONDS  # a question filed after the 30 minutes is not this fire's
+            filed = questioncount.filed_since(records, fire["t"], strict=True) if in_window else False
             if filed or fire["stops"] >= OUTCOME_STOPS or now - began >= OUTCOME_SECONDS:
                 _append(directory, {"t": _iso(now), "outcome_of": fire["id"], "filed": filed is True,
                                     "stops": fire["stops"]})
@@ -454,8 +458,8 @@ def _judge(text, opened, env, judge):
 
 
 def decide(env, payload, now, data_dir, manifest_path, judge=proseaskjudge.run):
-    """Handle this Stop payload in the orchestrator pane. Returns `(line, warning)`: the fire line logged (None when the
-    turn is not nominated or the log could not be written) and the partner-visible text (None unless the judge said
+    """Handle this Stop payload in the orchestrator pane. Returns `(line, warning)`: the fire line (None when the turn
+    is not nominated; it was written to the log unless the log was unwritable) and the partner-visible text (None unless the judge said
     ASK). Reads in the cheapest-first order and stops at the first "no": the payload, the option, the pane
     (`questioncount.here_records`), the prune, the outcomes of earlier fires (`settle`), the detector, the open
     questions, then the judge (a child process, at most `proseaskjudge.TIMEOUT_SECONDS`).
@@ -495,9 +499,10 @@ def decide(env, payload, now, data_dir, manifest_path, judge=proseaskjudge.run):
         return None, None
     judged = _judge(text, opened, env, judge)
     line = fire_line(found, opened, judged, now, session, uuid.uuid4().hex[:12])
+    shown = warning(found[2]) if line["warned"] else None  # the judge was paid for: a log failure keeps the warning
     try:
-        log_fire(data_dir, line, now)
-        await_outcome(data_dir, session, line["id"], now)
-    except OSError:
-        return None, None
-    return line, (warning(found[2]) if line["warned"] else None)
+        if log_fire(data_dir, line, now):
+            await_outcome(data_dir, session, line["id"], now)  # only a logged fire can be scored
+    except (OSError, ValueError):
+        pass
+    return line, shown

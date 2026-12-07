@@ -156,7 +156,7 @@ The token defaults live in one place, the core manifest (`plugins/orchestrator/.
 | `seam_soft` | core | the manifest default | Context size (input tokens) at which the soft warning fires |
 | `seam_hard` | core | the manifest default | Context size at which the hard stop fires |
 | `seam_warn_enabled` | core | true | Turns the warning hook on or off |
-| `prose_ask_check` | core | true | Turns the prose-ask check on or off. On, a turn-end hook in an orchestrator session calls Haiku (a `claude -p` child process, about 1k tokens) on a final message that looks like it asks you for something no open question names, warns you in one line when the answer is yes (you see "running Stop hook" for the 3-5 s the call takes), and logs the sentence (up to 200 characters) to `prose-ask/fires.jsonl` in the plugin data folder for 14 days |
+| `prose_ask_check` | core | true | Turns the prose-ask check on or off. On, a turn-end hook in an orchestrator session calls Haiku (a `claude -p` child process, about 1k tokens) on a final message that looks like it asks you for something no open question names, warns you in one line when the answer is yes (you see "running Stop hook" for the 2.5-5 s the call takes, 10 s at most), and logs the sentence (up to 200 characters) to `prose-ask/fires.jsonl` in the plugin data folder for 14 days |
 | `nx_wait_enabled` | nx | false | Turns the Nx wait hook on |
 | `nx_wait_seconds` | nx | 60 | How long the hook waits for the lane before blocking |
 | `nx_wait_extra_match` | nx | empty | A regex over the command text; a match also waits for the lane, applied before data commands are skipped |
