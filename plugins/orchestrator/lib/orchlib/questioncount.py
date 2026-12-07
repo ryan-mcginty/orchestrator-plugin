@@ -21,7 +21,6 @@ ID_RE = re.compile(r"^q-\d{8}T\d{6}\.\d{6}Z-\d+-[0-9a-f]{8}\.json$")
 FOLDERS = ("open", "answered", "acted", "withdrawn")
 STAMP_NAME = "footer-seen"
 STAMP_REFRESH_SECONDS = 60
-POLICY_NAME = "orchestrator-policy.md"
 # Mirrors address.KNOWN_KEYS and address.STATES (a test holds them equal).
 KNOWN_KEYS = ("state", "ref", "token", "epoch", "since", "bound_minutes", "prev_terminal", "session",
               "handover_since")
@@ -81,7 +80,7 @@ def read_policy(env):
     """{key: value} for the policy keys the footer reads (`records-root`, `ask-mode`), from one read of the global
     policy. Empty when the file is missing or unreadable."""
     try:
-        with open(os.path.join(config.config_dir(env), POLICY_NAME), encoding="utf-8") as fh:
+        with open(config.policy_path(env), encoding="utf-8") as fh:
             return config.policy_values(fh.read(), POLICY_KEYS)
     except (OSError, ValueError):
         return {}

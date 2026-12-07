@@ -146,6 +146,15 @@ class BootCase(unittest.TestCase):
         self.assertTrue(any(l.startswith("previous: alpha-1a state=reseating since=") for l in out), out)
         self.assertFalse([l for l in out if "WARNING" in l], out)
 
+    def test_stale_name_line_needs_an_online_previous_holder(self):
+        from orchlib import bootrows
+        before = {"name": "n", "ref": "r", "session": "s1", "state": "online"}
+        self.assertIn("--session s2", bootrows.stale_name_line(before, "n", "r", "s2"))
+        for state in ("reseating", "closed", None):
+            with self.subTest(state):
+                self.assertIsNone(bootrows.stale_name_line(dict(before, state=state), "n", "r", "s2"))
+        self.assertIsNone(bootrows.stale_name_line(None, "n", "r", "s2"))
+
     def test_same_name_and_ref_with_a_new_session_says_the_name_may_be_stale(self):
         """After a /clear ListAgents can still show the pre-clear name, so the new holder may be recording a dead one."""
         self.assertEqual(self.boot("--ref", "r1", "--session", "s1").returncode, 0)

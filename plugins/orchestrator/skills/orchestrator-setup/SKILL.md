@@ -109,8 +109,8 @@ the same key and keeping every other line.
 Self-re-seat and re-seating roster seats are standing authorisations, so their default is off. Never infer an answer
 from the person's silence or from a default: an unanswered question writes no line, and an absent `reseat-self` line
 means no, so a plugin update never changes what a person never chose. The one recommendation: when a backend preset
-that launches sessions is installed (the Paradev preset, `orchestrator-paradev`), say so and recommend `reseat-self:
-yes`, still as the person's answer to give.
+that launches sessions is installed (the Paradev preset, `orchestrator-paradev`), say so and recommend
+`reseat-self: yes`, still as the person's answer to give.
 
 Show the plan's diff, wait for a yes, then apply with the plan's fingerprint. Tell the person the file is read by
 the `orchestrator` and `orchestrated-seat` skills, and that a later run replaces only the lines whose key it asks
