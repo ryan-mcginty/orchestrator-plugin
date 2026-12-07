@@ -45,23 +45,32 @@ def _header(row):
 
 
 def question_rows(records, now):
-    """The `orch-questions list` rows in print order: (kind, [lines]) with kind `orphan-withdrawn`, `answered`,
-    `open` or `unreadable`. An open row's second line is its context, when it has one."""
+    """The `orch-questions list` rows in print order: (kind, [lines], folder). `kind` is `orphan-withdrawn`,
+    `answered`, `open` or `unreadable` (a file this tool cannot read, in any folder); `folder` is the folder the row
+    was read from, which an `unreadable` row's totals count under. An open row's second line is its context, when it
+    has one."""
     out = []
     for row in questions.list_orphaned(records):
+        if row.get("unreadable"):
+            out.append(("unreadable", ["unreadable %s" % row["path"]], "orphan-withdrawn"))
+            continue
         withdrawn = row.get("withdrawn") or {}
         out.append(("orphan-withdrawn", ["orphan-withdrawn %s %s %s" % (
-            row["path"], _header(row), withdrawn.get("reason", "?"))]))
+            row["path"], _header(row), withdrawn.get("reason", "?"))], "orphan-withdrawn"))
     for row in questions.list_answered(records):
+        if row.get("unreadable"):
+            out.append(("unreadable", ["unreadable %s" % row["path"]], "answered"))
+            continue
         answer = row.get("answer") or {}
-        out.append(("answered", ["answered %s %s %s" % (row["path"], _header(row), answer.get("choice", "?"))]))
+        out.append(("answered", ["answered %s %s %s" % (row["path"], _header(row), answer.get("choice", "?"))],
+                    "answered"))
     for row in questions.list_open(records):
         if row.get("unreadable"):
-            out.append(("unreadable", ["unreadable %s" % row["path"]]))
+            out.append(("unreadable", ["unreadable %s" % row["path"]], "open"))
             continue
         lines = ["open %s %s %s%s" % (row["path"], _header(row), _age(row, now),
                                       " blocking" if row.get("blocking") else "")]
         if row.get("context"):
             lines.append("  context: %s" % row["context"])
-        out.append(("open", lines))
+        out.append(("open", lines, "open"))
     return out

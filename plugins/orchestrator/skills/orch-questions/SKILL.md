@@ -14,8 +14,9 @@ the footer said questions wait. Rules and commands only; `orchestrator` § Surfa
    which session holds the address (its name and state) and put up no form: an old pane must not record answers.
 2. **`orch-questions list --dir <records>`.** Handle its rows in this order:
    - `orphan-withdrawn`: say what was taken and why, then `orch-questions acted <id> --dir <records> --token <yours>`.
-   - `unreadable`: a file that is not valid JSON; the footer still counts it. No command clears it: tell the
-     partner its `path`, and delete the file by hand once they agree.
+   - `unreadable`: a file this tool cannot read (not JSON, a field of the wrong shape, or an `id` that differs from
+     the file name), in any folder; the boot header counts it under its folder. No command clears it, and `acted`
+     does not apply: tell the partner its `path`, and repair or delete it by hand once they agree.
    - `answered`: act on each, then `acted`.
    - `open`, oldest first: put up at most four per form, **one form question per file** (two questions with the same
      text go in separate forms), the file's `question` object as given. Print each one's `context` line first, so the

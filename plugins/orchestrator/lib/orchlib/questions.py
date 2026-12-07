@@ -109,6 +109,23 @@ def _read_json(path):
     return data
 
 
+def _question_file(path):
+    """A question file read as the one shape every reader may rely on, or `BadInput`. The id is the file name's stem
+    by construction (`_publish_new` sets it), so a missing one is filled in from the name and one that differs, or is
+    not a string, is refused: a mismatch would let a form bind an id the name does not carry. `question`, `answer`
+    and `withdrawn` are objects when present; `null` reads as absent, as `bootrows` reads it."""
+    data = _read_json(path)
+    stem = os.path.basename(path)[:-len(".json")]
+    if "id" not in data:
+        data["id"] = stem
+    elif data["id"] != stem:
+        raise BadInput("id does not match the file name: %s" % path)
+    for field in ("question", "answer", "withdrawn"):
+        if data.get(field) is not None and not isinstance(data[field], dict):
+            raise BadInput("not a question file (%s is not an object): %s" % (field, path))
+    return data
+
+
 def _names(records, folder):
     try:
         return sorted(n for n in os.listdir(_dir(records, folder)) if ID_RE.match(n))
@@ -176,7 +193,7 @@ def _find(records, name, folders):
 def _move(records, name, src_folder, dst_folder, mutate):
     """The one mover. Callers hold the lock and have repaired."""
     src = os.path.join(_dir(records, src_folder), name)
-    data = _read_json(src)
+    data = _question_file(src)
     mutate(data)
     try:
         path = inbox.publish_data(_tmp(records), _dir(records, dst_folder), _dump(data), lambda: name, "move",
@@ -189,7 +206,7 @@ def _move(records, name, src_folder, dst_folder, mutate):
 
 
 def _row(path):
-    data = _read_json(path)
+    data = _question_file(path)
     data["path"] = os.path.abspath(path)
     return data
 
@@ -200,8 +217,15 @@ def _list(records, folder):
         try:
             rows.append(_row(os.path.join(_dir(records, folder), name)))
         except BadInput as exc:
-            rows.append({"id": name[:-len(".json")], "path": os.path.join(_dir(records, folder), name),
-                         "unreadable": str(exc)})
+            path = os.path.join(_dir(records, folder), name)
+            stub = {"id": name[:-len(".json")], "path": path, "unreadable": str(exc)}
+            try:
+                withdrawn = _read_json(path).get("withdrawn")
+            except BadInput:
+                withdrawn = None
+            if isinstance(withdrawn, dict):  # kept so `list_orphaned` can tell a holder's own withdrawal from an orphan
+                stub["withdrawn"] = withdrawn
+            rows.append(stub)
     rows.sort(key=lambda r: (str(r.get("created") or ""), r["id"]))
     return rows
 
@@ -229,7 +253,13 @@ def list_orphaned(records):
     """Questions the partner withdrew for a dead orchestrator, not yet acknowledged by a holder."""
     with address.locked(records):
         repair(records)
-        return [r for r in _list(records, "withdrawn") if (r.get("withdrawn") or {}).get("orphan")]
+        out = []
+        for row in _list(records, "withdrawn"):
+            if row.get("unreadable") and "withdrawn" not in row:
+                out.append(row)  # its `withdrawn` could not be read at all: never hidden
+            elif (row.get("withdrawn") or {}).get("orphan"):
+                out.append(row)
+        return out
 
 
 def answer(records, qid, token, choice, notes=None, other=False, now=None):
@@ -261,7 +291,7 @@ def _answer_locked(records, name, addr, picks, notes, other, ts):
         where, _ = _find(records, name, ("answered", "acted", "withdrawn"))
         raise Refused("%s is not open%s" % (name, " (it is %s)" % where if where else ""))
     try:
-        question = _read_json(path)["question"]
+        question = _question_file(path)["question"]
         labels = [o["label"] for o in question["options"]]
     except (KeyError, TypeError):
         raise BadInput("%s is not a question file (no question options)" % name)
@@ -292,7 +322,7 @@ def acted(records, qid, token, now=None):
         _holder(records, token)
         repair(records)
         folder, path = _find(records, name, ("answered", "withdrawn"))
-        if folder == "withdrawn" and not (_read_json(path).get("withdrawn") or {}).get("orphan"):
+        if folder == "withdrawn" and not (_question_file(path).get("withdrawn") or {}).get("orphan"):
             folder = None  # a withdrawal the holder made itself has nothing to acknowledge
         if folder is None:
             raise Refused("%s is not an answered question or an orphan withdrawal" % name)
@@ -338,7 +368,7 @@ def mark_notified(records, qid, token, now=None):
         folder, path = _find(records, name, ("open",))
         if folder is None:
             raise Refused("%s is not open" % name, cause="not-open")
-        data = _read_json(path)
+        data = _question_file(path)
         if data.get("notified_at"):
             raise Refused("%s was already notified at %s" % (name, data["notified_at"]), cause="already-notified")
         data["notified_at"] = _iso(ts)
@@ -762,7 +792,7 @@ def record_form(records, session, call, items, answers, now=None):
             folder, fpath = _find(records, name, ("open", "answered", "acted", "withdrawn"))
             if folder == "answered":  # the other plugin's hook recorded it first: report it the same way
                 try:
-                    given_answer = _read_json(fpath).get("answer") or {}
+                    given_answer = _question_file(fpath).get("answer") or {}
                     row.update(status="typed" if given_answer.get("other") else "recorded",
                                choice=given_answer.get("choice"), notes=given_answer.get("notes"))
                 except (BadInput, OSError, AttributeError) as exc:  # one damaged file never stops the others
@@ -772,7 +802,7 @@ def record_form(records, session, call, items, answers, now=None):
                 row.update(status="not open", where=folder or "gone")
                 continue
             try:
-                mapped, why = map_reply(_read_json(fpath)["question"], answers.get(row["text"]))
+                mapped, why = map_reply(_question_file(fpath)["question"], answers.get(row["text"]))
                 if mapped is None:
                     row.update(status="left open", why=why)
                     continue

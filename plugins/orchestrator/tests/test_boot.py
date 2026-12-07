@@ -332,6 +332,26 @@ class BootCase(unittest.TestCase):
         i = out.index(hows[0])
         self.assertEqual(len(out) - i, 3, out)  # the three `how` lines end the output
 
+    def test_an_unreadable_question_file_counts_under_its_folder_and_gets_a_hand_repair_line(self):
+        self.boot()
+        for folder, name, data in (("open", "q-20261122T000001.000001Z-1-00000001", {"question": "text"}),
+                                   ("answered", "q-20261122T000002.000001Z-1-00000002", {"question": {}, "answer": "B"}),
+                                   ("withdrawn", "q-20261122T000003.000001Z-1-00000003", {"question": {}, "withdrawn": "x"})):
+            d = os.path.join(self.dir, "questions", folder)
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, name + ".json"), "w") as fh:
+                json.dump(data, fh)
+        proc = self.boot(name="alpha-2b")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = self.lines(proc)
+        self.assertIn("questions: 1 open, 1 answered, 1 orphan-withdrawn", out)
+        rows = [i for i, l in enumerate(out) if l.startswith("unreadable ")]
+        self.assertEqual(len(rows), 3, out)
+        for i in rows:
+            self.assertTrue(out[i + 1].startswith("  -> a question file this tool cannot read: tell your partner its path"),
+                            out[i:i + 2])
+        self.assertFalse([l for l in out if "orch-questions acted" in l], out)  # `acted` cannot clear it
+
     def notes_before_how(self, proc):
         """The `->` lines printed between the `questions:` count (no question rows here) and the `how` line."""
         out = self.lines(proc)

@@ -19,7 +19,7 @@ CLI = os.path.join(PLUGIN, "bin", "orch-questions")
 LIB = os.path.join(PLUGIN, "lib")
 sys.path.insert(0, LIB)
 
-from orchlib import address, inbox, questions
+from orchlib import address, bootrows, inbox, questions
 
 EXIT_BAD, EXIT_REFUSED = 2, 3
 
@@ -1002,6 +1002,89 @@ class MalformedFileTests(QuestionsCase):
         self.assertIsNone(self.load(path).get("notified_at"))
         questions.mark_notified(self.records, os.path.basename(path), "tok")  # control: without the fault it marks
         self.assertTrue(self.load(path)["notified_at"])
+
+
+class QuestionFileShapeTests(QuestionsCase):
+    """A question file with no `id`, a field of the wrong shape, or an `id` that is not its name: read through one
+    function, never a traceback, no row dropped, none shown as data it is not."""
+
+    STEM = "q-20261122T000001.000001Z-1-00000001"
+
+    def plant(self, folder, data, stem=None):
+        d = os.path.join(self.records, "questions", folder)
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, (stem or self.STEM) + ".json")
+        with open(path, "w") as fh:
+            fh.write(data if isinstance(data, str) else json.dumps(data))
+        return path
+
+    def rows(self):
+        return bootrows.question_rows(self.records, time.time())
+
+    Q = {"header": "h", "question": "?", "options": [{"label": "B", "description": "b"}]}
+
+    def test_a_file_with_no_id_is_a_normal_row_in_each_folder(self):
+        cases = (("open", {"question": self.Q, "created": "2026-11-22T00:00:00Z"}, "open", "open %s h "),
+                 ("answered", {"question": self.Q, "answer": {"choice": "B"}}, "answered", "answered %s h B"),
+                 ("withdrawn", {"question": self.Q, "withdrawn": {"reason": "dead", "orphan": True}},
+                  "orphan-withdrawn", "orphan-withdrawn %s h dead"))
+        for folder, data, kind, line in cases:
+            with self.subTest(folder):
+                path = self.plant(folder, data)
+                found = self.rows()
+                self.assertEqual([(k, folder_) for k, _, folder_ in found], [(kind, kind)])
+                self.assertTrue(found[0][1][0].startswith(line % path), found)
+                os.unlink(path)
+
+    def test_a_wrong_shape_or_mismatched_id_is_an_unreadable_row_under_its_folder(self):
+        cases = (("open", {"question": "text"}, "open"),
+                 ("open", {"question": ["text"]}, "open"),
+                 ("answered", {"question": self.Q, "answer": "B"}, "answered"),
+                 ("withdrawn", {"question": self.Q, "withdrawn": "dead"}, "orphan-withdrawn"),
+                 ("open", {"id": "q-other", "question": self.Q}, "open"),
+                 ("open", {"id": 5, "question": self.Q}, "open"),
+                 ("answered", {"id": "q-other", "question": self.Q, "answer": {"choice": "B"}}, "answered"),
+                 ("withdrawn", {"id": "q-other", "question": self.Q, "withdrawn": {"reason": "x", "orphan": True}},
+                  "orphan-withdrawn"))
+        for folder, data, want in cases:
+            with self.subTest(folder=folder, data=data):
+                path = self.plant(folder, data)
+                self.assertEqual(self.rows(), [("unreadable", ["unreadable %s" % path], want)])
+                os.unlink(path)
+
+    def test_a_holders_own_withdrawal_with_a_bad_id_stays_out(self):
+        self.plant("withdrawn", {"id": "q-other", "question": self.Q, "withdrawn": {"reason": "x", "orphan": False}})
+        self.assertEqual(self.rows(), [])
+        self.plant("withdrawn", {"question": self.Q, "withdrawn": {"reason": "x", "orphan": False}}, "q-20261122T000002.000001Z-1-00000002")
+        self.assertEqual(self.rows(), [])  # control: a well-formed own withdrawal is out too
+
+    def test_a_null_field_reads_as_absent(self):
+        path = self.plant("answered", {"question": self.Q, "answer": None})
+        found = self.rows()
+        self.assertEqual([k for k, _, _ in found], ["answered"])
+        self.assertEqual(found[0][1], ["answered %s h ?" % path])
+
+    def test_read_open_returns_a_mismatched_id_as_unreadable(self):
+        self.plant("open", {"id": "q-other", "question": self.Q})
+        (row,) = questions.read_open(self.records)
+        self.assertTrue(row.get("unreadable"), row)
+        self.assertEqual(row["id"], self.STEM)
+
+    def test_list_over_every_planted_file_exits_0_and_count_counts_the_open_ones(self):
+        self.plant("open", {"question": "text"})
+        self.plant("open", {"question": self.Q}, "q-20261122T000002.000001Z-1-00000002")
+        self.plant("answered", {"question": self.Q, "answer": "B"}, "q-20261122T000003.000001Z-1-00000003")
+        self.plant("withdrawn", {"question": self.Q, "withdrawn": "dead"}, "q-20261122T000004.000001Z-1-00000004")
+        proc = self.cli("list", expect=0)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(len([l for l in proc.stdout.splitlines() if l.startswith("unreadable ")]), 3, proc.stdout)
+        self.assertEqual(self.cli("list", "--count", expect=0).stdout, "2\n")
+
+    def test_acted_over_a_wrong_shape_withdrawn_file_is_one_line_exit_2(self):
+        self.plant("withdrawn", {"question": self.Q, "withdrawn": "dead"})
+        proc = self.cli("acted", self.STEM + ".json", "--token", "tok", expect=EXIT_BAD)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
 
 
 class NextStepCase(QuestionsCase):
