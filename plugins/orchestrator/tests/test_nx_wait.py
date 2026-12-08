@@ -389,14 +389,14 @@ def doc(owner, *body, end="EOF"):
     return "\n".join([owner] + list(body) + [end])
 
 
-def decides(cmd):
-    """True when the hook would wait for `cmd`: `analyse_why`, then the real `names-nx` over `name_lines(kept)`. The hook's
-    decision without the hook process and the lane stub (no `nx_wait_extra_match`)."""
-    kept, _every, _why = nxmatch.analyse_why(cmd)
+def decides(cmd, cwd=None):
+    """True when the hook would wait for `cmd` run in `cwd`: `analyse_why`, then the real `names-nx` over
+    `name_lines(kept, cwd)`. The hook's decision without the hook process and the lane stub (no `nx_wait_extra_match`)."""
+    kept, _every, _why = nxmatch.analyse_why(cmd, cwd)
     if not kept:
         return False
     env = dict(os.environ, PATH=os.path.join(CORE, "bin") + os.pathsep + os.environ["PATH"])
-    return subprocess.run([REAL_LANE, "names-nx"], input="\n".join(nxmatch.name_lines(kept)), capture_output=True,
+    return subprocess.run([REAL_LANE, "names-nx"], input="\n".join(nxmatch.name_lines(kept, cwd)), capture_output=True,
                           text=True, env=env).returncode == 0
 
 
@@ -1083,8 +1083,8 @@ class CutCopies(HookCase):
             self.assertTrue(decides(cmd), cmd)  # controls: a part with arguments after nx is a run
 
     def test_cut_lines(self):
-        lines = nxmatch.name_lines(['bash -c "nx build web; nx serve web"'])
-        self.assertIn('bash -c " nx build web', lines)  # only the lead-in copy has this part: the copy is cut too
+        lines = nxmatch.name_lines(['x "nx build web; nx serve web"'])  # not a wrapper: a wrapper line is unwrapped first
+        self.assertIn('x " nx build web', lines)  # only the lead-in copy has this part: the copy is cut too
         self.assertIn('nx serve web"', lines)
         self.assertEqual(nxmatch.name_lines([RUN]), [RUN, RUN])  # nothing to cut: no part added
         split = 'pnpm nx run --p="$(cat a | tr b c)" -t serve'

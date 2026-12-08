@@ -17,7 +17,8 @@ Which text "names nx" is decided by `orch-nx-lane names-nx` (one definition, in 
 command into pieces at `&&`, `||`, `;`, `|`, `&` and newlines, drops the lane-wrapped ones, and drops text that is data:
 a piece whose program is on a short list of programs whose arguments are data (`cat`, `echo`, `grep`, `git commit`...),
 heredoc bodies owned by such a program, and the `$(cat <<'EOF' ... EOF)` commit-message idiom. Kept text goes to
-`names-nx` unchanged, with copies beside it (lib/nxmatch.py `name_lines`) that only add matches. Anything that could
+`names-nx` with copies beside it (lib/nxmatch.py `name_lines`) that only add matches; a shell, ssh or subshell wrapper that
+is the call's one kept piece is first replaced by the command it runs, judged with the payload's `cwd`. Anything that could
 run Nx (an executor among the shell words, a file the call writes and then uses, or the first word of a
 substitution, a write to a file a tool runs by convention, a substitution, an option that names a program, an unterminated
 heredoc) makes the call match raw (the original text through `pieces`), and an exception in the passes falls back
@@ -144,9 +145,9 @@ def run(argv, text=None, timeout=None):
         raise Note("could not run %s: %s" % (os.path.basename(argv[0]), exc))
 
 
-def relevant(lane, kept, every, extra):
+def relevant(lane, kept, every, extra, cwd=None):
     if kept:
-        res = run([lane, "names-nx"], "\n".join(nxmatch.name_lines(kept)))
+        res = run([lane, "names-nx"], "\n".join(nxmatch.name_lines(kept, cwd)))
         if res.returncode == 0:
             return True
         if res.returncode != 1:
@@ -192,13 +193,14 @@ def main():
         return 0
     if nxmatch is None:
         raise Note("lib/nxmatch.py cannot be imported from %s" % PLUGIN_ROOT)
-    kept, every, why = nxmatch.analyse_why(command, payload.get("cwd") if isinstance(payload.get("cwd"), str) else None)
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    kept, every, why = nxmatch.analyse_why(command, cwd)
     if not every:
         return 0
     lane = os.path.join(PLUGIN_ROOT, "bin", "orch-nx-lane")
     if not os.path.isfile(lane):
         raise Note("%s is missing" % lane)
-    if not relevant(lane, kept, every, extra):
+    if not relevant(lane, kept, every, extra, cwd):
         return 0
     res = run([lane, "wait", "--timeout", str(secs)])
     if res.returncode == 0:
