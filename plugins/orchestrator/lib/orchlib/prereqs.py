@@ -2,7 +2,6 @@
 installs nothing; the bin script owns usage and the exit status (always 0)."""
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -21,14 +20,7 @@ except ValueError:  # "²" passes isdigit() but not int()
 
 def installed_plugins(env):
     """Plugin names (without the @marketplace part) in the config dir's installed_plugins.json."""
-    path = os.path.join(config.config_dir(env), "plugins", "installed_plugins.json")
-    try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return set()
-    plugins = data.get("plugins") if isinstance(data, dict) else None
-    return {key.split("@", 1)[0] for key in plugins} if isinstance(plugins, dict) else set()
+    return {key.split("@", 1)[0] for key in config.installed_plugins(config.config_dir(env))}
 
 
 def run(cmd, env):

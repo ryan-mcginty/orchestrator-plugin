@@ -5,10 +5,9 @@ The running version is the `<marketplace>/<plugin>/<version>` tail of the plugin
 the installed one is the user-scope entry for `<plugin>@<marketplace>` in the config dir's installed_plugins.json.
 Advisory: every miss (a checkout, a missing or odd file, no entry) is None, never an error.
 """
-import json
 import os
 
-from orchlib import config
+from . import config
 
 REFERENCE = "orchestrator references/plugin-update.md"
 
@@ -23,14 +22,7 @@ def running(plugin_root):
 
 def installed_version(env, plugin, marketplace):
     """The user-scope version of `<plugin>@<marketplace>` in installed_plugins.json, or None."""
-    path = os.path.join(config.config_dir(env), "plugins", "installed_plugins.json")
-    try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return None
-    plugins = data.get("plugins") if isinstance(data, dict) else None
-    entries = plugins.get("%s@%s" % (plugin, marketplace)) if isinstance(plugins, dict) else None
+    entries = config.installed_plugins(config.config_dir(env)).get("%s@%s" % (plugin, marketplace))
     for item in entries if isinstance(entries, list) else []:
         if isinstance(item, dict) and item.get("scope") == "user" and isinstance(item.get("version"), str):
             return item["version"] or None

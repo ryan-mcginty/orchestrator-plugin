@@ -44,7 +44,7 @@ def main(argv):
         return 2
     update = pluginupdate.notice(ROOT, os.environ)
     if update:
-        lines = lines[:1] + [update] + lines[1:]  # line 1 stays the CHECK-IN summary
+        lines = lines + [update]  # after every row: line 1 stays the summary, and a row's `->` stays under it
     for line in lines:
         print(line)
     return code

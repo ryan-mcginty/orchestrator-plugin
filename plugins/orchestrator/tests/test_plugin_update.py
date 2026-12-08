@@ -160,7 +160,8 @@ class BinTest(Tree):
         late, same = self.check("orch-check-in", "--data-dir", self.data)
         self.assertIn(late.returncode, (0, 1), late.stdout)
         self.assert_mismatch_only(late, same)
-        self.assertTrue(late.stdout.startswith("CHECK-IN"), late.stdout)  # line 1 stays line 1
+        self.assertTrue(late.stdout.startswith("CHECK-IN"), late.stdout)
+        self.assertTrue(late.stdout.rstrip().splitlines()[-1].startswith("-> plugin"), late.stdout)  # after the rows
 
 
 if __name__ == "__main__":
