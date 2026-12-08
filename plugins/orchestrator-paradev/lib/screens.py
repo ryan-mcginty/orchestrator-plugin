@@ -20,7 +20,8 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
     ❯<prompt text, possibly empty>
     <rule line>
     <footer lines, none naming a shell, a task or `to manage`; a line that is exactly `/tasks to see subagents`, with
-     no count, is not counted: it is the ruling of the orchestrator's owner, backed by one report, not a capture>
+     no count, is not counted on the hand-over path once the done-line check holds, and keeps the footer busy on
+     the strict path and the degraded box (the hint alone is backed by one report, not a capture)>
 
 Between the path and the rule, in that order only, nothing else is accepted. A notice line is any ` · `-joined
 sequence of these whole segments, each at most once, in any order, with leading whitespace: `new task? /clear to save
@@ -117,8 +118,9 @@ SPINNER = re.compile(r"^\s*[^\w\s] \S+… \(\d+[hms]\b")
 # The hand-over path judges liveness from the screen alone, so it uses a wider test: any spinner-shaped line (a glyph,
 # a label of several words, an ellipsis), with or without a timer, in the last 15 lines.
 SPINNER_WIDE = re.compile(r"^\s*[^\w\s] .{1,80}…")
-# The footer's bare hint to open the task list, with no running count: it names nothing running, so a line that is
-# exactly this is dropped before FOOTER_BUSY reads the footer. Any other text on the line (a count, a shell) keeps it busy.
+# The footer's bare hint to open the task list, with no running count. Only the hand-over path, with the done-line
+# check holding, may drop it before FOOTER_BUSY reads the footer (`footer_reason`). Any other text on the line (a
+# count, a shell) keeps the footer busy everywhere.
 TASKS_HINT = re.compile(r"^\s*/tasks to see subagents\s*$")
 FOOTER_BUSY = re.compile(r"\bshells?\b|\btasks?\b|\bmonitors?\b|to manage", re.IGNORECASE)
 # A selection or a dialog's footer: not the idle input box's.
@@ -176,10 +178,18 @@ def is_running_wide(lines):
     return is_running(lines) or any(SPINNER_WIDE.match(line) for line in lines[-15:])
 
 
-def footer_reason(lines):
+def hint_in_footer(lines):
+    """True when a line after the last rule is exactly the bare `/tasks to see subagents` hint."""
+    r = last_rule(lines)
+    return r is not None and any(TASKS_HINT.match(line) for line in lines[r + 1:])
+
+
+def footer_reason(lines, hint_ok=False):
     """Why the lines after the input box are not an idle footer, or None: at most FOOTER_MAX non-blank lines, none
-    naming a shell, a task, a monitor or a selection."""
-    footer = [line for line in lines if not is_blank(line) and not TASKS_HINT.match(line)]
+    naming a shell, a task, a monitor or a selection. The bare `/tasks to see subagents` hint names a task, so it
+    keeps the footer busy unless `hint_ok`: only the hand-over path passes that, and only after `done_line_reason`
+    holds (`Reader.hand_over`), because the hint alone does not prove nothing runs."""
+    footer = [line for line in lines if not is_blank(line) and not (hint_ok and TASKS_HINT.match(line))]
     if any("esc to interrupt" in line for line in footer):
         return "the footer says esc to interrupt: a turn is running"
     if len(footer) > FOOTER_MAX:
@@ -191,11 +201,11 @@ def footer_reason(lines):
     return None
 
 
-def idle_tail(lines):
+def idle_tail(lines, hint_ok=False):
     """(top rule index, prompt row text, None) when the screen ends idle at Claude Code's input box, else (None, None,
     why). The ONE definition of that tail, shared by the strict path and the hand-over path: `r` is the last rule line,
     `lines[r-1]` starts with `❯` (not a numbered choice), `lines[r-2]` is a rule, and the lines after `r` are a short
-    footer (`footer_reason`). Everything above is not judged here."""
+    footer (`footer_reason`; `hint_ok` as there). Everything above is not judged here."""
     r = last_rule(lines)
     if r is None or r < 2:
         return None, None, NO_BOX
@@ -204,7 +214,7 @@ def idle_tail(lines):
         return None, None, NO_BOX
     if PROMPT_NUMBERED.match(prompt):
         return None, None, "the `❯` row is a numbered choice, not the input box"
-    why = footer_reason(lines[r + 1:])
+    why = footer_reason(lines[r + 1:], hint_ok)
     if why:
         return None, None, why
     return r - 2, prompt[1:], None
@@ -240,7 +250,7 @@ def degraded_box(lines):
 
 def prompt_text(lines):
     """The text after the `❯` of the input box `idle_tail` or `degraded_box` finds, else None."""
-    top, prompt, _ = idle_tail(lines)
+    top, prompt, _ = idle_tail(lines, hint_ok=True)  # classification is decided by the caller; this only reads the row
     if top is not None:
         return prompt
     k, _ = degraded_box(lines)

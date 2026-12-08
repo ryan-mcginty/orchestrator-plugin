@@ -243,7 +243,10 @@ class Reader:
         lines = screens.lines_of(text)
         if screens.is_running_wide(lines):
             return "running", None
-        top, _, why = screens.idle_tail(lines)
+        top, _, why = screens.idle_tail(lines, hint_ok=True)
+        if top is not None:
+            why = self.hint_reason(lines, top)
+            top = top if why is None else None
         if top is None:
             if screens.rules_missing(lines):
                 return self.degraded_hand_over(tid, lines)
@@ -254,7 +257,10 @@ class Reader:
             again = screens.lines_of(self.read_text(tid))
         except Stop as exc:  # one failed read must not end the run: it stays `other`, reported, not closed
             return "other", "the second read failed (%s)" % exc
-        top2, _, why2 = screens.idle_tail(again)
+        top2, _, why2 = screens.idle_tail(again, hint_ok=True)
+        if top2 is not None:
+            why2 = self.hint_reason(again, top2)
+            top2 = top2 if why2 is None else None
         if screens.is_running_wide(again):
             return "running", None
         if top2 is None:
@@ -262,6 +268,20 @@ class Reader:
         if [l.rstrip() for l in lines[:screens.last_rule(lines)]] != [l.rstrip() for l in again[:screens.last_rule(again)]]:
             return "running", None  # the text above the input box changed between two reads: something is drawing
         return "finished", None
+
+    def hint_reason(self, lines, top):
+        """None unless the footer holds the bare `/tasks to see subagents` hint without the turn's done line (the
+        continuation path, then the `✻ ... done` line, nothing else above the rule `top`): then why not. The hint
+        names nothing running only for a predecessor that handed over, and the done line is what shows that turn."""
+        if not screens.hint_in_footer(lines):
+            return None
+        paths = [self.continuation] if self.continuation else []
+        if paths and os.path.realpath(paths[0]) != paths[0]:
+            paths.append(os.path.realpath(paths[0]))
+        if not paths:
+            return "the footer holds the /tasks hint, which needs --continuation to check the done line"
+        why = screens.done_line_reason(lines, paths, top)
+        return None if why is None else "the footer holds the /tasks hint, and the screen lacks the done line (%s)" % why
 
     def idle_reason(self, tid, states):
         """None when `states` (the agent state of each pane showing `tid`) says the agent is idle in every pane."""

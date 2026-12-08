@@ -1992,11 +1992,44 @@ class OwnCase(unittest.TestCase):
         line = re.search(r"\n( +Now using usage credits)\n", real).group(1)
         self.assert_other_text(real.replace(line + "\n", line + "\n" + line + "\n", 1))
 
-    def test_tasks_hint_footer_without_a_count_is_finished(self):
-        """Shape 1 of a finished predecessor read as `other`: a footer line that is exactly the `/tasks to see subagents` hint names nothing running."""
+    def test_tasks_hint_on_the_hand_over_path_with_a_done_line_is_finished(self):
+        """A footer line that is exactly the `/tasks to see subagents` hint names nothing running for a predecessor
+        that handed over (the reseat declared no subagent), so the hand-over path closes it."""
         text = self.screen("finished.txt").rstrip("\n") + "\n  /tasks to see subagents\n"
         self.assertIn("/tasks to see subagents", text)
-        self.assert_finished_text(text)
+        self.hand_world(reads={PREV: [text]})
+        block = self.assert_hand_closes(self.out(self.hand()))
+        self.assertTrue(block[0].endswith(": finished"), block)
+
+    def test_tasks_hint_on_the_strict_screen_path_stays_other(self):
+        """Control: the same screen without a hand-over (the strict path) keeps the hint busy."""
+        text = self.screen("finished.txt").rstrip("\n") + "\n  /tasks to see subagents\n"
+        self.assert_other_text(text)
+
+    def test_tasks_hint_without_a_done_line_on_the_hand_over_path_stays_other(self):
+        """Control: the hint alone proves nothing; with no `✻ ... done` line the hand-over path refuses."""
+        text = self.screen("finished.txt").rstrip("\n") + "\n  /tasks to see subagents\n"
+        text = text.replace("✻ Worked for 2m 24s · done 6:39 AM", "")
+        self.assertNotIn("✻", text)
+        self.hand_world(reads={PREV: [text]})
+        self.assert_hand_refuses(self.out(self.hand()), "/tasks hint")
+
+    def test_tasks_hint_beside_a_running_count_on_the_hand_over_path_stays_other(self):
+        """Control: a footer naming a running count stays busy on the hand-over path too."""
+        base = self.screen("finished.txt").rstrip("\n")
+        for extra in ("  1 shell still running · /tasks to see subagents", "  /tasks to see subagents (1 running)",
+                      "  1 monitor still running\n  /tasks to see subagents"):
+            with self.subTest(extra=extra):
+                self.hand_world(reads={PREV: [base + "\n" + extra + "\n"]})
+                block = self.pred_lines(self.out(self.hand()))
+                self.assertFalse(block[0].endswith(": finished"), block)
+                self.assertFalse([l for l in block if l.strip().startswith("close:")], block)
+
+    def test_tasks_hint_on_the_hand_over_path_without_the_hint_still_closes(self):
+        """Control: the same screen minus the hint closes, so the refusal above is the hint's doing."""
+        text = self.screen("finished.txt").replace("✻ Worked for 2m 24s · done 6:39 AM", "")
+        self.hand_world(reads={PREV: [text]})
+        self.assert_hand_closes(self.out(self.hand()))
 
     def test_tasks_hint_with_a_running_count_stays_other(self):
         """Control: a footer naming a running count stays busy, with or without the hint beside it."""
