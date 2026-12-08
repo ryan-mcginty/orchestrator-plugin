@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.339
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   ~/worktrees/demo/feat/demo-slice
+
+
+❯ Use your Bash tool to run this exact command in the foreground (do not run it in the background): python3 -c 'import  
+  time; time.sleep(60)'. When it returns, reply with the single word OK and nothing else.                               
+
+  Sleeping 60 seconds in foreground · 1m 2s
+  ⎿  $ python3 -c 'import time; time.sleep(60)' (56s)
+     (ctrl+b to run in background)
+
+❯ After that, also reply with the word SECOND.                                                                          
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+
+
+
+
+
+
+
+
+· Grooving… (1m 9s · ↓ 99 tokens)
+                                                      
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Press up to edit queued messages
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⎇ feat/demo-slice* · 45k/1M (4%) · Haiku 5.5
+  questions: 6 across 2
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt
