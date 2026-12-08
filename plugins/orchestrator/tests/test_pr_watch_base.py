@@ -48,6 +48,10 @@ class EvaluateBaseTests(unittest.TestCase):
         self.assertEqual(names(ev(facts(moved()), plain_baseline())), [])
         self.assertEqual(names(ev(facts(moved()), dict(plain_baseline(), base_tip=None))), [])
 
+    def test_non_string_stored_tip_reads_as_absent(self):
+        for junk in (7, ["x"], {"a": 1}):
+            self.assertEqual(names(ev(facts(moved()), dict(plain_baseline(), base_tip=junk))), [])
+
     def test_no_baseline_and_other_head_baseline_never_fire(self):
         self.assertEqual(names(ev(facts(moved()), None)), [])
         self.assertEqual(names(ev(facts(moved()), based(head="d" * 40))), [])

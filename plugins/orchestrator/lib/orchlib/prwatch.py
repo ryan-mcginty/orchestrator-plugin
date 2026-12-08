@@ -577,7 +577,7 @@ def human_comments(facts, after):
 
 def evaluate(facts, want_head, baseline, now=None):
     """Triggers (level-based: they hold until someone re-arms or the cause goes away), flags, and which triggers
-    are "since the baseline" parts. A baseline taken for another head is never compared across heads."""
+    are "since the baseline" parts (a new review or comment, a moved base tip). A baseline taken for another head is never compared across heads."""
     state = "none" if not baseline else ("this" if same_head(baseline["head"], facts["head"]) else "other-head")
     base = baseline if state == "this" else None
     trig, flags, since = [], [], []
@@ -627,7 +627,7 @@ def evaluate(facts, want_head, baseline, now=None):
     # branches, and a PR that merely fell behind reads CLEAN. A baseline with no tip (an older plugin armed it) or a
     # base ref that reads null never fires.
     old_tip, new_tip = (base or {}).get("base_tip"), facts["base_tip"]
-    if old_tip and new_tip and not same_head(old_tip, new_tip):
+    if isinstance(old_tip, str) and old_tip and new_tip and not same_head(old_tip, new_tip):  # a hand-edited state file may hold anything
         detail = "base %s -> %s" % (old_tip[:7], new_tip[:7])
         trig.append(("BASE", detail))
         since.append("BASE")

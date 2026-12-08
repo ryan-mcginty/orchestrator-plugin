@@ -219,7 +219,7 @@ merges, by its own seat.**
   takes the baseline: it starts nothing, and its `ARMED` line is not a watcher (it prints `! armed with no watcher`
   when none runs). A successor on the same head
   runs `--watch` with no `--arm`. After a trigger you handled on the same head, `--rearm`: a plain `--arm` over an
-  unhandled new review or comment refuses (`NOT ARMED`), so a re-seat can't discard it.
+  unhandled new review, comment or base move refuses (`NOT ARMED`), so a re-seat can't discard it.
 - **The session that handles the watcher's exit arms it,** never a subagent: once a subagent has returned, nothing
   wakes it.
 - **Control first:** its `ARMED` line, read from the task's output while the watcher runs, must show the PR, the head
@@ -235,7 +235,7 @@ merges, by its own seat.**
   review or comment (read it, then act or decline); the head changed (readiness is void; a push
   you didn't make goes to your partner); a queue ejection (§ Merge queue); closed unmerged (report); the base moved
   (`BASE`: read the behind count; when the readiness bar requires 0 behind, rebase (§ Land it on the tip), re-gate, one
-  push, re-arm on the new head; otherwise `--rearm`).
+  push, re-arm on the new head; otherwise `--rearm`; a queued PR is not rebased by you: § Merge queue).
   On `GH-FAIL` or `PARSE-FAIL` the PR is unwatched: say so, fix the cause, then `--watch` again. A watcher's `GH-FAIL`
   final line whose detail starts `permanent:` (bad credentials, no access) won't clear by itself: don't re-arm until the credentials or
   the repo access are fixed.
