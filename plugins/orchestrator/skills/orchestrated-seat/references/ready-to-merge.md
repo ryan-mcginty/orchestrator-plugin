@@ -21,7 +21,8 @@ PR in your own session.
   met over a live finding.
 - **When the bar holds, report READY** with the PR link, the head SHA, one line in product terms, the reading behind
   each condition, each conditional row's classification as re-checked on the final diff, and a drafted merge command
-  pinned to the head (the profile gives its form). The orchestrator verifies the readings rather than re-deriving
+  pinned to the head and naming its squash message (the profile gives its form; with none, `carrying-a-pr` § GitHub
+  commands). The orchestrator verifies the readings rather than re-deriving
   them.
   The post-readiness watch is one more reading: a report written before the arm says "arming next"; one that says
   "armed" names the watcher's task id and quotes the `ARMED` line from that task's own output (`carrying-a-pr`

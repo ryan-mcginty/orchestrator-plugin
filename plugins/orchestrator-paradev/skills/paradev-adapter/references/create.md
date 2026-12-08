@@ -26,7 +26,9 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    the one the core's seat-model rule chose for the next stretch. `--skip-branch-prefix` makes `--branch` be used
    exactly as given, not namespaced under the project's branch prefix. Without it the branch can come out with a prefix,
    and the dispatch, the roster and the PR all name the branch you gave. **Assert the new workspace's base:** a create
-   has cut from an old default branch before. Run `git -C <new worktree> fetch origin`, then check that
+   has cut from an old default branch before. Run `git -C <new worktree> fetch origin +refs/heads/<base>:refs/remotes/origin/<base>`
+   (by explicit refspec: in a clone whose fetch refspec leaves `<base>` out, a plain `git fetch origin` never updates
+   `origin/<base>`, and the check below then passes against a stale ref), then check that
    `git -C <new worktree> merge-base --is-ancestor origin/<base> HEAD` holds (`<base>` is the `--base-branch` you
    passed, else the default branch), and record the base SHA (`git -C <new worktree> rev-parse HEAD`) as `base=<sha>` on the `seat` row
    (`orch-roster set`) and in the dispatch. If it fails, tell your partner; don't reset a seat's tree yourself.

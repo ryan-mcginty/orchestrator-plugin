@@ -307,6 +307,17 @@ throwaway PR for the mergeability sequence; the raw runs are not kept in this re
   for 600 s ends NO-CHECKS. The `gh` retry wait is capped at 300 s, so at the default interval a watcher survives about
   43 minutes of outage; past the deadline a retrying watcher ends TIMEOUT, while a permanent failure or the
   allowed number of failures still ends GH-FAIL.
+- **A review's `commit_id` is not always the commit it was given on** (probed 2026-12-08, read-only REST and GraphQL).
+  In this repo, 35 of 35 `COMMENTED` reviews followed by a force-push kept the pre-push commit. On public repositories,
+  11 of 13 approvals followed by a force-push kept theirs, and 2 named a commit first pushed after the approval was
+  submitted (one approval named a commit created 8 minutes after it). What moves an approval is not characterised; it is
+  not limited to rebase-only pushes. So a review is of the head by `submitted_at` against the head's arrival, which
+  `orch-pr-watch` already compares (`prwatch.review_is_of_head`), never by `commit_id` alone (`carrying-a-pr` § GitHub commands).
+- **A squash merge given no message takes the repository's setting** (`squash_merge_commit_title`,
+  `squash_merge_commit_message`). `COMMIT_MESSAGES` lists the branch's commit messages, trailers included; observed on two
+  public repositories (2026-12-07): squash commits on the default branch carried 13 and 46 `Co-authored-by:` lines
+  from the PR's commits, where the PR bodies had none. This repo is set to `PR_TITLE`/`PR_BODY`, and its last five
+  multi-commit squashes carry the title and body only. `gh pr merge --subject`/`--body-file` set the message instead.
 - **A reply in a review thread is a review** by the replier (`state COMMENTED`, an empty body, `commit_id` the then
   current head), so the newest review can be the author's own: the tool never shows the PR author's review as line 2.
 - A review request is a `ReviewRequestedEvent` whose reviewer is a `Bot` node for an on-demand bot; its REST login
