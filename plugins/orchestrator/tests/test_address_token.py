@@ -12,7 +12,7 @@ PLUGIN = os.path.dirname(HERE)
 CLI = os.path.join(PLUGIN, "bin", "orch-inbox")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import address, inbox  # noqa: E402
+from orchlib import address, inbox
 
 RAW = "raw-secret-token-0123456789abcdef"
 RAW2 = "second-secret-token-fedcba9876543210"

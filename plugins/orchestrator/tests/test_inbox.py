@@ -20,7 +20,7 @@ CLI = os.path.join(PLUGIN, "bin", "orch-inbox")
 LIB = os.path.join(PLUGIN, "lib")
 sys.path.insert(0, LIB)
 
-from orchlib import address  # noqa: E402  (the stored token's hash)
+from orchlib import address
 
 EXIT_REFUSED = 3
 EXIT_BOUND = 2
