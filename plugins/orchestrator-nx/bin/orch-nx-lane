@@ -91,9 +91,18 @@ EX4="$NX$S+mcp$E"
 # The match is over the whole text, split into words: a word that is not an nx word (NNX), or an nx word and its read-only
 # word, or an nx word and `--version` as the last word. An nx word is a word whose last path segment is nx, nx.js or
 # nx@<version>, the same words NX reads. NNX is the complement of that, written out because an ERE has no negation.
+# A word of NNX holds no shell metacharacter (X) except an opener `$(` or `(` that ends it and `;&|)` that end it: an nx word
+# glued to one (`;nx build`, `$(nx build`, `"nx build`) is not read as a word by NX, so it must not pass as a plain word
+# either, or a task run beside a read-only command would be hidden. Such a text parses to nothing and stays a lane user.
+# A redirection (`> f`, `2>&1`) is plain; `>(nx build)` holds a `(` in a word, so it is not.
+X=";&|()\$\"'\`"
 NS="[^ $T/]"
+WB="[^ $T$X]"
+NSB="[^ $T/$X]"
+OPEN='(\$\(|\()'
 NXW="($W*/)?nx(@$NS*|[.]js)?"
-NNX="($W*/|($W*/)?([^ $T/n]$NS*|n|n[^ $T/x]$NS*|nx[^ $T/.@]$NS*|nx[.]|nx[.][^ $T/j]$NS*|nx[.]j|nx[.]j[^ $T/s]$NS*|nx[.]js$NS+))"
+NNXW="($WB*/|($WB*/)?([^ $T/n$X]$NSB*|n|n[^ $T/x$X]$NSB*|nx[^ $T/.@$X]$NSB*|nx[.]|nx[.][^ $T/j$X]$NSB*|nx[.]j|nx[.]j[^ $T/s$X]$NSB*|nx[.]js$NSB+))"
+NNX="($NNXW$OPEN?[;&|)]*|$OPEN[;&|)]*|[;&|)]+|[0-9]*[<>]&[0-9-]+)"
 RO="(show|graph|dep-graph|report)"
 TOK="($NNX|$NXW$S+$RO)"
 EX5="^$S*($TOK$S+)*($TOK|$NXW$S+--version)$S*\$"

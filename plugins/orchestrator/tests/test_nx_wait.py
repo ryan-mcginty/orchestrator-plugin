@@ -133,7 +133,8 @@ class NamesNx(unittest.TestCase):
                  "node /w/node_modules/nx/bin/nx.js show projects", "nx graph", "nx graph --file=out.json",
                  "pnpm exec nx graph --file=out.json", "node /w/node_modules/nx/bin/nx.js graph --file=g.json", "nx report",
                  "pnpm exec nx report", "nx --version", "pnpm exec nx --version", "node /w/node_modules/.bin/nx --version", "nx dep-graph",
-                 "pnpm exec nx@20.3.0 report", "nx show projects && nx graph --file=g.json", "pnpm test --list=$( nx show projects)")
+                 "pnpm exec nx@20.3.0 report", "nx show projects && nx graph --file=g.json", "pnpm test --list=$( nx show projects)",
+                 "nx show projects > out.txt", "nx show projects 2>&1", "nx graph --file=nx/g.json")
 
     def test_read_only_commands_are_not_lane_users(self):
         # they build the project graph but start no task workers, so a holder or a waiter on them is never a lane user
@@ -146,7 +147,13 @@ class NamesNx(unittest.TestCase):
         for text in ("pnpm nx show projects; pnpm nx build web", "pnpm nx show projects | xargs -I{} pnpm nx build {}",
                      "pnpm nx build web; pnpm nx show projects", "pnpm nx show projects nx", "pnpm nx --version --foo",
                      "pnpm nx run-many -t build --projects=$(pnpm nx show projects -t serve)",
-                     "pnpm nx show projects && pnpm nx --verbose graph","pnpm nx run show:build", "pnpm nx run web:show", "pnpm nx run graph:build", "pnpm nx run report:build",
+                     "pnpm nx show projects && pnpm nx --verbose graph",
+                     # a task glued to a shell boundary is not an nx word to the match, so it must not pass as a plain word
+                     "nx show projects;nx build web", "nx show projects&&nx build web", "nx show projects|nx build web",
+                     "nx show projects;(nx build web)", "nx show projects $(nx build web)", "nx show projects `nx build web`",
+                     "nx show projects >(nx build web)", 'nx show projects; sh -c "nx build web"',
+                     "nx show projects; sh -c 'nx build web'", "pnpm nx show projects && x=$(nx build web)",
+                     "pnpm test --list=$( nx show projects) $(nx build web)","pnpm nx run show:build", "pnpm nx run web:show", "pnpm nx run graph:build", "pnpm nx run report:build",
                      "pnpm nx build show", "pnpm nx build graph", "pnpm nx build report", "pnpm nx build --version",
                      "pnpm nx test app --testPathPattern show", "pnpm nx affected -t show", "pnpm nx affected -t graph",
                      "pnpm nx run-many -t show", "pnpm nx run-many -t graph", "pnpm nx run-many -t show,build",

@@ -233,6 +233,11 @@ listed "a read-only command after a task in one argv" "9001 1 /usr/local/bin/nod
 listed "a read-only command with an extra nx word" "9001 1 $N/.bin/nx show projects nx"
 listed "--version is the only argument it exempts" "9001 1 $N/.bin/nx --version --foo"
 listed "a version word that is a path ending in nx" "9001 1 $N/.bin/nx show projects --out=dist/nx"
+# a task glued to a shell boundary is not an nx word to the match, so it must not pass as a plain word of a read-only argv
+listed "a task glued after a read-only command: ;nx build" "9001 1 /usr/local/bin/node /w/run.js nx show projects;nx build web"
+listed "a task glued in a substitution: \$(nx build)" "9001 1 /usr/local/bin/node /w/run.js nx show projects \$(nx build web)"
+listed "a task glued in a quote: \"nx build" "9001 1 /usr/local/bin/node /w/run.js nx show projects; sh -c \"nx build web\""
+hidden "read-only with a redirection" "9001 1 $N/.bin/nx show projects 2>&1"
 hidden "read-only: nx show projects" "9001 1 $N/.bin/nx show projects"
 hidden "read-only: nx show projects --affected" "9001 1 $N/.bin/nx show projects --affected --json"
 hidden "read-only: nx.js show project web" "9001 1 $N/nx/bin/nx.js show project web"
