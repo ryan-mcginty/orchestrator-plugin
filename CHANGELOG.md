@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.6.3 (2026-12-08)
+
+### Fixes
+
+- wake the post-readiness watch when the PR base tip moves ([ae491b8](https://github.com/ryan-mcginty/orchestrator-plugin/commit/ae491b868f7931c83d4f7bd56401ff35e85c55e3))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.6.2...v1.6.3
+
 ## 1.6.2 (2026-12-08)
 
 ### Fixes
