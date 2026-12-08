@@ -121,12 +121,19 @@ def write_template(records):
     """Create `<records>/SCOPE.md` from the template and return its path. Raises ScopeError when the file (or anything
     at that path) already exists: the exclusive create means a filled-in scope is never overwritten, even in a race."""
     path = _path(records)
+    created = False
     try:
         with open(path, "x", encoding="utf-8") as fh:
+            created = True
             fh.write(template(os.path.basename(os.path.abspath(records))))
     except FileExistsError:
         raise ScopeError("%s already exists; not overwritten: %s" % (SCOPE_FILE, path))
     except OSError as exc:
+        if created:  # only a file this call made: a half-written one would make every later --write refuse
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
         raise ScopeError("%s cannot be written: %s" % (SCOPE_FILE, exc.strerror or exc))
     return path
 

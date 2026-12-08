@@ -2,10 +2,11 @@
 """orch-prereqs [--profile <path>]
 
 Print one line per prerequisite: `ok|missing|n/a <name> <hint>`. It installs nothing and always exits 0, so a missing
-tool is a line of output, never an error. Checked: superset/paradev (on PATH, logged in per its `auth whoami`, version shown), gh auth, the superpowers plugin, and, with
---profile, each name in the profile's `## Required MCP servers` fenced ```text block (against `claude mcp list`) and each
+tool is a line of output, never an error. Checked: superset/paradev (on PATH, then logged in per its `auth whoami`;
+version shown), gh auth, the superpowers plugin, and, with --profile, each name in the profile's `## Required MCP servers` fenced ```text block (against `claude mcp list`) and each
 `<plugin>:<skill>` the profile's `## Role map` names (as `skill:<plugin>:<skill>`, against the installed plugins).
-A tool only a preset needs is `n/a` until that preset is installed, then `missing` if it is absent.
+A tool only a preset needs is `n/a` until that preset is installed, then `missing` if it is absent. A CLI that is
+present is always checked, so a logged-out one is `missing` whether or not its preset is installed.
 """
 from __future__ import annotations
 

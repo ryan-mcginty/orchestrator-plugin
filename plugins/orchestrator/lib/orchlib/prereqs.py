@@ -61,7 +61,7 @@ def check_superset(env, plugins):
     if proc is None:
         line("missing", "superset", "`%s auth whoami` timed out or could not be run; run it yourself to check" % name)
     elif proc.returncode != 0:
-        line("missing", "superset", "not logged in; run: %s auth login" % name)
+        line("missing", "superset", "not logged in, or the login could not be verified; run: %s auth login" % name)
     else:
         version = _version(found, env)
         line("ok", "superset", "found %s%s" % (name, " " + version if version else ""))

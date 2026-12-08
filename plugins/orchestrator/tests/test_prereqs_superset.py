@@ -11,7 +11,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
 
-from orchlib import prereqs  # noqa: E402
+from orchlib import prereqs  # noqa: E402 -- the import needs the lib path inserted above
 
 
 class SupersetRow(unittest.TestCase):
@@ -46,7 +46,7 @@ class SupersetRow(unittest.TestCase):
     def test_logged_out_is_missing_with_the_login_command(self):  # the planted violation for the login check
         self.cli(whoami_rc=1)
         got = self.row()
-        self.assertTrue(got.startswith("missing superset not logged in; run: superset auth login"), got)
+        self.assertTrue(got.startswith("missing superset not logged in, or the login could not be verified; run: superset auth login"), got)
 
     def test_logged_out_is_missing_even_without_the_preset(self):
         self.cli(whoami_rc=1)
@@ -73,6 +73,12 @@ class SupersetRow(unittest.TestCase):
             calls = fh.read().splitlines()
         self.assertEqual(sorted(calls), ["--version", "auth whoami"])
 
+    def test_whoami_output_never_reaches_the_row(self):
+        self.stub('if [ "$1 $2" = "auth whoami" ]; then echo "Pat Example org-marker-7"; exit 0; fi\nexit 0')
+        got = self.row()
+        self.assertNotIn("Pat", got)
+        self.assertNotIn("org-marker-7", got)
+
     def test_failed_version_read_does_not_fail_the_check(self):
         self.cli(version="", version_rc=1)
         self.assertEqual(self.row(), "ok superset found superset")
@@ -82,7 +88,7 @@ class SupersetRow(unittest.TestCase):
         self.assertEqual(self.row(), "ok superset found superset")
 
     def test_whoami_timeout_is_reported_not_raised(self):
-        self.stub('if [ "$1" = auth ]; then sleep 5; fi\nexit 0')
+        self.stub('if [ "$1" = auth ]; then exec sleep 5; fi\nexit 0')
         old, prereqs.TIMEOUT = prereqs.TIMEOUT, 1
         self.addCleanup(setattr, prereqs, "TIMEOUT", old)
         got = self.row()
