@@ -100,7 +100,8 @@ records each repo and its checkout path.
 - **Merge authority, when the policy delegates it to you, is never passed down to a seat, and each PR needs its own
   grant.** A seat holding merge authority merges without your partner seeing the final state.
 - **The hand-off is a question, never prose:** "Merge PR <n>: <one product line>?" with header "PR <n>", asked as
-  § Surfacing a decision says. The first option's description holds the head SHA and the count of human approvals that predate it, by submission time, never by the commit the forge names (the commits and
+  § Surfacing a decision says. The first option's description holds the head SHA and the count of human approvals that predate it
+  (by submission time, never by the commit the forge names for the approval; the commits and
   files changed since go in `--context` or the mirror; whether such an approval still counts is your partner's call,
   never yours), and the paste-ready merge command
   pinned to the head and naming its squash message (the profile gives its form; with none, `carrying-a-pr` § GitHub

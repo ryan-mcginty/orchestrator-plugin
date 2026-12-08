@@ -38,7 +38,8 @@ worktree holds it, leaving you on whatever branch you were on.
 - **A squash merge's message is the one the merge command gives, else the repo setting's.** Given none, GitHub builds
   it from a repository setting that can list the branch's commit messages, trailers included, so an attribution line
   in any commit lands on the default branch whatever the body says. The merge command names its subject and body
-  (§ GitHub commands): the PR title, and the body from a file you checked against the project's attribution rule.
+  (§ GitHub commands): the PR title, and the PR body read at merge time, which the bullet above keeps to what may live
+  on the default branch.
 - **Before overwriting a PR body from a file, check the file is non-empty, and save the current body to disk first**
   (on GitHub, `gh pr view <N> --json body --jq .body > <records>/pr-<N>-body.prev.md`). An empty or truncated generated file
   replaces the description, and the forge keeps no history of it.
@@ -339,11 +340,13 @@ orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewe
 
 # Every review with its state, author, the commit the forge names for it and when it was submitted. The commit alone
 # never shows what was reviewed: GitHub can name a head pushed after the review, so judge by the rule below
-gh api repos/<owner>/<repo>/pulls/<N>/reviews --paginate --jq '.[] | "\(.state)\t\(.user.login)\t\(.commit_id[0:7])\t\(.submitted_at)"'
+gh api repos/<owner>/<repo>/pulls/<N>/reviews --paginate \
+  --jq '.[] | "\(.state)\t\(.user.login)\t\(.commit_id[0:7])\t\(.submitted_at)"'
 
-# Squash merge pinned to the head, with its message given rather than left to the repo setting: <file> holds the PR
-# body as checked against the project's attribution rule
-gh pr merge <N> --repo <owner>/<repo> --squash --match-head-commit <sha> --subject "<title> (#<N>)" --body-file <file>
+# Squash merge pinned to the full head SHA, with its message given rather than left to the repo setting: the PR title
+# and the PR body as it reads at merge time (a failed read stops the merge)
+b=$(gh pr view <N> --repo <owner>/<repo> --json body --jq '.body // ""') &&
+  gh pr merge <N> --repo <owner>/<repo> --squash --match-head-commit <sha> --subject "<title> (#<N>)" --body "$b"
 
 # Checks: an empty list is "nothing ran", not green
 gh pr view <N> --json statusCheckRollup --jq '[.statusCheckRollup[]? | {name: (.name // .context), status, conclusion, state}]'
@@ -352,9 +355,10 @@ gh pr view <N> --json statusCheckRollup --jq '[.statusCheckRollup[]? | {name: (.
 A review is **of the head** only if its `@<sha7>` is the head AND it was submitted after `head-arrived` (AND after
 `requested` on an on-demand channel). The commit alone is never enough: GitHub has reported an approval's commit as a
 head first pushed after the approval was submitted, so a filter on the commit counts that approval as a review of the
-head. Reading the reviews yourself, compare `submitted_at` with the time the head arrived. With `head-arrived=unknown`
-it is not shown to be of the head: read the reviews yourself. `orch-pr-watch` prints these as facts and never says "reviewed"; the profile's readiness bar judges them. A
-review by the PR's author (a reply in a thread is one) is never line 2's review.
+head; reading the reviews yourself, compare `submitted_at` with the time the head arrived too. With
+`head-arrived=unknown` it is not shown to be of the head: read the reviews yourself. `orch-pr-watch` prints these as
+facts and never says "reviewed"; the profile's readiness bar judges them. A review by the PR's author (a reply in a
+thread is one) is never line 2's review.
 
 A bot's login can differ between the REST and GraphQL APIs (for example a `[bot]` suffix in one and not the other).
 Match it with `startswith`, not `==`: an exact match against the wrong spelling never fires and looks exactly like
