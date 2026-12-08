@@ -32,7 +32,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, bootrows, cliargs, inbox, notify, questions
+from orchlib import address, bootrows, cliargs, inbox, notify, pluginupdate, questions
 
 EXIT_STEP = 1
 EXIT_BAD = 2
@@ -138,6 +138,9 @@ def main(argv):
     step = bootrows.backend_step_line(os.environ)
     if step:  # before any step that can stop, so a boot that stops at the inbox has still printed it
         print(step)
+    update = pluginupdate.notice(ROOT, os.environ)
+    if update:
+        print(update)
     sys.stdout.flush()
 
     def stopped(step, exc, byhand):

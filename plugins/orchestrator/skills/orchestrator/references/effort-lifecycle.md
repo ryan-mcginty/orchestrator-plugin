@@ -34,7 +34,7 @@ While `online`, in this order:
 7. **Questions:** withdraw every open one (`orch-questions withdraw <id> --dir <records> --token <yours> --reason
    "effort closed"`), act on every answered or orphan-withdrawn one (`orch-questions acted`). A backend
    preset's hooks re-mark your row; follow the mark step the command prints (`withdraw` prints one).
-8. **Inbox:** `orch-inbox list` prints nothing, and every item you claimed is `done`. A peer item that lands after
+8. **Inbox:** `orch-inbox list` prints no item row (a `->` plugin-update line may follow), and every item you claimed is `done`. A peer item that lands after
    this: claim it, mark it done, retry the close; it needs no action.
 9. **Final report,** written to the records folder and sent to your partner: what each step found, the kept seats, and
    that a session on an older plugin reads a closed address as unreadable until it restarts (every other orchestrator on

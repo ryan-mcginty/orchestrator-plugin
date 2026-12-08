@@ -17,7 +17,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import checkin, pointer
+from orchlib import checkin, pluginupdate, pointer
 
 
 def main(argv):
@@ -42,6 +42,9 @@ def main(argv):
     except Exception as exc:  # a crashed run must never read as exit 1 ("flagged"): that means a seat needs a look
         print("orch-check-in: internal error (%s); nothing was checked" % exc.__class__.__name__)
         return 2
+    update = pluginupdate.notice(ROOT, os.environ)
+    if update:
+        lines = lines[:1] + [update] + lines[1:]  # line 1 stays the CHECK-IN summary
     for line in lines:
         print(line)
     return code
