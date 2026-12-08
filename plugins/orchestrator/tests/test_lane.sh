@@ -629,6 +629,26 @@ CASES=$((CASES + 1))
 # shellcheck disable=SC2010 # the names are plain and ls -A includes the dotfiles a glob would miss
 [ -z "$(ls -A "$ORCH_LANE_DIR" | grep -E 'race|recover')" ] || fail "race left lock directories: $(ls -A "$ORCH_LANE_DIR")"
 
+# --- an ignore pattern (the wait hook's nx_wait_ignore) passed as --exclude-regex: an ignored holder is not counted ----
+IGN='nx([.]js)? run tools:check( |$)'
+nx "9001 1 /usr/local/bin/node /w/node_modules/.bin/nx run tools:check" "9002 9001 /usr/local/bin/node /w/node_modules/nx/bin/nx.js run tools:check"
+nxlane busy >/dev/null 2>&1
+expect "ignore: an uncached check run alone holds the lane without the pattern (control)" 0 $?
+nxlane busy --exclude-regex "$IGN" >/dev/null 2>&1
+expect "ignore: --exclude-regex drops an ignored holder, launcher and child" 1 $?
+nxlane busy --exclude-regex 'nx run tools:check( |$)' >/dev/null 2>&1
+expect "ignore: a pattern that says 'nx run' misses the nx.js child, which still holds the lane (why the docs say nx([.]js)?)" 0 $?
+nxlane wait --timeout 1 --exclude-regex "$IGN" >/dev/null 2>&1
+expect "ignore: wait does not wait on an ignored holder" 0 $?
+nx "9001 1 /usr/local/bin/node /w/node_modules/.bin/nx run tools:check" "9003 1 /usr/local/bin/node /w/node_modules/.bin/nx build app"
+OUT=$(nxlane wait --timeout 1 --exclude-regex "$IGN" 2>&1); RC=$?
+expect "ignore: a heavy holder next to an ignored one still holds the lane" 124 "$RC"
+contains "ignore: the heavy holder is named" "$OUT" "nx build app"
+lacks "ignore: the ignored holder is not named" "$OUT" "tools:check"
+nx "9004 1 /usr/local/bin/node /w/node_modules/.bin/nx run tools:checkall"
+nxlane busy --exclude-regex "$IGN" >/dev/null 2>&1
+expect "ignore: a longer target name is not ignored by a pattern that ends the word" 0 $?
+
 # --- orch-nx-lane run uses one lane for the machine ---------------------------------------------------------------
 nx "9001 1 /bin/zsh -l"
 OUT=$(nxlane run -- sh -c 'echo nx-ran' 2>&1); RC=$?

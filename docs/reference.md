@@ -92,8 +92,11 @@ holding the current token can claim an item, and a report written under `reseati
   It also ships an **opt-in wait hook**, off by default (`nx_wait_enabled`): with it on, a Bash call that runs Nx waits
   up to `nx_wait_seconds` (default 60, capped 10 s below the hook's 90 s timeout) for the lane to clear, then is blocked with the holders named and the advice to
   retry through `orch-nx-lane run`. `nx_wait_extra_match` (a regex, empty by default, e.g. `^git (commit|push)`) adds
-  commands whose hooks run Nx. A call whose Nx mentions are all data (a commit message, a heredoc that writes a file, a
-  `grep`) is not waited for; a call it cannot parse, or that hands text to a program off its short data list, waits. Limits: it reads the command text only (package
+  commands whose hooks run Nx. `nx_wait_ignore` (a regex over a command piece, empty by default) does the opposite for
+  light targets: a call whose every Nx piece matches does not wait, and the hook tells the lane not to count a running
+  process that matches. Anything listed bypasses the lane, so only uncached, dependency-free, short targets belong
+  there; a manual `orch-nx-lane busy`/`wait` does not read it (the `nx-lane` skill has the pattern rules).
+  A call whose Nx mentions are all data (a commit message, a heredoc that writes a file, a `grep`) is not waited for; a call it cannot parse, or that hands text to a program off its short data list, waits. Limits: it reads the command text only (package
   scripts, script files the call does not write and other sessions are not seen), two waiters can both start, and a
   background call is waited for at its start only.
 - `orchestrator-paradev`: the adapter and self-re-seat above.

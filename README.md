@@ -160,6 +160,7 @@ The token defaults live in one place, the core manifest (`plugins/orchestrator/.
 | `nx_wait_enabled` | nx | false | Turns the Nx wait hook on |
 | `nx_wait_seconds` | nx | 60 | How long the hook waits for the lane before blocking |
 | `nx_wait_extra_match` | nx | empty | A regex over the command text; a match also waits for the lane, applied before data commands are skipped |
+| `nx_wait_ignore` | nx | empty | A regex over a command piece; a call whose every Nx piece matches does not wait, and a running process whose argv matches is not a holder. **Anything listed bypasses the lane**: only uncached, dependency-free, short targets belong here. A manual `orch-nx-lane busy`/`wait` does not read it (pass `--exclude-regex`) |
 | `reseat_bound_minutes` | paradev | 20 | How long a `reseating` may stand before seats tell their human |
 
 **A shell install sets no option value, and the defaults apply.** The hook reads its defaults from the plugin's own

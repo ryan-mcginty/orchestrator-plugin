@@ -782,3 +782,49 @@ def name_lines(kept, cwd=None):
     except Exception:  # the parts only add waits
         pass
     return lines
+
+
+SUBPART = re.compile(r"[;&|()`'\"<>]|\$\(")  # the finer cut for a line the ignore matches: substitutions and quoted text too
+
+
+def _grep(args, lines):
+    """(exit status, output lines) of `grep -a <args>` over `lines`, as bytes so odd characters cannot raise."""
+    res = subprocess.run(["grep", "-a"] + args, input="\n".join(lines).encode("utf-8", "replace"),
+                         capture_output=True, timeout=10)
+    return res.returncode, res.stdout.decode("utf-8", "replace").splitlines(), res.stderr.decode("utf-8", "replace").strip()
+
+
+def drop_ignored(lines, ignore):
+    """`lines` minus what the extended regex `ignore` (the `nx_wait_ignore` setting) covers. Empty or blank ignores
+    nothing. `grep -E` reads it, the same reader the hook's extra match uses, so one regex dialect serves both settings.
+    A line it does not match is kept whole. A line it matches is cut at `;`, `&`, `|`, parentheses, backticks, quotes and
+    redirections, and only the parts it does not match are kept: a line holding an ignored run beside another run
+    (`echo $(a) $(b)`) keeps the other run's part, so an ignored run never hides a heavy one. A failure running `grep`
+    keeps every line: the setting is then not applied, and an unapplied setting only costs a wait.
+    Raises ValueError for a regex `grep` rejects."""
+    if not ignore or not ignore.strip():
+        return list(lines)
+    flat = [part for line in lines for part in line.split("\n")]
+    try:
+        code, rest, err = _grep(["-Ev", "--", ignore], flat)
+        if code == 2:
+            raise ValueError(err or "invalid regular expression")
+        rest = rest if code == 0 else []
+        code, hit, _err = _grep(["-E", "--", ignore], flat)
+        if code != 0:
+            return rest
+        parts = [part.strip() for line in hit for part in SUBPART.split(line) if part.strip()]
+        code, left, _err = _grep(["-Ev", "--", ignore], parts)
+        return rest + (left if code == 0 else [])
+    except (OSError, subprocess.SubprocessError):
+        return list(lines)
+
+
+def check_ignore(ignore):
+    """Raise ValueError unless `ignore` is a regex `grep` reads and one that does not match every command (`a|`, `.*`,
+    `^` would bypass the lane for every call). Empty or blank is fine: it ignores nothing."""
+    if not ignore or not ignore.strip():
+        return
+    drop_ignored([], ignore)
+    if not drop_ignored(["x"], ignore) and not drop_ignored([" "], ignore):
+        raise ValueError("it matches every command, the empty one included")
