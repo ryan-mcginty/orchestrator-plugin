@@ -79,6 +79,11 @@ A PR is ready to merge when all of these hold on the current head:
    with a "Depicts:" line), and tell them in the same hand-off that a later push touching the UI voids the pass. Logic, test, tooling and docs PRs skip it. Because
    this bar requires a UI pass, the orchestrator also gets the partner's design look before a UI PR opens.
 
+**Re-gate after a rebase:** local (run the local gates on the rebased tree, then push). `ci` instead pushes and treats the
+required CI checks on the pushed head as the re-gate: a repo where one change makes the build tool's affected set the
+whole workspace picks it. A rebase that resolved a conflict runs the local gates either way, and a generator re-run
+stays under both values.
+
 On your own PR, reply in each thread **and** resolve it: the ruleset blocks merge on unresolved threads, and a
 resolve with no reply hides the reasoning.
 
@@ -99,7 +104,7 @@ resolve with no reply hides the reasoning.
 - **Carry forward:** yes, across text-only commits. Name the reviewed SHA in the description; `git range-diff
   origin/main <reviewed-sha> HEAD` must show only text changes after it.
 - **Review carries across a rebase-only push:** yes (checked with `git range-diff`: the diff is identical). A rebase
-  still invalidates the gates, which are re-run.
+  still invalidates the gates: the `Re-gate after a rebase` slot (*Readiness bar*) says which re-check.
 - **Approval survives a push:** yes (set from the default branch's rules, which you read, never assumed; ask the
   partner before re-requesting someone who already approved).
 
