@@ -12,11 +12,16 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
     [ONE feedback-survey block: `⏺ How is Claude doing this session?[ (optional)]` and, on the next line, its
      `<digit>: <Word>` options]                                            <- Claude Code's survey, one capture
     <blank lines>
-    [ONE notice line, the last non-blank line before the rule]             <- right-aligned harness notices
+    [ONE notice line and ONE usage-credits line, either order, the last non-blank lines before the rule]
+                                              <- right-aligned harness notices; the usage-credits line is the exact
+                                                 `Now using usage credits` after at least 20 spaces (a narrower pane
+                                                 reads `other`)
     <rule line>
     ❯<prompt text, possibly empty>
     <rule line>
-    <footer lines, none naming a shell, a task or `to manage`>
+    <footer lines, none naming a shell, a task or `to manage`; a line that is exactly `/tasks to see subagents`, with
+     no count, is not counted on the hand-over path once the done-line check holds, and keeps the footer busy on
+     the strict path and the degraded box (the hint alone is backed by one report, not a capture)>
 
 Between the path and the rule, in that order only, nothing else is accepted. A notice line is any ` · `-joined
 sequence of these whole segments, each at most once, in any order, with leading whitespace: `new task? /clear to save
@@ -50,7 +55,9 @@ A second, independent path closes a predecessor that DECLARED itself (`idle_tail
 `orch-own-workspace`, holds the address conditions): everything above the input box is ignored and only the tail is
 judged: the last rule, a `❯` row right above it, a rule above that, and a short footer (at most FOOTER_MAX lines)
 that names no shell, task, monitor or selection. A screen with no rule line at all but a bare `❯` row between blank lines (a read
-that lost the rules) is `degraded_box`, which the hand-over path accepts only with corroboration (`Reader.hand_over`). Whether the screen is idle is then proven by reading it twice.
+that lost the rules) is `degraded_box`, which the hand-over path accepts only with corroboration (`Reader.hand_over`). On that path the bare
+`/tasks to see subagents` footer hint also needs the continuation path and the done line (`Reader.hint_reason`), so it
+needs --continuation. Whether the screen is idle is then proven by reading it twice.
 
 `running` is checked first: `esc to interrupt` in the footer (the lines after the last rule line, or the last 3
 lines when there is no rule), or a spinner line (`<glyph> <word>… (<time>`) among the last 15 lines.
@@ -99,6 +106,9 @@ class NoticeLine(object):
 
 
 NOTICE_LINE = NoticeLine()
+# The status line Claude Code right-aligns above the input box once the weekly window is spent. Matched by its whole
+# known wording AND a wide left margin (a line that merely contains the words, or sits at the margin, is the agent's).
+USAGE_CREDITS_LINE = re.compile(r"^ {20,}Now using usage credits\s*$")
 STRUCTURE_GLYPHS = "❯⏺✻⎿※"
 RECAP_CAP = 440
 WINDOW_MINUTES = 5
@@ -110,6 +120,10 @@ SPINNER = re.compile(r"^\s*[^\w\s] \S+… \(\d+[hms]\b")
 # The hand-over path judges liveness from the screen alone, so it uses a wider test: any spinner-shaped line (a glyph,
 # a label of several words, an ellipsis), with or without a timer, in the last 15 lines.
 SPINNER_WIDE = re.compile(r"^\s*[^\w\s] .{1,80}…")
+# The footer's bare hint to open the task list, with no running count. Only the hand-over path, with the done-line
+# check holding, may drop it before FOOTER_BUSY reads the footer (`footer_reason`). Any other text on the line (a
+# count, a shell) keeps the footer busy everywhere.
+TASKS_HINT = re.compile(r"^\s*/tasks to see subagents\s*$")
 FOOTER_BUSY = re.compile(r"\bshells?\b|\btasks?\b|\bmonitors?\b|to manage", re.IGNORECASE)
 # A selection or a dialog's footer: not the idle input box's.
 FOOTER_SELECTION = re.compile(r"esc to cancel|enter to select|to navigate", re.IGNORECASE)
@@ -166,10 +180,18 @@ def is_running_wide(lines):
     return is_running(lines) or any(SPINNER_WIDE.match(line) for line in lines[-15:])
 
 
-def footer_reason(lines):
+def hint_in_footer(lines):
+    """True when a line after the last rule is exactly the bare `/tasks to see subagents` hint."""
+    r = last_rule(lines)
+    return r is not None and any(TASKS_HINT.match(line) for line in lines[r + 1:])
+
+
+def footer_reason(lines, hint_ok=False):
     """Why the lines after the input box are not an idle footer, or None: at most FOOTER_MAX non-blank lines, none
-    naming a shell, a task, a monitor or a selection."""
-    footer = [line for line in lines if not is_blank(line)]
+    naming a shell, a task, a monitor or a selection. The bare `/tasks to see subagents` hint names a task, so it
+    keeps the footer busy unless `hint_ok`: only the hand-over path passes that, and only after `done_line_reason`
+    holds (`Reader.hand_over`), because the hint alone does not prove nothing runs."""
+    footer = [line for line in lines if not is_blank(line) and not (hint_ok and TASKS_HINT.match(line))]
     if any("esc to interrupt" in line for line in footer):
         return "the footer says esc to interrupt: a turn is running"
     if len(footer) > FOOTER_MAX:
@@ -181,11 +203,11 @@ def footer_reason(lines):
     return None
 
 
-def idle_tail(lines):
+def idle_tail(lines, hint_ok=False):
     """(top rule index, prompt row text, None) when the screen ends idle at Claude Code's input box, else (None, None,
     why). The ONE definition of that tail, shared by the strict path and the hand-over path: `r` is the last rule line,
     `lines[r-1]` starts with `❯` (not a numbered choice), `lines[r-2]` is a rule, and the lines after `r` are a short
-    footer (`footer_reason`). Everything above is not judged here."""
+    footer (`footer_reason`; `hint_ok` as there). Everything above is not judged here."""
     r = last_rule(lines)
     if r is None or r < 2:
         return None, None, NO_BOX
@@ -194,7 +216,7 @@ def idle_tail(lines):
         return None, None, NO_BOX
     if PROMPT_NUMBERED.match(prompt):
         return None, None, "the `❯` row is a numbered choice, not the input box"
-    why = footer_reason(lines[r + 1:])
+    why = footer_reason(lines[r + 1:], hint_ok)
     if why:
         return None, None, why
     return r - 2, prompt[1:], None
@@ -230,7 +252,7 @@ def degraded_box(lines):
 
 def prompt_text(lines):
     """The text after the `❯` of the input box `idle_tail` or `degraded_box` finds, else None."""
-    top, prompt, _ = idle_tail(lines)
+    top, prompt, _ = idle_tail(lines, hint_ok=True)  # classification is decided by the caller; this only reads the row
     if top is not None:
         return prompt
     k, _ = degraded_box(lines)
@@ -238,14 +260,19 @@ def prompt_text(lines):
 
 
 def skip_survey_and_notice(lines, i, end):
-    """The index after the optional feedback-survey pair and the optional notice line that may follow the done line
-    (and a recap block), with the blank lines around them; `classify` and `done_line_reason` share it, so the strict and
+    """The index after the optional feedback-survey pair and the optional notice line and usage-credits line (each at
+    most once, in either order) that may follow the done line (and a recap block), with the blank lines around them; `classify` and `done_line_reason` share it, so the strict and
     the degraded path accept the same tail."""
     if i + 1 < end and SURVEY_QUESTION.match(lines[i]) and SURVEY_OPTIONS.match(lines[i + 1]):
         i += 2
         while i < end and is_blank(lines[i]):
             i += 1
-    if i < end and NOTICE_LINE.match(lines[i]):
+    pending = [NOTICE_LINE.match, USAGE_CREDITS_LINE.match]  # each at most once, in either order
+    while i < end:
+        hit = next((m for m in pending if m(lines[i])), None)
+        if hit is None:
+            break
+        pending.remove(hit)
         i += 1
         while i < end and is_blank(lines[i]):
             i += 1
@@ -253,10 +280,11 @@ def skip_survey_and_notice(lines, i, end):
 
 
 def done_line_reason(lines, paths, end):
-    """None when the screen above line `end` (the `❯` row) ties the turn to the hand-over as `classify` does: the
+    """None when the screen above line `end` (the `❯` row on the degraded path, the input box's top rule on the
+    hand-over path's /tasks-hint check) ties the turn to the hand-over as `classify` does: the
     continuation path on a line, directly after it (blank lines apart) a `✻ <word> for <duration> · done <time>`
-    line, and between that line and `end` nothing but blank lines, one feedback-survey pair and one notice line (the
-    strict path's two other accepted lines; a recap block is not accepted here, so a screen with one reads `other`).
+    line, and between that line and `end` nothing but blank lines, one feedback-survey pair, one notice line and one
+    usage-credits line (the strict path's other accepted lines; a recap block is not accepted here, so a screen with one reads `other`).
     Anything else there, such as a later turn, is a reason. The done time is not judged against the hand-over window
     (the hand-over path never does)."""
     p = path_line(lines[:end], paths)
@@ -347,7 +375,8 @@ def recap_block_end(lines, i, end, width):
     j = i + 1
     while j < end:
         line = lines[j]
-        if is_blank(line) or NOTICE_LINE.match(line) or SURVEY_QUESTION.match(line):
+        if (is_blank(line) or NOTICE_LINE.match(line) or USAGE_CREDITS_LINE.match(line)
+                or SURVEY_QUESTION.match(line)):
             break
         stripped = line.lstrip()
         indent = len(line) - len(stripped)

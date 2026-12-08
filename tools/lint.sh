@@ -1,6 +1,7 @@
 #!/bin/sh
 # The one lint command: ruff on every Python file (extensionless bin scripts included), shellcheck on every shell
-# script, and a scan that every suppression names a rule code and a reason. Run locally and by CI's `lint` suite.
+# script, a scan that every suppression names a rule code and a reason, and a check that no backup file is tracked.
+# Run locally and by CI's `lint` suite.
 #
 # Shell scope: tools/*.sh, plugins/*/tests/*.sh and the bin files whose shebang is sh or dash; a bash script elsewhere
 # is not linted.
@@ -84,6 +85,16 @@ if [ "$BADN" -gt 0 ]; then
     echo "suppressions without a rule code and a reason:"
     sed 's/^/  /' "$WORK/bad.txt"
     add_fail "suppressions $BADN"
+fi
+
+# 1b. stray backup files: a tracked name ending -E or -e (what BSD `sed -i -E` leaves on macOS), ~, .bak, .orig or .rej.
+# Always checked; it needs neither tool. Only tracked files count: an untracked backup is not in the PR.
+git -c core.quotePath=false ls-files > "$WORK/all.txt" 2> "$WORK/all.err" || die "file list: $(head -n 1 "$WORK/all.err")"
+grep -E -- '(-E|-e|~|\.bak|\.orig|\.rej)$' "$WORK/all.txt" | sed 's/^/stray backup file: /' > "$WORK/stray.txt"
+STRAYN=$(grep -c . "$WORK/stray.txt")
+if [ "$STRAYN" -gt 0 ]; then
+    cat "$WORK/stray.txt"
+    if [ "$STRAYN" -eq 1 ]; then add_fail "stray backup file 1"; else add_fail "stray backup files $STRAYN"; fi
 fi
 
 # 2. ruff

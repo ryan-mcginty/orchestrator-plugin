@@ -18,6 +18,7 @@ import atexit
 import calendar
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1942,11 +1943,102 @@ class OwnCase(unittest.TestCase):
         self.assertTrue(block[0].endswith(": running"), block)
         self.assertFalse([l for l in block if l.strip().startswith("close:")], block)
 
-    def test_usage_credits_real_on_the_strict_screen_path_is_other_a_recorded_gap(self):
-        """KNOWN GAP, recorded and not widened here: the strict path does not accept the line, so a
-        predecessor reachable only by it (no hand-over) reads `other` and goes to the partner."""
-        self.world(reads={PREV: [self.screen("finished-usage-credits-real.txt")]})
-        self.assertTrue(self.pred_lines(self.out(self.run_own()))[0].endswith(": other"))
+    def assert_finished_text(self, text):
+        """The strict screen path (no hand-over) reads `text` as a finished predecessor and prints the close line."""
+        self.world(reads={PREV: [text]})
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": finished"), block)
+        self.assert_has_close(block)
+
+    def test_usage_credits_real_on_the_strict_screen_path_is_finished(self):
+        """Shape 2 of a finished predecessor read as `other`: the right-aligned status line is skipped like a notice, so the strict path (no hand-over)
+        reads the finished predecessor as `finished`."""
+        # the capture's done time moved into the test address's window; the five-minute rule is judged elsewhere
+        self.assert_finished_text(self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM"))
+
+    def test_usage_credits_near_misses_stay_other(self):
+        """Control: only the known wording is skipped, whatever the alignment; each variant reads `other`."""
+        real = self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM")
+        self.assert_finished_text(real)  # the unchanged line is accepted, so each `other` below is the variant's doing
+        self.assertIn("Now using usage credits", real)
+        for wrong in ("Now using extra usage", "Now using usage credits left", "Usage credits are spent",
+                      "Now using usage credits and more text"):
+            with self.subTest(wrong=wrong):
+                self.assert_other_text(real.replace("Now using usage credits", wrong))
+        flush = re.sub(r" +Now using usage credits", "Now using usage credits", real)
+        self.assertNotEqual(flush, real)
+        self.assert_other_text(flush)  # not right-aligned: the line is the agent's own text
+
+    def test_usage_credits_and_notice_lines_are_accepted_in_either_order(self):
+        """The two status lines each appear at most once, in either order, above the rule."""
+        real = self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM")
+        notice = self.screen("finished-update-notice.txt")
+        notice_line = re.search(r"\n([^\n─❯]*Update installed[^\n]*)\n", notice).group(1)
+        credits = re.search(r"\n( +Now using usage credits)\n", real).group(1)
+        self.assert_finished_text(real.replace(credits, notice_line + "\n" + credits, 1))
+        self.assert_finished_text(real.replace(credits, credits + "\n" + notice_line, 1))
+        self.assert_other_text(real.replace(credits, notice_line + "\n" + notice_line + "\n" + credits, 1))
+
+    def test_usage_credits_line_after_a_recap_block_is_finished(self):
+        """The recap block ends at the usage-credits line (it is not read as a wrap line of the recap)."""
+        real = self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM")
+        recap = self.screen("finished-recap-notices.txt")
+        recap_line = re.search(r"\n(※ recap:[^\n]*)\n", recap).group(1)
+        self.assert_finished_text(real.replace("done 6:39 AM\n", "done 6:39 AM\n\n" + recap_line + "\n", 1))
+
+    def test_two_usage_credits_lines_stay_other(self):
+        """Control: the line is accepted once, like the notice; a second copy is an unrecognised line."""
+        real = self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM")
+        line = re.search(r"\n( +Now using usage credits)\n", real).group(1)
+        self.assert_other_text(real.replace(line + "\n", line + "\n" + line + "\n", 1))
+
+    def test_tasks_hint_on_the_hand_over_path_with_a_done_line_is_finished(self):
+        """A footer line that is exactly the `/tasks to see subagents` hint names nothing running for a predecessor
+        that handed over (the reseat declared no subagent), so the hand-over path closes it."""
+        text = self.screen("finished.txt").rstrip("\n") + "\n  /tasks to see subagents\n"
+        self.assertIn("/tasks to see subagents", text)
+        self.hand_world(reads={PREV: [text]})
+        block = self.assert_hand_closes(self.out(self.hand()))
+        self.assertTrue(block[0].endswith(": finished"), block)
+
+    def test_tasks_hint_on_the_strict_screen_path_stays_other(self):
+        """Control: the same screen without a hand-over (the strict path) keeps the hint busy."""
+        text = self.screen("finished.txt").rstrip("\n") + "\n  /tasks to see subagents\n"
+        self.assert_other_text(text)
+
+    def test_tasks_hint_without_a_done_line_on_the_hand_over_path_stays_other(self):
+        """Control: the hint alone proves nothing; with no `✻ ... done` line the hand-over path refuses."""
+        text = self.screen("finished.txt").rstrip("\n") + "\n  /tasks to see subagents\n"
+        text = text.replace("✻ Worked for 2m 24s · done 6:39 AM", "")
+        self.assertNotIn("✻", text)
+        self.hand_world(reads={PREV: [text]})
+        self.assert_hand_refuses(self.out(self.hand()), "/tasks hint")
+
+    def test_tasks_hint_beside_a_running_count_on_the_hand_over_path_stays_other(self):
+        """Control: a footer naming a running count stays busy on the hand-over path too."""
+        base = self.screen("finished.txt").rstrip("\n")
+        for extra in ("  1 shell still running · /tasks to see subagents", "  /tasks to see subagents (1 running)",
+                      "  1 monitor still running\n  /tasks to see subagents"):
+            with self.subTest(extra=extra):
+                self.hand_world(reads={PREV: [base + "\n" + extra + "\n"]})
+                block = self.pred_lines(self.out(self.hand()))
+                self.assertFalse(block[0].endswith(": finished"), block)
+                self.assertFalse([l for l in block if l.strip().startswith("close:")], block)
+
+    def test_tasks_hint_on_the_hand_over_path_without_the_hint_still_closes(self):
+        """Control: the same screen minus the hint closes, so the refusal above is the hint's doing."""
+        text = self.screen("finished.txt").replace("✻ Worked for 2m 24s · done 6:39 AM", "")
+        self.hand_world(reads={PREV: [text]})
+        self.assert_hand_closes(self.out(self.hand()))
+
+    def test_tasks_hint_with_a_running_count_stays_other(self):
+        """Control: a footer naming a running count stays busy, with or without the hint beside it."""
+        base = self.screen("finished.txt").rstrip("\n")
+        for extra in ("  1 shell still running", "  1 monitor still running", "  · 1 shell still running\n  /tasks to see subagents",
+                      "  1 shell still running · /tasks to see subagents", "  /tasks to see subagents (1 running)",
+                      "  /tasks to see all", "  /tasks"):
+            with self.subTest(extra=extra):
+                self.assert_other_text(base + "\n" + extra + "\n")
 
     def test_handover_off_for_an_address_with_no_handover_since(self):
         """An address file written before the field: prev_terminal alone is not a recorded hand-over, so path 2 is off
