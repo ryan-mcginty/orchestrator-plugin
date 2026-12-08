@@ -66,7 +66,7 @@ def cycle(ctx, arm_mode, reader, script_path, prior_age=None, prev_watch=None):
         else:
             last = max([c["id"] for c in prwatch.human_comments(facts, 0)] or [0])
             store.arm(facts["head"], facts["review"]["review_ids"], last, facts["checks"]["red"], now,
-                      red_keys=facts["checks"]["red_keys"])
+                      red_keys=facts["checks"]["red_keys"], base_tip=facts["base_tip"])
             state = store.load()
             ev = prwatch.evaluate(facts, ctx.head, state["baseline"], now)
             armed = True

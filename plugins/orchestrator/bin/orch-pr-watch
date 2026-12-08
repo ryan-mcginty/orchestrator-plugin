@@ -14,7 +14,7 @@ on a head (GREEN when every check context settled and passed, CHECK when settled
 appeared); `--watch --until review` waits for a review of the head; plain `--watch` (`--until any`) is the
 post-readiness watcher and never ends on green. One watcher per PR at a time. Its last line is
 `PR-WATCH <repo>#<N> <TRIGGER> <detail> at=<time>` and its exit code names the trigger: MERGED 10, CONFLICT 11,
-REVIEW 12, CHECK 13, EJECTED 14, CLOSED 15, HEAD 16, GREEN 17, NO-CHECKS 18, TIMEOUT 20, PARSE-FAIL 30, GH-FAIL 31,
+REVIEW 12, CHECK 13, EJECTED 14, CLOSED 15, HEAD 16, GREEN 17, NO-CHECKS 18, BASE 19, TIMEOUT 20, PARSE-FAIL 30, GH-FAIL 31,
 usage or refusal 2; stopped by a signal 143/130/129. The default deadline is 720 minutes (60 for green).
 A permanent `gh` failure (bad credentials, no access) ends the watch at once with `GH-FAIL permanent: ...`; other `gh`
 failures are retried with backoff (capped at 300 s) up to `--max-gh-fails`; past the deadline a failing `gh` ends TIMEOUT.
@@ -47,7 +47,7 @@ def build_parser():
     p.add_argument("--reader", help="who is reading (default: default; the watch loop: watch)")
     p.add_argument("--reviewer", help="only reviews whose login starts with this (case-folded)")
     arm = p.add_mutually_exclusive_group()
-    arm.add_argument("--arm", action="store_true", help="take the baseline now (refused over an unhandled new review or comment)")
+    arm.add_argument("--arm", action="store_true", help="take the baseline now (refused over an unhandled new review, comment or base move)")
     arm.add_argument("--rearm", action="store_true", help="take the baseline now, acknowledging what it holds")
     watch = p.add_argument_group("watch")
     watch.add_argument("--watch", action="store_true")
@@ -116,7 +116,7 @@ def fail_line(ctx, exc):
 
 
 EXIT = {"MERGED": 10, "CONFLICT": 11, "REVIEW": 12, "CHECK": 13, "EJECTED": 14, "CLOSED": 15, "HEAD": 16, "GREEN": 17,
-        "NO-CHECKS": 18, "TIMEOUT": 20, "PARSE-FAIL": 30, "GH-FAIL": 31}
+        "NO-CHECKS": 18, "BASE": 19, "TIMEOUT": 20, "PARSE-FAIL": 30, "GH-FAIL": 31}
 TERMINAL = ("MERGED", "CLOSED")
 GRACE = 240  # a read may wait 60 s for mergeability and three 30 s `gh` timeouts: the heartbeat's margin
 
