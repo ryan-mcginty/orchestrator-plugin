@@ -162,6 +162,17 @@ class NamesNx(unittest.TestCase):
                      "pnpm nx -v", "pnpm nx test nx show", "pnpm nx affected -t build", "pnpm nx run-many -t build"):
             self.assertEqual(self.names(text), 0, text)
 
+    def test_the_plain_word_rule_and_the_nx_word_rule_agree(self):
+        # EX5 reads a word as plain through a hand-written complement of the nx word the match reads (NX): a word the match
+        # sees as nx must also keep a read-only line a lane user, and a word it does not see must not. A spelling added to
+        # one and not the other would hide a task run, so every word here must decide the same in both places.
+        words = ("nx", "nx.js", "nx@1.2.3", "/w/nx", "./nx", "x/nx.js", "x/nx@2", "nx@", "n", "nxx", "nx-x", "nx.", "nx.j",
+                 "nx.jsx", "nx.cjs", "nx/", "x=nx", "a/n", "nx.js/x", "--file=nx", "--out=dist/nx", "NX", "Nx", "xnx")
+        for word in words:
+            seen = self.names(word + " build") == 0   # the positive match sees an nx word
+            kept = self.names("nx show projects " + word) == 0  # the read-only line stays a lane user
+            self.assertEqual(seen, kept, word)
+
     def test_a_read_only_command_beside_a_task_run_still_counts(self):
         self.assertEqual(self.names("pnpm nx show projects\npnpm nx build web\n"), 0)
         self.assertEqual(self.names("pnpm nx show projects\npnpm nx graph\n"), 1)
