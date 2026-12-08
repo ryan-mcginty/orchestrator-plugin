@@ -165,6 +165,36 @@ plant "$T7" tools/b.py "x = 1  # $NQ: E402, F401  a reason after two codes\n"
 run_lint "$T7" "$NONE" "$NONE"
 expect "two codes and a reason pass the scan" 0 '^lint: skipped '
 
+# stray backup files: `sed -i -E` on macOS leaves `<file>-E` behind, and an editor or a merge leaves the others. The scan
+# needs neither tool, so each case runs with both absent. Names are assembled at run time like the suppressions above.
+# (a counter names the tree and file: -E and -e must not collide on a case-insensitive filesystem)
+n=0
+for suffix in -E -e '~' .bak .orig .rej; do
+    n=$((n + 1))
+    TB=$(mk_tree "stray$n")
+    plant "$TB" "plugins/p/tests/test_x$n.py$suffix" "x = 1\n"
+    run_lint "$TB" "$NONE" "$NONE"
+    expect "a tracked file ending $suffix FAILs" 1 '^lint: FAIL \(.*stray backup files? 1.*\)$'
+    grep -F -q "stray backup file: plugins/p/tests/test_x$n.py$suffix" "$OUT" && PASSED=$((PASSED + 1)) || { FAILED=$((FAILED + 1)); echo "FAIL: the $suffix file is not named on its own line"; sed "s/^/  | /" "$OUT"; }
+done
+
+TB2=$(mk_tree stray-two)
+plant "$TB2" tools/a.py-E "x = 1\n"
+plant "$TB2" tools/c.orig "x = 1\n"
+run_lint "$TB2" "$NONE" "$NONE"
+expect "two stray files are counted" 1 '^lint: FAIL \(.*stray backup files 2.*\)$'
+[ "$(grep -c '^stray backup file: ' "$OUT")" = 2 ] && PASSED=$((PASSED + 1)) || { FAILED=$((FAILED + 1)); echo "FAIL: each stray file is not on its own line"; }
+
+# near misses and untracked files pass: only a tracked file whose NAME ends in a listed suffix is a stray
+TB3=$(mk_tree stray-near)
+plant "$TB3" tools/notes.bak.md "x\n"
+plant "$TB3" tools/rejected "x\n"
+plant "$TB3" tools/mode-Ex.txt "x\n"
+plant "$TB3" tools/e "x\n"
+printf 'x\n' > "$TB3/tools/untracked.bak"
+run_lint "$TB3" "$NONE" "$NONE"
+expect "near-miss names and an untracked backup pass" 0 '^lint: skipped '
+
 # an empty or unreadable file set never reads as ok
 T8=$WORK/tree-empty
 mkdir -p "$T8"

@@ -18,6 +18,7 @@ import atexit
 import calendar
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1942,11 +1943,52 @@ class OwnCase(unittest.TestCase):
         self.assertTrue(block[0].endswith(": running"), block)
         self.assertFalse([l for l in block if l.strip().startswith("close:")], block)
 
-    def test_usage_credits_real_on_the_strict_screen_path_is_other_a_recorded_gap(self):
-        """KNOWN GAP, recorded and not widened here: the strict path does not accept the line, so a
-        predecessor reachable only by it (no hand-over) reads `other` and goes to the partner."""
-        self.world(reads={PREV: [self.screen("finished-usage-credits-real.txt")]})
-        self.assertTrue(self.pred_lines(self.out(self.run_own()))[0].endswith(": other"))
+    def assert_finished_text(self, text):
+        """The strict screen path (no hand-over) reads `text` as a finished predecessor and prints the close line."""
+        self.world(reads={PREV: [text]})
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": finished"), block)
+        self.assert_has_close(block)
+
+    def test_usage_credits_real_on_the_strict_screen_path_is_finished(self):
+        """U71 shape 2: the right-aligned status line is skipped like a notice, so the strict path (no hand-over)
+        reads the finished predecessor as `finished`."""
+        # the capture's done time moved into the test address's window; the five-minute rule is judged elsewhere
+        self.assert_finished_text(self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM"))
+
+    def test_usage_credits_near_misses_stay_other(self):
+        """Control: only the known wording is skipped, whatever the alignment; each variant reads `other`."""
+        real = self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM")
+        self.assert_finished_text(real)  # the unchanged line is accepted, so each `other` below is the variant's doing
+        self.assertIn("Now using usage credits", real)
+        for wrong in ("Now using extra usage", "Now using usage credits left", "Usage credits are spent",
+                      "Now using usage credits and more text"):
+            with self.subTest(wrong=wrong):
+                self.assert_other_text(real.replace("Now using usage credits", wrong))
+        flush = re.sub(r" +Now using usage credits", "Now using usage credits", real)
+        self.assertNotEqual(flush, real)
+        self.assert_other_text(flush)  # not right-aligned: the line is the agent's own text
+
+    def test_two_usage_credits_lines_stay_other(self):
+        """Control: the line is accepted once, like the notice; a second copy is an unrecognised line."""
+        real = self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM")
+        line = re.search(r"\n( +Now using usage credits)\n", real).group(1)
+        self.assert_other_text(real.replace(line + "\n", line + "\n" + line + "\n", 1))
+
+    def test_tasks_hint_footer_without_a_count_is_finished(self):
+        """U71 shape 1: a footer line that is exactly the `/tasks to see subagents` hint names nothing running."""
+        text = self.screen("finished.txt").rstrip("\n") + "\n  /tasks to see subagents\n"
+        self.assertIn("/tasks to see subagents", text)
+        self.assert_finished_text(text)
+
+    def test_tasks_hint_with_a_running_count_stays_other(self):
+        """Control: a footer naming a running count stays busy, with or without the hint beside it."""
+        base = self.screen("finished.txt").rstrip("\n")
+        for extra in ("  1 shell still running", "  1 monitor still running", "  · 1 shell still running\n  /tasks to see subagents",
+                      "  1 shell still running · /tasks to see subagents", "  /tasks to see subagents (1 running)",
+                      "  /tasks to see all", "  /tasks"):
+            with self.subTest(extra=extra):
+                self.assert_other_text(base + "\n" + extra + "\n")
 
     def test_handover_off_for_an_address_with_no_handover_since(self):
         """An address file written before the field: prev_terminal alone is not a recorded hand-over, so path 2 is off

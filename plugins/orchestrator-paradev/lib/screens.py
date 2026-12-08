@@ -99,6 +99,9 @@ class NoticeLine(object):
 
 
 NOTICE_LINE = NoticeLine()
+# The status line Claude Code right-aligns above the input box once the weekly window is spent. Matched by its whole
+# known wording AND a wide left margin (a line that merely contains the words, or sits at the margin, is the agent's).
+USAGE_CREDITS_LINE = re.compile(r"^ {20,}Now using usage credits\s*$")
 STRUCTURE_GLYPHS = "❯⏺✻⎿※"
 RECAP_CAP = 440
 WINDOW_MINUTES = 5
@@ -110,6 +113,9 @@ SPINNER = re.compile(r"^\s*[^\w\s] \S+… \(\d+[hms]\b")
 # The hand-over path judges liveness from the screen alone, so it uses a wider test: any spinner-shaped line (a glyph,
 # a label of several words, an ellipsis), with or without a timer, in the last 15 lines.
 SPINNER_WIDE = re.compile(r"^\s*[^\w\s] .{1,80}…")
+# The footer's bare hint to open the task list, with no running count: it names nothing running, so a line that is
+# exactly this is dropped before FOOTER_BUSY reads the footer. Any other text on the line (a count, a shell) keeps it busy.
+TASKS_HINT = re.compile(r"^\s*/tasks to see subagents\s*$")
 FOOTER_BUSY = re.compile(r"\bshells?\b|\btasks?\b|\bmonitors?\b|to manage", re.IGNORECASE)
 # A selection or a dialog's footer: not the idle input box's.
 FOOTER_SELECTION = re.compile(r"esc to cancel|enter to select|to navigate", re.IGNORECASE)
@@ -169,7 +175,7 @@ def is_running_wide(lines):
 def footer_reason(lines):
     """Why the lines after the input box are not an idle footer, or None: at most FOOTER_MAX non-blank lines, none
     naming a shell, a task, a monitor or a selection."""
-    footer = [line for line in lines if not is_blank(line)]
+    footer = [line for line in lines if not is_blank(line) and not TASKS_HINT.match(line)]
     if any("esc to interrupt" in line for line in footer):
         return "the footer says esc to interrupt: a turn is running"
     if len(footer) > FOOTER_MAX:
@@ -245,7 +251,12 @@ def skip_survey_and_notice(lines, i, end):
         i += 2
         while i < end and is_blank(lines[i]):
             i += 1
-    if i < end and NOTICE_LINE.match(lines[i]):
+    pending = [NOTICE_LINE.match, USAGE_CREDITS_LINE.match]  # each at most once, in either order
+    while i < end:
+        hit = next((m for m in pending if m(lines[i])), None)
+        if hit is None:
+            break
+        pending.remove(hit)
         i += 1
         while i < end and is_blank(lines[i]):
             i += 1
@@ -347,7 +358,8 @@ def recap_block_end(lines, i, end, width):
     j = i + 1
     while j < end:
         line = lines[j]
-        if is_blank(line) or NOTICE_LINE.match(line) or SURVEY_QUESTION.match(line):
+        if (is_blank(line) or NOTICE_LINE.match(line) or USAGE_CREDITS_LINE.match(line)
+                or SURVEY_QUESTION.match(line)):
             break
         stripped = line.lstrip()
         indent = len(line) - len(stripped)
