@@ -16,6 +16,9 @@
 # So `nx build serve`, `nx run serve:build` and `nx build nx-mcp` are lane users. A dev server started with other
 # targets (`-t serve,lint`, `--target=serve`) holds the lane too: the lint is a lane user. Extra options (--exclude,
 # --exclude-word, --exclude-regex, --match-regex, --timeout) pass through.
+# The wait hook's `nx_wait_ignore` setting reaches the lane only as `--exclude-regex` on the hook's `wait` call: this script
+# does not read the setting, so a manual `busy` or `wait` passes the same regex itself. A process shows as `nx.js run x:y`,
+# so write `nx([.]js)? run x:y( |$)`, not `nx run x:y`.
 # `busy` prints what it matched, each with its cwd (the worktree it runs in): when that is a false holder, add
 # `--exclude <substring>` for it. `wait` names the holders on stderr when it starts waiting and again on a timeout.
 #
