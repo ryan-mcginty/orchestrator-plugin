@@ -170,6 +170,8 @@ def footer_reason(lines):
     """Why the lines after the input box are not an idle footer, or None: at most FOOTER_MAX non-blank lines, none
     naming a shell, a task, a monitor or a selection."""
     footer = [line for line in lines if not is_blank(line)]
+    if any("esc to interrupt" in line for line in footer):
+        return "the footer says esc to interrupt: a turn is running"
     if len(footer) > FOOTER_MAX:
         return "more than %d lines after the input box" % FOOTER_MAX
     if any(FOOTER_BUSY.search(line) for line in footer):
@@ -199,9 +201,10 @@ def idle_tail(lines):
 
 
 def rules_missing(lines):
-    """True for a screen with a `❯` row and no rule line at all: the shape of a read that lost the input box's rules
-    (a hidden terminal's buffer). A screen with any rule line is judged by `idle_tail` alone."""
-    return last_rule(lines) is None and any(line.startswith("❯") for line in lines)
+    """True for a screen with a bare `❯` row and no rule line at all: the shape of a read that lost the input box's
+    rules (a hidden terminal's buffer). A screen with any rule line is judged by `idle_tail` alone, and a `❯` row that
+    holds text (a numbered choice, a draft) is not this shape."""
+    return last_rule(lines) is None and any(line.startswith("❯") and is_blank(line[1:]) for line in lines)
 
 
 def degraded_box(lines):
@@ -234,9 +237,12 @@ def prompt_text(lines):
 
 
 def done_line_reason(lines, paths, end):
-    """None when the screen above line `end` ties the turn to the hand-over as `classify` does: the continuation
-    path on a line and, directly after it (blank lines apart), a `✻ <word> for <duration> · done <time>` line; else
-    the reason. The done time is not judged against the hand-over window here (the hand-over path never does)."""
+    """None when the screen above line `end` (the `❯` row) ties the turn to the hand-over as `classify` does: the
+    continuation path on a line, directly after it (blank lines apart) a `✻ <word> for <duration> · done <time>`
+    line, and between that line and `end` nothing but blank lines, one feedback-survey pair and one notice line (the
+    strict path's two other accepted lines; a recap block is not accepted here, so a screen with one reads `other`).
+    Anything else there, such as a later turn, is a reason. The done time is not judged against the hand-over window
+    (the hand-over path never does)."""
     p = path_line(lines[:end], paths)
     if p is None or lines[p].lstrip().startswith("❯"):
         return "no continuation path line above the input box"
@@ -246,6 +252,19 @@ def done_line_reason(lines, paths, end):
     done = FINISHED_LINE.match(lines[i]) if i < end else None
     if done is None or done.group("time") is None:
         return "no `✻ ... for ... · done <time>` line directly after the path"
+    i += 1
+    while i < end and is_blank(lines[i]):
+        i += 1
+    if i + 1 < end and SURVEY_QUESTION.match(lines[i]) and SURVEY_OPTIONS.match(lines[i + 1]):
+        i += 2
+        while i < end and is_blank(lines[i]):
+            i += 1
+    if i < end and NOTICE_LINE.match(lines[i]):
+        i += 1
+        while i < end and is_blank(lines[i]):
+            i += 1
+    if i != end:
+        return "unrecognised line between the done line and the input box: %r" % lines[i].rstrip()
     return None
 
 

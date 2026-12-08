@@ -263,17 +263,24 @@ class Reader:
             return "running", None  # the text above the input box changed between two reads: something is drawing
         return "finished", None
 
-    def corroboration_reason(self, tid, lines, k):
-        """None when a degraded input box (a bare `❯` row at lines[k], its rules lost from the read) is corroborated,
-        else the first thing missing: the predecessor's pane(s) must all report its agent `idle`, and the screen above
-        the row must show the continuation path and the turn's done line. (The two matching reads are
-        `degraded_hand_over`'s; the footer is `screens.degraded_box`'s.)"""
-        states = self.pane_agents.get(tid) or []
+    def idle_reason(self, tid, states):
+        """None when `states` (the agent state of each pane showing `tid`) says the agent is idle in every pane."""
         if not states:
             return "no pane lists an agent for this terminal, so its state is unknown"
         if any(state != "idle" for state in states):
             return "the pane listing reports the agent %s, not idle" % ", ".join(
                 sorted(set(st or "absent (no Claude agent on the pane)" for st in states)))
+        return None
+
+    def corroboration_reason(self, tid, lines, k):
+        """None when a degraded input box (a bare `❯` row at lines[k], its rules lost from the read) is corroborated,
+        else the first thing missing: the predecessor's pane(s) must all report its agent `idle` (on the listing taken
+        before the first read; `degraded_hand_over` checks a fresh one after the second), and the screen above the row
+        must show the continuation path and the turn's done line with nothing else between it and the row. (The
+        footer is `screens.degraded_box`'s.)"""
+        why = self.idle_reason(tid, self.pane_agents.get(tid))
+        if why:
+            return why
         paths = [self.continuation] if self.continuation else []
         if paths and os.path.realpath(paths[0]) != paths[0]:
             paths.append(os.path.realpath(paths[0]))
@@ -283,8 +290,10 @@ class Reader:
 
     def degraded_hand_over(self, tid, lines):
         """(class, note) for a screen with a `❯` row and no rule at all. The rules are what proves the input box, so
-        a bare `❯` row between blank lines stands in for it only with the corroboration `corroboration_reason` names
-        and a second read that matches the first; anything short of that is `other`, with the cause in the note."""
+        a bare `❯` row between blank lines stands in for it only with the corroboration `corroboration_reason` names,
+        a second read that matches the first (a guard against a half-drawn screen, not against a stale buffer: a stale
+        buffer matches itself) and the agent `idle` again on a fresh pane listing taken after that read (the host's
+        state, which a stale buffer cannot fake); anything short of that is `other`, with the cause in the note."""
         k, why = screens.degraded_box(lines)
         if k is None:
             return "other", "%s (%s)" % (screens.RULES_MISSING, why)
@@ -304,6 +313,14 @@ class Reader:
             return "other", "%s (the second read: %s)" % (screens.RULES_MISSING, why2)
         if [l.rstrip() for l in lines[:k]] != [l.rstrip() for l in again[:k2]]:
             return "other", "%s (the two reads differ above the input box: the screen is still changing)" % screens.RULES_MISSING
+        try:
+            fresh = agent_states(json_of(["superset", "panes", "list", "--workspace", self.workspace, "--json"],
+                                         "superset panes list"))
+        except Stop as exc:
+            return "other", "%s (the pane listing after the second read failed: %s)" % (screens.RULES_MISSING, exc)
+        why = self.idle_reason(tid, fresh.get(tid))
+        if why:
+            return "other", "%s (after the second read: %s)" % (screens.RULES_MISSING, why)
         return "finished", "degraded"
 
     def sessions(self):
@@ -400,8 +417,11 @@ def run(args):
 
     def evaluate():
         reader.use_address(address_fields(records))  # the address too is read again: a wait can outlast what it said
-        reader.pane_agents = agent_states(json_of(["superset", "panes", "list", "--workspace", wid, "--json"],
-                                                  "superset panes list"))  # and so can an agent's state
+        try:  # and so can an agent's state; one failed listing keeps the last one rather than ending the wait
+            reader.pane_agents = agent_states(json_of(["superset", "panes", "list", "--workspace", wid, "--json"],
+                                                      "superset panes list"))
+        except Stop:
+            pass
         sess = reader.sessions()
         return sess, dict((tid, reader.classify(tid, sess)) for tid, _ in candidates)
 
