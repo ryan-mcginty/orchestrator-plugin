@@ -37,8 +37,8 @@ class BootCase(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.dir = os.path.join(self.tmp, "records")
-        os.mkdir(self.dir)
+        self.dir = os.path.join(self.tmp, "orch-records", "records")  # directly under the default records root
+        os.makedirs(self.dir)
         self.env = dict(os.environ, HOME=self.tmp, CLAUDE_CONFIG_DIR=os.path.join(self.tmp, "cfg"))
         self.env.pop("CLAUDE_CODE_SESSION_ID", None)
 
@@ -404,6 +404,13 @@ class BootCase(unittest.TestCase):
         self.assertTrue(notes[0].startswith("-> the footer is not showing: tell your partner once per session"),
                         notes)
         self.assertIn("orch-questions snippet", notes[0])
+
+    def test_boot_footer_unreachable_note(self):
+        self.dir = os.path.join(self.tmp, "elsewhere")  # outside the records root: the footer never counts it
+        os.mkdir(self.dir)
+        notes = self.notes_before_how(self.boot())
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith("-> the footer will not show this folder"), notes)
 
     def test_boot_mode_unknown_note(self):
         self.stamp_footer()

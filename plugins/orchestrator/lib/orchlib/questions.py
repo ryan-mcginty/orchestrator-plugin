@@ -399,16 +399,33 @@ def footer_state(records, now=None):
     return age <= FOOTER_WINDOW_SECONDS, age
 
 
-def how(records, blocking, live_seats, now=None, env=None):
+def footer_reaches(records, env=None):
+    """(reaches, why): whether the footer counts questions filed in `records`. It scans only
+    `<records-root>/<domain>/questions/open/`, so a folder not directly under the root is never counted (and the
+    hooks, which look the folder up through the same scan, never file for it). `why` names the reason when not."""
+    root = questioncount.records_root(os.environ if env is None else env)
+    if root is None:
+        return False, "no records root found"
+    if os.path.dirname(os.path.realpath(records)) != root:
+        return False, "the footer reads the records root %s" % root
+    return True, None
+
+
+def how(records, blocking, live_seats, now=None, env=None, notify=True):
     """Three lines. Line 1: `form` (the partner is at the pane), `disk` (record it and end the turn) or
     `disk+notify` (disk, plus one notification: the question blocks, or the footer is not showing). Line 2: the
     footer's state with its age. Line 3: the partner's mode and where it came from (`ask_mode`), with a note when it
     changes the answer: the watch gap in `form` mode with seats running, or the footer missing in `footer` mode with
     no seat. By the mode: `auto` and `?` ask by form with no seat running, else by disk; `footer` asks by disk, by
-    form only when no seat runs and the footer is not showing; `form` always asks by form."""
+    form only when no seat runs and the footer is not showing; `form` always asks by form. A folder the footer cannot
+    reach (`footer_reaches`) never gets `disk` (line 2 says so): `form`, except a blocking question that a
+    notification can announce (`notify`) stays `disk+notify`. With `notify` false no answer carries a
+    notification, so it is `disk` only while the footer is showing, else `form`."""
     if not isinstance(live_seats, int) or live_seats < 0:
         raise BadInput("--live-seats must be a number, zero or more: every roster seat not retired")
     seen, age = footer_state(records, now)
+    reach, why = footer_reaches(records, env)
+    seen = seen and reach  # a `footer-seen` stamp in a folder the footer does not scan proves nothing
     mode, source = questioncount.ask_mode(os.environ if env is None else env, records)
     note = ""
     if mode == "form":
@@ -419,9 +436,15 @@ def how(records, blocking, live_seats, now=None, env=None):
         first = "form"
         if mode == "footer":
             note = " (footer not showing: form)"
+    elif not notify:
+        first = "disk" if seen else "form"  # `seen` is false for a folder the footer cannot reach
+    elif not reach:
+        first = "disk+notify" if blocking else "form"
     else:
         first = "disk+notify" if blocking or not seen else "disk"
-    if seen:
+    if not reach:
+        second = "footer: will not show this folder (%s)" % why
+    elif seen:
         second = "footer: seen %s ago" % format_age(age)
     elif age is None:
         second = "footer: not seen (no stamp yet)"
@@ -436,6 +459,12 @@ def how_notes(lines):
     these beside them."""
     _first, second, third = lines
     notes = []
+    if second.startswith("footer: will not show"):
+        notes.append(("footer-unreachable", "-> the footer will not show this folder, whatever your partner's status "
+                                            "line holds: tell your partner once per session, in its own short "
+                                            "message, that questions here reach them by the form or a notification "
+                                            "only; keep records directly under the policy's records-root (an existing "
+                                            "directory) to get the footer"))
     if third.endswith("(watch gap: seats are running)"):
         notes.append(("watch-gap", "-> watch gap: your partner chose `form` with seats running, so nothing watches "
                                    "the seats while a form is open; say so once per session, then put up the form"))
@@ -471,7 +500,7 @@ def how_steps(records, lines, blocking, env=None):
                    "filed: ask each question still open with orch-questions add")
         else:
             way = ("-> the hooks will not file a form question (%s): record each question with orch-questions add "
-                   "first (do what it prints, except ending the turn), then put up the form with the same question "
+                   "first (do what it prints, except ending the turn and any notify step), then put up the form with the same question "
                    "object and a one-line prose mirror; record each reply with orch-questions answer" % reason)
     else:
         way = ("-> write the question file (the form's own shape; one question per file), then run orch-questions add "
@@ -480,19 +509,30 @@ def how_steps(records, lines, blocking, env=None):
     return [way] + [text for _kind, text in how_notes(lines)]
 
 
-def add_steps(records, path, blocking, now=None, env=None):
+FORM_AFTER_ADD = ("-> put up the form now with the same question object (the question tool, at most four questions, "
+                  "with a one-line prose mirror of each): the footer will not show this question and no notification "
+                  "is due, so the form is how your partner sees it. The hooks do not file here, so record each reply "
+                  "with orch-questions answer")
+
+
+def add_steps(records, path, blocking, now=None, env=None, notify=True):
     """What `orch-questions add` prints on success, after the path: the mirror, the mark step (`mark_step`), the
-    notify step when `how` would say `disk+notify` (it blocks, or the footer is not seen: the same predicate), and end
-    the turn."""
+    notify step when `how` would say `disk+notify` (the same predicate), and the last step: end the turn, or, when the
+    footer will not show the question and no notification is due, the form (`FORM_AFTER_ADD`)."""
     seen, _age = footer_state(records, now)
+    reach, _why = footer_reaches(records, env)
+    due = notify and (blocking or (reach and not seen))
     qid = os.path.basename(path)[:-len(".json")]
     steps = ["-> mirror the question as one prose line in your reply: a form or a footer can be missed, the "
              "scrollback line is what is recovered",
              mark_step(records, env)]
-    if blocking or not seen:
+    if due:
         steps.append("-> notify: run orch-questions notified %s --dir %s --token <yours> first, then send one "
                      "notification (load the deferred PushNotification; \"not sent\" is an expected outcome); on exit "
                      "3, do what `notified` prints" % (qid, records))
+    if not due and not (reach and seen):
+        steps.append(FORM_AFTER_ADD)
+        return steps
     steps.append("-> end the turn; never sit waiting for the answer: the footer shows the count in every pane that "
                  "runs the snippet, and your partner answers with /orch-questions")
     return steps
@@ -921,6 +961,9 @@ def hooks_verdict(records, env):
     hold)."""
     from orchlib import bootrows  # bootrows imports this module
 
+    reaches, why = footer_reaches(records, env)
+    if not reaches:
+        return False, False, "the hooks look for the records only under the records root (%s)" % why
     here = questioncount.here_records(env, env.get("CLAUDE_CODE_SESSION_ID"))
     if here is None or here != os.path.realpath(records):
         return False, False, ("this session is not the online holder of %s (no session id, another folder is newer, "
