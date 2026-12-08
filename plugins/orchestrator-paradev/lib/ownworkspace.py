@@ -163,14 +163,17 @@ def roster_terminals(records):
     return out, None
 
 
+def listed_panes(listing):
+    """Every pane dict that shows a terminal, in `tabs[]` then `sidebar.tabs[]` order."""
+    tabs = list(listing.get("tabs") or []) + list((listing.get("sidebar") or {}).get("tabs") or [])
+    return [pane for tab in tabs for pane in tab.get("panes") or [] if pane.get("terminalId")]
+
+
 def panes_of(listing):
     """Every pane id by the terminal it shows, in `tabs[]` then `sidebar.tabs[]` order."""
     by_terminal = {}
-    tabs = list(listing.get("tabs") or []) + list((listing.get("sidebar") or {}).get("tabs") or [])
-    for tab in tabs:
-        for pane in tab.get("panes") or []:
-            if pane.get("terminalId"):
-                by_terminal.setdefault(pane["terminalId"], []).append(pane["id"])
+    for pane in listed_panes(listing):
+        by_terminal.setdefault(pane["terminalId"], []).append(pane["id"])
     return by_terminal
 
 
@@ -178,13 +181,10 @@ def agent_states(listing):
     """Every pane's Claude agent state by the terminal the pane shows: terminal id -> one entry per pane, the agent's
     `state` string, or None for a pane with no Claude agent (or no readable state)."""
     by_terminal = {}
-    tabs = list(listing.get("tabs") or []) + list((listing.get("sidebar") or {}).get("tabs") or [])
-    for tab in tabs:
-        for pane in tab.get("panes") or []:
-            if pane.get("terminalId"):
-                agent = pane.get("agent")
-                state = agent.get("state") if isinstance(agent, dict) and agent.get("id") == "claude" else None
-                by_terminal.setdefault(pane["terminalId"], []).append(state if isinstance(state, str) else None)
+    for pane in listed_panes(listing):
+        agent = pane.get("agent")
+        state = agent.get("state") if isinstance(agent, dict) and agent.get("id") == "claude" else None
+        by_terminal.setdefault(pane["terminalId"], []).append(state if isinstance(state, str) else None)
     return by_terminal
 
 
@@ -417,11 +417,11 @@ def run(args):
 
     def evaluate():
         reader.use_address(address_fields(records))  # the address too is read again: a wait can outlast what it said
-        try:  # and so can an agent's state; one failed listing keeps the last one rather than ending the wait
+        try:  # and so can an agent's state; one failed listing leaves no state (the degraded path then reads `other`) rather than ending the wait
             reader.pane_agents = agent_states(json_of(["superset", "panes", "list", "--workspace", wid, "--json"],
                                                       "superset panes list"))
         except Stop:
-            pass
+            reader.pane_agents = {}  # fail closed: no state is not an idle one
         sess = reader.sessions()
         return sess, dict((tid, reader.classify(tid, sess)) for tid, _ in candidates)
 

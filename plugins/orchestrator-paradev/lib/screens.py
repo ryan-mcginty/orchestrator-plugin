@@ -175,7 +175,7 @@ def footer_reason(lines):
     if len(footer) > FOOTER_MAX:
         return "more than %d lines after the input box" % FOOTER_MAX
     if any(FOOTER_BUSY.search(line) for line in footer):
-        return "the footer names a shell or a task"
+        return "the footer names a shell, task or monitor"
     if any(FOOTER_SELECTION.search(line) for line in footer):
         return "the footer is a selection's, not the input box's"
     return None
@@ -201,10 +201,11 @@ def idle_tail(lines):
 
 
 def rules_missing(lines):
-    """True for a screen with a bare `❯` row and no rule line at all: the shape of a read that lost the input box's
+    """True for a screen whose last `❯` row is bare and that has no rule line at all: the shape of a read that lost the input box's
     rules (a hidden terminal's buffer). A screen with any rule line is judged by `idle_tail` alone, and a `❯` row that
     holds text (a numbered choice, a draft) is not this shape."""
-    return last_rule(lines) is None and any(line.startswith("❯") and is_blank(line[1:]) for line in lines)
+    rows = [line for line in lines if line.startswith("❯")]
+    return last_rule(lines) is None and bool(rows) and is_blank(rows[-1][1:])
 
 
 def degraded_box(lines):
@@ -236,6 +237,21 @@ def prompt_text(lines):
     return lines[k][1:] if k is not None else None
 
 
+def skip_survey_and_notice(lines, i, end):
+    """The index after the optional feedback-survey pair and the optional notice line that may follow the done line
+    (and a recap block), with the blank lines around them; `classify` and `done_line_reason` share it, so the strict and
+    the degraded path accept the same tail."""
+    if i + 1 < end and SURVEY_QUESTION.match(lines[i]) and SURVEY_OPTIONS.match(lines[i + 1]):
+        i += 2
+        while i < end and is_blank(lines[i]):
+            i += 1
+    if i < end and NOTICE_LINE.match(lines[i]):
+        i += 1
+        while i < end and is_blank(lines[i]):
+            i += 1
+    return i
+
+
 def done_line_reason(lines, paths, end):
     """None when the screen above line `end` (the `❯` row) ties the turn to the hand-over as `classify` does: the
     continuation path on a line, directly after it (blank lines apart) a `✻ <word> for <duration> · done <time>`
@@ -255,16 +271,10 @@ def done_line_reason(lines, paths, end):
     i += 1
     while i < end and is_blank(lines[i]):
         i += 1
-    if i + 1 < end and SURVEY_QUESTION.match(lines[i]) and SURVEY_OPTIONS.match(lines[i + 1]):
-        i += 2
-        while i < end and is_blank(lines[i]):
-            i += 1
-    if i < end and NOTICE_LINE.match(lines[i]):
-        i += 1
-        while i < end and is_blank(lines[i]):
-            i += 1
+    i = skip_survey_and_notice(lines, i, end)
     if i != end:
-        return "unrecognised line between the done line and the input box: %r" % lines[i].rstrip()
+        what = "a recap block (not accepted on this path)" if RECAP_LINE.match(lines[i]) else repr(lines[i].rstrip())
+        return "unrecognised line between the done line and the input box: %s" % what
     return None
 
 
@@ -391,14 +401,7 @@ def classify(text, continuation, since, no_since="no hand-over time on the addre
             return "other", None, "recap block breaks a wrap rule"
         while i < end and is_blank(lines[i]):
             i += 1
-    if i + 1 < end and SURVEY_QUESTION.match(lines[i]) and SURVEY_OPTIONS.match(lines[i + 1]):
-        i += 2
-        while i < end and is_blank(lines[i]):
-            i += 1
-    if i < end and NOTICE_LINE.match(lines[i]):
-        i += 1
-        while i < end and is_blank(lines[i]):
-            i += 1
+    i = skip_survey_and_notice(lines, i, end)
     if i != end:
         return "other", None, "unrecognised line above the rule: %r" % lines[i].rstrip()
     top, prompt, why = idle_tail(lines)

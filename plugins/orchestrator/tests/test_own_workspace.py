@@ -1764,6 +1764,17 @@ class OwnCase(unittest.TestCase):
         self.degraded_world(text=text)
         self.assert_degraded_refuses("unrecognised line between")
 
+    def test_degraded_box_with_a_recap_between_is_other_and_names_it(self):
+        text = self.screen("finished-degraded-box.txt").replace(
+            "                     new task?", "※ recap: the slice is built\n\n                     new task?", 1)
+        self.degraded_world(text=text)
+        self.assert_degraded_refuses("a recap block")
+
+    def test_rules_missing_judges_the_last_prompt_row(self):
+        self.hand_world(reads={PREV: ["❯\nsome text\n\n❯ 1. Yes\n\n  footer"] * 2})
+        block = self.assert_hand_refuses(self.out(self.hand()), "input box")
+        self.assertFalse([l for l in block if self.CAUSE in l], block)
+
     def test_degraded_box_with_a_survey_pair_between_is_closed(self):
         text = self.screen("finished-degraded-box.txt").replace(
             "                     new task?", "⏺ How is Claude doing this session? (optional)\n  1: Bad    2: Fine   3: Good   0: Dismiss\n\n"
@@ -1818,7 +1829,7 @@ class OwnCase(unittest.TestCase):
     def test_degraded_box_with_a_monitor_footer_is_other(self):
         text = self.screen("finished-degraded-box.txt").replace("← 1 agent", "1 monitor running")
         self.degraded_world(text=text)
-        self.assert_degraded_refuses("shell or a task")
+        self.assert_degraded_refuses("shell, task or monitor")
 
     def test_degraded_box_with_a_selection_footer_is_other(self):
         text = self.screen("finished-degraded-box.txt").replace("← 1 agent", "Enter to select · ↑/↓ to navigate")
@@ -1875,7 +1886,9 @@ class OwnCase(unittest.TestCase):
             sys.path.remove(os.path.join(PARADEV, "lib"))
         lines = screens.lines_of(screen_text("prompt-permission-real.txt", "/x/CONTINUATION.md"))
         self.assertIsNone(screens.idle_tail(lines)[0])
-        self.assertGreater(len([l for l in lines[screens.last_rule(lines) + 1:] if l.strip()]), screens.FOOTER_MAX)
+        rule = screens.last_rule(lines)
+        self.assertIsNotNone(rule)
+        self.assertGreater(len([l for l in lines[rule + 1:] if l.strip()]), screens.FOOTER_MAX)
 
     def test_handover_numbered_prompt_row_is_not_idle(self):
         text = self.unknown_screen().replace("❯ ", "❯ 1. Yes")
