@@ -112,7 +112,8 @@ named grep, and by waiting on an idle dev server forever.
 
 **When `busy` names a holder that is not really using the lane,** add an exclude instead of waiting for it:
 `orch-nx-lane busy --exclude <substring of its argv>`. The output lists each matched process with its argv and cwd
-for this reason. A profile can carry the extra excludes its repo needs.
+for this reason. A profile can carry the extra excludes its repo needs, and a recommended `nx_wait_ignore` value (the
+setting below; the person sets it, a profile only names it).
 
 ## The opt-in wait hook
 
@@ -127,6 +128,39 @@ hook's own 90 s timeout). The lane clear: the call runs. Still held when the wai
 message names the holders and says to retry with `orch-nx-lane run -- <command>`. A part of the command already wrapped
 in `orch-nx-lane run` or `orch-lane run` passes through. If the hook itself breaks (the lane tool is missing, a bad
 regex), the call runs and a note says why. It waits and never locks.
+
+### `nx_wait_ignore`: light commands that skip the lane
+
+**Anything listed bypasses the lane. Only an uncached, dependency-free, short target belongs there** (a script run
+through `nx:run-commands` with `cache: false` and no `dependsOn`, such as `nx run tools:check` or `nx run api:script`).
+A heavy target on the list brings back the memory contention the lane exists to prevent: ignored runs never wait, and
+nobody waits for them.
+
+`nx_wait_ignore` is an extended regex over a command piece, empty by default, set like the other options. It does two
+things:
+
+- **Waiter side (the hook):** a Bash call whose every Nx-naming piece matches it does not wait. One piece that does not
+  match (`nx run tools:check && nx build web`) still waits, and an ignored run inside a wrapper (`ssh host '...'`) is
+  judged part by part, so a heavy run beside it still waits. It also wins over `nx_wait_extra_match`.
+- **Holder side:** the hook calls `orch-nx-lane wait --exclude-regex <the setting>`, so a running process whose argv
+  matches is not counted as a holder, and one short ignored run never makes another call wait. That is the lane's
+  existing `--exclude-regex` (an exclude on the process's whole argv); nothing about it changes for anyone who does not set
+  the option.
+
+Writing the regex: the hook reads it with `grep -E` over the command piece, the lane with awk over the process argv, so
+write it for both.
+
+- A target runs as `pnpm exec nx run x:y` (launcher) and as a child `node .../nx.js run x:y`. A pattern that says
+  `nx run` misses the child, which then holds the lane. Write `nx([.]js)? run tools:check( |$)`.
+- End a word with `( |$)`, not `\b` (awk has no `\b`). `( |$)` also keeps `tools:check` from ignoring `tools:checkall`.
+- Anchors (`^`) differ: a piece starts at the command, an argv starts at `node`. Prefer an unanchored pattern.
+- An invalid regex is a no-op with a note: the call waits as it would without the setting, and is never blocked by the
+  setting itself.
+
+**A manual `orch-nx-lane busy` or `wait` does not read the setting.** The hook reads it from its own environment; a
+plugin's options are not reliably exported to a `bin/` command run by the Bash tool (`docs/platform-notes.md`, § userConfig
+delivery). Pass the same text yourself: `orch-nx-lane busy --exclude-regex '<the pattern>'`. `orch-nx-lane run` always
+queues, ignored target or not.
 
 Known limits:
 
