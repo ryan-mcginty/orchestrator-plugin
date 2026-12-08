@@ -41,6 +41,7 @@ case $1 in
                   echo "orch-lane: timed out; the lane is still held by:" >&2; echo "4242 node /x/node_modules/.bin/nx build" >&2
                   echo "    cwd /work/tree-a" >&2; exit 124 ;;
             broken) echo "boom" >&2; exit 7 ;;
+            noexclude) case " $* " in *" --exclude-regex "*) echo "orch-lane: --exclude-regex is not a valid regular expression" >&2; exit 2 ;; esac; exit 0 ;;
         esac ;;
 esac
 exit 2
@@ -84,13 +85,19 @@ class HookCase(unittest.TestCase):
         with open(self.log) as fh:
             return fh.read().splitlines()
 
+    def log_reset(self):
+        open(self.log, "w").close()
+
     def waited(self):
         return [c for c in self.calls() if c.startswith("wait")]
 
 
 class ManifestShape(unittest.TestCase):
     def test_keys_and_defaults(self):
-        self.assertEqual(sorted(CFG), ["nx_wait_enabled", "nx_wait_extra_match", "nx_wait_seconds"])
+        self.assertEqual(sorted(CFG), ["nx_wait_enabled", "nx_wait_extra_match", "nx_wait_ignore", "nx_wait_seconds"])
+        self.assertEqual((CFG["nx_wait_ignore"]["type"], CFG["nx_wait_ignore"]["default"]), ("string", ""))
+        # the warning that an ignored command bypasses the lane is part of the option, where /plugin configure shows it
+        self.assertIn("bypass", CFG["nx_wait_ignore"]["description"])
         self.assertEqual((CFG["nx_wait_enabled"]["type"], CFG["nx_wait_enabled"]["default"]), ("boolean", False))
         self.assertEqual((CFG["nx_wait_extra_match"]["type"], CFG["nx_wait_extra_match"]["default"]), ("string", ""))
         self.assertEqual(CFG["nx_wait_seconds"]["type"], "number")
@@ -1257,6 +1264,84 @@ class BrokenInstall(HookCase):
         shutil.rmtree(os.path.join(self.root, "lib"))
         res = self.run_hook(RUN)
         self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""))
+
+
+class Ignore(HookCase):
+    """`nx_wait_ignore`: a call whose every nx-naming piece matches it does not wait; the lane is told not to count it."""
+    IGN = "nx([.]js)? run tools:check( |$)"
+
+    def setUp(self):
+        super().setUp()
+        self.on(nx_wait_ignore=self.IGN)
+        self.env["STUB_WAIT"] = "held"
+
+    def test_matcher_drops_matching_pieces_only(self):
+        parts = ["pnpm exec nx run tools:check -- 7", "pnpm nx build", "ls"]
+        self.assertEqual(nxmatch.drop_ignored(parts, self.IGN), ["pnpm nx build", "ls"])
+        self.assertEqual(nxmatch.drop_ignored(parts, ""), parts)  # control: empty ignores nothing
+        self.assertEqual(nxmatch.drop_ignored(["pnpm nx run tools:checkall"], self.IGN), ["pnpm nx run tools:checkall"])
+        with self.assertRaises(ValueError):
+            nxmatch.drop_ignored(parts, "nx run (")
+
+    def test_ignored_call_does_not_wait_while_the_lane_is_held(self):
+        r = self.run_hook("pnpm exec nx run tools:check -- 7")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(self.waited(), [])
+
+    def test_control_without_the_setting_the_same_call_is_refused(self):
+        del self.env["CLAUDE_PLUGIN_OPTION_NX_WAIT_IGNORE"]
+        self.assertEqual(self.run_hook("pnpm exec nx run tools:check -- 7").returncode, 2)
+
+    def test_one_unmatched_nx_piece_still_waits(self):
+        r = self.run_hook("pnpm exec nx run tools:check && pnpm nx build web")
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(self.run_hook("pnpm nx run tools:check; pnpm nx run tools:check 2").returncode, 0)
+
+    def test_a_wrapper_holding_an_ignored_and_a_heavy_run_still_waits(self):
+        # the ignore matches the wrapper's whole text, but the parts are judged apart
+        self.assertEqual(self.run_hook("ssh host 'pnpm nx run tools:check; pnpm nx build web'").returncode, 2)
+        self.assertEqual(self.run_hook("ssh host 'pnpm nx run tools:check; pnpm nx run tools:check 2'").returncode, 0)
+
+    def test_ignore_beats_the_extra_match(self):
+        self.on(nx_wait_extra_match="tools:check")
+        self.assertEqual(self.run_hook("pnpm nx run tools:check").returncode, 0)
+        self.assertEqual(self.waited(), [])
+
+    def test_wait_is_told_to_exclude_ignored_holders(self):
+        self.env["STUB_WAIT"] = "free"
+        self.run_hook("pnpm nx build web")
+        self.assertEqual(self.waited(), ["wait --timeout 60 --exclude-regex " + self.IGN])
+        # control: unset, the lane gets no exclude
+        self.log_reset()
+        del self.env["CLAUDE_PLUGIN_OPTION_NX_WAIT_IGNORE"]
+        self.run_hook("pnpm nx build web")
+        self.assertEqual(self.waited(), ["wait --timeout 60"])
+
+    def test_bad_regex_is_a_noop_with_a_note_never_a_block_or_traceback(self):
+        self.on(nx_wait_ignore="nx run (")
+        r = self.run_hook("pnpm nx run tools:check")
+        self.assertEqual(r.returncode, 2)  # not ignored: the lane is held, so it waits as it always did
+        self.assertIn("nx_wait_ignore", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        self.env["STUB_WAIT"] = "free"
+        r = self.run_hook("pnpm nx run tools:check")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("nx_wait_ignore", json.loads(r.stdout)["systemMessage"])
+        self.assertEqual([c for c in self.waited() if "--exclude-regex" in c], [])
+
+    def test_a_regex_only_the_lane_refuses_is_retried_without_it(self):
+        self.env["STUB_WAIT"] = "noexclude"
+        r = self.run_hook("pnpm nx build web")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("nx_wait_ignore", json.loads(r.stdout)["systemMessage"])
+        self.assertEqual(len(self.waited()), 2)
+
+    def test_empty_or_blank_setting_changes_nothing(self):
+        for blank in ("", "  "):
+            self.on(nx_wait_ignore=blank)
+            self.log_reset()
+            self.assertEqual(self.run_hook("pnpm nx build web").returncode, 2)
+            self.assertEqual(self.waited(), ["wait --timeout 60"])
 
 
 class RefusalSecret(unittest.TestCase):

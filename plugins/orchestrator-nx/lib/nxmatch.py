@@ -782,3 +782,18 @@ def name_lines(kept, cwd=None):
     except Exception:  # the parts only add waits
         pass
     return lines
+
+
+def drop_ignored(lines, ignore):
+    """`lines` without the ones the extended regex `ignore` matches (the `nx_wait_ignore` setting). Empty or blank ignores
+    nothing. `grep -E` reads it, the same reader the hook's extra match uses, so one regex dialect serves both settings.
+    A line is dropped whole, so the caller hands it the unit that must match: a part cut at `;`/`&`/`|` is judged apart
+    from the rest of its line, and a line that holds an ignored run beside another run keeps the other one's part.
+    Raises ValueError for a regex `grep` rejects."""
+    if not ignore or not ignore.strip():
+        return list(lines)
+    flat = [part for line in lines for part in line.split("\n")]
+    res = subprocess.run(["grep", "-Ev", "--", ignore], input="\n".join(flat), capture_output=True, text=True)
+    if res.returncode == 2:
+        raise ValueError(res.stderr.strip() or "invalid regular expression")
+    return res.stdout.splitlines() if res.returncode == 0 else []

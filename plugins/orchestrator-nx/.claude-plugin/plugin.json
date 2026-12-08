@@ -27,6 +27,12 @@
       "title": "Extra command match (regex)",
       "description": "An extended regular expression over the Bash command text. A command that matches also waits for the lane, for example ^git (commit|push) where commit hooks run Nx. It is applied to the command's pieces before data commands are skipped, so it matches the command itself (a command with a leading VAR=value word does not match ^git), never the body of a heredoc. Empty means none.",
       "default": ""
+    },
+    "nx_wait_ignore": {
+      "type": "string",
+      "title": "Ignored commands (regex)",
+      "description": "An extended regular expression over a command piece, for example nx([.]js)? run tools:check( |$) (the lane sees the child as nx.js). A Bash call whose every Nx-naming piece matches it does not wait for the lane, and a running Nx process whose argv matches it is not counted as a holder by the hook's wait. WARNING: anything listed bypasses the lane. List only uncached, dependency-free, short targets; a heavy target brings back the memory contention the lane prevents. End a word with ( |$), not \\b (the lane's awk has no \\b), and anchor with care: the text is a command piece in the hook and a process argv in the lane. A manual orch-nx-lane busy or wait does not read this setting; pass --exclude-regex. Empty means none. An invalid regex is not applied and the hook says so.",
+      "default": ""
     }
   }
 }

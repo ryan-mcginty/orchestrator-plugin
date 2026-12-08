@@ -28,7 +28,12 @@ before the data pieces are dropped. A background Bash call
 is waited for when it starts, not while it runs. Platform facts this relies on (docs/platform-notes.md, § Nx wait
 hook): exit 2 blocks, any other failure and a timeout let the call run, and a plugin's bin/ is NOT on a hook's PATH.
 
-Options: CLAUDE_PLUGIN_OPTION_NX_WAIT_ENABLED / _NX_WAIT_SECONDS / _NX_WAIT_EXTRA_MATCH, set only after a user
+`nx_wait_ignore` (an extended regex) is the opposite of the extra match: the lines it matches, after the cut into parts,
+are dropped from both tests, so a call whose every nx-naming part matches does not wait, and the same regex goes to
+`orch-nx-lane wait --exclude-regex` so a running process that matches is not a holder. A regex grep or the lane rejects
+is not applied: the call waits as it would without it and a note says so.
+
+Options: CLAUDE_PLUGIN_OPTION_NX_WAIT_ENABLED / _NX_WAIT_SECONDS / _NX_WAIT_EXTRA_MATCH / _NX_WAIT_IGNORE, set only after a user
 configured them; anything unset falls back to the defaults in this plugin's manifest.
 """
 from __future__ import annotations
@@ -52,6 +57,9 @@ except Exception:  # a broken or half-copied install: main says so and allows th
     nxmatch = None
 
 
+NOTES = []  # a setting that was not applied: shown to the session when the call is allowed, in the refusal otherwise
+
+
 class Note(Exception):
     """A hook-internal problem: allow the call and say why."""
 
@@ -66,7 +74,7 @@ def load_json(path):
 
 
 def settings():
-    """(enabled, wait_seconds, extra_regex, hook_timeout). Env first, the manifest default for what is unset."""
+    """(enabled, wait_seconds, extra_regex, ignore_regex, hook_timeout). Env first, the manifest default for what is unset."""
     manifest = load_json(os.path.join(PLUGIN_ROOT, ".claude-plugin", "plugin.json")) or {}
     cfg = manifest.get("userConfig") or {}
 
@@ -94,6 +102,9 @@ def settings():
     extra = pick("nx_wait_extra_match")
     extra = extra if isinstance(extra, str) else ""
 
+    ignore = pick("nx_wait_ignore")
+    ignore = ignore if isinstance(ignore, str) and ignore.strip() else ""
+
     timeout = None
     hooks = load_json(os.path.join(PLUGIN_ROOT, "hooks", "hooks.json")) or {}
     try:
@@ -102,7 +113,7 @@ def settings():
         pass
     if timeout:
         secs = max(1, min(secs, timeout - MARGIN))
-    return enabled, secs, extra, timeout
+    return enabled, secs, extra, ignore, timeout
 
 
 _LANE_ENV = []
@@ -145,15 +156,17 @@ def run(argv, text=None, timeout=None):
         raise Note("could not run %s: %s" % (os.path.basename(argv[0]), exc))
 
 
-def relevant(lane, kept, every, extra, cwd=None):
+def relevant(lane, kept, every, extra, cwd=None, ignore=""):
+    """Does the call run Nx and need the lane? `ignore` (a regex) drops the lines it matches from both tests, after the
+    lines are cut into the parts they hold, so an ignored run beside another run still waits for the other."""
     if kept:
-        res = run([lane, "names-nx"], "\n".join(nxmatch.name_lines(kept, cwd)))
+        res = run([lane, "names-nx"], "\n".join(nxmatch.drop_ignored(nxmatch.name_lines(kept, cwd), ignore)))
         if res.returncode == 0:
             return True
         if res.returncode != 1:
             raise Note("orch-nx-lane names-nx failed (exit %d): %s" % (res.returncode, res.stderr.strip()[:200]))
     if extra:
-        res = run(["grep", "-Eq", "--", extra], "\n".join(every))
+        res = run(["grep", "-Eq", "--", extra], "\n".join(nxmatch.drop_ignored(every, ignore)))
         if res.returncode == 0:
             return True
         if res.returncode != 1:
@@ -184,7 +197,7 @@ def main():
         return 0
     if not isinstance(payload, dict) or payload.get("tool_name") != "Bash":
         return 0
-    enabled, secs, extra, _timeout = settings()
+    enabled, secs, extra, ignore, _timeout = settings()
     if not enabled:
         return 0
     tool_input = payload.get("tool_input")
@@ -200,9 +213,19 @@ def main():
     lane = os.path.join(PLUGIN_ROOT, "bin", "orch-nx-lane")
     if not os.path.isfile(lane):
         raise Note("%s is missing" % lane)
-    if not relevant(lane, kept, every, extra, cwd):
+    if ignore:
+        try:
+            nxmatch.drop_ignored([], ignore)  # a probe over nothing: it raises only for a regex grep rejects
+        except ValueError as exc:
+            NOTES.append("nx_wait_ignore is not a valid extended regex (%s), so it was not applied" % str(exc)[:120])
+            ignore = ""
+    if not relevant(lane, kept, every, extra, cwd, ignore):
         return 0
-    res = run([lane, "wait", "--timeout", str(secs)])
+    wait = [lane, "wait", "--timeout", str(secs)]
+    res = run(wait + ["--exclude-regex", ignore] if ignore else wait)
+    if res.returncode == 2 and ignore:  # the lane's awk refused a regex grep took: wait without it, as before
+        NOTES.append("the lane did not accept nx_wait_ignore as a regular expression, so it was not applied")
+        res = run(wait)
     if res.returncode == 0:
         return 0
     if res.returncode == 124:
@@ -214,6 +237,8 @@ def main():
             "To see who holds the lane: `orch-nx-lane busy`; if a holder is not really using it, "
             "`orch-nx-lane busy --exclude <substring of its argv>`.\n" % (secs, final_holders(res.stderr), raw_line(why))
         )
+        for note in NOTES:
+            sys.stderr.write("nx wait hook: %s.\n" % note)
         return 2
     raise Note("orch-nx-lane wait failed (exit %d): %s" % (res.returncode, res.stderr.strip()[:200]))
 
@@ -227,4 +252,6 @@ if __name__ == "__main__":
     except Exception as exc:  # a broken helper must not wedge every Bash call
         json.dump({"systemMessage": "nx wait hook: internal error (%s: %s); the Bash call was allowed." % (type(exc).__name__, exc)}, sys.stdout)
         code = 0
+    if NOTES and not code:
+        json.dump({"systemMessage": "nx wait hook: %s." % "; ".join(NOTES)}, sys.stdout)
     sys.exit(0 if code is None else code)
