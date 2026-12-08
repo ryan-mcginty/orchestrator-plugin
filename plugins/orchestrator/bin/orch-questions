@@ -20,11 +20,13 @@
   notified <id|path> --dir <records> --token <t>
                                             mark first, push second: on exit 3 a `->` line on stderr says why (skip
                                             the push, or stop)
-  how --dir <records> [--blocking] --live-seats <n>
+  how --dir <records> [--blocking] [--no-notify] --live-seats <n>
                                             line 1: form | disk | disk+notify; line 2: the footer's state with its age;
                                             line 3: the partner's mode and its source (`mode: <mode> (<source>)`).
-                                            Live seats = every roster seat not retired. On stderr, `->` lines: the
-                                            step for that way, and what each note means
+                                            Live seats = every roster seat not retired. `--no-notify`: this
+                                            session has no notification tool. A folder outside the records root
+                                            (the footer never counts it) answers `form`, not `disk`. On stderr, `->`
+                                            lines: the step for that way, and what each note means
   mode --dir <records> [--token <t> (--set <auto|footer|form> | --toggle)]
                                             read the ask mode (`mode: <mode> (<source>)`), or switch it. Switching is
                                             the partner's: `/orch-ask` runs it. The orchestrator runs it only on the
@@ -89,12 +91,10 @@ def cmd_add(args):
     records = cliargs.records_dir(args.dir)
     path = questions.add(records, args.token, question, blocking=args.blocking, context=args.context)
     print(path)
-    root = questioncount.records_root(os.environ)
-    if root is None:
-        sys.stderr.write("footer: will NOT show this (no records root found)\n")
-    elif os.path.dirname(os.path.realpath(records)) != root:
-        sys.stderr.write("footer: will NOT show this (the footer reads the records root %s)\n" % root)
-    for step in questions.add_steps(records, path, args.blocking):
+    reaches, why = questions.footer_reaches(records)
+    if not reaches:
+        sys.stderr.write("footer: will NOT show this (%s)\n" % why)
+    for step in questions.add_steps(records, path, args.blocking, notify=not args.no_notify):
         sys.stderr.write(step + "\n")
     return 0
 
@@ -155,7 +155,7 @@ def cmd_notified(args):
 
 def cmd_how(args):
     records = cliargs.records_dir(args.dir)
-    lines = questions.how(records, args.blocking, args.live_seats)
+    lines = questions.how(records, args.blocking, args.live_seats, notify=not args.no_notify)
     for line in lines:
         print(line)
     sys.stdout.flush()
@@ -201,6 +201,9 @@ def parser():
     p.add_argument("--token", required=True)
     p.add_argument("--file", required=True)
     p.add_argument("--blocking", action="store_true")
+    p.add_argument("--no-notify", action="store_true",
+                   help="this session has no notification tool: no answer is `disk+notify`, and a question the footer "
+                        "cannot show goes by the form")
     p.add_argument("--context", help="what each answer unblocks, with pointers (a successor reads this)")
     p = add("list", cmd_list, needs_dir=False)
     p.add_argument("--dir")
@@ -226,6 +229,9 @@ def parser():
             p.add_argument("--notes")
     p = add("how", cmd_how)
     p.add_argument("--blocking", action="store_true")
+    p.add_argument("--no-notify", action="store_true",
+                   help="this session has no notification tool: no answer is `disk+notify`, and a question the footer "
+                        "cannot show goes by the form")
     p.add_argument("--live-seats", type=cliargs.nonneg_int, required=True,
                    help="every roster seat not retired. The footer line says `seen` only when the status line ran "
                         "in a pane whose session id matches this orchestrator's; that is not proof its row shows")

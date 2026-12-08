@@ -1166,6 +1166,80 @@ class HowNextStepTests(NextStepCase):
         self.assertIn("/orch-ask auto", hit[0])
 
 
+class OutsideRootTests(NextStepCase):
+    """A records folder outside the policy's records root: the footer never counts it and the hooks never find it
+    (`here_records` scans the root), so `how` must not answer `disk` or `disk+notify` for a question with no
+    notification behind it, and `add` must not end the turn on a question nothing announces."""
+
+    def setUp(self):
+        super().setUp()
+        self.outside = os.path.join(self.tmp, "elsewhere", "effort")
+        os.makedirs(self.outside)
+        address.set_state(self.outside, "tok", 0, "online", name="orch-01")
+
+    def how(self, seats, blocking=False, notify=True, mode=None):
+        if mode:
+            with open(os.path.join(self.outside, "ask-mode"), "w") as fh:
+                fh.write(mode + "\n")
+        return questions.how(self.outside, blocking, seats, env=self.env, notify=notify)
+
+    def test_never_disk_with_seats_non_blocking(self):
+        for mode in (None, "footer", "form"):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.how(2, mode=mode)[0], "form")
+
+    def test_blocking_keeps_disk_notify_only_when_a_notification_can_go(self):
+        self.assertEqual(self.how(2, True)[0], "disk+notify")
+        self.assertEqual(self.how(2, True, notify=False)[0], "form")
+
+    def test_footer_line_says_it_will_not_show(self):
+        lines = self.how(2)
+        self.assertTrue(lines[1].startswith("footer: will not show this folder"), lines)
+
+    def test_inside_root_unchanged_and_no_notify_drops_the_notification(self):
+        self.stamp()
+        self.assertEqual(questions.how(self.records, False, 2, env=self.env)[0], "disk")
+        self.assertEqual(questions.how(self.records, True, 2, env=self.env)[0], "disk+notify")
+        self.assertEqual(questions.how(self.records, True, 2, env=self.env, notify=False)[0], "disk")
+
+    def test_add_steps_end_with_the_form_not_the_turn(self):
+        path = os.path.join(self.outside, "open", "q.json")
+        steps = questions.add_steps(self.outside, path, False, env=self.env)
+        self.assertIn("put up the form", steps[-1])
+        self.assertIn("orch-questions answer", steps[-1])
+        self.assertFalse(any("end the turn" in s for s in steps), steps)
+        self.assertFalse(any("notified" in s for s in steps), steps)
+
+    def test_add_steps_blocking(self):
+        path = os.path.join(self.outside, "open", "q.json")
+        steps = questions.add_steps(self.outside, path, True, env=self.env)
+        self.assertTrue(any("orch-questions notified" in s for s in steps), steps)
+        self.assertIn("end the turn", steps[-1])
+        steps = questions.add_steps(self.outside, path, True, env=self.env, notify=False)
+        self.assertIn("put up the form", steps[-1])
+        self.assertFalse(any("notified" in s for s in steps), steps)
+
+    def test_add_steps_inside_root_unchanged(self):
+        self.stamp()
+        path = os.path.join(self.records, "open", "q.json")
+        steps = questions.add_steps(self.records, path, False, env=self.env)
+        self.assertIn("end the turn", steps[-1])
+
+    def test_bin_how_outside_root(self):
+        proc = self.cli("how", "--live-seats", "2", records=self.outside, expect=0)
+        self.assertEqual(proc.stdout.splitlines()[0], "form")
+        steps = self.steps(proc.stderr)
+        self.assertIn("record each question with orch-questions add first", steps[0])
+        self.assertIn("look for the records only under the records root", steps[0])
+        proc = self.cli("how", "--live-seats", "2", "--blocking", "--no-notify", records=self.outside, expect=0)
+        self.assertEqual(proc.stdout.splitlines()[0], "form")
+
+    def test_bin_add_no_notify_prints_the_form_step(self):
+        proc = self.cli("add", "--token", "tok", "--file", "-", "--context", "x", "--blocking", "--no-notify",
+                        records=self.outside, input=json.dumps(question()), expect=0)
+        self.assertIn("put up the form", self.steps(proc.stderr)[-1])
+
+
 class AddNextStepTests(NextStepCase):
     """`add` prints its own next step on success, on stderr: the mirror, the mark step, the notify step when `how`'s
     own predicate says so (it blocks, or the footer is not seen), and end the turn. Stdout stays the path."""

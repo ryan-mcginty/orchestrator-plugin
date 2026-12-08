@@ -50,7 +50,7 @@ QUESTION_NEXT = ("  -> an answer your predecessor never acted on, or a question 
 UNREADABLE_NEXT = ("  -> a question file this tool cannot read: tell your partner its path, and repair or delete it by "
                    "hand once they agree")
 # The `how` notes a boot prints, just before the `how` lines: the ones a partner must hear once per session.
-BOOT_NOTES = ("footer-not-seen", "mode-unknown")
+BOOT_NOTES = ("footer-not-seen", "footer-unreachable", "mode-unknown")
 
 
 def stem(name):

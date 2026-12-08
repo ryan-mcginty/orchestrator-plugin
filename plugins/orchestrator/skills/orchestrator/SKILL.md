@@ -199,7 +199,9 @@ way, and what each note on the `footer:` or `mode:` line asks you to tell your p
   label repeated and no comma or edge space in a label of a pick list. `add` prints any refusal (exit 2) and, on success, the steps after it: keep the
   prose mirror and **end the turn**. Never sit waiting for the answer.
 - `disk+notify`: the same, then the notify step `add` prints. It applies when the question blocks, or the footer is
-  not showing.
+  not showing. Pass `--no-notify` to `how` and `add` when your session has no notification tool (a script cannot see
+  your tool list): no answer is then `disk+notify`, and a question the footer cannot show (a records folder outside the
+  policy's records root) goes by `form`, `add`ing it first when `how`'s step says the hooks will not file.
 - **Before you are `online`, or with no records folder,** nothing can go on disk: the form with its prose mirror is the
   only way, and the hooks file nothing. `add` the question after boot if it is still open.
 - **Never set the mode yourself.** It is your partner's switch. When they ask for a mode in prose, tell them to type
