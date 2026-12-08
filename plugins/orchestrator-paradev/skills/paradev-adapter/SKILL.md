@@ -29,7 +29,7 @@ After `orch-boot`, run `orch-own-workspace --dir <records> [--continuation <the 
 <domain> --wait 240` (leave `--continuation` off only on a first boot, when no continuation exists yet; give the Bash
 call a timeout above the wait: 300000 ms), act on each `->` and `close:` line, run
 `orch-workspace-mark --dir <records> --token <yours>` at boot, after applying any printed name/tag fix, and report every
-`report:`, `other terminal` and `dead pane` line to your partner. A close is done only when a run prints no `close:`
+`report:`, `other terminal` and `dead pane` line to your partner. A `report:` line whose close or keep is your partner's decision is asked as a question (`orchestrator` § Surfacing a decision), not reported in prose. A close is done only when a run prints no `close:`
 and no `running` line; never message a predecessor.
 
 ## Operations
