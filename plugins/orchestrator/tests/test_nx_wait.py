@@ -41,6 +41,7 @@ case $1 in
                   echo "orch-lane: timed out; the lane is still held by:" >&2; echo "4242 node /x/node_modules/.bin/nx build" >&2
                   echo "    cwd /work/tree-a" >&2; exit 124 ;;
             broken) echo "boom" >&2; exit 7 ;;
+            usage) echo "orch-lane: unknown option" >&2; exit 2 ;;
             noexclude) case " $* " in *" --exclude-regex "*) echo "orch-lane: --exclude-regex is not a valid regular expression" >&2; exit 2 ;; esac; exit 0 ;;
         esac ;;
 esac
@@ -1302,6 +1303,39 @@ class Ignore(HookCase):
         self.assertEqual(self.run_hook("ssh host 'pnpm nx run tools:check; pnpm nx build web'").returncode, 2)
         self.assertEqual(self.run_hook("ssh host 'pnpm nx run tools:check; pnpm nx run tools:check 2'").returncode, 0)
 
+    def test_an_ignored_run_in_a_line_with_no_cut_does_not_hide_a_heavy_one(self):
+        for cmd in ('echo $(pnpm nx run tools:check ) $(pnpm nx build web)',
+                    'pnpm nx build web --opt "nx run tools:check "',
+                    'cat <(pnpm nx run tools:check ) <(pnpm nx build web)',
+                    'pnpm nx run tools:check $(pnpm nx build web)'):
+            self.assertEqual(self.run_hook(cmd).returncode, 2, cmd)
+        self.assertEqual(self.run_hook('pnpm nx run tools:check -- "7" > out.txt').returncode, 0)  # control: only the ignored run
+
+    def test_matcher_judges_the_parts_of_a_matching_line(self):
+        self.assertEqual(nxmatch.drop_ignored(["echo $(pnpm nx run tools:check ) $(pnpm nx build web)"], self.IGN),
+                         ["echo", "pnpm nx build web"])
+        self.assertEqual(nxmatch.drop_ignored(["a\x00b nx run tools:check", "pnpm nx build"], self.IGN), ["pnpm nx build"])
+
+    def test_a_regex_that_matches_everything_is_not_applied(self):
+        for everything in ("tools:check|", ".*", "^"):
+            self.on(nx_wait_ignore=everything)
+            r = self.run_hook("pnpm nx build web")
+            self.assertEqual(r.returncode, 2, everything)
+            self.assertIn("nx_wait_ignore", r.stderr)
+
+    def test_one_json_object_when_a_note_and_a_broken_lane_meet(self):
+        self.on(nx_wait_ignore="nx run (")
+        self.env["STUB_NAMES_FAIL"] = "1"
+        r = self.run_hook("pnpm nx build web")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("names-nx", json.loads(r.stdout)["systemMessage"])  # one object, so it parses
+
+    def test_a_usage_error_that_is_not_the_regex_is_not_blamed_on_it(self):
+        self.env["STUB_WAIT"] = "usage"
+        r = self.run_hook("pnpm nx build web")
+        self.assertEqual(len(self.waited()), 1)  # no retry
+        self.assertNotIn("nx_wait_ignore", r.stdout + r.stderr)
+
     def test_ignore_beats_the_extra_match(self):
         self.on(nx_wait_extra_match="tools:check")
         self.assertEqual(self.run_hook("pnpm nx run tools:check").returncode, 0)
@@ -1320,7 +1354,7 @@ class Ignore(HookCase):
     def test_bad_regex_is_a_noop_with_a_note_never_a_block_or_traceback(self):
         self.on(nx_wait_ignore="nx run (")
         r = self.run_hook("pnpm nx run tools:check")
-        self.assertEqual(r.returncode, 2)  # not ignored: the lane is held, so it waits as it always did
+        self.assertEqual(r.returncode, 2)  # not ignored: the lane is held, so it waits
         self.assertIn("nx_wait_ignore", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
         self.env["STUB_WAIT"] = "free"

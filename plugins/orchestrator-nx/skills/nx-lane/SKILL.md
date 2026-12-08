@@ -153,6 +153,12 @@ write it for both.
 - A target runs as `pnpm exec nx run x:y` (launcher) and as a child `node .../nx.js run x:y`. A pattern that says
   `nx run` misses the child, which then holds the lane. Write `nx([.]js)? run tools:check( |$)`.
 - End a word with `( |$)`, not `\b` (awk has no `\b`). `( |$)` also keeps `tools:check` from ignoring `tools:checkall`.
+- Stay in plain POSIX extended syntax: no `\s`, `\d`, `\w`, `\b` and no `{n}` intervals. grep and the lane's awk read
+  those differently, so the hook could ignore a call while the lane still counts its process (or the reverse).
+- The pattern is unanchored over the whole argv in the lane, so a heavy process that merely contains the ignored text
+  (`nx build web --note "nx run tools:check"`) is excluded from holder counting too. In the hook the same call still
+  waits, because the text is judged part by part (cut at `;`, `&`, `|`, parentheses, quotes and redirections).
+- A pattern that matches every command (`a|`, `.*`) is refused with a note, since it would turn the lane off.
 - Anchors (`^`) differ: a piece starts at the command, an argv starts at `node`. Prefer an unanchored pattern.
 - An invalid regex is a no-op with a note: the call waits as it would without the setting, and is never blocked by the
   setting itself.

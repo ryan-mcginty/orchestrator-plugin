@@ -31,7 +31,7 @@ hook): exit 2 blocks, any other failure and a timeout let the call run, and a pl
 `nx_wait_ignore` (an extended regex) is the opposite of the extra match: the lines it matches, after the cut into parts,
 are dropped from both tests, so a call whose every nx-naming part matches does not wait, and the same regex goes to
 `orch-nx-lane wait --exclude-regex` so a running process that matches is not a holder. A regex grep or the lane rejects
-is not applied: the call waits as it would without it and a note says so.
+is not applied: the call waits with no ignore and a note says so.
 
 Options: CLAUDE_PLUGIN_OPTION_NX_WAIT_ENABLED / _NX_WAIT_SECONDS / _NX_WAIT_EXTRA_MATCH / _NX_WAIT_IGNORE, set only after a user
 configured them; anything unset falls back to the defaults in this plugin's manifest.
@@ -215,7 +215,7 @@ def main():
         raise Note("%s is missing" % lane)
     if ignore:
         try:
-            nxmatch.drop_ignored([], ignore)  # a probe over nothing: it raises only for a regex grep rejects
+            nxmatch.check_ignore(ignore)
         except ValueError as exc:
             NOTES.append("nx_wait_ignore is not a valid extended regex (%s), so it was not applied" % str(exc)[:120])
             ignore = ""
@@ -223,7 +223,7 @@ def main():
         return 0
     wait = [lane, "wait", "--timeout", str(secs)]
     res = run(wait + ["--exclude-regex", ignore] if ignore else wait)
-    if res.returncode == 2 and ignore:  # the lane's awk refused a regex grep took: wait without it, as before
+    if res.returncode == 2 and ignore and "not a valid regular expression" in res.stderr:  # the lane's awk refused a regex grep took: the call waits with no ignore
         NOTES.append("the lane did not accept nx_wait_ignore as a regular expression, so it was not applied")
         res = run(wait)
     if res.returncode == 0:
@@ -244,14 +244,17 @@ def main():
 
 
 if __name__ == "__main__":
+    message = None
     try:
         code = main()
     except Note as note:
-        json.dump({"systemMessage": "nx wait hook: %s; the Bash call was allowed without waiting." % note}, sys.stdout)
+        message = "%s; the Bash call was allowed without waiting" % note
         code = 0
     except Exception as exc:  # a broken helper must not wedge every Bash call
-        json.dump({"systemMessage": "nx wait hook: internal error (%s: %s); the Bash call was allowed." % (type(exc).__name__, exc)}, sys.stdout)
+        message = "internal error (%s: %s); the Bash call was allowed" % (type(exc).__name__, exc)
         code = 0
-    if NOTES and not code:
-        json.dump({"systemMessage": "nx wait hook: %s." % "; ".join(NOTES)}, sys.stdout)
+    if not code:  # one JSON object on stdout: a second one would make the whole output unreadable
+        parts = ([message] if message else []) + NOTES
+        if parts:
+            json.dump({"systemMessage": "nx wait hook: %s." % "; ".join(parts)}, sys.stdout)
     sys.exit(0 if code is None else code)
