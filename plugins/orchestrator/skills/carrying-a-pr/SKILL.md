@@ -171,14 +171,21 @@ mergeable.
   a rebase that lands between the merge and its follow-up commit is behind again at once. Fetch again right before you
   report the behind count.
 - **A rebase invalidates the gates.** The green was measured against the old base, and a semantic conflict (the base
-  renamed what your branch still calls) passes every textual check. Re-run the gates on the rebased tree, then push
-  with `--force-with-lease`, never a bare `--force`. A bare `--force-with-lease` compares against your remote-tracking
+  renamed what your branch still calls) passes every textual check. Re-check the rebased tree as the profile's
+  `Re-gate after a rebase: local|ci` slot says (in its *Readiness bar*; no slot, or a value that is neither, means
+  `local`). `local`: re-run the gates on the rebased tree, then push. `ci`: push, and the pushed head's CI is the
+  re-gate: the readiness read waits for it (`--until green`, which settles on every check context; a red one that is
+  not required is not a round), a required check red is a round, and no check on the head (`NO-CHECKS`) is no
+  re-gate, so run the gates locally. `ci` covers a rebase where git never stopped for a conflict: one where it did
+  and you edited files runs the local gates before the push, as under `local`. A generator re-run (next bullet) is
+  not a gate and is not skipped under either value. Push with `--force-with-lease`, never a bare `--force`. A bare
+  `--force-with-lease` compares against your remote-tracking
   ref; a push to a URL has none, and git refuses it as `stale info` even after a fetch by URL. Name the lease:
   `--force-with-lease=<branch>:<sha>`, where `<sha>` is the head the remote branch held at your last push (the one
   your last read-back printed); it equals your pre-rebase head only when everything was pushed before the rebase. A
   refusal means the remote holds something else: stop and compare. **Never re-read the lease value from the remote**: a
   lease read off the remote just before the push is a bare `--force`. Whether the reviews survive is the profile's
-  slot (§ The review channel).
+  `Review carries across a rebase-only push` slot (§ The review channel).
 - **Resolve a conflict only when you can say which side is right.** Both sides additive: keep both, except in a generated file, which is never resolved by merging: a clean auto-merge of
   one is no evidence it is right, so on any conflict or rebase that touches generated output, re-run the project's
   generator on the merged tree and commit its output (the generator command is the profile's; none named, ask rather
@@ -231,7 +238,7 @@ merges, by its own seat.**
   wait; `silent`, `exited` or `unrecorded` is not proven. The read adds to the `ARMED` line and does not replace it:
   the record is written before the first read, so `running` can show for a watcher that then ends `REFUSED` or prints
   `NOT ARMED`.
-- **Triggers:** merged (done, no re-arm); conflicted, or a required check red (a round: rebase or fix, re-gate, one push); a new
+- **Triggers:** merged (done, no re-arm); conflicted, or a required check red (a round: rebase or fix, re-gate per the profile's slot, one push); a new
   review or comment (read it, then act or decline); the head changed (readiness is void; a push
   you didn't make goes to your partner); a queue ejection (§ Merge queue); closed unmerged (report); the base moved
   (`BASE`: read the behind count; when the readiness bar requires 0 behind, rebase (§ Land it on the tip), re-gate, one
@@ -385,7 +392,7 @@ so take the reviewer's id from its `[bot]` account (the node-id command above), 
 | On-demand reviewer | Request once when ready and read the request back (the call's own output is no proof); again only after a behaviour-changing push (each one costs quota or tokens) |
 | A review "landed" | Read its body: a refusal is not a review |
 | No checks listed | Nothing ran; say so |
-| After a rebase | Re-run the gates, then `--force-with-lease` (to a URL: `=<branch>:<sha of your last push>`), then `git ls-remote`; reviews per the profile's rebase slot |
+| After a rebase | Re-gate as the profile's `Re-gate after a rebase` slot says (`local` by default: re-run the gates; `ci`: the pushed head's CI is the re-gate), then `--force-with-lease` (to a URL: `=<branch>:<sha of your last push>`), then `git ls-remote`; reviews per the profile's `Review carries across a rebase-only push` slot |
 | A ready PR | Watch it until it reads merged (GitHub: `mergedAt`; § Post-readiness watch) |
 | A queued PR | Only a merged timestamp (GitHub: `mergedAt`) is merged; what a push does depends on the forge and queue; dequeuing and re-queueing are your partner's |
 | A conflict | Resolve only when you can say which side is right; otherwise abort and ask |
@@ -401,7 +408,7 @@ so take the reviewer's id from its `[bot]` account (the node-id command above), 
 | "One more small fix and the reviewer will be satisfied" | No final push ends the loop except the one you don't make |
 | "I'll wait for the push's review" (on demand) | Nothing comes until you request it |
 | "BLOCKED, so CI must still be running" | Read the checks. Completed and still blocked means threads, a stale base or a missing review |
-| "It rebased cleanly, and CI was green before" | That green was against the old base. Re-run it |
+| "It rebased cleanly, and CI was green before" | That green was against the old base. Re-check it as the profile's `Re-gate after a rebase` slot says (`local` by default) |
 | "Take theirs, it's their function" | A side you can't justify is a guess; abort and ask |
 | "The poll saw a review on my SHA, so it's reviewed" | A quota or account refusal is a review with no findings. Read the body |
 | "No checks failed" | None ran. An empty list proves nothing |
