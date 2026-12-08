@@ -560,7 +560,8 @@ def read_pr(repo, n, run, sleep=time.sleep, env=None, reviewer=None, prior_merge
 
 # --- evaluate and the lines --------------------------------------------------------------------------------------------
 
-TRIGGER_ORDER = ("MERGED", "CLOSED", "HEAD", "CONFLICT", "CHECK", "REVIEW", "EJECTED")
+# BASE is last: a moved base tip is the weakest news, and the seat that is woken for it reads every TRIGGER line anyway.
+TRIGGER_ORDER = ("MERGED", "CLOSED", "HEAD", "CONFLICT", "CHECK", "REVIEW", "EJECTED", "BASE")
 RED_CAP = 5
 
 
@@ -622,6 +623,15 @@ def evaluate(facts, want_head, baseline, now=None):
         trig.append(("EJECTED", "queue entry UNMERGEABLE"))
     elif q["left"] and base and q["last_at"] and q["last_at"] > base["armed_at"]:
         trig.append(("EJECTED", "left the merge queue at %s" % q["last_at"]))
+    # By tip comparison, never `mergeStateStatus=BEHIND`: GitHub reports that only when the ruleset requires up-to-date
+    # branches, and a PR that merely fell behind reads CLEAN. A baseline with no tip (an older plugin armed it) or a
+    # base ref that reads null never fires.
+    old_tip, new_tip = (base or {}).get("base_tip"), facts["base_tip"]
+    if old_tip and new_tip and not same_head(old_tip, new_tip):
+        detail = "base %s -> %s" % (old_tip[:7], new_tip[:7])
+        trig.append(("BASE", detail))
+        since.append("BASE")
+        since_parts.append(detail)
     trig.sort(key=lambda t: TRIGGER_ORDER.index(t[0]))
     if k["kind"] == "none":
         flags.append("checks=none")

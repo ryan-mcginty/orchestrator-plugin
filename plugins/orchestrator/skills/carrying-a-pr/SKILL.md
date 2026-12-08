@@ -233,7 +233,9 @@ merges, by its own seat.**
   `NOT ARMED`.
 - **Triggers:** merged (done, no re-arm); conflicted, or a required check red (a round: rebase or fix, re-gate, one push); a new
   review or comment (read it, then act or decline); the head changed (readiness is void; a push
-  you didn't make goes to your partner); a queue ejection (§ Merge queue); closed unmerged (report).
+  you didn't make goes to your partner); a queue ejection (§ Merge queue); closed unmerged (report); the base moved
+  (`BASE`: read the behind count; when the readiness bar requires 0 behind, rebase (§ Land it on the tip), re-gate, one
+  push, re-arm on the new head; otherwise `--rearm`).
   On `GH-FAIL` or `PARSE-FAIL` the PR is unwatched: say so, fix the cause, then `--watch` again. A watcher's `GH-FAIL`
   final line whose detail starts `permanent:` (bad credentials, no access) won't clear by itself: don't re-arm until the credentials or
   the repo access are fixed.
