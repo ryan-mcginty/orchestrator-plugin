@@ -9,8 +9,9 @@ position, with equal bodies, are not reported. Every `*.md` under `skills/` is c
 from __future__ import annotations
 
 import difflib
-import json
 import os
+
+from . import config
 
 RENAME_RATIO = 0.6
 PREAMBLE = "(preamble)"
@@ -175,9 +176,7 @@ def resolve_new(old, config_dir):
     plugin_dir = os.path.dirname(old)
     found = set()
     try:
-        with open(os.path.join(config_dir, "plugins", "installed_plugins.json"), encoding="utf-8") as fh:
-            data = json.load(fh)
-        for entries in (data.get("plugins") or {}).values():
+        for entries in config.installed_plugins(config_dir).values():
             for entry in entries if isinstance(entries, list) else [entries]:
                 path = entry.get("installPath") if isinstance(entry, dict) else None
                 if path and os.path.realpath(os.path.dirname(path)) == plugin_dir and os.path.isdir(path):

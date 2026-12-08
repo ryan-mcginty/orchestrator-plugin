@@ -633,8 +633,9 @@ the rushed continuation that omits the dead ends; deciding early is what makes a
 - **Past the soft tier, re-seat at a task boundary picked from the slice's shape,** not at a fixed high number, and
   choose the next stretch's model there. A threshold that lands mid-batch is a bad seam.
 - **A plugin update is a named re-seat trigger.** A live session keeps the plugin version it started on until a
-  reload or a restart; an update installs beside it, and its status line shows an "Update installed" notice (its
-  wording varies by harness version). For a seat, the way to apply it is a re-seat. Judge it at the next boundary, per seat and for yourself: read
+  reload or a restart; an update installs beside it. The signal is the `->` line `orch-boot`, `orch-inbox list` and
+  `orch-check-in` print when the installed version differs from the running one (the status line's "Update installed"
+  notice never reaches a session's tool output). For a seat, the way to apply it is a re-seat. Judge it at the next boundary, per seat and for yourself: read
   `references/plugin-update.md` (§ A plugin update is a re-seat trigger) for how.
 - **A seat getting heavy is the signal you missed a boundary,** not the trigger to act. The boundary was visible in
   the slice's shape before the window filled.

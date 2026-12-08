@@ -41,7 +41,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, bootrows, cliargs, inbox
+from orchlib import address, bootrows, cliargs, inbox, pluginupdate
 
 EXIT_MISSING = 1
 EXIT_BAD = 2
@@ -63,6 +63,9 @@ def cmd_write(args):
 def cmd_list(args):
     for kind, path, epoch in inbox.list_items(cliargs.records_dir(args.dir)):
         print(bootrows.inbox_row(kind, path, epoch))
+    update = pluginupdate.notice(ROOT, os.environ)
+    if update:
+        print(update)
     return 0
 
 

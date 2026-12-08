@@ -23,6 +23,18 @@ def config_dir(env):
     return env.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
 
 
+def installed_plugins(directory):
+    """The `plugins` map of `<directory>/plugins/installed_plugins.json` (`<name>@<marketplace>` to a list of
+    entries), or {} when the file is missing, unreadable or not that shape. `directory` is a Claude config dir."""
+    try:
+        with open(os.path.join(directory, "plugins", "installed_plugins.json"), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    plugins = data.get("plugins") if isinstance(data, dict) else None
+    return plugins if isinstance(plugins, dict) else {}
+
+
 def policy_path(env):
     """The personal orchestrator policy file."""
     return os.path.join(config_dir(env), POLICY_NAME)
