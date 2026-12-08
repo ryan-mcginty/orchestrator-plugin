@@ -1,0 +1,902 @@
+"""Tests for orch-seat-reseat (the orchestrator-paradev plugin's command that replaces a roster seat's session) and the
+`screens` helpers its gate adds.
+
+`superset` is a stateful stub on PATH. It logs every call as a JSON line and keeps the workspace in files: the live
+terminals (`terminals list`), the panes (`panes list`), and per terminal a sequence of screens (`terminals read`
+serves the next one and the last one repeats). `agents create` with the model check's sentinel model is rejected with
+an accepted-model list, as the real launcher does; with a real model it adds a successor terminal. `panes close` ends
+the pane's terminal and `terminals close` disposes one, as `docs/platform-notes.md` records. `STUB_FAIL` makes chosen
+operations fail (`<op>` from the first call, `<op>@<n>` from the n-th). `orch-roster`, `orch-inbox` and
+`orch-continuation-lint` are the real core commands; `orch-roster` sits behind a wrapper that fails a write naming a
+field in `STUB_ROSTER_FAIL`.
+
+Screens come from `fixtures/screens/` (see `test_own_workspace.py` for their provenance), with `@@CONTINUATION@@`
+replaced by the test's continuation path. The successor's screens (`booting`, `landed`, `not landed`) are synthetic:
+the banner and the input box as the A0 captures draw them, with the prompt above the box or in it.
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CORE = os.path.dirname(HERE)
+CORE_BIN = os.path.join(CORE, "bin")
+PARADEV = os.path.join(os.path.dirname(CORE), "orchestrator-paradev")
+SEAT_RESEAT = os.environ.get("ORCH_SEAT_RESEAT_UNDER_TEST") or os.path.join(PARADEV, "bin", "orch-seat-reseat")
+SCREENS = os.path.join(HERE, "fixtures", "screens")
+sys.path.insert(0, os.path.join(PARADEV, "lib"))
+
+import screens
+
+WS = "11111111-aaaa-4aaa-8aaa-000000000001"
+PRED = "bbbbbbbb-0000-4000-8000-000000000001"
+SUCC = "bbbbbbbb-0000-4000-8000-000000000009"
+OTHER = "bbbbbbbb-0000-4000-8000-000000000004"
+PANE_PRED, PANE_PRED2, PANE_OTHER, PANE_DEAD = "pane-pred", "pane-pred-2", "pane-other", "pane-dead"
+SEAT = "seat-x"
+TOKEN = "t" * 32
+MODEL = "claude-test-model-1"
+SENTINEL = "__orch_probe_invalid__"
+RULE = "─" * 120
+
+EXIT_BAD, EXIT_REFUSED, EXIT_READBACK, EXIT_LAUNCH, EXIT_NOT_CLOSED, EXIT_FOLLOWUP = 2, 3, 4, 5, 6, 7
+
+STUB = textwrap.dedent(r'''
+    #!/usr/bin/env python3
+    import json, os, sys, time
+    d = os.environ["STUB_DIR"]
+    args = sys.argv[1:]
+    with open(os.path.join(d, "calls.log"), "a") as fh:
+        fh.write(json.dumps(args) + "\n")
+    def opt(name):
+        return args[args.index(name) + 1] if name in args else None
+    def load(name):
+        with open(os.path.join(d, name)) as fh:
+            return json.load(fh)
+    def save(name, data):
+        with open(os.path.join(d, name), "w") as fh:
+            json.dump(data, fh)
+    def count(op):
+        path = os.path.join(d, "count-" + op.replace(" ", "-"))
+        n = int(open(path).read()) + 1 if os.path.exists(path) else 1
+        open(path, "w").write(str(n))
+        return n
+    def fails(op):
+        n = count(op)
+        for spec in filter(None, os.environ.get("STUB_FAIL", "").split(",")):
+            name, _, start = spec.partition("@")
+            if name == op and n >= int(start or 1):
+                return True
+        return False
+    def fail(op):
+        sys.stderr.write("error: %s failed\n" % op)
+        sys.exit(1)
+    def panes_in(layout):
+        for tab in layout["tabs"] + layout["sidebar"]["tabs"]:
+            for pane in tab["panes"]:
+                yield tab, pane
+    def end_terminal(tid):
+        state = load("terminals.json")
+        if os.environ.get("STUB_CLOSE_KEEPS") != "1":
+            state["sessions"] = [s for s in state["sessions"] if s["terminalId"] != tid]
+        save("terminals.json", state)
+    op = " ".join(args[:2])
+    if op == "agents create":
+        model = opt("--model")
+        if model == "__orch_probe_invalid__":
+            mode = os.environ.get("STUB_CHECK", "reject")
+            if mode == "creates":
+                print(json.dumps({"kind": "terminal", "sessionId": "term-probe", "label": "Claude"}))
+                sys.exit(0)
+            sys.stderr.write('Error: Unsupported model "%s" for Claude. Choose one of: haiku, claude-opus-5-5, '
+                             'claude-test-model-1.\n' % model)
+            sys.exit(1)
+        time.sleep(float(os.environ.get("STUB_CREATE_SLEEP", "0")))
+        if fails(op):
+            fail(op)
+        state = load("terminals.json")
+        state["sessions"].append({"terminalId": os.environ["STUB_SUCC"], "workspaceId": opt("--workspace"),
+                                  "createdAt": 1765000000000, "exited": False, "title": "Claude Code"})
+        save("terminals.json", state)
+        print(json.dumps({"kind": "terminal", "sessionId": os.environ["STUB_SUCC"], "label": "Claude"}))
+        sys.exit(0)
+    if op == "terminals wait":
+        if os.environ.get("STUB_BANNER") == "hang":
+            time.sleep(60)
+        if fails(op):
+            sys.stderr.write("timed out waiting for match\n")
+            sys.exit(1)
+        print(json.dumps({"terminalId": opt("--terminal"), "matched": "Claude Code v2"}))
+        sys.exit(0)
+    if op == "terminals list":
+        if fails(op):
+            fail(op)
+        print(json.dumps(load("terminals.json")))
+        sys.exit(0)
+    if op == "terminals read":
+        tid = opt("--terminal")
+        reads = load("reads.json")
+        n = count("read-" + tid)
+        if tid not in reads or fails(op):
+            fail(op)
+        screen = reads[tid][min(n, len(reads[tid])) - 1]
+        print(json.dumps({"terminalId": tid, "cols": 120, "rows": 32, "text": screen}))
+        sys.exit(0)
+    if op == "terminals close":
+        if fails(op):
+            fail(op)
+        end_terminal(opt("--terminal"))
+        print(json.dumps({"terminalId": opt("--terminal"), "status": "disposed"}))
+        sys.exit(0)
+    if op == "panes list":
+        if "--local" in args:
+            sys.stderr.write("error: unknown option --local\n")
+            sys.exit(2)
+        if fails(op):
+            fail(op)
+        print(json.dumps(load("panes.json")))
+        sys.exit(0)
+    if op == "panes close":
+        if fails(op):
+            fail(op)
+        layout = load("panes.json")
+        gone = None
+        for tab, pane in list(panes_in(layout)):
+            if pane["id"] == opt("--pane"):
+                gone = pane["terminalId"]
+                tab["panes"].remove(pane)
+        if gone is None:
+            fail(op)
+        save("panes.json", layout)
+        end_terminal(gone)
+        print(json.dumps({"paneId": opt("--pane"), "terminalId": gone}))
+        sys.exit(0)
+    if op == "panes new-tab":
+        if fails(op):
+            fail(op)
+        layout = load("panes.json")
+        pid = "pane-new-" + opt("--terminal")[-4:]
+        layout["tabs"].append({"id": "tab-new", "title": None, "active": False, "activePaneId": pid,
+                               "layout": {"type": "pane", "paneId": pid},
+                               "panes": [{"id": pid, "kind": "terminal", "title": None,
+                                          "terminalId": opt("--terminal"), "active": True, "terminalTitle": None,
+                                          "agent": {"id": "claude", "state": "starting"}}]})
+        save("panes.json", layout)
+        print(json.dumps({"paneId": pid, "tabId": "tab-new", "terminalId": opt("--terminal")}))
+        sys.exit(0)
+    if op == "panes focus":
+        if fails(op):
+            fail(op)
+        print(json.dumps({"paneId": opt("--pane")}))
+        sys.exit(0)
+    sys.stderr.write("stub: unexpected call %r\n" % args)
+    sys.exit(99)
+''').lstrip()
+
+# A wrapper in front of the real `orch-roster`: a `set` naming a field in STUB_ROSTER_FAIL fails, and every call is
+# logged beside the superset calls so a test can read the order of both.
+ROSTER_WRAPPER = textwrap.dedent(r'''
+    #!/usr/bin/env python3
+    import json, os, sys
+    args = sys.argv[1:]
+    with open(os.path.join(os.environ["STUB_DIR"], "calls.log"), "a") as fh:
+        fh.write(json.dumps(["orch-roster"] + args) + "\n")
+    bad = [f for f in os.environ.get("STUB_ROSTER_FAIL", "").split(",") if f]
+    if "set" in args and any(a.startswith(f + "=") for f in bad for a in args):
+        sys.stderr.write("orch-roster: refused (test)\n")
+        sys.exit(3)
+    os.execv(sys.executable, [sys.executable, os.environ["REAL_ROSTER"]] + args)
+''').lstrip()
+
+
+def screen_text(name, path):
+    with open(os.path.join(SCREENS, name), encoding="utf-8") as fh:
+        text = fh.read().rstrip("\n")
+    return text.replace("@@CONTINUATION@@", path)
+
+
+BANNER = (" ▐▛███▛█   Claude Code v2.1.339\n▝▜██████▀  Opus 5.5 · Claude Max\n ▝▝   ▝▝   ~/worktrees/demo/feat/demo\n\n")
+FOOTER = "  ⎇ feat/demo · 45k/1M (4%) · Opus 5.5\n  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+
+
+def successor_screen(path, where):
+    """A successor's screen (synthetic, shaped as the A0 captures): `booting` (the banner and an empty box), `landed`
+    (the prompt drawn above the box with its `❯ `, the session idle after it) or `in row` (the prompt typed into the
+    input row, not submitted)."""
+    prompt = "❯ Read %s and follow it." % path
+    if where == "booting":
+        return BANNER + RULE + "\n❯ \n" + RULE + "\n" + FOOTER
+    if where == "landed":
+        return BANNER + prompt + "\n\n⏺ Reading it.\n\n✻ Worked for 3s · done 9:00 AM\n\n" + RULE + "\n❯ \n" + RULE + \
+            "\n" + FOOTER
+    if where == "in row":
+        return BANNER + RULE + "\n" + prompt + "\n" + RULE + "\n" + FOOTER
+    raise ValueError(where)
+
+
+def pane(pid, tid, agent=None):
+    return {"id": pid, "kind": "terminal", "title": None, "terminalId": tid, "active": False, "terminalTitle": None,
+            "agent": agent}
+
+
+def layout(tabs):
+    def tab(n, panes):
+        return {"id": "tab-%d" % n, "title": None, "active": False, "activePaneId": None,
+                "layout": {"type": "pane", "paneId": panes[0][0]} if panes else None,
+                "panes": [pane(*p) for p in panes]}
+    return {"activeTabId": None, "tabs": [tab(i, p) for i, p in enumerate(tabs)],
+            "sidebar": {"open": False, "fullScreen": False, "activeTabId": None, "tabs": []}}
+
+
+def session(tid, exited=False, title="Claude Code"):
+    return {"terminalId": tid, "workspaceId": WS, "createdAt": 1765000000000, "exited": exited, "exitCode": 0,
+            "attached": False, "title": title, "customTitle": None}
+
+
+class SeatReseatCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.stub = os.path.join(self.tmp, "stub")
+        os.mkdir(self.stub)
+        for name, text in (("superset", STUB), ("orch-roster", ROSTER_WRAPPER)):
+            path = os.path.join(self.stub, name)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(text.replace("/usr/bin/env python3", sys.executable, 1))
+            os.chmod(path, 0o755)
+        self.records = os.path.join(self.tmp, "records")
+        os.mkdir(self.records)
+        self.cont = os.path.join(self.tmp, "seat-x-CONTINUATION.md")
+        self.write_continuation(valid=True)
+        self.env = dict((k, v) for k, v in os.environ.items()
+                        if not k.startswith(("STUB_", "SUPERSET_", "CLAUDE_PLUGIN_OPTION_")))
+        self.env.update({
+            # Any real `superset` stays off PATH, so a test can never reach it.
+            "PATH": os.pathsep.join([self.stub, CORE_BIN] + [
+                d for d in os.environ.get("PATH", "").split(os.pathsep)
+                if d and not os.path.exists(os.path.join(d, "superset"))]),
+            "STUB_DIR": self.stub, "STUB_SUCC": SUCC, "REAL_ROSTER": os.path.join(CORE_BIN, "orch-roster"),
+            "HOME": self.tmp, "CLAUDE_CONFIG_DIR": os.path.join(self.tmp, "cfg"),
+        })
+        self.cli("orch-inbox", "address", "set", "--dir", self.records, "--token", TOKEN, "--epoch", "0", "--state",
+                 "online", "--name", "orch-example", "--ref", "a1a1a1")
+        self.cli("orch-roster", "--dir", self.records, "add", SEAT, "from=%s" % SEAT, "workspace=%s" % WS,
+                 "terminal=%s" % PRED, "model=claude-opus-5-5", "dispatched=2026-12-01T10:00:00Z")
+        self.world()
+
+    # --- setup helpers ---
+
+    def cli(self, name, *args):
+        proc = subprocess.run([sys.executable, os.path.join(CORE_BIN, name)] + list(args), capture_output=True,
+                              text=True, env=getattr(self, "env", None))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc.stdout
+
+    def put(self, name, data):
+        with open(os.path.join(self.stub, name), "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+
+    def write_continuation(self, valid):
+        template = subprocess.run(
+            [sys.executable, os.path.join(CORE_BIN, "orch-continuation-lint"), "--print-template", "--kind", "seat"],
+            capture_output=True, text=True, check=True).stdout
+        lines = [("None." if valid else "") if line.startswith("<!--") else line for line in template.splitlines()]
+        with open(self.cont, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+
+    def screen(self, name):
+        return screen_text(name, self.cont)
+
+    screen_raw = screen  # a fixture with no continuation path in it; the name says the test does not rely on one
+
+    def world(self, pred=None, succ=None, sessions=None, panes=None):
+        """`pred`: the predecessor's screens in read order (default finished.txt); `succ`: the successor's."""
+        self.put("terminals.json", {"sessions": sessions if sessions is not None else [session(PRED)]})
+        self.put("panes.json", panes if panes is not None else layout([[(PANE_PRED, PRED)]]))
+        self.put("reads.json", {PRED: pred or [self.screen("finished.txt")],
+                                SUCC: succ or [successor_screen(self.cont, "landed")]})
+
+    def run_cmd(self, *extra, base=True, env=None, timeout=60):
+        args = [sys.executable, SEAT_RESEAT]
+        if base:
+            args += ["--dir", self.records, "--seat", SEAT, "--model", MODEL, "--continuation", self.cont, "--token",
+                     TOKEN, "--no-seat-work", "--read-gap", "0", "--banner-timeout", "5", "--landed-timeout", "2"]
+        e = dict(self.env)
+        e.update(env or {})
+        return subprocess.run(args + list(extra), capture_output=True, text=True, timeout=timeout, env=e)
+
+    def calls(self):
+        path = os.path.join(self.stub, "calls.log")
+        if not os.path.exists(path):
+            return []
+        with open(path) as fh:
+            return [json.loads(line) for line in fh]
+
+    def launches(self):
+        return [c for c in self.calls() if c[:2] == ["agents", "create"] and c[c.index("--model") + 1] != SENTINEL]
+
+    def ops(self):
+        """The calls as short names, the model check and the roster's `show` left out."""
+        out = []
+        for c in self.calls():
+            if c[:2] == ["agents", "create"] and c[c.index("--model") + 1] == SENTINEL:
+                continue
+            if c[0] == "orch-roster":
+                if c[3] == "set":
+                    out.append("roster " + " ".join(f.split("=")[0] for f in c[5:]))
+                continue
+            tid = c[c.index("--terminal") + 1] if "--terminal" in c else None
+            out.append(" ".join(c[:2]) + ({PRED: " pred", SUCC: " succ"}.get(tid, "") if tid else ""))
+        return out
+
+    def row(self):
+        out = self.cli("orch-roster", "--dir", self.records, "show")
+        for line in out.splitlines():
+            if line.startswith("seat ") and " name=%s " % SEAT in line + " ":
+                return dict(tok.split("=", 1) for tok in line.split()[1:])
+        self.fail("no seat row")
+
+    def assert_refused(self, proc, code, *words):
+        self.assertEqual(proc.returncode, code, proc.stdout + proc.stderr)
+        lines = [l for l in proc.stderr.splitlines() if l.strip()]
+        self.assertEqual(len(lines), 1, proc.stderr)
+        self.assertTrue(lines[0].startswith("orch-seat-reseat: "), lines[0])
+        for word in words:
+            self.assertIn(word, lines[0])
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(self.launches(), [], "a refusal launched a session")
+
+
+class InputTests(SeatReseatCase):
+    def test_unknown_seat_is_bad_input(self):
+        proc = self.run_cmd("--seat", "nobody")
+        self.assert_refused(proc, EXIT_BAD, "no seat row named nobody")
+
+    def test_row_without_terminal_is_bad_input(self):
+        self.cli("orch-roster", "--dir", self.records, "add", "seat-y", "from=seat-y", "workspace=%s" % WS)
+        proc = self.run_cmd("--seat", "seat-y")
+        self.assert_refused(proc, EXIT_BAD, "terminal=")
+
+    def test_prefixed_model_bad_input(self):
+        proc = self.run_cmd("--model", "us.anthropic.claude-opus-5-5-v1:0")
+        self.assert_refused(proc, EXIT_BAD, "claude-opus-5-5")
+        self.assertEqual(self.calls(), [])
+
+    def test_model_rejected_bad_input(self):
+        proc = self.run_cmd("--model", "claude-nope-1")
+        self.assert_refused(proc, EXIT_BAD, "rejected", "claude-nope-1")
+
+    def test_budget_over_cap_bad_input(self):
+        proc = self.run_cmd("--launch-timeout", "300", "--banner-timeout", "200", "--landed-timeout", "60")
+        self.assert_refused(proc, EXIT_BAD, "570")
+
+    def test_accept_turn_needs_a_reason(self):
+        proc = self.run_cmd("--accept-turn", "  ")
+        self.assert_refused(proc, EXIT_BAD, "--accept-turn takes a reason")
+
+    def test_missing_command_bad_input(self):
+        env = {"PATH": os.pathsep.join([self.stub, os.path.dirname(sys.executable)])}  # no orch-inbox
+        proc = self.run_cmd(env=env)
+        self.assert_refused(proc, EXIT_BAD, "orch-inbox")
+
+    def test_probe_that_starts_a_session_is_its_own_stop(self):
+        proc = self.run_cmd(env={"STUB_CHECK": "creates"})
+        self.assert_refused(proc, EXIT_BAD, "term-probe", "terminals close")
+
+
+class GateTests(SeatReseatCase):
+    def test_no_seat_work_flag_refuses(self):
+        args = [a for a in ("--dir", self.records, "--seat", SEAT, "--model", MODEL, "--continuation", self.cont,
+                            "--token", TOKEN, "--read-gap", "0")]
+        proc = self.run_cmd(*args, base=False)
+        self.assert_refused(proc, EXIT_REFUSED, "--no-seat-work")
+
+    def test_token_not_holder_refuses(self):
+        proc = self.run_cmd("--token", "x" * 32)
+        self.assert_refused(proc, EXIT_REFUSED, "does not hold the address")
+
+    def test_address_reseating_refuses(self):
+        self.cli("orch-inbox", "address", "set", "--dir", self.records, "--token", TOKEN, "--epoch", "1", "--state",
+                 "reseating", "--bound-minutes", "20", "--prev-terminal", "term-orch")
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, "reseating")
+
+    def test_continuation_lint_fails_refuses(self):
+        self.write_continuation(valid=False)
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, "does not lint clean", "the first:")
+
+    def test_lint_warn_is_printed_and_passes(self):
+        with open(self.cont, encoding="utf-8") as fh:
+            text = fh.read()
+        with open(self.cont, "w", encoding="utf-8") as fh:
+            fh.write(text.replace("## State\n", "## State\n\n" + "- a long line of state\n" * 500, 1))
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(any(l.startswith("lint: WARN section State is ") for l in proc.stdout.splitlines()),
+                        proc.stdout)
+
+    def test_fence_refuses_any_other_terminal(self):
+        self.world(sessions=[session(PRED), session(OTHER, title="zsh")])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, OTHER, "title=zsh", "createdAt=2025-")
+
+    def test_fence_refuses_shown_null_agent_pane(self):
+        self.world(sessions=[session(PRED), session(OTHER)],
+                   panes=layout([[(PANE_PRED, PRED)], [(PANE_OTHER, OTHER, None)]]))
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, OTHER)
+
+    def test_fence_refuses_second_agent_pane(self):
+        self.world(sessions=[session(PRED), session(OTHER)],
+                   panes=layout([[(PANE_PRED, PRED)], [(PANE_OTHER, OTHER, {"id": "claude", "state": "idle"})]]))
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, OTHER)
+
+    def test_fence_ignore_terminal_passes(self):
+        self.world(sessions=[session(PRED), session(OTHER, title="zsh")])
+        proc = self.run_cmd("--ignore-terminal", OTHER)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_fence_ignores_exited_terminal(self):
+        self.world(sessions=[session(PRED), session(OTHER, exited=True)])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_row_terminal_gone_refuses(self):
+        self.world(sessions=[])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, PRED, "gone")
+
+    def test_row_terminal_exited_refuses(self):
+        self.world(sessions=[session(PRED, exited=True)])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, PRED, "exited")
+
+    def test_running_refuses(self):
+        self.world(pred=[self.screen_raw("running.txt")])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, "running")
+
+    def test_spinner_only_refuses(self):
+        self.world(pred=[self.screen_raw("running-spinner-only.txt")])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, "running")
+
+    def test_footer_shell_refuses(self):
+        self.world(pred=[self.screen("finished-with-shell.txt")])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, "shell, task or monitor")
+
+    def test_dialog_refuses(self):
+        self.world(pred=[self.screen("dialog.txt")])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, "first read")
+
+    def test_rules_missing_refuses(self):
+        self.world(pred=[self.screen("finished-degraded-box.txt")])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, "rules missing", "focus the pane")
+
+    def test_queued_message_refuses(self):
+        self.world(pred=[self.screen_raw("queued-message-real.txt")])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, "first read")
+
+    def test_queued_message_refuses_without_the_running_check(self):
+        """The queued line refuses on its own: the capture with its spinner and `esc to interrupt` taken out."""
+        text = self.screen_raw("queued-message-real.txt")
+        text = "\n".join(l for l in text.split("\n") if "Grooving" not in l).replace(" · esc to interrupt", "")
+        self.assertFalse(screens.is_running_wide(screens.lines_of(text)))
+        self.world(pred=[text])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, "queued message")
+
+    def test_reads_differ_refuses(self):
+        self.world(pred=[self.screen("finished.txt"), self.screen("finished-prompt-text.txt")])
+        proc = self.run_cmd("--accept-turn", "the seam report")
+        self.assert_refused(proc, EXIT_REFUSED, "changed between two reads")
+
+    def test_prompt_text_without_flag_passes_on_the_path(self):
+        """Row text on a turn that ended on the continuation path passes; the text is printed and saved."""
+        self.world(pred=[self.screen("finished-prompt-text.txt")])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('gate: ok (prompt row has text "/orch-questions"', proc.stdout)
+
+    def test_turn_not_on_path_refuses(self):
+        self.world(pred=[self.screen_raw("finished-other-turn-real.txt")])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, "did not end on the continuation path", "⏺ OK", "--accept-turn")
+
+    def test_accept_turn_passes_a_turn_not_on_path(self):
+        self.world(pred=[self.screen_raw("finished-other-turn-real.txt")])
+        proc = self.run_cmd("--accept-turn", "the seat said OK to the halt")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("--accept-turn: the seat said OK to the halt", proc.stdout)
+        self.assertIn("it said last: ⏺ OK", proc.stdout)
+        saved = [l for l in proc.stdout.splitlines() if l.startswith("prompt row saved: ")]
+        self.assertEqual(len(saved), 1, proc.stdout)
+        with open(saved[0].split(": ", 1)[1], encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn("accept-turn reason: the seat said OK to the halt", text)
+        self.assertIn("last ⏺ line: ⏺ OK", text)
+
+    def test_accept_turn_still_needs_a_done_line(self):
+        text = self.screen("finished.txt").replace("✻ Worked for 2m 24s · done 6:39 AM", "⏺ Still writing")
+        self.world(pred=[text])
+        proc = self.run_cmd("--accept-turn", "a reason")
+        self.assert_refused(proc, EXIT_REFUSED, "done")
+
+    def test_prompt_text_flag_with_recap_passes(self):
+        self.world(pred=[self.screen("finished-recap-wrapped-real.txt")])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("the last turn ended on the continuation path", proc.stdout)
+
+    def test_dispatched_write_failure_refuses(self):
+        proc = self.run_cmd(env={"STUB_ROSTER_FAIL": "dispatched"})
+        self.assert_refused(proc, EXIT_REFUSED, "dispatched=")
+
+    def test_terminals_list_failure_refuses(self):
+        proc = self.run_cmd(env={"STUB_FAIL": "terminals list"})
+        self.assert_refused(proc, EXIT_REFUSED, "terminals list")
+
+    def test_read_failure_refuses(self):
+        proc = self.run_cmd(env={"STUB_FAIL": "terminals read"})
+        self.assert_refused(proc, EXIT_REFUSED, "terminals read")
+
+    def test_unfinished_run_refuses_with_the_finishing_commands(self):
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "successor=%s" % SUCC,
+                 "reseat_started=2026-12-08T10:00:00Z")
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, "successor=%s" % SUCC, "terminals list", "successor=-",
+                            "terminal=%s" % SUCC)
+
+    def test_gate_order(self):
+        """Lock, token, the flag, lint, fence, first read, model probe, second read; nothing after on a refusal."""
+        self.world(pred=[self.screen("finished.txt"), self.screen_raw("running.txt")])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, "second read")
+        order = []
+        for c in self.calls():
+            if c[0] == "orch-roster":
+                continue
+            order.append("check" if c[:2] == ["agents", "create"] else " ".join(c[:2]))
+        self.assertEqual(order, ["terminals list", "terminals read", "check", "terminals read"])
+
+    def test_gate_passes_empty_prompt(self):
+        """The positive control for every refusal above: the fixture they edit reaches the launch."""
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(self.launches()), 1)
+        self.assertIn("gate: ok (prompt row empty; the last turn ended on the continuation path; two reads match)",
+                      proc.stdout)
+
+
+class RunTests(SeatReseatCase):
+    def test_happy_path_order(self):
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.ops(), [
+            "terminals list", "terminals read pred", "terminals read pred", "roster dispatched", "agents create",
+            "roster successor reseat_started", "terminals wait succ", "terminals read succ", "panes list",
+            "terminals read pred", "panes close", "terminals list", "panes list", "terminals list", "panes new-tab succ",
+            "panes focus", "roster terminal model successor session"])
+        out = proc.stdout.splitlines()
+        self.assertEqual(out[0], "gate: ok (prompt row empty; the last turn ended on the continuation path; two reads "
+                                 "match)")
+        self.assertIn("model check: accepted", out)
+        self.assertIn("launched: %s" % SUCC, out)
+        self.assertTrue(any(l.startswith("banner: Claude Code v2.1.339 / Opus 5.5") for l in out), out)
+        self.assertIn("landed: yes (path on screen)", out)
+        self.assertIn("closed: %s (pane %s)" % (PRED, PANE_PRED), out)
+        self.assertIn("shown: pane pane-new-%s focused" % SUCC[-4:], out)
+        self.assertTrue(out[-1].startswith("re-seated: %s on %s (%s), continuation %s" % (SEAT, SUCC, MODEL, self.cont)))
+        row = self.row()
+        self.assertEqual((row["terminal"], row["model"], row["successor"], row["session"]),
+                         (SUCC, MODEL, "-", "pending"))
+        self.assertNotEqual(row["dispatched"], "2026-12-01T10:00:00Z")
+        self.assertEqual(proc.stderr, "")
+
+    def test_landed_by_running(self):
+        self.world(succ=[successor_screen(self.cont, "booting"), self.screen_raw("running.txt")])
+        proc = self.run_cmd("--landed-timeout", "10")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("landed: yes (running)", proc.stdout)
+
+    def test_launch_fails_exit_5(self):
+        proc = self.run_cmd(env={"STUB_FAIL": "agents create"})
+        self.assertEqual(proc.returncode, EXIT_LAUNCH, proc.stderr)
+        self.assertIn("terminals list --workspace %s --local" % WS, proc.stderr)
+        self.assertNotIn("panes close", self.ops())
+        self.assertNotIn("terminals close", self.ops())
+        self.assertEqual(self.row()["dispatched"], "2026-12-01T10:00:00Z")
+        self.assertEqual(self.row()["terminal"], PRED)
+
+    def test_banner_timeout_closes_failed_launch(self):
+        proc = self.run_cmd(env={"STUB_FAIL": "terminals wait"})
+        self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
+        closes = [c for c in self.calls() if c[:2] in (["terminals", "close"], ["panes", "close"])]
+        self.assertEqual(len(closes), 1, closes)
+        self.assertIn(SUCC, closes[0])
+        self.assertNotIn(PRED, json.dumps(closes))
+        row = self.row()
+        self.assertEqual((row["terminal"], row["successor"], row["dispatched"]), (PRED, "-", "2026-12-01T10:00:00Z"))
+        self.assertIn("untouched", proc.stderr)
+
+    def test_prompt_not_landed_exit_4(self):
+        self.world(succ=[successor_screen(self.cont, "booting")])
+        proc = self.run_cmd("--landed-timeout", "1")
+        self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
+        self.assertIn("did not land", proc.stderr)
+        self.assertNotIn("panes close", self.ops())
+
+    def test_prompt_in_input_row_is_not_landed(self):
+        self.world(succ=[successor_screen(self.cont, "in row")])
+        proc = self.run_cmd("--landed-timeout", "1")
+        self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
+        self.assertIn("did not land", proc.stderr)
+
+    def test_failed_launch_close_failure_names_the_commands(self):
+        proc = self.run_cmd(env={"STUB_FAIL": "terminals wait,terminals close"})
+        self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
+        self.assertIn("could not be closed", proc.stderr)
+        self.assertIn("terminals close --workspace %s --local --terminal %s" % (WS, SUCC), proc.stderr)
+        row = self.row()
+        self.assertEqual((row["successor"], row["prev_terminal"]), (SUCC, PRED))
+
+    def test_successor_roster_write_failure_closes_launch(self):
+        proc = self.run_cmd(env={"STUB_ROSTER_FAIL": "successor"})
+        self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
+        self.assertIn("successor=", proc.stderr)
+        self.assertIn("terminals close succ", self.ops())
+
+    def test_prompt_changed_before_close_keeps_both(self):
+        self.world(pred=[self.screen("finished.txt"), self.screen("finished.txt"),
+                         self.screen("finished-prompt-text.txt")])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stderr)
+        self.assertNotIn("panes close", self.ops())
+        self.assertNotIn("terminals close", self.ops())
+        line = proc.stderr.strip()
+        for word in (PRED, SUCC, '"/orch-questions"', "panes close --workspace %s --pane %s" % (WS, PANE_PRED),
+                     "terminals close --workspace %s --local --terminal %s" % (WS, SUCC)):
+            self.assertIn(word, line)
+        row = self.row()
+        self.assertEqual((row["terminal"], row["successor"], row["prev_terminal"]), (PRED, SUCC, PRED))
+
+    def test_row_text_appears_after_gate_exit_6(self):
+        self.test_prompt_changed_before_close_keeps_both()
+
+    def test_new_turn_after_gate_exit_6(self):
+        later = self.screen("finished.txt").replace(
+            "✻ Worked for 2m 24s · done 6:39 AM",
+            "✻ Worked for 2m 24s · done 6:39 AM\n\n❯ hello\n\n⏺ Hi.\n\n✻ Worked for 2s · done 6:41 AM")
+        self.world(pred=[self.screen("finished.txt"), self.screen("finished.txt"), later])
+        proc = self.run_cmd("--accept-turn", "x")
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stderr)
+        self.assertNotIn("panes close", self.ops())
+
+    def test_running_before_close_exit_6(self):
+        self.world(pred=[self.screen("finished.txt"), self.screen("finished.txt"), self.screen_raw("running.txt")])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stderr)
+        self.assertIn("running", proc.stderr)
+
+    def test_recap_drawn_after_gate_still_closes(self):
+        plain = self.screen("finished.txt")
+        recap = plain.replace("✻ Worked for 2m 24s · done 6:39 AM",
+                              "✻ Worked for 2m 24s · done 6:39 AM\n\n※ recap: the slice is built and reported.")
+        self.world(pred=[plain, plain, recap])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("closed: %s (pane %s)" % (PRED, PANE_PRED), proc.stdout)
+
+    def test_notice_drawn_after_gate_still_closes(self):
+        plain = self.screen("finished.txt")
+        notice = plain.replace("✻ Worked for 2m 24s · done 6:39 AM",
+                               "✻ Worked for 2m 24s · done 6:39 AM\n" + " " * 60 + "✔ Update installed · /restart to apply")
+        self.world(pred=[plain, plain, notice])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_prompt_row_saved_before_close(self):
+        self.world(pred=[self.screen("finished-prompt-text.txt")])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        saved = [l for l in proc.stdout.splitlines() if l.startswith("prompt row saved: ")]
+        self.assertEqual(len(saved), 1, proc.stdout)
+        path = saved[0].split(": ", 1)[1]
+        self.assertTrue(path.startswith(os.path.join(self.records, "seat-reseat", SEAT + "-")), path)
+        with open(path, encoding="utf-8") as fh:
+            self.assertIn("prompt row: /orch-questions", fh.read())
+        self.assertIn('closed: %s (pane %s); prompt row "/orch-questions"' % (PRED, PANE_PRED), proc.stdout)
+        out = proc.stdout.splitlines()
+        self.assertLess(out.index(saved[0]), [i for i, l in enumerate(out) if l.startswith("closed:")][0])
+
+    def test_empty_row_on_path_saves_nothing(self):
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.records, "seat-reseat")))
+
+    def test_close_failure_exit_6(self):
+        proc = self.run_cmd(env={"STUB_FAIL": "panes close"})
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stderr)
+        self.assertIn("the close failed", proc.stderr)
+        self.assertEqual(self.row()["prev_terminal"], PRED)
+
+    def test_close_leaves_terminal_listed_exit_6(self):
+        proc = self.run_cmd(env={"STUB_CLOSE_KEEPS": "1"})
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stderr)
+        self.assertIn("still listed", proc.stderr)
+
+    def test_preclose_panes_list_failure_exit_6(self):
+        proc = self.run_cmd(env={"STUB_FAIL": "panes list"})
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stderr)
+        self.assertNotIn("panes close", self.ops())
+
+    def test_no_pane_closes_by_terminal(self):
+        self.world(panes=layout([]))
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("closed: %s (terminal close)" % PRED, proc.stdout)
+        self.assertIn("terminals close pred", self.ops())
+
+    def test_two_panes_on_predecessor_both_closed(self):
+        self.world(panes=layout([[(PANE_PRED, PRED)], [(PANE_PRED2, PRED)]]))
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        closes = [c[c.index("--pane") + 1] for c in self.calls() if c[:2] == ["panes", "close"]]
+        self.assertEqual(closes, [PANE_PRED, PANE_PRED2])
+        self.assertIn("closed: dead pane %s -> %s" % (PANE_PRED2, PRED), proc.stdout)
+
+    def test_unrelated_dead_pane_reported_not_closed(self):
+        self.world(panes=layout([[(PANE_PRED, PRED)], [(PANE_DEAD, OTHER)]]))
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("dead pane %s -> %s: report it" % (PANE_DEAD, OTHER), proc.stdout)
+        closes = [c[c.index("--pane") + 1] for c in self.calls() if c[:2] == ["panes", "close"]]
+        self.assertEqual(closes, [PANE_PRED])
+
+    def test_successor_already_shown_is_focused(self):
+        self.world(panes=layout([[(PANE_PRED, PRED)], [("pane-succ", SUCC)]]))
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("panes new-tab succ", self.ops())
+        self.assertIn("shown: pane pane-succ focused", proc.stdout)
+
+    def test_show_failure_exit_7(self):
+        proc = self.run_cmd(env={"STUB_FAIL": "panes focus"})
+        self.assertEqual(proc.returncode, EXIT_FOLLOWUP, proc.stderr)
+        self.assertIn("panes focus", proc.stderr)
+        self.assertIn("terminal=%s" % SUCC, proc.stderr)
+        self.assertIn("closed: %s" % PRED, proc.stdout)
+
+    def test_roster_failure_exit_7(self):
+        proc = self.run_cmd(env={"STUB_ROSTER_FAIL": "terminal"})
+        self.assertEqual(proc.returncode, EXIT_FOLLOWUP, proc.stderr)
+        self.assertIn("orch-roster --dir %s set %s terminal=%s" % (self.records, SEAT, SUCC), proc.stderr)
+        self.assertIn("shown: pane", proc.stdout)
+
+    def test_dry_run_writes_nothing(self):
+        proc = self.run_cmd("--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.launches(), [])
+        self.assertFalse([c for c in self.calls() if c[0] == "orch-roster" and "set" in c])
+        self.assertIn("model check: accepted", proc.stdout)
+        self.assertIn("dry run: nothing was written or launched", proc.stdout)
+        self.assertTrue(any("agents create" in l and "--model %s" % MODEL in l for l in proc.stdout.splitlines()))
+        self.assertFalse(os.path.exists(os.path.join(self.records, ".seat-reseat-%s.lock" % SEAT)))
+
+    def test_dry_run_refuses_like_a_run(self):
+        self.world(pred=[self.screen_raw("running.txt")])
+        proc = self.run_cmd("--dry-run")
+        self.assert_refused(proc, EXIT_REFUSED, "running")
+
+    def test_second_run_while_first_holds_the_lock_refuses(self):
+        env = dict(self.env, STUB_CREATE_SLEEP="4")
+        args = [sys.executable, SEAT_RESEAT, "--dir", self.records, "--seat", SEAT, "--model", MODEL,
+                "--continuation", self.cont, "--token", TOKEN, "--no-seat-work", "--read-gap", "0",
+                "--banner-timeout", "5", "--landed-timeout", "2"]
+        first = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        try:
+            deadline = time.time() + 20
+            while time.time() < deadline and not any(c[:2] == ["terminals", "list"] for c in self.calls()):
+                time.sleep(0.05)
+            second = subprocess.run(args, capture_output=True, text=True, env=env, timeout=60)
+            out, err = first.communicate(timeout=60)
+        finally:
+            if first.poll() is None:
+                first.kill()
+        self.assertEqual(first.returncode, 0, err)
+        self.assertEqual(second.returncode, EXIT_REFUSED, second.stderr)
+        self.assertIn("another orch-seat-reseat for %s is running (pid %d" % (SEAT, first.pid), second.stderr)
+        self.assertEqual(len(self.launches()), 1)
+
+    def test_killed_after_launch_leaves_a_record(self):
+        args = [sys.executable, SEAT_RESEAT, "--dir", self.records, "--seat", SEAT, "--model", MODEL,
+                "--continuation", self.cont, "--token", TOKEN, "--no-seat-work", "--read-gap", "0",
+                "--banner-timeout", "50", "--landed-timeout", "2"]
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                env=dict(self.env, STUB_BANNER="hang"))
+        try:
+            deadline = time.time() + 20
+            while time.time() < deadline and not any(c[:2] == ["terminals", "wait"] for c in self.calls()):
+                time.sleep(0.05)
+            proc.send_signal(signal.SIGKILL)
+            out, _ = proc.communicate(timeout=20)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        self.assertIn("launched: %s" % SUCC, out)
+        row = self.row()
+        self.assertEqual((row["terminal"], row["successor"]), (PRED, SUCC))
+        self.assertIn("reseat_started", row)
+        again = self.run_cmd()
+        self.assertEqual(again.returncode, EXIT_REFUSED, again.stderr)
+        self.assertIn("successor=%s" % SUCC, again.stderr)
+
+
+class ScreensTests(unittest.TestCase):
+    """The `screens` helpers the gate adds, on the fixtures (the continuation path substituted)."""
+
+    PATH = "/records/seats/seat-x-CONTINUATION.md"
+
+    def lines(self, name):
+        return screens.lines_of(screen_text(name, self.PATH))
+
+    def top(self, lines, hint_ok=False):
+        top, _, why = screens.idle_tail(lines, hint_ok=hint_ok)
+        self.assertIsNotNone(top, why)
+        return top
+
+    def test_done_line_reason_refuses_recap_without_flag(self):
+        lines = self.lines("finished-recap-wrapped-real.txt")
+        top = self.top(lines)
+        self.assertIn("recap", screens.done_line_reason(lines, [self.PATH], top))
+        self.assertIsNone(screens.done_line_reason(lines, [self.PATH], top, recap=True))
+
+    def test_done_tail_finds_the_last_done_line(self):
+        lines = self.lines("finished-other-turn-real.txt")
+        top = self.top(lines)
+        d, why = screens.done_tail(lines, top)
+        self.assertIsNone(why)
+        self.assertIn("done 7:30 AM", lines[d])
+
+    def test_done_tail_refuses_a_line_after_the_done_line(self):
+        lines = self.lines("finished.txt")
+        top = self.top(lines)
+        lines.insert(top, "⏺ drawn after the turn")
+        d, why = screens.done_tail(lines, top + 1)
+        self.assertIsNone(d)
+        self.assertIn("drawn after the turn", why)
+
+    def test_done_tail_without_a_done_line(self):
+        lines = [l for l in self.lines("finished.txt") if "done 6:39" not in l]
+        d, why = screens.done_tail(lines, self.top(lines))
+        self.assertIsNone(d)
+        self.assertIn("not on the screen", why)
+
+    def test_last_bullet(self):
+        lines = self.lines("finished-other-turn-real.txt")
+        self.assertEqual(screens.last_bullet(lines, self.top(lines)), "⏺ OK")
+        self.assertIsNone(screens.last_bullet(["x", "y"], 2))
+
+    def test_hint_reason_recap(self):
+        lines = self.lines("finished-recap-wrapped-real.txt")
+        lines.append("  /tasks to see subagents")
+        top = self.top(lines, hint_ok=True)
+        self.assertIsNotNone(screens.hint_reason(lines, [self.PATH], top))
+        self.assertIsNone(screens.hint_reason(lines, [self.PATH], top, recap=True))
+
+
+if __name__ == "__main__":
+    unittest.main()

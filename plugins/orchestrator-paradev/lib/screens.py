@@ -279,12 +279,12 @@ def skip_survey_and_notice(lines, i, end):
     return i
 
 
-def done_line_reason(lines, paths, end):
+def done_line_reason(lines, paths, end, recap=False):
     """None when the screen above line `end` (the `❯` row on the degraded path, the input box's top rule on the
-    hand-over path's /tasks-hint check) ties the turn to the hand-over as `classify` does: the
-    continuation path on a line, directly after it (blank lines apart) a `✻ <word> for <duration> · done <time>`
-    line, and between that line and `end` nothing but blank lines, one feedback-survey pair, one notice line and one
-    usage-credits line (the strict path's other accepted lines; a recap block is not accepted here, so a screen with one reads `other`).
+    hand-over path's /tasks-hint check and on `orch-seat-reseat`'s gate) ties the turn to the hand-over as `classify`
+    does: the continuation path on a line, directly after it (blank lines apart) a `✻ <word> for <duration> · done
+    <time>` line, and between that line and `end` nothing but `after_done`'s lines. A recap block is accepted only with
+    `recap` (`orch-seat-reseat`: a seat idle for minutes may show one); without it a screen with one reads `other`.
     Anything else there, such as a later turn, is a reason. The done time is not judged against the hand-over window
     (the hand-over path never does)."""
     p = path_line(lines[:end], paths)
@@ -296,13 +296,47 @@ def done_line_reason(lines, paths, end):
     done = FINISHED_LINE.match(lines[i]) if i < end else None
     if done is None or done.group("time") is None:
         return "no `✻ ... for ... · done <time>` line directly after the path"
-    i += 1
+    return after_done(lines, i, end, recap)
+
+
+def after_done(lines, d, end, recap=False):
+    """None when the lines between the done line `lines[d]` and `end` are only blank lines, a recap block (with
+    `recap`), one feedback-survey pair, one notice line and one usage-credits line, in that order: the lines Claude Code
+    draws on its own after a turn ends. Else why not."""
+    i = d + 1
     while i < end and is_blank(lines[i]):
         i += 1
+    if recap and i < end and RECAP_LINE.match(lines[i]):
+        width = len(lines[end]) if end < len(lines) and is_rule(lines[end]) else 0
+        i = recap_block_end(lines, i, end, width)
+        if i is None:
+            return "a recap block that breaks a wrap rule"
+        while i < end and is_blank(lines[i]):
+            i += 1
     i = skip_survey_and_notice(lines, i, end)
     if i != end:
-        what = "a recap block (not accepted on this path)" if RECAP_LINE.match(lines[i]) else repr(lines[i].rstrip())
+        what = ("a recap block (not accepted on this path)" if RECAP_LINE.match(lines[i]) and not recap
+                else repr(lines[i].rstrip()))
         return "unrecognised line between the done line and the input box: %s" % what
+    return None
+
+
+def done_tail(lines, end, recap=False):
+    """(index of the last `✻ ... · done <time>` line above `end`, None) when only `after_done`'s lines follow it,
+    else (None, why): the end of the last turn, whatever it printed."""
+    for d in range(end - 1, -1, -1):
+        found = FINISHED_LINE.match(lines[d])
+        if found and found.group("time") is not None:
+            why = after_done(lines, d, end, recap)
+            return (d, None) if why is None else (None, why)
+    return None, "no `✻ ... for ... · done <time>` line above the input box: the last turn's end is not on the screen"
+
+
+def last_bullet(lines, end):
+    """The last `⏺` line above `end`, stripped, or None: what the last turn said last, for a report."""
+    for i in range(end - 1, -1, -1):
+        if lines[i].lstrip().startswith("⏺"):
+            return lines[i].strip()
     return None
 
 
@@ -315,15 +349,16 @@ def continuation_paths(continuation):
     return paths
 
 
-def hint_reason(lines, paths, top):
+def hint_reason(lines, paths, top, recap=False):
     """None unless the footer holds the bare `/tasks to see subagents` hint without the turn's done line (the
-    continuation path, then the `✻ ... done` line, nothing else above the rule `top`): then why not. The hint names
-    nothing running only for a session that handed over, and the done line is what shows that turn."""
+    continuation path, then the `✻ ... done` line, nothing else above the rule `top`; a recap block too with `recap`,
+    as `done_line_reason` says): then why not. The hint names nothing running only for a session that handed over, and
+    the done line is what shows that turn."""
     if not hint_in_footer(lines):
         return None
     if not paths:
         return "the footer holds the /tasks hint, which needs --continuation to check the done line"
-    why = done_line_reason(lines, paths, top)
+    why = done_line_reason(lines, paths, top, recap)
     return None if why is None else "the footer holds the /tasks hint, and the screen lacks the done line (%s)" % why
 
 
