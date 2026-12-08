@@ -11,7 +11,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
 
-from orchlib import prereqs  # noqa: E402 -- the import needs the lib path inserted above
+from orchlib import prereqs
 
 
 class SupersetRow(unittest.TestCase):
