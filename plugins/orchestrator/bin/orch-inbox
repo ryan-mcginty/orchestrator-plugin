@@ -11,8 +11,8 @@
   done <item> --token <t>                   mark a claimed item acted on. On exit 3 both print, on stderr after the
                                             refusal, one `->` line saying what to do for its cause
   address get [--token <t>]                 print the address (`legacy: true` for a tokenless file). It never prints
-                                            the fencing token. With --token it adds `holder: yes|no`: whether <t> is
-                                            the token on the address
+                                            the fencing token or its hash (the file stores only `sha256:<hash>`). With
+                                            --token it adds `holder: yes|no`: whether <t> is the token on the address
   address set --token <t> --epoch <expected> --state online|reseating|closed
               [--name n] [--ref r] [--session s] [--bound-minutes m] [--prev-terminal id] [--reopen]
                                             compare-and-swap on the epoch; a new token going online increments it,
@@ -94,7 +94,7 @@ def cmd_get(args):
         print("legacy: true")
     # Last, so a `holder:` line smuggled into the file as an unknown key can't be the one a reader keeps.
     if args.token is not None:
-        print("holder: %s" % ("yes" if addr["token"] is not None and args.token == addr["token"] else "no"))
+        print("holder: %s" % ("yes" if address.is_holder(addr, args.token) else "no"))
     return 0
 
 

@@ -5,13 +5,19 @@
     <bare session name>
     state: online|reseating|closed
     ref: <the session's ref, so a send goes to `<name> [<ref>]`, never to whoever holds the bare name now>
-    token: <the holder's token>
+    token: sha256:<64 hex: SHA-256 of the holder's token, never the token itself>
     epoch: <integer, +1 each time a new token goes online>
     since: <UTC ISO 8601, when this state was written>
     bound_minutes: <how long a reseating may stand before seats escalate>
     prev_terminal: <the terminal a successor closes>
     session: <the Claude Code session id the holder booted in, so a status line can tell its own pane>
     handover_since: <UTC ISO 8601, when a new token went online over a reseating: the hand-over's own time>
+
+The file holds only a hash of the fencing token, because seats read it before every send and the token must never
+reach one. `is_holder` is the one place a presented token is compared with the stored value. A stored value without
+the `sha256:` prefix is a raw token written by an older version: it is compared raw, and the next write by its holder
+stores the hashed form. An older version reading a hashed file compares the raw token with the hash, never matches,
+and so refuses every holder action (it fails closed).
 
 Unknown keys are kept in order on every write, so a later field is additive. A file with no `token` is legacy
 (the hand-written one-line form): it reads as epoch 0, and the first `online` set upgrades it to epoch 1.
@@ -40,6 +46,8 @@ from __future__ import annotations
 
 import datetime
 import fcntl
+import hashlib
+import hmac
 import os
 import time
 from contextlib import contextmanager
@@ -105,6 +113,26 @@ def _single_line(label, value):
     if not value or "\n" in value or "\r" in value or value != value.strip():
         raise BadInput("%s must be one non-empty line with no surrounding spaces: %r" % (label, value))
     return value
+
+
+HASH_PREFIX = "sha256:"
+
+
+def token_hash(token):
+    """The stored form of a token: `sha256:` and the hex SHA-256 of its UTF-8 bytes."""
+    return HASH_PREFIX + hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def is_holder(addr, token):
+    """Whether `token` (a presented, raw token) is the one the address records. The one comparison of a presented
+    token with the stored value. A stored value without the hash prefix is a raw token from an older version and is
+    compared raw. `hmac.compare_digest` keeps the comparison constant-time; hashing both sides gives it equal lengths."""
+    stored = addr.get("token") if addr else None
+    if not stored or not isinstance(token, str):
+        return False
+    if not stored.startswith(HASH_PREFIX):
+        stored = token_hash(stored)
+    return hmac.compare_digest(stored.encode("utf-8"), token_hash(token).encode("utf-8"))
 
 
 def parse(text):
@@ -253,13 +281,14 @@ def set_state_locked(records, token, expected_epoch, state, name=None, bound_min
     current = read(records)
     current_state = current["state"] if current else None
     holder = current["token"] if current else None
+    is_current = is_holder(current, token)  # the one comparison: every `token == holder` below reads this
     if current_state == "closed" and not reopen:
         raise closed_refusal(current)
     if reopen:
         if current_state != "closed":
             raise BadInput("--reopen is only for a closed address; this one is %s" % (
                 current_state or ("missing" if current is None else "legacy")))
-        if token == holder:
+        if is_current:
             raise BadInput("--reopen needs a new token (`orch-inbox token`): the closing session never goes back "
                            "online")
     current_epoch = current["epoch"] if current else 0
@@ -268,7 +297,7 @@ def set_state_locked(records, token, expected_epoch, state, name=None, bound_min
                       cause="stale-epoch")
     new = dict(current) if current else {"name": None, "extra": []}
     if state == "reseating":
-        if holder is None or token != holder:
+        if holder is None or not is_current:
             raise Refused("only the current holder can set reseating", cause="not-holder")
         bound = bound_minutes if bound_minutes is not None else new.get("bound_minutes")
         if bound is None:
@@ -278,7 +307,7 @@ def set_state_locked(records, token, expected_epoch, state, name=None, bound_min
     elif state == "closed":
         if holder is None:
             raise Refused("no tokened address to close", cause="no-address")
-        if token != holder:
+        if not is_current:
             raise Refused("token is not the current holder's (epoch %d): only the holder closes the effort"
                           % current_epoch, cause="not-holder")
         if current_state != "online":
@@ -288,14 +317,14 @@ def set_state_locked(records, token, expected_epoch, state, name=None, bound_min
         if bound_minutes is not None:
             new["bound_minutes"] = bound_minutes
     else:
-        if token == holder and current_state == "reseating":
+        if is_current and current_state == "reseating":
             raise Refused("the address is reseating: a successor may be booting, so its holder never goes "
                           "back online. A session goes online with a new token (`orch-inbox token`)",
                           cause="not-online")
-        epoch = current_epoch if token == holder else current_epoch + 1
+        epoch = current_epoch if is_current else current_epoch + 1
         if bound_minutes is not None:
             new["bound_minutes"] = bound_minutes
-    if token != holder and name is None:
+    if not is_current and name is None:
         raise BadInput("a new holder must pass --name: a name names one session, so it is never inherited")
     new["name"] = name or new.get("name")
     if not new["name"]:
@@ -304,28 +333,28 @@ def set_state_locked(records, token, expected_epoch, state, name=None, bound_min
         new["prev_terminal"] = prev_terminal  # this reseating's terminal, or none: never an earlier one's
     elif prev_terminal is not None:
         new["prev_terminal"] = prev_terminal
-    elif state == "online" and token != holder and current_state != "reseating":
+    elif state == "online" and not is_current and current_state != "reseating":
         # a new token going online over anything but a reseating is a clear or a restart, not a hand-over: the
         # terminal an earlier reseating named is not this holder's predecessor (orch-own-workspace trusts the field)
         new["prev_terminal"] = None
     if ref is not None:
         new["ref"] = ref
-    elif token != holder:
+    elif not is_current:
         new["ref"] = None  # a ref names one session; a new holder never inherits it
     if state == "closed":
         new["session"] = None  # a closed effort is nobody's pane: no footer reads it as "here"
     elif session is not None:
         new["session"] = session
-    elif token != holder:
+    elif not is_current:
         new["session"] = None  # a session id names one session too
     at = stamp(now)
-    if state == "online" and token != holder:
+    if state == "online" and not is_current:
         # the hand-over's own time: stamped only by a new token going online over a reseating, dropped (with
         # prev_terminal) by one going online over anything else; no other write touches it
         new["handover_since"] = at if current_state == "reseating" else None
     if before_write is not None:
         before_write()
-    new.update({"state": state, "token": token, "epoch": epoch, "since": at, "legacy": False})
+    new.update({"state": state, "token": token_hash(token), "epoch": epoch, "since": at, "legacy": False})
     _write_atomic(records, new)
     return new
 
@@ -343,6 +372,7 @@ def rename(records, token, name, ref=None, session=None):
         current = read(records)
         require_holder(current, token)
         new = dict(current)
+        new["token"] = token_hash(token)  # a legacy raw token is replaced by its hash on this write
         new["name"] = name
         new["ref"] = ref
         if session is not None:
@@ -358,7 +388,7 @@ def require_holder(addr, token):
         raise Refused("no tokened address: the orchestrator must set itself online first", cause="no-address")
     if addr["state"] == "closed":
         raise closed_refusal(addr)
-    if token != addr["token"]:
+    if not is_holder(addr, token):
         raise Refused("token is not the current holder's (epoch %d)" % addr["epoch"], cause="not-holder")
     if addr["state"] != "online":
         raise Refused("the address is %s, not online" % addr["state"], cause="not-online")

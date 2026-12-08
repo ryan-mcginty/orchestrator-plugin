@@ -109,7 +109,7 @@ class TransitionTableTests(ClosedCase):
         out = self.ok(self.set_("t1", 1, "closed")).stdout
         self.assertIn("state: closed", out)
         after = address.read(self.records)
-        self.assertEqual((after["state"], after["epoch"], after["token"], after["name"]), ("closed", 1, "t1", "orch-01"))
+        self.assertEqual((after["state"], after["epoch"], after["token"], after["name"]), ("closed", 1, address.token_hash("t1"), "orch-01"))
         self.assertIsNone(after["session"])  # a closed domain is never "here" in a footer
         self.assertIsNotNone(after["since"])
         self.assertEqual(after["ref"], before["ref"])
@@ -185,7 +185,7 @@ class TransitionTableTests(ClosedCase):
         out = self.ok(self.set_("t2", 1, "online", "--name", "orch-02", "--reopen")).stdout
         self.assertIn("epoch: 2", out)
         after = address.read(self.records)
-        self.assertEqual((after["state"], after["token"], after["name"]), ("online", "t2", "orch-02"))
+        self.assertEqual((after["state"], after["token"], after["name"]), ("online", address.token_hash("t2"), "orch-02"))
 
     def test_reopen_still_needs_the_current_epoch(self):
         self.closed("t1", 1)
@@ -640,7 +640,7 @@ class RenameTests(ClosedCase):
         after = address.read(self.records)
         self.assertEqual((after["name"], after["ref"]), ("orch-01b", "bbb222"))
         self.assertEqual((after["epoch"], after["since"], after["token"], after["state"], after["session"]),
-                         (before["epoch"], before["since"], "t1", "online", "s1"))
+                         (before["epoch"], before["since"], address.token_hash("t1"), "online", "s1"))
 
     def test_rename_without_ref_drops_the_old_ref(self):
         self.online("t1", 0, "orch-01", "--ref", "aaa111")
