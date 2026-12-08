@@ -10,6 +10,9 @@ goes to stdout, one item per line; the token is printed once, in line 1, and onl
 line under a row says what to do with it. On a closed address it stops (exit 3) and goes online only with
 `--reopen`, which is the partner's call.
 
+When `previous:` is online with the same name and ref but another session id, a `->` line after it says the name may
+be the pre-clear one (ListAgents can lag a `/clear`) and prints the `orch-inbox address rename` form.
+
 After the `previous:` lines it prints one standalone `->` line (not indented: it belongs to no row) naming the workspace
 backend's own-workspace step, when the backend's adapter skill is installed at user scope; the generic wording when the
 install list cannot be read; nothing when it reads and the skill is absent (a `--plugin-dir` or project-scope install
@@ -77,7 +80,7 @@ def validate(args):
     return records
 
 
-def previous_lines(before, name):
+def previous_lines(before, name, ref=None, session=None):
     if before is None:
         return ["previous: none (no address file)"]
     who = before["name"] + (" [%s]" % before["ref"] if before.get("ref") else "")
@@ -91,6 +94,9 @@ def previous_lines(before, name):
         if stem(before["name"]) != stem(name):
             out.append("WARNING the previous holder's name has a different stem (%s vs %s): this may be the wrong "
                        "records folder; tell your partner before acting" % (stem(before["name"]), stem(name)))
+    hint = bootrows.stale_name_line(before, name, ref, session)
+    if hint:
+        out.append(hint)
     return out
 
 
@@ -127,7 +133,7 @@ def main(argv):
     print("epoch: %d (was %d)" % (new["epoch"], was))
     print("online: %s%s" % (args.name, " [%s]" % args.ref if args.ref else ""))
     print("session: %s" % session if session else NO_SESSION)
-    for line in previous_lines(before, args.name):
+    for line in previous_lines(before, args.name, args.ref, session):
         print(line)
     step = bootrows.backend_step_line(os.environ)
     if step:  # before any step that can stop, so a boot that stops at the inbox has still printed it

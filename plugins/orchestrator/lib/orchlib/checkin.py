@@ -90,7 +90,9 @@ def choose(states, row, snap):
         return None, "none", 0
     if len(cands) == 1:
         return cands[0], "ok", 1
-    if not terminal or any(sessionstate.interactive(st) is None for st in cands):
+    # With a terminal on the row the rank below tells the live holder from an ended earlier session, so an unknown
+    # marker needs no extra doubt; with only a worktree match nothing ranks them, so several files stay ambiguous.
+    if not terminal:
         return None, "ambiguous", len(cands)
     ranked = []
     for st in cands:

@@ -23,7 +23,6 @@ import time
 
 from . import config, handhook, profilelines, repoid
 
-POLICY_NAME = "orchestrator-policy.md"
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 
@@ -132,7 +131,7 @@ def user_settings_path(env):
 
 
 def policy_path(env):
-    return os.path.join(config.config_dir(env), POLICY_NAME)
+    return config.policy_path(env)
 
 
 def _same_hook(hook, found):

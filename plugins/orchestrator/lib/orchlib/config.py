@@ -14,12 +14,18 @@ import sys
 SOFT_VAR = "CLAUDE_PLUGIN_OPTION_SEAM_SOFT"
 HARD_VAR = "CLAUDE_PLUGIN_OPTION_SEAM_HARD"
 ENABLED_VAR = "CLAUDE_PLUGIN_OPTION_SEAM_WARN_ENABLED"
+POLICY_NAME = "orchestrator-policy.md"
 PROSE_ASK_VAR = "CLAUDE_PLUGIN_OPTION_PROSE_ASK_CHECK"
 
 
 def config_dir(env):
     """The Claude config dir: $CLAUDE_CONFIG_DIR, else ~/.claude."""
     return env.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+
+
+def policy_path(env):
+    """The personal orchestrator policy file."""
+    return os.path.join(config_dir(env), POLICY_NAME)
 
 
 def global_config_path(env):

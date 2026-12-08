@@ -26,6 +26,22 @@ def backend_step_line(env):
         return BACKEND_STEP_UNKNOWN
 
 
+STALE_NAME = ("-> the name may be the pre-clear one (ListAgents can lag a /clear): re-read ListAgents' first line at "
+              "your next boundary and, if it changed, run `orch-inbox address rename --token <token> --name <name> "
+              "--ref <ref> --session %s`")
+
+
+def stale_name_line(before, name, ref, session):
+    """The `->` line telling a new holder that the name it booted with may be the pre-clear one, or None. It applies
+    when the previous holder is online under the same name and ref but another session id: a cleared session whose
+    ListAgents still showed the old name looks exactly so."""
+    if not (before and session and before.get("session") and before["session"] != session):
+        return None
+    if before.get("state") != "online" or before["name"] != name or (before.get("ref") or None) != (ref or None):
+        return None
+    return STALE_NAME % session
+
+
 def inbox_row(kind, path, epoch):
     """One `orch-inbox list` row."""
     return "%s %s epoch=%d" % (kind, path, epoch) if epoch is not None else "%s %s" % (kind, path)

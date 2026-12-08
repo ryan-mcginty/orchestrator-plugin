@@ -827,7 +827,7 @@ def _in_flight(ctx, remote, default_branch):
 # ---------------------------------------------------------------------------------------------------------- policy
 
 def policy_path(env):
-    return os.path.join(config.config_dir(env), "orchestrator-policy.md")
+    return config.policy_path(env)
 
 
 def policy_facts(ctx):

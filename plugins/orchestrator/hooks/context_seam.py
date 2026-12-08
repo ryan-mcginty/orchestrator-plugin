@@ -232,6 +232,13 @@ def main():
             "workstream at this size. At {h:,} this becomes a hard stop. The context-continuation skill holds the "
             "procedure: invoke it now."
         ).format(t=tokens, s=soft, c=compaction_sentence(state), h=hard)
+        try:  # imported here so an older lib/ beside a newer hook still prints the notice
+            from orchlib import seamhint
+            hint = seamhint.reseat_self_hint(env)
+        except Exception:
+            hint = None
+        if hint:
+            message += "\n" + hint
         system_message = (
             "context seam: ~{t:,} input tokens (warn threshold {s:,}; hard stop at {h:,}). Ask the session for its "
             "continuation file, then /clear once you have validated it, unless this is an orchestrator that re-seats itself; "

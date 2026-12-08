@@ -120,6 +120,58 @@ class HookCase(unittest.TestCase):
         return {"hooks": {"PostToolUse": [{"hooks": [{"type": "command", "command": command}]}]}}
 
 
+class ReseatHintTests(HookCase):
+    """The soft notice carries a one-line hint to set `reseat-self: yes` when a session-launching backend preset is
+    installed and the policy never answered the question."""
+    HINT = "reseat-self: yes"
+
+    def install_backend(self, skill="orchestrator-reseat", plugin="orchestrator-paradev"):
+        root = os.path.join(self.tmp, "install", plugin)
+        os.makedirs(os.path.join(root, "skills", skill))
+        with open(os.path.join(root, "skills", skill, "SKILL.md"), "w") as fh:
+            fh.write("---\nname: %s\n---\n" % skill)
+        self.write_json(os.path.join(self.cfg_dir, "plugins", "installed_plugins.json"),
+                        {"plugins": {plugin + "@m": [{"scope": "user", "installPath": root}]}})
+
+    def policy(self, text):
+        with open(os.path.join(self.cfg_dir, "orchestrator-policy.md"), "w") as fh:
+            fh.write(text)
+
+    def soft(self):
+        self.configure(soft=100000, hard=300000)
+        self.session += "x"  # a fresh session: the tier marker is per session
+        return self.context(self.fire(100000))
+
+    def test_hint_when_backend_installed_and_policy_has_no_reseat_self_line(self):
+        self.install_backend()
+        self.policy("- merge: you\n")
+        text = self.soft()
+        self.assertEqual(text.count(self.HINT), 1, text)
+        self.assertIn("/clear", text.split(self.HINT)[1].splitlines()[0])
+
+    def test_hint_without_a_policy_file(self):
+        self.install_backend()
+        self.assertIn(self.HINT, self.soft())
+
+    def test_no_hint_when_the_policy_answered_either_way(self):
+        self.install_backend()
+        for answer in ("yes", "no"):
+            with self.subTest(answer):
+                self.policy("- reseat-self: %s\n" % answer)
+                self.assertNotIn(self.HINT, self.soft())
+
+    def test_no_hint_without_a_session_launching_backend(self):
+        self.policy("- merge: you\n")
+        self.assertNotIn(self.HINT, self.soft())  # nothing installed
+        self.install_backend(skill="paradev-adapter")
+        self.assertNotIn(self.HINT, self.soft())  # a plugin without the reseat skill
+
+    def test_hard_notice_carries_no_hint(self):
+        self.install_backend()
+        self.configure(soft=100000, hard=120000)
+        self.assertNotIn(self.HINT, self.context(self.fire(130000)))
+
+
 class SoftHardTests(HookCase):
     def test_soft_fires_once_per_tier(self):
         self.configure(soft=100000, hard=300000)
