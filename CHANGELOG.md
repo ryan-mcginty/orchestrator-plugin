@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.5.2 (2026-12-08)
+
+### Fixes
+
+- name the newest review request when no review exists, list a wrong-shape question file instead of a traceback, and flag an arm with no watcher ([134bd24](https://github.com/ryan-mcginty/orchestrator-plugin/commit/134bd24ea2b8ac2cf570c5241cf50b219f833d6a))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.5.1...v1.5.2
+
 ## 1.5.1 (2026-12-08)
 
 ### Fixes
