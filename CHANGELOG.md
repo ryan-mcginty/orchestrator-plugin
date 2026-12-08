@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.5.1 (2026-12-08)
+
+### Fixes
+
+- decide a shell, ssh or subshell wrapper by the command it runs ([7815519](https://github.com/ryan-mcginty/orchestrator-plugin/commit/7815519f6a92d015c446ec90115691a664b6252c))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.5.0...v1.5.1
+
 ## 1.5.0 (2026-12-07)
 
 ### Features
