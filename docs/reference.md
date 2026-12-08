@@ -72,7 +72,9 @@ How a seat's workspace is created, re-seated and closed depends on the backend.
 - **Superset/Paradev (`orchestrator-paradev`).** Creates a workspace per seat, makes a new session visible
   (`terminals list` then `panes new-tab`), re-seats a seat as a fresh session with `--model` (never `/model`), closes a
   replaced session through its pane, and archives a finished workspace. It also supplies `orch-session-alive`, which prints one line saying whether a seat's terminal still holds a live session, and `orch-own-workspace`, which reads the session's own workspace after a boot, classifies the predecessor's terminal and prints (never runs) the close command where the rules allow one, and `orch-workspace-mark`, which puts a `? ` on the orchestrator's own
-  sidebar row while it has open questions, and `orch-reseat`, the
+  sidebar row while it has open questions, `orch-seat-reseat`, which re-seats a roster seat on a fresh session in one
+  process (a read-only gate on the seat's screen, the launch, the read-back, the close and the roster row; it prints
+  only verdict lines), and `orch-reseat`, the
   orchestrator's **self-re-seat**: at a boundary, when no subagent or background task is running and no question waits
   on you, the orchestrator writes `reseating`, launches its successor, reads back the banner and the address epoch, and
   closes. The successor sets `online` with a new token and processes the inbox. This is a standing authorisation, so
