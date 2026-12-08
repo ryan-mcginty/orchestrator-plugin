@@ -23,3 +23,6 @@ PR in your own session.
   each condition, each conditional row's classification as re-checked on the final diff, and a drafted merge command
   pinned to the head (the profile gives its form). The orchestrator verifies the readings rather than re-deriving
   them.
+  The post-readiness watch is one more reading: a report written before the arm says "arming next"; one that says
+  "armed" names the watcher's task id and quotes the `ARMED` line from that task's own output (`carrying-a-pr`
+  § Post-readiness watch).

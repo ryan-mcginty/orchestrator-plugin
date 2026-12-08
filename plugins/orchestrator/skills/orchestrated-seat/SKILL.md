@@ -131,7 +131,10 @@ Deliver the report like this:
 1. **Write it to disk first.** If the dispatch names a records folder (`<records>`, the folder holding the
    `ORCHESTRATOR` address file and `inbox/`), publish the report there:
    `orch-inbox write --dir <records> --from <your seat name> --file <report>`, with exactly the `--from` your dispatch names, on every
-   report. It prints the item's absolute path.
+   report. It prints the item's absolute path. The report went when `orch-inbox write` exited 0 and printed a path; a
+   later claim may move the item, so never re-check the path and never retry a write that printed one. No path, or a
+   non-zero exit: retry once, then tell your human with the report's local path. A path printed beside a non-zero
+   exit: check that the item exists, and do not write it again.
    Otherwise write it at the path the dispatch gives. The file is the source of truth; the message is a doorbell.
    A send can report success and still never reach the orchestrator's model: a session in a different permission
    mode holds the message for its human, who may let it expire, and a session can refuse peer messages outright.
@@ -382,6 +385,8 @@ Stop and re-read your dispatch when you are:
   deadline, and write down where its log is (for `orch-pr-watch`: the task's output, the state file and the log beside
   it). If you are woken by a message from the orchestrator instead, read that
   log first: the watcher may have finished long ago.
+- about to end a turn whose text says READY, reported or armed without the output that proves it in this turn: the item
+  path `orch-inbox write` printed, or the `ARMED` line from the watcher's own task output.
 
 ## Quick reference
 

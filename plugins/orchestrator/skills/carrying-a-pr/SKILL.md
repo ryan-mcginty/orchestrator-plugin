@@ -160,10 +160,20 @@ mergeable.
 
 - **Read the behind count** (`git rev-list --left-right --count origin/<default>...HEAD`; left must be 0) and rebase
   when it isn't.
+- **Some repos commit to the default branch on their own after a merge** (a release job that writes a version bump).
+  Read `git log origin/<default>` for such commits following merges. In such a repo, before rebasing onto a sibling's
+  fresh merge, wait for that merge's run to end (its commit landed, or it ended without one), then fetch and rebase:
+  a rebase that lands between the merge and its follow-up commit is behind again at once. Fetch again right before you
+  report the behind count.
 - **A rebase invalidates the gates.** The green was measured against the old base, and a semantic conflict (the base
   renamed what your branch still calls) passes every textual check. Re-run the gates on the rebased tree, then push
-  with `--force-with-lease`, never a bare `--force`. Whether the reviews survive is the profile's slot (§ The review
-  channel).
+  with `--force-with-lease`, never a bare `--force`. A bare `--force-with-lease` compares against your remote-tracking
+  ref; a push to a URL has none, and git refuses it as `stale info` even after a fetch by URL. Name the lease:
+  `--force-with-lease=<branch>:<sha>`, where `<sha>` is the head the remote branch held at your last push (the one
+  your last read-back printed); it equals your pre-rebase head only when everything was pushed before the rebase. A
+  refusal means the remote holds something else: stop and compare. **Never re-read the lease value from the remote**: a
+  lease read off the remote just before the push is a bare `--force`. Whether the reviews survive is the profile's
+  slot (§ The review channel).
 - **Resolve a conflict only when you can say which side is right.** Both sides additive: keep both, except in a generated file, which is never resolved by merging: a clean auto-merge of
   one is no evidence it is right, so on any conflict or rebase that touches generated output, re-run the project's
   generator on the merged tree and commit its output (the generator command is the profile's; none named, ask rather
@@ -174,6 +184,9 @@ mergeable.
 
 ## Commits and pushes
 
+- **A push is done when the remote reads your head:** `git ls-remote <remote> refs/heads/<branch>` prints the sha
+  `git rev-parse HEAD` prints. Start a watcher only after that read-back: a watcher armed on an unpushed head watches
+  nothing.
 - **In a subagent, address the worktree explicitly:** `git -C <absolute worktree> ...`, and assert `git -C <worktree>
   rev-parse --show-toplevel --abbrev-ref HEAD` before each commit and push. A subagent's shell resets its directory
   between calls and worktrees share one `.git`, so a command that succeeds may have run in the wrong tree.
@@ -197,7 +210,9 @@ merges, by its own seat.**
   `.log`, where `<home>` is `<records>/watch` with `--dir`, else the plugin data dir's `pr-watch`). With neither a
   task nor a deadline, say "not watching".
 - **The command:** `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch --arm`, with `--dir <records>` when an
-  orchestrator gave you one. `--arm` once, when the ready report goes out on a new head. A successor on the same head
+  orchestrator gave you one. `--arm` once, when the ready report goes out on a new head. `--arm` without `--watch` only
+  takes the baseline: it starts nothing, and its `ARMED` line is not a watcher (it prints `! armed with no watcher`
+  when none runs). A successor on the same head
   runs `--watch` with no `--arm`. After a trigger you handled on the same head, `--rearm`: a plain `--arm` over an
   unhandled new review or comment refuses (`NOT ARMED`), so a re-seat can't discard it.
 - **The session that handles the watcher's exit arms it,** never a subagent: once a subagent has returned, nothing
@@ -205,6 +220,12 @@ merges, by its own seat.**
 - **Control first:** its `ARMED` line, read from the task's output while the watcher runs, must show the PR, the head
   it armed on, and the checks it can see (`checks=none` means the repo ran none). If it doesn't, it can't see the PR:
   stop it and fix that before ending your turn.
+  The `ARMED` line comes from the **background task's** output, never from a foreground call. After it, a read proves
+  the watcher is running: `orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo>` (with `--dir
+  <records>` when you have one) prints `watch=running <age>` with no `green` or `review` word. `running green` is the CI
+  wait; `silent`, `exited` or `unrecorded` is not proven. The read adds to the `ARMED` line and does not replace it:
+  the record is written before the first read, so `running` can show for a watcher that then ends `REFUSED` or prints
+  `NOT ARMED`.
 - **Triggers:** merged (done, no re-arm); conflicted, or a required check red (a round: rebase or fix, re-gate, one push); a new
   review or comment (read it, then act or decline); the head changed (readiness is void; a push
   you didn't make goes to your partner); a queue ejection (§ Merge queue); closed unmerged (report).
@@ -305,6 +326,7 @@ gh api graphql -f pr=<pull request id> -f bot=<bot node id> -f query='
     pullRequest{ number } } }'
 
 # Has a review of the head landed? One read; line 2 holds the facts, you read the body yourself
+# (with no review, line 2 still names the newest matching request)
 orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewer <prefix>
 # Wait for the checks on your head (needs no baseline; exits 17 GREEN, 13 CHECK, 18 NO-CHECKS, 20 TIMEOUT)
 orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --watch --until green --max-minutes <n>
@@ -346,7 +368,7 @@ so take the reviewer's id from its `[bot]` account (the node-id command above), 
 | On-demand reviewer | Request once when ready and read the request back (the call's own output is no proof); again only after a behaviour-changing push (each one costs quota or tokens) |
 | A review "landed" | Read its body: a refusal is not a review |
 | No checks listed | Nothing ran; say so |
-| After a rebase | Re-run the gates, then `--force-with-lease`; reviews per the profile's rebase slot |
+| After a rebase | Re-run the gates, then `--force-with-lease` (to a URL: `=<branch>:<sha of your last push>`), then `git ls-remote`; reviews per the profile's rebase slot |
 | A ready PR | Watch it until it reads merged (GitHub: `mergedAt`; § Post-readiness watch) |
 | A queued PR | Only a merged timestamp (GitHub: `mergedAt`) is merged; what a push does depends on the forge and queue; dequeuing and re-queueing are your partner's |
 | A conflict | Resolve only when you can say which side is right; otherwise abort and ask |

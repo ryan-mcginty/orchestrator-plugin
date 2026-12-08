@@ -123,7 +123,7 @@ def cmd_list(args):
         except OSError as exc:
             raise address.BadInput("cannot list the open questions: %s" % exc)
         return 0
-    for _kind, lines in bootrows.question_rows(records, now):
+    for _kind, lines, _folder in bootrows.question_rows(records, now):
         for line in lines:
             print(line)
     return 0
