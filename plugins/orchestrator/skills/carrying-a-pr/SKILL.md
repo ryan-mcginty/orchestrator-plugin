@@ -35,6 +35,11 @@ worktree holds it, leaving you on whatever branch you were on.
 - **The title and body follow the project's rules** (its `CLAUDE.md` or profile), which override the harness's
   defaults. Where the forge squash-merges with the body as the commit message, the body lands on the default branch,
   so it holds only what may live there.
+- **A squash merge's message is the one the merge command gives, else the repo setting's.** Given none, GitHub builds
+  it from a repository setting that can list the branch's commit messages, trailers included, so an attribution line
+  in any commit lands on the default branch whatever the body says. The merge command names its subject and body
+  (§ GitHub commands): the PR title, and the PR body read at merge time, which the bullet above keeps to what may live
+  on the default branch.
 - **Before overwriting a PR body from a file, check the file is non-empty, and save the current body to disk first**
   (on GitHub, `gh pr view <N> --json body --jq .body > <records>/pr-<N>-body.prev.md`). An empty or truncated generated file
   replaces the description, and the forge keeps no history of it.
@@ -46,7 +51,7 @@ push, and treating one as the other either waits forever or pays for reviews nob
 
 | Channel | What a push does | What you do |
 | --- | --- | --- |
-| Automatic (reviews every push) | Starts a new review of the new head | Wait for the review pinned to your head, then read it |
+| Automatic (reviews every push) | Starts a new review of the new head | Wait for a review of your head (§ GitHub commands says when a review is one), then read it |
 | On demand (reviews only when requested) | Makes the last review stale; **nothing new arrives** | Request once, when the PR is otherwise ready; after a behaviour-changing push, request again, once (every review spends review quota or tokens: weigh a re-request against what the change could break, and batch the behaviour-changing fixes before it) |
 
 - **Never wait on a review nobody requested.** On an on-demand channel it never comes.
@@ -333,17 +338,27 @@ orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --watch -
 # Wait for a review you requested (needs no baseline; exits 12 on a review of the head)
 orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewer <prefix> --watch --until review
 
-# Every review with its state, author and the commit it was given on (a human approval is of that commit, not of the head)
-gh api repos/<owner>/<repo>/pulls/<N>/reviews --paginate --jq '.[] | "\(.state)\t\(.user.login)\t\(.commit_id[0:7])"'
+# Every review with its state, author, the commit the forge names for it and when it was submitted. The commit alone
+# never shows what was reviewed: GitHub can name a head pushed after the review, so judge by the rule below
+gh api repos/<owner>/<repo>/pulls/<N>/reviews --paginate \
+  --jq '.[] | "\(.state)\t\(.user.login)\t\(.commit_id[0:7])\t\(.submitted_at)"'
+
+# Squash merge pinned to the full head SHA, with its message given rather than left to the repo setting: the PR title
+# and the PR body as it reads at merge time (a failed read stops the merge)
+b=$(gh pr view <N> --repo <owner>/<repo> --json body --jq '.body // ""') &&
+  gh pr merge <N> --repo <owner>/<repo> --squash --match-head-commit <sha> --subject "<title> (#<N>)" --body "$b"
 
 # Checks: an empty list is "nothing ran", not green
 gh pr view <N> --json statusCheckRollup --jq '[.statusCheckRollup[]? | {name: (.name // .context), status, conclusion, state}]'
 ```
 
 A review is **of the head** only if its `@<sha7>` is the head AND it was submitted after `head-arrived` (AND after
-`requested` on an on-demand channel). With `head-arrived=unknown` it is not shown to be of the head: read the reviews
-yourself. `orch-pr-watch` prints these as facts and never says "reviewed"; the profile's readiness bar judges them. A
-review by the PR's author (a reply in a thread is one) is never line 2's review.
+`requested` on an on-demand channel). The commit alone is never enough: GitHub has reported an approval's commit as a
+head first pushed after the approval was submitted, so a filter on the commit counts that approval as a review of the
+head; reading the reviews yourself, compare `submitted_at` with the time the head arrived too. With
+`head-arrived=unknown` it is not shown to be of the head: read the reviews yourself. `orch-pr-watch` prints these as
+facts and never says "reviewed"; the profile's readiness bar judges them. A review by the PR's author (a reply in a
+thread is one) is never line 2's review.
 
 A bot's login can differ between the REST and GraphQL APIs (for example a `[bot]` suffix in one and not the other).
 Match it with `startswith`, not `==`: an exact match against the wrong spelling never fires and looks exactly like
