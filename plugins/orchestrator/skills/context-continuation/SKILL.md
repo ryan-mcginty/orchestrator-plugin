@@ -76,23 +76,28 @@ pending output look written. Under each heading:
 | --- | --- | --- |
 | State | What is true **now**, not a log of stretches. Each identifier re-derivable and stamped (branch, head SHA, PR, absolute paths) with when it was last read, and what moves on its own (a remote branch, a bot, a review in progress). A claim about access or permission is stamped with four things: the principal the check ran as, the exact resource, the read-only command and when it ran; a "no access" claim also carries its positive control (the same command succeeding on something that principal can reach, which separates "denied" from "not logged in"), and any access or permission claim with no stamp is written as unverified. Carry forward every identifier that is still true; drop a line only when it is superseded or finished. Keep one boot line, your own: your predecessor's goes to the history file. Past stretches live in `<this file's name without .md>-history.md` beside it: read on demand, **never at boot** | Unstamped state can't be told from stale state, and a State that logs every stretch grows until a boot pays for all of them |
 | Next step | The stop point, the next step, and the model **tier** the next stretch needs, with a reason about the work. Not an ID: it is resolved from the personal policy at launch, and the policy wins on a conflict | A successor otherwise starts on the wrong step or the wrong model, and a recorded ID goes stale when the policy changes |
-| Done and proven | Each finished item with its evidence, marked do-not-redo | Successors redo proven work |
+| Done and proven | Each finished item with its evidence, marked do-not-redo. A merged slice's entries go to the history file at your next snapshot | Successors redo proven work |
 | Blocked | What, on what, and who owns the unblock; `None` if nothing | A block with no owner stays blocked |
-| Rulings settled | Each ruling with its reason, marked do-not-reopen | A ruling without its reason gets re-litigated |
-| Dead ends | Dead ends and disproved premises, your own and anyone else's, attributed | The successor re-tries them, and needs to know which earlier claims to distrust |
+| Rulings settled | Each ruling that still steers open work, with its reason, marked do-not-reopen; the rest go to the history file | A ruling without its reason gets re-litigated |
+| Dead ends | Dead ends and disproved premises a successor could still walk into, your own and anyone else's, attributed | The successor re-tries them, and needs to know which earlier claims to distrust |
 | Traps | Each trap keyed to the trigger that should make someone read it; a tool's undocumented behaviour; the trap that cost you an hour. A trap that asserts a fact that can change (access, a quota, a version) is stamped like State (the command that read it and when, plus the access stamp for an access claim); a mechanism is not | A trap list with no triggers is never read at the right moment, and the successor pays the hour again; an unstamped changeable fact is inherited as a trap long after it stopped being true |
-| Canonical sources | Absolute paths to what to read, noting which copies are stale | Successors read the stale copy |
+| Canonical sources | Absolute paths to what to read, noting which copies are stale. A log read at boot is named with the range to read (the entries since a named marker), never a line count: a line count over entries of a paragraph each reads the wrong span | Successors read the stale copy |
 | Only copies | What in the workspace is the only copy, where you copied it, and how you checked the copy | Untracked scratch, logs, measurements and generated evidence don't survive a clear or an archive, and version control can't bring them back |
-| In flight | Anything running or pending that a successor would have to re-derive; `None` if nothing | In-flight work is invisible from outside the session |
-| Carried to the partner | What waits on your human, and what is deliberately left unfiled. For an orchestrator with a records folder, name the questions on disk with the command `orch-questions list --dir <records>`, not copies | A clear loses whatever only lived in chat; deliberately unfiled items get filed by a successor, or forgotten |
+| In flight | Anything running or pending that a successor would have to re-derive; what is moving now, and a superseded line goes to the history file; `None` if nothing | In-flight work is invisible from outside the session |
+| Carried to the partner | What waits on your human, and what is deliberately left unfiled, including every answer you gave your partner in chat this stretch that carries evidence and that they have not acknowledged, with its file path. For an orchestrator with a records folder, name the questions on disk with the command `orch-questions list --dir <records>`, not copies | A clear loses whatever only lived in chat; deliberately unfiled items get filed by a successor, or forgotten |
 
 **Before you rewrite State or Next step, snapshot them:** `orch-continuation-lint --archive <path> --by <you>` appends
 both to the history file (created beside the continuation, its title naming the file) and never touches the
 continuation; run it twice with no change in between and the second appends nothing. It prints the line to keep in
 *State* so a successor knows the file exists and not to read it at boot. A history file that starts `# Continuation` is refused, not appended to: move it aside (rename it), then run
-`--archive` again and it starts a new history file. Only State and Next step have a size limit
-(8192 and 3072 bytes by default; `--limit "State=<bytes>"` overrides one run). Dead ends, Rulings settled and Traps have
-none, but write them short, and they never move to the history file. Nothing a command does deletes text: the
+`--archive` again and it starts a new history file. **Any other section is snapshotted by name:**
+`--archive <path> --section "Dead ends" [--section ...]` appends just those, and "unchanged" is judged per section set,
+so alternating the two kinds of run never hides a change.
+
+**The size budget.** State and Next step have their own limits (8192 and 3072 bytes by default), and the whole file has
+one of 32768 bytes; `--limit "State=<bytes>"` or `--limit "file=<bytes>"` overrides one run. Past either, the lint
+prints a `WARN` (the file's names its three largest sections) and still exits 0. Write every section short: a boot reads the whole
+file, and what is not needed to take the next step lives in the history file. Nothing a command does deletes text: the
 snapshot appends, and you rewrite.
 
 **The only-copy check:** before a directory or session goes away, ask what in it is the only copy. Copy it outside the
@@ -112,8 +117,8 @@ Nobody else checks a single session's continuation, so you do, twice:
 1. **Lint it:** `orch-continuation-lint <absolute path>` (add `--kind orchestrator` for an orchestrator's). It fails on
    a missing or empty section and on any absolute path that doesn't exist. Fix what it names and run it again until it
    prints `OK`. **A `WARN` line is not a failure:** `OK` with `WARN` lines is clean and never blocks a hand-over or a
-   clear. It means State or Next step has outgrown its limit: snapshot and rewrite at the next boundary with room. At a
-   hard seam, hand over first and let your successor trim.
+   clear. It means State, Next step or the whole file has outgrown its limit: snapshot and rewrite at the next boundary
+   with room. At a hard seam, hand over first and let your successor trim.
 2. **Re-read it as a stranger.** Could a session with none of your context take the next step from this file alone?
    Is every claim in *Done and proven* backed by evidence a successor can re-check in one command? Is anything you
    learned the hard way missing from *Dead ends* and *Traps*?
@@ -153,6 +158,10 @@ login or profile to do it. With no stamp, or when you cannot re-run it, treat th
 by its orchestrator starts the same way, from a one-line prompt naming the file. An orchestrator re-reads `ListAgents`'
 first line at its first boundaries, because the name it booted with can be the pre-clear one
 (`orchestrator` § The inbox and the address file).
+
+**If the lint WARNs on size after a resume, prune at your first boundary after boot,** while the window is empty:
+snapshot the named sections (`--archive --section`), then rewrite them as what is true now. Pruning at your own seam
+costs the context the budget exists to save.
 
 **If your model's window is smaller than the tiers assume,** the soft notice may never fire before the window fills.
 The hook cannot see the window size, so lower the soft and hard tiers for that model with `/plugin configure`.

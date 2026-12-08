@@ -156,7 +156,7 @@ records each repo and its checkout path.
   are never this. When you cannot tell which it was, say so in the closing reply and ask. The harness folds it into the turn, and a reply that ends on other work reads as if it was never
   seen. When the turn ends in a hand-over (a re-seat or "safe to clear"), the message and its answer also go in the
   continuation's *Carried to the partner*, with the answer in the reply above the path line, because a chat-only
-  answer is lost when the predecessor closes. A message that arrives after `reseating` is written finds the
+  answer is lost when the predecessor closes (§ Writing the record generalises this to any answer that carries evidence). A message that arrives after `reseating` is written finds the
   continuation already read: name it above the path line, say the successor has not seen it, and act on nothing.
 - **Before you send a seat a change for a PR, read whether the PR is queued.** What a push does to a queued PR depends on the
   forge and its queue settings, so the change comes to you first and dequeuing is your partner's call
@@ -757,6 +757,7 @@ exited 0, 4 or 5), you act on nothing, token or not (`orchestrator-reseat`).
   successor reads. A new session always mints a new token, even after a clear: the epoch it increments is what makes
   your predecessor's unfinished claims come back for reconciliation.
   - Act on each `->` line, and on every line that says to tell your partner.
+  - A check that needs a count or a yes prints only that (a number, or yes or no), not the listing it was taken from.
   - **Exit 3** means the epoch moved under you: someone else went online. Re-read and stop; never retry with a guessed
     epoch, because the refusal is what keeps two orchestrators from both acting. Exit 3 with "this effort was closed"
     is not that case: stop and tell your partner; `--reopen` is theirs. **Exit 1:** you are online; finish
@@ -844,10 +845,15 @@ orchestrator`, which adds a *Roster* (the file's path plus the domain) and your 
 when the window is nearly full.
 
 At each seam, snapshot before you rewrite: `orch-continuation-lint --archive <path> --by <you>` appends *State* and
-*Next step* to the history file beside it; then rewrite them as what is true now. The snapshot does not touch the
+*Next step* to the history file beside it (a section that has outgrown the file's budget: `--section "<heading>"`, as `context-continuation` says); then rewrite them as what is true now. The snapshot does not touch the
 roster. Copy each `retired` row whose workspace is archived into the history file under its own heading at the
 end (`## Retired seats (<date>)`: a `##` heading keeps the next snapshot's "unchanged" check working), then
 `orch-roster purge <name>` (exit 3 while a `pr` row names it; never by hand); a seat whose workspace may still exist stays. The history file is read on demand, never at boot.
+
+**An answer your partner asked for, whose content is not already in a file, goes to a file in the records folder in the
+same turn, and the reply cites the path:** a scan, a read, a measurement or a "why". Chat is lost when a hand-over closes
+the session. An answer that restates a seat's report cites that report's path and adds no second copy. Until the
+partner acknowledges it, the path is also in *Carried to the partner*.
 
 **Permanent documents carry rules, not decaying state.** A measurement, a version or a "not live yet" goes in a dated
 artefact the permanent document links to. Test: would this sentence still be true in a year? Decaying state in a
