@@ -657,11 +657,178 @@ class ArchiveTests(LintCase):
         import datetime
         self.write(self.two())
         now = datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc)
-        hist, status, state_bytes, next_bytes = continuation.snapshot(self.cont, "w", now)
+        hist, status, sizes = continuation.snapshot(self.cont, "w", now)
         self.assertEqual((hist, status), (continuation.history_path(self.cont), "archived"))
-        self.assertGreater(state_bytes, 0)
-        self.assertGreater(next_bytes, 0)
+        self.assertEqual([h for h, _ in sizes], ["State", "Next step"])
+        self.assertTrue(all(n > 0 for _, n in sizes))
         self.assertIn("## Snapshot 2026-01-02T03:04:05Z by w\n", self.hist())
+
+
+def over_budget(sizes, kind="seat"):
+    """`complete()` with the named sections' bodies filled to the given byte counts (the rest short)."""
+    parts = ["# Continuation: fixture\n"]
+    for h in continuation.required_headings(kind):
+        parts.append("## %s\n\n%s\n" % (h, "x" * sizes[h] if h in sizes else "Body for %s." % h.lower()))
+    return "\n".join(parts)
+
+
+class FileBudgetTests(LintCase):
+    BIG = {"Done and proven": 14000, "Rulings settled": 10000, "Dead ends": 8000, "Traps": 3000}
+
+    def test_total_warn_over_budget(self):
+        text = over_budget(self.BIG)
+        self.assertGreater(len(text.encode("utf-8")), continuation.FILE_LIMIT)
+        self.write(text)
+        proc = self.run_cli(self.cont)
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("OK", proc.stdout)
+        self.assertEqual(proc.stdout.count("WARN the file is"), 1, proc.stdout)
+        self.assertNotIn("WARN section", proc.stdout)  # State and Next step are under their own limits
+
+    def test_total_warn_names_three_largest(self):
+        warns = continuation.size_warnings(over_budget(self.BIG))
+        line = [w for w in warns if w.startswith("WARN the file is")][0]
+        self.assertIn("over its %d budget" % continuation.FILE_LIMIT, line)
+        self.assertRegex(line, r"the largest sections are Done and proven \(14\d{3}\), Rulings settled \(10\d{3}\), "
+                               r"Dead ends \(8\d{3}\); snapshot them \(--archive --section \"<heading>\"\)")
+        self.assertNotIn("Traps (", line)  # control: the fourth largest is left out
+
+    def test_total_under_budget_no_warn(self):
+        self.assertEqual(continuation.size_warnings(over_budget({"Traps": 3000})), [])
+        self.write(over_budget({"Traps": 3000}))
+        self.assertNotIn("WARN", self.run_cli(self.cont).stdout)
+
+    def test_total_warn_keeps_exit_zero_on_a_huge_file(self):
+        self.write(over_budget({"Done and proven": 90000}))
+        proc = self.run_cli(self.cont)
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("WARN the file is", proc.stdout)
+
+    def test_total_warn_follows_a_failure_without_changing_it(self):
+        self.write(over_budget(self.BIG) + "\nSee `/nonexistent/gone/file.txt`.\n")
+        proc = self.run_cli(self.cont)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("WARN the file is", proc.stdout)
+
+    def test_limit_file_override(self):
+        self.write(over_budget(self.BIG))
+        proc = self.run_cli(self.cont, "--limit", "file=60000")
+        self.assertEqual((proc.returncode, "WARN" in proc.stdout), (0, False), proc.stdout)
+        small = self.run_cli(self.cont, "--limit", "file=1000")
+        self.assertIn("over its 1000 budget", small.stdout)
+
+    def test_limit_file_rejects_a_bad_value(self):
+        self.write(over_budget({}))
+        self.assertEqual(self.run_cli(self.cont, "--limit", "file=abc").returncode, 2)
+        self.assertEqual(self.run_cli(self.cont, "--limit", "file=0").returncode, 2)
+
+
+class ArchiveSectionTests(LintCase):
+    def archive(self, *extra):
+        return self.run_cli("--archive", self.cont, *extra)
+
+    def hist(self):
+        with open(continuation.history_path(self.cont), encoding="utf-8") as fh:
+            return fh.read()
+
+    def make(self, dead="Dead body one."):
+        self.write(over_budget({}).replace("Body for dead ends.", dead))
+
+    def test_archive_named_section_appended(self):
+        self.make()
+        proc = self.archive("--section", "Dead ends", "--by", "w")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        text = self.hist()
+        self.assertIn("### Dead ends\n", text)
+        self.assertIn("Dead body one.", text)
+        self.assertNotIn("### State\n", text)  # only the named section, not the default pair
+        self.assertIn("archived Dead ends (", proc.stdout)
+
+    def test_archive_several_sections_in_the_order_given(self):
+        self.make()
+        proc = self.archive("--section", "Traps", "--section", "Dead ends")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        text = self.hist()
+        self.assertLess(text.index("### Traps\n"), text.index("### Dead ends\n"))
+        self.assertRegex(proc.stdout, r"archived Traps \(\d+ bytes\) and Dead ends \(\d+ bytes\) to ")
+
+    def test_archive_unknown_section_is_bad_input(self):
+        self.make()
+        proc = self.archive("--section", "No such heading")
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertIn("No such heading", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertFalse(os.path.exists(continuation.history_path(self.cont)))
+        self.assertEqual(self.archive("--section", "Dead ends").returncode, 0)  # control: a real heading is accepted
+
+    def test_section_without_archive_is_bad_input(self):
+        self.make()
+        proc = self.run_cli(self.cont, "--section", "Dead ends")
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+
+    def test_archive_default_unchanged(self):
+        self.make()
+        proc = self.archive("--by", "w")
+        self.assertEqual(proc.returncode, 0)
+        text = self.hist()
+        self.assertIn("### State\n", text)
+        self.assertIn("### Next step\n", text)
+        self.assertNotIn("<!-- sections:", text)  # a default-set block carries no marker
+        self.assertRegex(proc.stdout, r"archived State \(\d+ bytes\) and Next step \(\d+ bytes\) to ")
+
+    def test_alternating_section_sets_each_read_unchanged(self):
+        self.make()
+        self.archive()
+        self.archive("--section", "Dead ends")
+        size = os.path.getsize(continuation.history_path(self.cont))
+        again_default = self.archive()
+        again_named = self.archive("--section", "Dead ends")
+        self.assertIn("unchanged since the last snapshot", again_default.stdout)
+        self.assertIn("unchanged since the last snapshot", again_named.stdout)
+        self.assertEqual(os.path.getsize(continuation.history_path(self.cont)), size)
+        self.make(dead="Dead body TWO.")  # control: an edit to the named section appends again
+        self.assertIn("archived Dead ends", self.archive("--section", "Dead ends").stdout)
+
+    def test_section_names_ignore_case_and_commas(self):
+        self.make()
+        with open(self.cont, encoding="utf-8") as fh:
+            self.write(fh.read().replace("## Traps", "## Traps, mechanisms"))
+        self.assertEqual(self.archive("--section", "Traps, mechanisms").returncode, 0)
+        self.assertIn("unchanged", self.archive("--section", "traps, mechanisms").stdout)
+        self.assertEqual(self.archive("--section", "state", "--section", "NEXT STEP").returncode, 0)
+        self.assertIn("unchanged", self.archive().stdout)  # the default pair spelled differently is the same set
+        self.assertEqual(self.hist().count("## Snapshot "), 2)  # one per distinct set
+
+    def test_archive_missing_default_section_exit_depends_on_input_kind(self):
+        self.write(over_budget({}).replace("## Next step", "## Gone"))
+        self.assertEqual(self.archive().returncode, 1)
+        self.assertEqual(self.archive("--section", "Next step").returncode, 2)
+
+    def test_snapshot_function_returns_sizes_per_section(self):
+        import datetime
+        self.make()
+        now = datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc)
+        hist, status, sizes = continuation.snapshot(self.cont, "w", now, sections=("Dead ends",))
+        self.assertEqual((hist, status), (continuation.history_path(self.cont), "archived"))
+        self.assertEqual([h for h, _ in sizes], ["Dead ends"])
+        self.assertGreater(sizes[0][1], 0)
+
+
+class BudgetHintTests(unittest.TestCase):
+    def hints(self, kind):
+        return dict(continuation.sections(kind))
+
+    def test_hints_say_what_stays_and_what_goes_to_history(self):
+        h = self.hints("orchestrator")
+        self.assertIn("must not redo", h["Done and proven"])
+        self.assertIn("history file", h["Done and proven"])
+        self.assertIn("still steers open work", h["Rulings settled"])
+        self.assertIn("could still walk into", h["Dead ends"])
+        self.assertIn("retired-terminal", h["Roster"])
+        self.assertIn("superseded", h["In flight"])
+        self.assertIn("never a line count", h["Canonical sources"])
+        self.assertIn("in chat this stretch", h["Carried to the partner"])
+        self.assertIn("file path", h["Carried to the partner"])
 
 
 if __name__ == "__main__":

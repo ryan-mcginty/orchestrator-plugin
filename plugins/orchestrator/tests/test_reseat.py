@@ -357,7 +357,7 @@ class HandOverTests(ReseatCase):
     def test_an_oversized_state_only_warns_and_the_hand_over_goes_through(self):
         with open(self.continuation, encoding="utf-8") as fh:
             text = fh.read()
-        text = text.replace("## State\n\nNone.", "## State\n\n" + "x" * 20000, 1)
+        text = text.replace("## State\n\nNone.", "## State\n\n" + "x" * 40000, 1)
         with open(self.continuation, "w", encoding="utf-8") as fh:
             fh.write(text)
         # The real lint, on the same file the gate reads, warns and exits 0 (so this test is not true with the
@@ -369,6 +369,9 @@ class HandOverTests(ReseatCase):
         proc = self.reseat("--no-background-tasks", env=self.env(STUB_SUCCESSOR="1", STUB_BANNER="1"))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.addr()["state"], "online")
+        # A passing gate shows the predecessor the sizes; the successor reads them by running the lint after boot.
+        self.assertIn("orch-reseat: WARN section State is", proc.stderr)
+        self.assertIn("orch-reseat: WARN the file is", proc.stderr)
 
     def test_failed_banner_leaves_reseating_and_never_reclaims_online(self):
         proc = self.reseat("--no-background-tasks", env=self.env(STUB_SUCCESSOR="0", STUB_BANNER="0"))

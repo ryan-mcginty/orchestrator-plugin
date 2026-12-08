@@ -37,7 +37,8 @@ and a blocking question is not sent until a successor is online. Nothing is lost
    as below, so that this is true. You declare it with `--no-background-tasks`; the command can't see your tasks, so
    the declaration has to be true.
 3. Your continuation lints clean (`orch-continuation-lint --kind orchestrator`), written after your last `done`. `WARN`
-   lines do not count: `OK` with `WARN` lines is clean.
+   lines do not count: `OK` with `WARN` lines is clean. `orch-reseat` prints each one on a passing gate, and your
+   successor prunes at its first boundary after boot.
 
 **You may not make the gate hold by force.** Any task that looks hung is still running. Stopping, killing or declaring
 absent any task that is not a recorded watch, so that you can fire, hides a state your successor needs. A hung task
@@ -153,6 +154,15 @@ needs no `paradev-adapter` text for it:
    `retired-terminal` row it writes keeps the predecessor a candidate. The continuation's *Roster* has a `Roster file:` line naming
    the file, which the lint reads.
 4. `orch-workspace-mark --dir <records> --token <yours>`, after applying any name or tag fix it printed.
+
+**When your partner asks about work your predecessor did, search the records before re-running it.** Its full
+conversation is the transcript of the session `orch-boot`'s `previous:` line names (`session=<id>`); name that id when
+you report the close. Read it only through a subagent or one filter command that prints the last assistant texts
+matching a word, never a `Read` of the file: it runs to hundreds of KB.
+
+Run `orch-continuation-lint --kind orchestrator <your continuation>` once after boot: the launch prompt does not carry
+the predecessor's size WARN. If it WARNs on size, prune at your first boundary, while the window is empty
+(`context-continuation` § Clear and resume).
 
 ## The bound
 

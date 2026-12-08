@@ -7,28 +7,30 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import json
 import os
 import re
 
-# Bytes. Only these two sections rot into a diary; the others have no limit (the skill text says to write them short).
+# Bytes. These two sections rot into a diary fastest, so each has its own limit; the whole file has one too.
 SECTION_LIMITS = {"State": 8192, "Next step": 3072}
+FILE_LIMIT = 32768
 
 # (heading, what goes under it). Order is the template's order.
 SEAT_SECTIONS = [
     ("State", "What is true now, each identifier re-derivable and stamped (branch, head SHA, PR, paths, and any access or permission claim: principal, resource, read-only command, when, plus a positive control for a no-access claim; an unstamped one is written as unverified) with when it was last read. Say what moves on its own. Past stretches are in this file's name plus `-history.md` beside it: read on demand, not at boot."),
     ("Next step", "The stop point, the next step, and the model TIER the next stretch needs, with the reason (about the work). Not an ID."),
-    ("Done and proven", "What is finished, with the evidence for each item. Do not redo."),
+    ("Done and proven", "What is finished, with the evidence for each item: what the next stretch must not redo. A merged slice's entries go to the history file (`--archive --section`) before you prune them."),
     ("Blocked", "What is blocked, on what, and who owns the unblock. Write None if nothing is."),
-    ("Rulings settled", "Each ruling with its reason. Do not reopen."),
-    ("Dead ends", "Dead ends and disproved premises, your own and anyone else's, attributed."),
+    ("Rulings settled", "Each ruling that still steers open work, with its reason. Do not reopen. The rest go to the history file (`--archive --section`) before you prune them."),
+    ("Dead ends", "Dead ends and disproved premises a successor could still walk into, your own and anyone else's, attributed."),
     ("Traps", "Each trap keyed to the trigger that should make someone read it; mechanisms a successor would rediscover. A trap that asserts a fact that can change (access, a quota, a version) is stamped like State (the command that read it and when, plus the access stamp for an access claim)."),
-    ("Canonical sources", "Absolute paths to the sources to read, noting which are stale or read on demand only."),
+    ("Canonical sources", "Absolute paths to the sources to read, noting which are stale or read on demand only. A log read at boot is named with the range to read (the entries since a named marker), never a line count."),
     ("Only copies", "What in the workspace was the only copy, where it was copied, and how the copy was verified."),
-    ("In flight", "Anything running or pending that a successor would have to re-derive. Write None if nothing is."),
-    ("Carried to the partner", "What waits on your partner, and what is deliberately left unfiled. (Orchestrator only: name the questions on disk with the command `orch-questions list --dir <records>`, not copies; a seat has no questions folder.)"),
+    ("In flight", "Anything running or pending that a successor would have to re-derive: what is moving now, and a superseded line goes to the history file. Write None if nothing is."),
+    ("Carried to the partner", "What waits on your partner, and what is deliberately left unfiled. (Orchestrator only: name the questions on disk with the command `orch-questions list --dir <records>`, not copies, and every answer you gave your partner in chat this stretch that carries evidence and that they have not acknowledged, with its file path, dropped once acknowledged; a seat has no questions folder.)"),
 ]
 ORCHESTRATOR_SECTIONS = SEAT_SECTIONS + [
-    ("Roster", "`- Roster file: <records>/roster` (the only home of the roster; edit it with `orch-roster`), then the domain. Retired seats' history stays in the history file."),
+    ("Roster", "`- Roster file: <records>/roster` (the only home of the roster; edit it with `orch-roster`), then the domain. No chain of past orchestrator terminals: the roster file keeps `retired-terminal` rows. Retired seats' history stays in the history file."),
     ("Standing authorisations", "Each standing authorisation in force, with its scope and where it was given."),
 ]
 KINDS = ("seat", "orchestrator")
@@ -118,9 +120,12 @@ def matching_sections(bodies, heading):
     return [(h, b) for h, b in bodies if h.lower() == want or h.lower().startswith(want + " ")]
 
 
-def size_warnings(text, limits=SECTION_LIMITS):
-    """One `WARN` line per limited heading whose matching sections sum past its limit (UTF-8 bytes of the raw bodies,
-    comments included: they cost tokens too)."""
+def size_warnings(text, limits=SECTION_LIMITS, file_limit=FILE_LIMIT):
+    """`WARN` lines: one per limited heading whose matching sections sum past its limit, then one when the whole file
+    is past `file_limit`. Section sizes are UTF-8 bytes of the raw bodies, comments included (they cost tokens too);
+    the file total is the whole file's bytes, headings and preamble too, because a boot reads all of it.
+
+    The file line names the three largest sections, since those are the ones to snapshot and prune."""
     bodies = section_bodies(text)
     out = []
     for heading, limit in limits.items():
@@ -128,6 +133,12 @@ def size_warnings(text, limits=SECTION_LIMITS):
         if size > limit:
             out.append("WARN section %s is %d bytes, over its %d limit: snapshot it (--archive) and rewrite it as what "
                        "is true now, at your next boundary" % (heading, size, limit))
+    total = len(text.encode("utf-8"))
+    if total > file_limit:
+        biggest = sorted(((len(b.encode("utf-8")), h) for h, b in bodies), key=lambda pair: -pair[0])[:3]
+        out.append("WARN the file is %d bytes, over its %d budget: the largest sections are %s; snapshot them "
+                   "(--archive --section \"<heading>\") and keep what the next stretch needs"
+                   % (total, file_limit, ", ".join("%s (%d)" % (h, n) for n, h in biggest)))
     return out
 
 
@@ -141,19 +152,50 @@ class SnapshotError(Exception):
     """A snapshot that cannot be taken; nothing was written."""
 
 
+class UnknownSection(SnapshotError):
+    """A named section the file does not have: bad input, not a failed snapshot."""
+
+
 _SNAPSHOT_KEYS = ("State", "Next step")
+_DEFAULT_SET = ("state", "next step")
+_SECTIONS_LINE = re.compile(r"^<!-- sections: (\[.*\]) -->$")
 
 
-def snapshot(path, by, now):
-    """Append the continuation's State and Next step to its history file. Returns (history_file, status, state_bytes,
-    next_bytes); status is "archived" or "unchanged". The continuation is only read.
+def _snapshot_set(block):
+    """The lower-cased section names a snapshot block was taken for: its `<!-- sections: <json list> -->` line (the
+    second-last line, directly above the trailer). A block without that line is a default-set block."""
+    lines = block.rstrip().split("\n")
+    found = _SECTIONS_LINE.match(lines[-2]) if len(lines) > 1 else None
+    if found:
+        try:
+            return tuple(json.loads(found.group(1)))
+        except ValueError:
+            pass
+    return _DEFAULT_SET
 
-    The block starts with a blank line and a `## Snapshot <UTC> by <by>` heading, then every matching State section and
-    every matching Next step section as `### <its own heading text>` plus its body verbatim, and ends with its LAST
-    line `<!-- sha256:<hex> -->` (the hash is over those headings and bodies, each pair joined by SOH and the pairs by NUL). The block goes out in one write plus
-    fsync, so a cut-short append has no trailer. "Unchanged" means the last snapshot heading outside a fence runs to
-    a trailer equal to the new one. The history file is refused if its first line starts `# Continuation`.
+
+def archived_summary(sizes):
+    """`State (12 bytes) and Next step (3 bytes)`: the sizes `snapshot` returns, as one phrase."""
+    parts = ["%s (%d bytes)" % pair for pair in sizes]
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def snapshot(path, by, now, sections=None):
+    """Append the named sections (None: State and Next step) to the continuation's history file. Returns
+    (history_file, status, sizes); status is "archived" or "unchanged" and sizes is a list of (heading, bytes) per name
+    given. The continuation is only read.
+
+    The block starts with a blank line and a `## Snapshot <UTC> by <by>` heading, then every matching section of each
+    name as `### <its own heading text>` plus its body verbatim, and ends with its LAST line `<!-- sha256:<hex> -->`
+    (the hash is over those headings and bodies, each pair joined by SOH and the pairs by NUL). A set other than the
+    default also carries `<!-- sections: <json list of lower-cased names> -->` above the trailer. The block goes out in one write plus fsync, so
+    a cut-short append has no trailer. "Unchanged" means the last snapshot of the same section set, outside a fence,
+    runs to a trailer equal to the new one: alternating sets never hide each other. The history file is refused if its
+    first line starts `# Continuation`.
     """
+    named = sections is not None
+    names = tuple(dict.fromkeys(n.strip() for n in sections)) if named else _SNAPSHOT_KEYS
+    ident = tuple(dict.fromkeys(n.lower() for n in names))  # identity ignores case, as heading matching does
     try:
         with open(path, "rb") as fh:
             text = fh.read().decode("utf-8")
@@ -163,15 +205,16 @@ def snapshot(path, by, now):
         raise SnapshotError("cannot read: %s" % (err.strerror or err))
     bodies = section_bodies(text)
     chosen = []
-    for key in _SNAPSHOT_KEYS:
+    for key in names:
         hit = matching_sections(bodies, key)
         if not hit:
-            raise SnapshotError("missing heading: %s" % key)
+            raise (UnknownSection if named else SnapshotError)("missing heading: %s" % key)
         chosen.append(hit)
     flat = [pair for hit in chosen for pair in hit]
     digest = hashlib.sha256("\0".join("%s\1%s" % (h, b) for h, b in flat).encode("utf-8")).hexdigest()
     trailer = "<!-- sha256:%s -->" % digest
-    sizes = [sum(len(b.encode("utf-8")) for _, b in hit) for hit in chosen]
+    sizes = [(key, sum(len(b.encode("utf-8")) for _, b in hit)) for key, hit in zip(names, chosen)]
+    marker = "" if ident == _DEFAULT_SET else "<!-- sections: %s -->\n" % json.dumps(list(ident))
     hist = history_path(path)
     existing = None
     if os.path.exists(hist):
@@ -184,14 +227,14 @@ def snapshot(path, by, now):
         if existing.startswith("# Continuation"):
             raise SnapshotError("%s looks like a continuation, not a history file; not appending. Move it aside (rename it), "
                                 "then run --archive again: it starts a new history file" % hist)
-        last = [b for h, b in section_bodies(existing) if h.startswith("Snapshot ")]
-        if last and last[-1].rstrip().split("\n")[-1] == trailer:
-            return hist, "unchanged", sizes[0], sizes[1]
+        same = [b for h, b in section_bodies(existing) if h.startswith("Snapshot ") and _snapshot_set(b) == ident]
+        if same and same[-1].rstrip().split("\n")[-1] == trailer:
+            return hist, "unchanged", sizes
     stamp = now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     block = "\n## Snapshot %s by %s\n\n" % (stamp, by or "unknown")
     for heading, body in flat:
         block += "### %s\n%s\n" % (heading, body)
-    block += trailer + "\n"
+    block += marker + trailer + "\n"
     if existing is None:
         block = "# History: %s\n%s" % (os.path.basename(path), block)
     elif not existing.endswith("\n"):
@@ -203,7 +246,7 @@ def snapshot(path, by, now):
             os.fsync(fh.fileno())
     except OSError as err:
         raise SnapshotError("cannot write the history file %s: %s" % (hist, err.strerror or err))
-    return hist, "archived", sizes[0], sizes[1]
+    return hist, "archived", sizes
 
 
 _ROSTER_FILE = re.compile(r"^- Roster file:\s*`?([^`\s]+)`?\s*$", re.M)
