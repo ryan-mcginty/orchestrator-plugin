@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.6.2 (2026-12-08)
+
+### Fixes
+
+- judge reviews by submission time, name a squash merge's message, fetch a seat's base by refspec ([3a004c5](https://github.com/ryan-mcginty/orchestrator-plugin/commit/3a004c5d2450e0448f8df89761848012ca1f3669))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.6.1...v1.6.2
+
 ## 1.6.1 (2026-12-08)
 
 ### Fixes
