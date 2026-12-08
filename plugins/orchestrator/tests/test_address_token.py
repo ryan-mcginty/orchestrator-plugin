@@ -12,7 +12,7 @@ PLUGIN = os.path.dirname(HERE)
 CLI = os.path.join(PLUGIN, "bin", "orch-inbox")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import address  # noqa: E402
+from orchlib import address, inbox  # noqa: E402
 
 RAW = "raw-secret-token-0123456789abcdef"
 RAW2 = "second-secret-token-fedcba9876543210"
@@ -132,7 +132,7 @@ class LegacyRewrite(TokenHashCase):
                 self.legacy_file(state="closed")
             else:
                 self.online(RAW, 0)
-                address.set_state_locked(self.records, RAW, 1, "closed")
+                inbox.close_address(self.records, RAW, 1)
             with self.assertRaises(address.BadInput):
                 address.set_state(self.records, token=RAW, expected_epoch=1, state="online", name="x", reopen=True)
 
@@ -141,9 +141,10 @@ class OlderVersionSeesAHashedFile(TokenHashCase):
     def test_an_older_holder_check_refuses_a_hashed_file(self):
         # the pre-hash check was `presented == stored`: against `sha256:<hex>` no real token matches
         self.online(RAW, 0)
-        stored = self.stored()
-        self.assertNotEqual(RAW, stored)
-        self.assertNotEqual(RAW2, stored)
+        with open(self.path, encoding="utf-8") as fh:
+            on_disk = [l.partition(": ")[2] for l in fh.read().splitlines() if l.startswith("token: ")][0]
+        for presented in (RAW, RAW2):  # the older check, read off the raw file text
+            self.assertNotEqual(presented, on_disk)
 
 
 class CliOutput(TokenHashCase):
