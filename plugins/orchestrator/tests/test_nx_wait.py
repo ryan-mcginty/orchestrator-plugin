@@ -127,6 +127,38 @@ class NamesNx(unittest.TestCase):
         for text in ("pnpm nx run web:build", "pnpm nx run-many -t build", "pnpm nx run-many -t serve,lint"):
             self.assertEqual(self.names(text), 0, text)
 
+    READ_ONLY = ("nx show projects", "nx show projects --affected", "nx show project web --json", "pnpm exec nx show projects --affected",
+                 "pnpm nx show projects", "npx nx show projects", "yarn nx show projects", "npx nx@20.3.0 show projects",
+                 "pnpm dlx nx@20.3.0 show projects", "node /w/node_modules/.bin/nx show projects",
+                 "node /w/node_modules/nx/bin/nx.js show projects", "nx graph", "nx graph --file=out.json",
+                 "pnpm exec nx graph --file=out.json", "node /w/node_modules/nx/bin/nx.js graph --file=g.json", "nx report",
+                 "pnpm exec nx report", "nx --version", "pnpm exec nx --version", "node /w/node_modules/.bin/nx --version", "nx dep-graph",
+                 "pnpm exec nx@20.3.0 report", "nx show projects && nx graph --file=g.json", "pnpm test --list=$( nx show projects)")
+
+    def test_read_only_commands_are_not_lane_users(self):
+        # they build the project graph but start no task workers, so a holder or a waiter on them is never a lane user
+        for text in self.READ_ONLY:
+            self.assertEqual(self.names(text), 1, text)
+
+    def test_a_task_runner_stays_a_lane_user_whatever_it_is_called(self):
+        # a line is exempt only when EVERY nx word in it is followed by a read-only word: a project, a target or an option
+        # value with that name is a task run, and so is a task beside a read-only command in either order
+        for text in ("pnpm nx show projects; pnpm nx build web", "pnpm nx show projects | xargs -I{} pnpm nx build {}",
+                     "pnpm nx build web; pnpm nx show projects", "pnpm nx show projects nx", "pnpm nx --version --foo",
+                     "pnpm nx run-many -t build --projects=$(pnpm nx show projects -t serve)",
+                     "pnpm nx show projects && pnpm nx --verbose graph","pnpm nx run show:build", "pnpm nx run web:show", "pnpm nx run graph:build", "pnpm nx run report:build",
+                     "pnpm nx build show", "pnpm nx build graph", "pnpm nx build report", "pnpm nx build --version",
+                     "pnpm nx test app --testPathPattern show", "pnpm nx affected -t show", "pnpm nx affected -t graph",
+                     "pnpm nx run-many -t show", "pnpm nx run-many -t graph", "pnpm nx run-many -t show,build",
+                     "pnpm nx run-many --targets=graph", "pnpm nx build show-utils", "pnpm nx build graph-utils",
+                     "pnpm nx show-more app", "pnpm nx graphql app", "pnpm nx reporter", "pnpm nx --verbose show projects",
+                     "pnpm nx -v", "pnpm nx test nx show", "pnpm nx affected -t build", "pnpm nx run-many -t build"):
+            self.assertEqual(self.names(text), 0, text)
+
+    def test_a_read_only_command_beside_a_task_run_still_counts(self):
+        self.assertEqual(self.names("pnpm nx show projects\npnpm nx build web\n"), 0)
+        self.assertEqual(self.names("pnpm nx show projects\npnpm nx graph\n"), 1)
+
     def test_any_line_counts(self):
         self.assertEqual(self.names("ls\npnpm nx build\n"), 0)
         self.assertEqual(self.names("ls\ngit log\n"), 1)
@@ -227,6 +259,15 @@ class Behaviour(HookCase):
         self.env["STUB_WAIT"] = "held"
         r = self.run_hook("orch-nx-lane run -- pnpm nx lint && pnpm nx build")
         self.assertEqual(r.returncode, 2)
+
+    def test_read_only_command_is_not_held_but_a_build_beside_it_is(self):
+        self.env["STUB_WAIT"] = "held"
+        for cmd in ("pnpm exec nx show projects --affected", "pnpm exec nx graph --file=g.json", "pnpm nx report", "pnpm nx --version"):
+            self.assertEqual(self.run_hook(cmd).returncode, 0, cmd)
+        self.assertEqual(self.run_hook("pnpm test --list=$(nx show projects)").returncode, 0)  # its only nx use is read-only
+        self.assertEqual(self.run_hook("pnpm nx show projects && pnpm nx build web").returncode, 2)
+        self.assertEqual(self.run_hook("pnpm nx run-many -t build --projects=$(pnpm nx show projects)").returncode, 2)
+        self.assertEqual(self.run_hook("pnpm nx run show:build").returncode, 2)  # control: a task named show is a lane user
 
     def test_dev_server_then_build_is_held(self):
         self.env["STUB_WAIT"] = "held"
@@ -493,7 +534,7 @@ class DataSkip(HookCase):
 
     def test_unquoted_idiom_delimiter_still_waits(self):
         # an unquoted delimiter expands the body, so a substitution in it can run Nx; the quoted form is plain data
-        body = "ran $(pnpm nx show projects)"
+        body = "ran $(pnpm nx build web)"
         self.holds('git commit -m "$(cat <<EOF\n%s\nEOF\n)"' % body, 'git commit -m "$(cat <<\'EOF\'\n%s\nEOF\n)"' % body)
         # an unquoted delimiter over a substitution-free body is data too (the spec's data-body test)
         plain = 'git commit -m "$(cat <<EOF\nran pnpm nx test web\nEOF\n)"'
@@ -792,8 +833,8 @@ class DataSkip(HookCase):
 
     # --- keep raw -------------------------------------------------------------------------------------------------
     def test_process_substitution_in_data_piece_waits(self):
-        for cmd in ("diff <(pnpm nx show projects) expected.txt", "jq . <(pnpm nx show project web --json)",
-                    "echo go | tee >(xargs pnpm nx build)", "cat =(pnpm nx show projects)",
+        for cmd in ("diff <(pnpm nx build web) expected.txt", "jq . <(pnpm nx build web)",
+                    "echo go | tee >(xargs pnpm nx build)", "cat =(pnpm nx build web)",
                     "echo go | tee >(pnpm nx build web)"):
             self.assertTrue(self.waits(cmd), cmd)
         self.assertFalse(self.waits("diff a b"))  # control
@@ -818,7 +859,7 @@ class DataSkip(HookCase):
         self.assertFalse(self.waits("echo \\\nhello"))
 
     def test_assignment_substitution_and_rebase_exec_wait(self):
-        for cmd in ("NXBIN=./node_modules/.bin/nx; $NXBIN build web", 'echo "n: $(pnpm nx show projects | wc -l)"',
+        for cmd in ("NXBIN=./node_modules/.bin/nx; $NXBIN build web", 'echo "n: $(pnpm nx build web | wc -l)"',
                     "git rebase -x 'pnpm nx test web' main"):
             self.assertTrue(self.waits(cmd), cmd)
             self.assertTrue(self.waits(RUN))
@@ -826,7 +867,7 @@ class DataSkip(HookCase):
 
     def test_keep_raw_rule_on_a_data_piece(self):
         # each sits on a data-list piece, so only the keep-raw rule stops the drop
-        for cmd in ("echo don't run nx build", "echo $'a\\'b nx build'", "echo %spnpm nx show projects%s" % (BT, BT),
+        for cmd in ("echo don't run nx build", "echo $'a\\'b nx build'", "echo %spnpm nx build web%s" % (BT, BT),
                     "cat <<'EOF'\nfix nx cache"):
             self.assertTrue(self.waits(cmd), cmd)
         self.assertFalse(self.waits("echo it is fine"))  # control
@@ -845,9 +886,9 @@ class DataSkip(HookCase):
 
     def test_executor_rule_first_cases(self):
         for cmd in (doc("cat > /tmp/g.sh <<'EOF'", RUN) + "\nbash /tmp/g.sh", "cat <<'EOF' | bash\n%s\nEOF" % RUN,
-                    "echo 'pnpm nx build' | bash", "cat > /tmp/r.md <<EOF\nprojects: $(pnpm nx show projects)\nEOF"):
+                    "echo 'pnpm nx build' | bash", "cat > /tmp/r.md <<EOF\nprojects: $(pnpm nx build web)\nEOF"):
             self.assertTrue(self.waits(cmd), cmd)
-        self.assertFalse(self.waits(doc("cat > /tmp/r.md <<'EOF'", "projects: $(pnpm nx show projects)")))  # control: quoted
+        self.assertFalse(self.waits(doc("cat > /tmp/r.md <<'EOF'", "projects: $(pnpm nx build web)")))  # control: quoted
 
     def test_script_file_limit_is_unchanged(self):
         for cmd in ("cat x | bash", "bash x.sh", "source x.sh"):
@@ -977,7 +1018,7 @@ class OpenLeadIn(HookCase):
 
     def test_bare_nx_after_an_opener_waits(self):
         for cmd in ("echo $(nx build web)", "x=%snx build web%s" % (BT, BT), "(nx build web)", 'echo "$(nx build web)"',
-                    "cat > o <<EOF\n$(nx build web)\nEOF", "echo hi\n(nx build web) && true", "pnpm test --tag=$(nx show projects)"):
+                    "cat > o <<EOF\n$(nx build web)\nEOF", "echo hi\n(nx build web) && true", "pnpm test --tag=$(nx build web)"):
             self.assertTrue(self.waits(cmd), cmd)
 
     def test_bare_nx_after_a_quote_or_backslash_waits(self):

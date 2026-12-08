@@ -7,12 +7,18 @@
 # and the launchers `pnpm nx`, `pnpm exec nx`, `yarn nx`, `npm exec nx` (npx) and `pnpm dlx nx@<version>`. The Nx
 # daemon, its plugin workers, nx-mcp, other MCP servers, watchers and dev servers do not name nx, so they are not
 # lane users and the lane can clear on a machine that runs them.
-# Of the processes that name nx, the excludes drop dev servers and the Nx MCP server. They read the argv's words, not
-# a fragment of a word, and not Nx's own parse of the argv:
+# Of the processes that name nx, the excludes drop dev servers, the Nx MCP server and Nx's read-only commands. They read
+# the argv's words, not a fragment of a word, and not Nx's own parse of the argv:
 #  - a dev server: `serve` or `serve-static` as the command right after nx, nx.js or nx@<version>, as the target of
 #    a `<project>:serve` word (`nx run web:serve`; not one joined to an option by `=`, such as --config=x:serve), or
 #    as the one target of -t/--targets;
-#  - the Nx MCP server: `nx mcp`.
+#  - the Nx MCP server: `nx mcp`;
+#  - a read-only command: `show` (every subcommand, with or without --affected), `graph` and its alias `dep-graph` (with
+#    --file, or bare, which serves a page), `report`, and `--version` as the last word. They build the project graph, which
+#    can start a daemon and its plugin workers, but start no task workers, so a script that spawns one is no lane user.
+#    Unlike the excludes above, the text is exempt only when EVERY nx word in it is followed by one of these words: any
+#    other nx use beside them (`nx show projects; nx build web`, `nx run-many -t build --projects=$(nx show projects)`,
+#    `nx --verbose show projects`, `nx run show:build`, `nx build graph`) keeps it a lane user.
 # So `nx build serve`, `nx run serve:build` and `nx build nx-mcp` are lane users. A dev server started with other
 # targets (`-t serve,lint`, `--target=serve`) holds the lane too: the lint is a lane user. Extra options (--exclude,
 # --exclude-word, --exclude-regex, --match-regex, --timeout) pass through.
@@ -38,8 +44,8 @@
 #  - Only a node process whose argv names nx counts. What nx starts (a test runner, a compiler, a dev server) is not
 #    matched on its own: the nx process is alive for the whole run, so the run is seen. A worker that outlives its nx
 #    process (nx was killed and the worker was not) is not seen.
-#  - A long-lived node process whose argv names nx and is not excluded holds the lane: `nx watch`, `nx graph`
-#    serving its page, a tool given a word nx or a path ending in /nx, and a dev server the excludes do not read as
+#  - A long-lived node process whose argv names nx and is not excluded holds the lane: `nx watch`,
+#    a tool given a word nx or a path ending in /nx, and a dev server the excludes do not read as
 #    one (a target with another name, `nx dev web`, or an option before serve, `nx --verbose serve web`). Exclude it.
 #  - The excludes read words, so a few builds started outside the lane are hidden: a word nx before serve or mcp
 #    anywhere (`nx test nx serve`), a `<x>:serve` word after a space (`--configuration a:serve`), and a second -t
@@ -79,10 +85,22 @@ EX1="$NX$S+$SRV$E"
 EX2="(^|$S)[^ $T:=-][^ $T:=]*:$SRV(:$W*)?$E"
 EX3="$S(-t|--targets?)$S+$SRV($S+-|$S*\$)"
 EX4="$NX$S+mcp$E"
+# Read-only commands: they build the project graph but start no task workers (a bare `graph` serves a page, as a dev server
+# does). Unlike the excludes above, this one holds only when EVERY nx word in the text is followed by a read-only word, so a
+# task run beside one (`nx show projects; nx build web`, `... --projects=$(nx show projects)`) keeps the line a lane user.
+# The match is over the whole text, split into words: a word that is not an nx word (NNX), or an nx word and its read-only
+# word, or an nx word and `--version` as the last word. An nx word is a word whose last path segment is nx, nx.js or
+# nx@<version>, the same words NX reads. NNX is the complement of that, written out because an ERE has no negation.
+NS="[^ $T/]"
+NXW="($W*/)?nx(@$NS*|[.]js)?"
+NNX="($W*/|($W*/)?([^ $T/n]$NS*|n|n[^ $T/x]$NS*|nx[^ $T/.@]$NS*|nx[.]|nx[.][^ $T/j]$NS*|nx[.]j|nx[.]j[^ $T/s]$NS*|nx[.]js$NS+))"
+RO="(show|graph|dep-graph|report)"
+TOK="($NNX|$NXW$S+$RO)"
+EX5="^$S*($TOK$S+)*($TOK|$NXW$S+--version)$S*\$"
 if [ "$SUB" = names-nx ]; then
-    LC_ALL=C NX_POS="$NX$E" NX_EX1=$EX1 NX_EX2=$EX2 NX_EX3=$EX3 NX_EX4=$EX4 awk '
-        BEGIN { pos = ENVIRON["NX_POS"]; for (i = 1; i <= 4; i++) ex[i] = ENVIRON["NX_EX" i] }
-        { if ($0 ~ pos) { drop = 0; for (i = 1; i <= 4; i++) if ($0 ~ ex[i]) drop = 1; if (!drop) found = 1 } }
+    LC_ALL=C NX_POS="$NX$E" NX_EX1=$EX1 NX_EX2=$EX2 NX_EX3=$EX3 NX_EX4=$EX4 NX_EX5=$EX5 awk '
+        BEGIN { pos = ENVIRON["NX_POS"]; for (i = 1; i <= 5; i++) ex[i] = ENVIRON["NX_EX" i] }
+        { if ($0 ~ pos) { drop = 0; for (i = 1; i <= 5; i++) if ($0 ~ ex[i]) drop = 1; if (!drop) found = 1 } }
         END { exit found ? 0 : 1 }'
     exit $?
 fi
@@ -98,5 +116,5 @@ while [ ${#SLOTS} -gt 1 ] && [ "${SLOTS#0}" != "$SLOTS" ]; do SLOTS=${SLOTS#0}; 
 # shellcheck disable=SC2046 # the words are split on purpose: `nx` is added only for the run subcommand; quoting would change the argv
 set -- "$SUB" $([ "$SUB" = run ] && echo nx) --match node --slots "$SLOTS" \
     --match-regex "$NX$E" \
-    --exclude-regex "$EX1" --exclude-regex "$EX2" --exclude-regex "$EX3" --exclude-regex "$EX4" "$@"
+    --exclude-regex "$EX1" --exclude-regex "$EX2" --exclude-regex "$EX3" --exclude-regex "$EX4" --exclude-regex "$EX5" "$@"
 exec orch-lane "$@"
