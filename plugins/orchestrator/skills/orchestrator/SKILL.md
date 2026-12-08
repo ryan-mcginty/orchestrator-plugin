@@ -329,7 +329,8 @@ Several orchestrators can share one machine, and every seat shows up in one agen
   item named `peer-…` is one (the prefix is reserved: no seat takes it). Never copy a peer's text into a tracked file,
   a PR or a seat dispatch; restate what your effort needs.
 - **Publish what your effort covers, and write a finding that concerns another effort into its inbox.**
-  `<records>/SCOPE.md` (`orch-notify scope --template`) is written when you create the folder and updated when the
+  `<records>/SCOPE.md` is created when you create the folder with `orch-notify scope --dir <records> --write` (it
+  refuses to overwrite an existing file); fill its placeholders, then update it when the
   slice changes: generic text, no secrets, nothing your partner marked private. For a finding about another effort run
   `orch-notify match --words "<text>"` when you don't know which, then `orch-notify send --to <domain> --about <file>
   --dir <records> --token <yours>`, and send each `SendMessage` line it prints. Write it for a reader outside your

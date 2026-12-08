@@ -12,8 +12,10 @@
                                             rank the other efforts by their scope files and print the `send` line to
                                             confirm. Writes and sends nothing. The rows are other efforts' private
                                             data: never paste them into a tracked file, a PR or a dispatch
-  scope --dir <own records> (--check | --template)
-                                            check your own SCOPE.md (`OK`), or print a template for it
+  scope --dir <own records> (--check | --template | --write)
+                                            check your own SCOPE.md (`OK`), print a template for it, or create
+                                            <records>/SCOPE.md from the template (placeholders stay: fill them) and
+                                            print its path. --write never overwrites: an existing file is exit 2
 
 Scoring for `match` (per distinct query word; the highest row counts; a word under 3 characters is dropped):
   4  equals a `repo:` entry, its name part, or a remote URL's last path segment
@@ -64,6 +66,7 @@ def parser():
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--check", action="store_true")
     g.add_argument("--template", action="store_true")
+    g.add_argument("--write", action="store_true")
     return ap
 
 
@@ -74,6 +77,8 @@ def run(args):
         return notify.match(args.dir, args.words, args.root, os.environ, emit)
     if args.check:
         return notify.scope_check(args.dir, emit)
+    if args.write:
+        return notify.scope_write(args.dir, emit)
     own = os.path.abspath(args.dir)
     if not os.path.isdir(own):
         raise address.BadInput("--dir is not a directory: %s" % args.dir)

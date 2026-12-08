@@ -37,14 +37,34 @@ def line(status, name, hint):
     print("%s %s %s" % (status, name, hint))
 
 
+def _version(found, env):
+    """The CLI's version number, or None. A failed read never fails the check: no supported range is recorded."""
+    proc = run([found, "--version"], env)
+    if proc is None or proc.returncode != 0:
+        return None
+    match = re.search(r"\d+(?:\.\d+)+", proc.stdout)
+    return match.group(0) if match else None
+
+
 def check_superset(env, plugins):
     found = shutil.which("superset", path=env.get("PATH")) or shutil.which("paradev", path=env.get("PATH"))
-    if found:
-        line("ok", "superset", "found %s" % os.path.basename(found))
-    elif "orchestrator-paradev" in plugins:
-        line("missing", "superset", "the paradev preset is installed but neither superset nor paradev is on PATH; install the CLI")
+    if not found:
+        if "orchestrator-paradev" in plugins:
+            line("missing", "superset", "the paradev preset is installed but neither superset nor paradev is on PATH; install the CLI")
+        else:
+            line("n/a", "superset", "only the paradev preset needs it")
+        return
+    name = os.path.basename(found)
+    # `auth whoami` is the CLI's read-only login check; it exits 0 for a stored login and for an API key in the
+    # environment alike, so this reads the status and never the output (which names the user).
+    proc = run([found, "auth", "whoami"], env)
+    if proc is None:
+        line("missing", "superset", "`%s auth whoami` timed out or could not be run; run it yourself to check" % name)
+    elif proc.returncode != 0:
+        line("missing", "superset", "not logged in, or the login could not be verified; run: %s auth login" % name)
     else:
-        line("n/a", "superset", "only the paradev preset needs it")
+        version = _version(found, env)
+        line("ok", "superset", "found %s%s" % (name, " " + version if version else ""))
 
 
 def check_gh(env, runner=subprocess.run):

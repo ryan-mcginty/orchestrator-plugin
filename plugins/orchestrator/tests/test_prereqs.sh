@@ -70,6 +70,16 @@ newcase paradev
 fake paradev 'exit 0'
 run
 check "paradev binary ok" "$OUT" "ok superset"
+newcase supersetout
+fake superset 'if [ "$1" = auth ]; then exit 1; fi; echo 2.0.15'
+run
+check "superset logged out" "$OUT" "missing superset not logged in"
+check "superset login command" "$OUT" "superset auth login"
+check "logged-out exit" "rc=$RC" "rc=0"
+newcase supersetin
+fake superset 'if [ "$1" = --version ]; then echo 2.0.15; fi; exit 0'
+run
+check "superset logged in shows version" "$OUT" "ok superset found superset 2.0.15"
 newcase presetnobin
 install_plugin orchestrator-paradev@mp
 run

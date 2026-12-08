@@ -23,7 +23,8 @@ two efforts at start; they meet through the records root.
   your policy (`orchestrator` § The inbox and the address file; `orchestrator-setup` asks for it). Efforts outside one
   records root cannot reach each other.
 - **[plugin]** Each orchestrator publishes what its effort covers in `<records>/SCOPE.md`, written when it creates the
-  folder and kept up to date as the slice changes. `orch-notify scope --template` prints the template, and
+  folder and kept up to date as the slice changes. `orch-notify scope --write` creates it from the template (it
+  refuses to overwrite an existing file; fill the placeholders), `orch-notify scope --template` only prints it, and
   `orch-notify scope --check` checks your own file (`orchestrator` § Seat ownership).
 - **[practice]** Keep scope text generic: the repos, a few keywords, what the effort wants. Other orchestrators read it
   to decide who a finding concerns.

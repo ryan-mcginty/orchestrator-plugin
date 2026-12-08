@@ -244,3 +244,14 @@ def scope_check(own_dir, out):
     for w in s.warnings:
         out("warning: %s" % w)
     return EXIT_OK
+
+
+def scope_write(own_dir, out):
+    """Create the scope file from the template and print its path (exit 0). A file already there is bad input (exit 2,
+    the code `scope` documents for it), so a filled-in scope is never overwritten."""
+    own_dir = _own_dir(own_dir)
+    try:
+        out(scope.write_template(own_dir))
+    except scope.ScopeError as exc:
+        raise address.BadInput(_why(exc))
+    return EXIT_OK

@@ -56,6 +56,11 @@ Run `orch-prereqs`, adding `--profile <path to the repo's orchestrator-profile S
 Show the `ok|missing|n/a` lines. It installs nothing and exits 0 whatever it finds, so you read the lines, not the
 exit status. For each `missing`, give the hint and leave the install to the person.
 
+When the `superset` line is `missing` (not installed, not logged in, or not checkable), say plainly that the core runs without the
+paradev preset: the default adapter uses plain worktrees and a human `/clear` instead of a self re-seat. Offer that
+path rather than going on into the paradev steps (`reseat-self`, workspace creation), which fail partway without a
+working CLI.
+
 ### 2. Hand-installed seam hook
 
 Run `orch-settings-merge plan retire-hook`. It scans the user, project and project-local settings files, in any form a
