@@ -346,6 +346,9 @@ def reseat(args):
     if lint.returncode != 0:
         raise Stop(EXIT_REFUSED, "the gate: the continuation does not lint clean:\n%s" % (
             lint.stderr.strip() if lint.returncode == 124 else lint.stdout.strip()))
+    for line in lint.stdout.splitlines():
+        if line.startswith("WARN"):
+            say(line)  # a size warning on a passing gate: the successor prunes at its first boundary
 
     # The model check: after the gate, before anything is written.
     if args.no_model_check:
