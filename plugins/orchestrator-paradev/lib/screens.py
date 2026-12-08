@@ -306,6 +306,33 @@ def done_line_reason(lines, paths, end):
     return None
 
 
+def continuation_paths(continuation):
+    """The continuation path as given and, when it differs, its realpath (the screen may show either); [] when there is
+    none."""
+    paths = [continuation] if continuation else []
+    if paths and os.path.realpath(paths[0]) != paths[0]:
+        paths.append(os.path.realpath(paths[0]))
+    return paths
+
+
+def hint_reason(lines, paths, top):
+    """None unless the footer holds the bare `/tasks to see subagents` hint without the turn's done line (the
+    continuation path, then the `✻ ... done` line, nothing else above the rule `top`): then why not. The hint names
+    nothing running only for a session that handed over, and the done line is what shows that turn."""
+    if not hint_in_footer(lines):
+        return None
+    if not paths:
+        return "the footer holds the /tasks hint, which needs --continuation to check the done line"
+    why = done_line_reason(lines, paths, top)
+    return None if why is None else "the footer holds the /tasks hint, and the screen lacks the done line (%s)" % why
+
+
+def same_above(first, first_end, second, second_end):
+    """True when two reads hold the same lines (trailing whitespace aside) above their own end index (the last rule,
+    or a degraded box's `❯` row): the two-read comparison that tells a settled screen from one still drawing."""
+    return [l.rstrip() for l in first[:first_end]] == [l.rstrip() for l in second[:second_end]]
+
+
 def path_line(lines, paths):
     """The index of the last line holding one of `paths` whole (followed by the end of the line, a space or closing
     punctuation), or None."""

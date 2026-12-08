@@ -1,6 +1,5 @@
-"""Shared by the orchestrator-paradev commands: run a command, list the workspaces, find one.
-
-Moved out of `bin/orch-workspace-mark` so `orch-own-workspace` reads the same way. `Stop` carries the exit code.
+"""Shared by the orchestrator-paradev commands: run a command, list the workspaces, find one, read a terminal, list
+the terminals and panes, and parse the address. `Stop` carries the exit code.
 """
 import json
 import os
@@ -65,3 +64,66 @@ def find(listing, workspace):
         raise Stop(EXIT_FAILED, "%d workspaces match the current directory (set SUPERSET_WORKSPACE_ID or pass "
                                 "--workspace)" % len(found))
     return found[0]
+
+
+def json_of(cmd, what):
+    proc = run(cmd)
+    if proc.returncode != 0:
+        raise Stop(EXIT_FAILED, "%s failed: %s" % (what, proc.stderr.strip() or proc.returncode))
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        raise Stop(EXIT_FAILED, "%s printed no JSON" % what)
+
+
+def address_fields(text):
+    """The `key: value` lines of ONE `orch-inbox address get` output, as a dict: the first value of a key wins and an
+    empty value is no value, so every field a caller reads comes from the same read."""
+    fields = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition(": ")
+        if sep and value.strip():
+            fields.setdefault(key.strip(), value.strip())
+    return fields
+
+
+def read_text(workspace, tid):
+    """The `text` of one `superset terminals read` of `tid`."""
+    data = json_of(["superset", "terminals", "read", "--workspace", workspace, "--local", "--terminal", tid, "--json"],
+                   "superset terminals read")
+    text = data.get("text") if isinstance(data, dict) else None
+    if not isinstance(text, str):
+        raise Stop(EXIT_FAILED, "superset terminals read printed no text")
+    return text
+
+
+def sessions(workspace):
+    """The workspace's terminals by id, from one `superset terminals list`."""
+    data = json_of(["superset", "terminals", "list", "--workspace", workspace, "--local", "--json"],
+                   "superset terminals list")
+    return dict((s.get("terminalId"), s) for s in data.get("sessions") or [] if isinstance(s, dict))
+
+
+def listed_panes(listing):
+    """Every pane dict that shows a terminal, in `tabs[]` then `sidebar.tabs[]` order."""
+    tabs = list(listing.get("tabs") or []) + list((listing.get("sidebar") or {}).get("tabs") or [])
+    return [pane for tab in tabs for pane in tab.get("panes") or [] if pane.get("terminalId")]
+
+
+def panes_of(listing):
+    """Every pane id by the terminal it shows, in `tabs[]` then `sidebar.tabs[]` order."""
+    by_terminal = {}
+    for pane in listed_panes(listing):
+        by_terminal.setdefault(pane["terminalId"], []).append(pane["id"])
+    return by_terminal
+
+
+def agent_states(listing):
+    """Every pane's Claude agent state by the terminal the pane shows: terminal id -> one entry per pane, the agent's
+    `state` string, or None for a pane with no Claude agent (or no readable state)."""
+    by_terminal = {}
+    for pane in listed_panes(listing):
+        agent = pane.get("agent")
+        state = agent.get("state") if isinstance(agent, dict) and agent.get("id") == "claude" else None
+        by_terminal.setdefault(pane["terminalId"], []).append(state if isinstance(state, str) else None)
+    return by_terminal

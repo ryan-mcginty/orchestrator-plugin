@@ -3,7 +3,6 @@ predecessor's terminal. The command (`bin/orch-own-workspace`) holds the argumen
 exit; `run` takes the parsed options and prints the report, and raises `paradevws.Stop` with the exit code.
 """
 import calendar
-import json
 import math
 import os
 import re
@@ -12,7 +11,7 @@ import time
 
 import paradevws
 import screens
-from paradevws import Stop
+from paradevws import Stop, agent_states, json_of, panes_of
 
 UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 ME_TERMINAL = re.compile(r"\bterminal\W{0,3}(%s)" % UUID)
@@ -21,28 +20,13 @@ RERUN = ("  -> expected right after a re-seat: run this command again in a minut
 REPORT_NEXT = "  -> report it to your partner; never close it, never message it"
 
 
-def json_of(cmd, what):
-    proc = paradevws.run(cmd)
-    if proc.returncode != 0:
-        raise Stop(paradevws.EXIT_FAILED, "%s failed: %s" % (what, proc.stderr.strip() or proc.returncode))
-    try:
-        return json.loads(proc.stdout)
-    except ValueError:
-        raise Stop(paradevws.EXIT_FAILED, "%s printed no JSON" % what)
-
-
 def address_fields(records):
     """The `key: value` lines of ONE `orch-inbox address get`, as a dict (prev_terminal, since and state come from the
     same read)."""
     proc = paradevws.run(["orch-inbox", "address", "get", "--dir", records])
     if proc.returncode != 0:
         raise Stop(paradevws.EXIT_FAILED, "orch-inbox address get failed: %s" % (proc.stderr.strip() or proc.returncode))
-    fields = {}
-    for line in proc.stdout.splitlines():
-        key, sep, value = line.partition(": ")
-        if sep and value.strip():
-            fields.setdefault(key.strip(), value.strip())
-    return fields
+    return paradevws.address_fields(proc.stdout)
 
 
 def clock_override():
@@ -163,31 +147,6 @@ def roster_terminals(records):
     return out, None
 
 
-def listed_panes(listing):
-    """Every pane dict that shows a terminal, in `tabs[]` then `sidebar.tabs[]` order."""
-    tabs = list(listing.get("tabs") or []) + list((listing.get("sidebar") or {}).get("tabs") or [])
-    return [pane for tab in tabs for pane in tab.get("panes") or [] if pane.get("terminalId")]
-
-
-def panes_of(listing):
-    """Every pane id by the terminal it shows, in `tabs[]` then `sidebar.tabs[]` order."""
-    by_terminal = {}
-    for pane in listed_panes(listing):
-        by_terminal.setdefault(pane["terminalId"], []).append(pane["id"])
-    return by_terminal
-
-
-def agent_states(listing):
-    """Every pane's Claude agent state by the terminal the pane shows: terminal id -> one entry per pane, the agent's
-    `state` string, or None for a pane with no Claude agent (or no readable state)."""
-    by_terminal = {}
-    for pane in listed_panes(listing):
-        agent = pane.get("agent")
-        state = agent.get("state") if isinstance(agent, dict) and agent.get("id") == "claude" else None
-        by_terminal.setdefault(pane["terminalId"], []).append(state if isinstance(state, str) else None)
-    return by_terminal
-
-
 def background_panes(listing):
     """Pane ids shown in a main-area tab that is not the active one (`activeTabId` null, absent or naming no main-area
     tab: none is known to be in the background). Sidebar tabs are not judged: the sidebar keeps its own active tab."""
@@ -225,12 +184,7 @@ class Reader:
         self.hand_prev, self.hand_off = handover_state(fields, self.session_id, self.now)
 
     def read_text(self, tid):
-        data = json_of(["superset", "terminals", "read", "--workspace", self.workspace, "--local", "--terminal", tid,
-                        "--json"], "superset terminals read")
-        text = data.get("text") if isinstance(data, dict) else None
-        if not isinstance(text, str):
-            raise Stop(paradevws.EXIT_FAILED, "superset terminals read printed no text")
-        return text
+        return paradevws.read_text(self.workspace, tid)
 
     def hand_over(self, tid, text):
         """(class, note) for a screen the strict path read `other`: `finished` when the hand-over path closes it,
@@ -265,29 +219,20 @@ class Reader:
             return "running", None
         if top2 is None:
             return "other", "the screen does not end idle at the input box on the second read (%s)" % why2
-        if [l.rstrip() for l in lines[:screens.last_rule(lines)]] != [l.rstrip() for l in again[:screens.last_rule(again)]]:
+        if not screens.same_above(lines, screens.last_rule(lines), again, screens.last_rule(again)):
             return "running", None  # the text above the input box changed between two reads: something is drawing
         return "finished", None
 
     def continuation_paths(self):
         """The continuation path as given and, when it differs, its realpath (the screen may show either); [] when
         no --continuation was given."""
-        paths = [self.continuation] if self.continuation else []
-        if paths and os.path.realpath(paths[0]) != paths[0]:
-            paths.append(os.path.realpath(paths[0]))
-        return paths
+        return screens.continuation_paths(self.continuation)
 
     def hint_reason(self, lines, top):
         """None unless the footer holds the bare `/tasks to see subagents` hint without the turn's done line (the
         continuation path, then the `✻ ... done` line, nothing else above the rule `top`): then why not. The hint
         names nothing running only for a predecessor that handed over, and the done line is what shows that turn."""
-        if not screens.hint_in_footer(lines):
-            return None
-        paths = self.continuation_paths()
-        if not paths:
-            return "the footer holds the /tasks hint, which needs --continuation to check the done line"
-        why = screens.done_line_reason(lines, paths, top)
-        return None if why is None else "the footer holds the /tasks hint, and the screen lacks the done line (%s)" % why
+        return screens.hint_reason(lines, self.continuation_paths(), top)
 
     def idle_reason(self, tid, states):
         """None when `states` (the agent state of each pane showing `tid`) says the agent is idle in every pane."""
@@ -335,7 +280,7 @@ class Reader:
         k2, why2 = screens.degraded_box(again)
         if k2 is None:
             return "other", "%s (the second read: %s)" % (screens.RULES_MISSING, why2)
-        if [l.rstrip() for l in lines[:k]] != [l.rstrip() for l in again[:k2]]:
+        if not screens.same_above(lines, k, again, k2):
             return "other", "%s (the two reads differ above the input box: the screen is still changing)" % screens.RULES_MISSING
         try:
             fresh = agent_states(json_of(["superset", "panes", "list", "--workspace", self.workspace, "--json"],
@@ -348,9 +293,7 @@ class Reader:
         return "finished", "degraded"
 
     def sessions(self):
-        data = json_of(["superset", "terminals", "list", "--workspace", self.workspace, "--local", "--json"],
-                       "superset terminals list")
-        return dict((s.get("terminalId"), s) for s in data.get("sessions") or [] if isinstance(s, dict))
+        return paradevws.sessions(self.workspace)
 
     def classify(self, tid, sessions):
         """(class, prompt_row, session); the session carries `_reason` for an `other`."""

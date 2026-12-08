@@ -1,0 +1,267 @@
+"""The logic of `orch-reseat`: replace this orchestrator with a fresh session of itself. The command
+(`bin/orch-reseat`) holds the usage text, the argument parsing and the exit; `reseat` takes the parsed options and
+raises `paradevws.Stop` with the exit code. The command's docstring is the contract.
+"""
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+
+import launcher
+import paradevws
+from paradevws import Stop
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+MANIFEST = os.path.join(ROOT, ".claude-plugin", "plugin.json")
+BOUND_VAR = "CLAUDE_PLUGIN_OPTION_RESEAT_BOUND_MINUTES"
+POLL_VAR = "ORCH_RESEAT_POLL"
+CALL_VAR = "ORCH_RESEAT_CALL_TIMEOUT"
+MAX_POLL_SECONDS = 86400
+DEFAULT_CALL_TIMEOUT = 20
+
+EXIT_BAD = 2
+EXIT_REFUSED = 3
+EXIT_READBACK = 4
+EXIT_LAUNCH = 5
+
+STANDS = "`reseating` stands; do not set online yourself. Tell your partner."
+COMMANDS = ("orch-inbox", "orch-continuation-lint", "superset")
+
+
+def say(message):
+    sys.stderr.write("orch-reseat: %s\n" % message)
+
+
+def positive_int(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def manifest_bound():
+    try:
+        with open(MANIFEST, encoding="utf-8") as fh:
+            option = json.load(fh)["userConfig"]["reseat_bound_minutes"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return positive_int(option.get("default")) if isinstance(option, dict) else None
+
+
+def resolve_bound(args):
+    for value in (args.bound_minutes, os.environ.get(BOUND_VAR), manifest_bound()):
+        number = positive_int(value) if value is not None else None
+        if number is not None:
+            return number
+    raise Stop(EXIT_BAD, "no bound: pass --bound-minutes (the manifest default is unreadable)")
+
+
+def seconds_from_env(var, default):
+    """A positive number of seconds (at most a day) from $var, read before anything is written: a typo must fail as
+    bad input then, not as a traceback after the address already says `reseating`."""
+    text = os.environ.get(var, str(default))
+    try:
+        value = float(text)
+    except ValueError:
+        value = None
+    if value is None or not (0 < value <= MAX_POLL_SECONDS):
+        raise Stop(EXIT_BAD, "%s must be a number of seconds above 0 and at most %d, got %r"
+                   % (var, MAX_POLL_SECONDS, text))
+    return value
+
+
+def resolve_call_timeout():
+    """The per-call limit for the gate's and the poll's own commands."""
+    return seconds_from_env(CALL_VAR, DEFAULT_CALL_TIMEOUT)
+
+
+def resolve_poll():
+    """The read-back poll interval."""
+    return seconds_from_env(POLL_VAR, "5")
+
+
+def check_budget(args):
+    launcher.budget([("launch", args.launch_timeout), ("banner", args.banner_timeout),
+                     (None, launcher.BANNER_ALLOWANCE), ("online", args.online_timeout)])
+
+
+def preflight():
+    """Every command the run needs is on PATH, checked before the gate so a missing one fails with nothing written."""
+    missing = [name for name in COMMANDS if shutil.which(name) is None]
+    if missing:
+        raise Stop(EXIT_BAD, "command not found on PATH: %s. Nothing was written" % ", ".join(missing))
+
+
+def run(cmd, timeout=None, failed=EXIT_BAD, stands=False):
+    """`launcher.run`: after `reseating` is written (`stands`), a command that can't start stops with the launch or
+    read-back code and the `reseating` line, never bad input, so the caller knows the address no longer says online."""
+    return launcher.run(cmd, timeout=timeout, failed=failed, stands=STANDS if stands else None)
+
+
+def address_get(records, token=None, timeout=None):
+    cmd = ["orch-inbox", "address", "get", "--dir", records] + (["--token", token] if token else [])
+    proc = run(cmd, timeout=timeout)
+    if proc.returncode != 0:
+        raise Stop(EXIT_REFUSED, "cannot read the address: %s" % (proc.stderr.strip() or proc.returncode))
+    return paradevws.address_fields(proc.stdout)
+
+
+def plan(args, bound, terminal, prompt):
+    """The commands, in order, with the values only a real run learns shown as placeholders."""
+    records = args.dir
+    return [
+        ["orch-inbox", "address", "get", "--dir", records, "--token", args.token],
+        ["orch-continuation-lint", "--kind", "orchestrator", args.prompt_file],
+        ["orch-inbox", "address", "set", "--dir", records, "--token", args.token, "--epoch",
+         "<epoch from address get>", "--state", "reseating", "--bound-minutes", str(bound), "--prev-terminal",
+         terminal],
+        ["superset", "agents", "create", "--workspace", args.workspace, "--local", "--agent", args.agent, "--model",
+         args.model, "--prompt", prompt, "--json"],
+        ["superset", "terminals", "wait", "--workspace", args.workspace, "--local", "--terminal",
+         "<sessionId from agents create>", "--match", launcher.BANNER, "--timeout", str(args.banner_timeout), "--json"],
+        ["orch-inbox", "address", "get", "--dir", records],
+    ]
+
+
+def model_check(args, launch, call_timeout):
+    return launcher.model_check(args.agent, args.model, launch, args.workspace, call_timeout)
+
+
+def reseat(args):
+    if not args.workspace or not args.agent or not args.model or not args.token:
+        raise Stop(EXIT_BAD, "--workspace, --agent, --model and --token must be non-empty")
+    launcher.refuse_prefixed(args.model)
+    args.dir = os.path.abspath(args.dir)
+    args.prompt_file = os.path.abspath(args.prompt_file)
+    terminal = args.terminal or os.environ.get("SUPERSET_TERMINAL_ID")
+    if not terminal:
+        raise Stop(EXIT_BAD, "no terminal id for this session: pass --terminal (or run inside Superset, which sets "
+                             "SUPERSET_TERMINAL_ID); the successor needs it to close this session")
+    bound = resolve_bound(args)
+    interval = resolve_poll()
+    call_timeout = resolve_call_timeout()
+    check_budget(args)
+    prompt = "Read %s and follow it." % args.prompt_file
+    steps = plan(args, bound, terminal, prompt)
+
+    if args.dry_run:
+        if args.no_model_check:
+            print("model check: not run (--no-model-check)")
+        elif shutil.which("superset") is None:
+            print("model check: not run (superset is not on PATH)")
+        else:
+            state, detail = model_check(args, steps[3], call_timeout)
+            if state == "rejected":
+                raise Stop(EXIT_BAD, "model check: rejected: %s" % detail)
+            print("model check: accepted" if state == "accepted" else "model check: not run (%s)" % detail)
+        print("dry run: no command that writes or launches is executed. The commands, in order (the last one repeats "
+              "until the epoch moves):")
+        for cmd in steps:
+            print("  " + " ".join(shlex.quote(part) for part in cmd))
+        return 0
+
+    # 1. The gate. Nothing is written until all of it holds.
+    preflight()
+    if not args.no_background_tasks:
+        raise Stop(EXIT_REFUSED, "the gate needs --no-background-tasks: declare that no background task, monitor or "
+                                 "subagent of yours is running. If one is, hold and tell your partner")
+    addr = address_get(args.dir, args.token, call_timeout)
+    if addr.get("legacy") == "true" or addr.get("holder") != "yes":
+        raise Stop(EXIT_REFUSED, "the gate: --token does not hold the address (epoch %s)" % addr.get("epoch", "?"))
+    if addr.get("state") != "online":
+        raise Stop(EXIT_REFUSED, "the gate: the address is %s, not online" % addr.get("state"))
+    epoch = addr.get("epoch")
+    lint = run(steps[1], timeout=call_timeout)
+    if lint.returncode != 0:
+        raise Stop(EXIT_REFUSED, "the gate: the continuation does not lint clean:\n%s" % (
+            lint.stderr.strip() if lint.returncode == 124 else lint.stdout.strip()))
+    for line in lint.stdout.splitlines():
+        if line.startswith("WARN"):
+            say(line)  # a size warning on a passing gate: the successor prunes at its first boundary
+
+    # The model check: after the gate, before anything is written.
+    if args.no_model_check:
+        say("model check skipped (--no-model-check)")
+    else:
+        state, detail = model_check(args, steps[3], call_timeout)
+        if state == "rejected":
+            raise Stop(EXIT_BAD, "model check: rejected: %s" % detail)
+        if state == "cannot":
+            raise Stop(EXIT_BAD, launcher.CANNOT % detail)
+
+    # 2. Reseating. From here on this session only reads back.
+    steps[2][steps[2].index("<epoch from address get>")] = epoch
+    proc = run(steps[2], timeout=call_timeout)
+    if proc.returncode == 124:  # timed out: the write may still have landed (the child holds a lock), so read it back
+        try:
+            now = paradevws.address_fields(run(["orch-inbox", "address", "get", "--dir", args.dir, "--token",
+                                                args.token], timeout=call_timeout).stdout)
+        except Stop:
+            now = {}
+        if now.get("state") == "reseating" and now.get("holder") == "yes":
+            proc = subprocess.CompletedProcess(steps[2], 0, "", "")
+        elif now.get("state") == "online" and now.get("holder") == "yes":
+            raise Stop(EXIT_REFUSED, "reseating was not written: the write timed out and the address still says "
+                                     "online with your token. Nothing was written")
+        elif now.get("state") == "online" and now.get("holder") == "no":
+            raise Stop(EXIT_READBACK, "the `reseating` write timed out and another session now holds the address "
+                                      "(online, epoch %s, not your token): you no longer own it. Do not act as the "
+                                      "orchestrator and do not set anything; tell your partner." % now.get("epoch", "?"))
+        else:
+            seen = ("it read state %s, holder %s" % (now.get("state"), now.get("holder"))) if now else (
+                "the address could not be read back")
+            raise Stop(EXIT_READBACK, "the `reseating` write timed out and %s, so whether it landed is unknown. "
+                                      "Read it with `orch-inbox address get`; do not set online yourself. Tell your "
+                                      "partner." % seen)
+    if proc.returncode != 0:
+        raise Stop(EXIT_REFUSED, "reseating was not written: %s" % proc.stderr.strip())
+    say("reseating written at epoch %s (bound %d minutes, prev_terminal %s)" % (epoch, bound, terminal))
+
+    # 3. Launch.
+    proc = run(steps[3], timeout=args.launch_timeout, failed=EXIT_LAUNCH, stands=True)
+    try:
+        launched = json.loads(proc.stdout) if proc.returncode == 0 else {}
+    except ValueError:
+        launched = {}
+    successor = (launched.get("sessionId") or launched.get("terminalId")) if isinstance(launched, dict) else None
+    if not successor:
+        raise Stop(EXIT_LAUNCH, "the launch failed (exit %d): %s. `reseating` stands; do not set online yourself. "
+                                "Tell your partner, with `superset terminals list --workspace %s --local`, which "
+                                "shows whether anything started." % (proc.returncode, (proc.stderr or proc.stdout)
+                                                                    .strip(), args.workspace))
+    say("successor terminal %s" % successor)
+
+    # 4. Read back: the banner, then a newer epoch at online.
+    steps[4][steps[4].index("<sessionId from agents create>")] = successor
+    proc = run(steps[4], timeout=args.banner_timeout + launcher.BANNER_ALLOWANCE, failed=EXIT_READBACK, stands=True)
+    if proc.returncode != 0:
+        raise Stop(EXIT_READBACK, "read-back failed: no Claude Code banner on terminal %s within %ss (%s). "
+                                  "`reseating` stands; do not set online yourself. Tell your partner."
+                   % (successor, args.banner_timeout, proc.stderr.strip()))
+    deadline = time.time() + args.online_timeout
+    while True:
+        now = paradevws.address_fields(run(steps[5], timeout=call_timeout, failed=EXIT_READBACK, stands=True).stdout)
+        if now.get("state") == "online" and positive_int(now.get("epoch")) and int(now["epoch"]) > int(epoch):
+            print("handed over: %s%s is online at epoch %s on terminal %s" % (
+                now.get("name", "?"), " [%s]" % now["ref"] if now.get("ref") else "", now["epoch"], successor))
+            return 0
+        if time.time() >= deadline:
+            raise Stop(EXIT_READBACK, "read-back failed: the banner showed on terminal %s, but the address did not "
+                                      "move past epoch %s to online within %ss. `reseating` stands; do not set "
+                                      "online yourself. Tell your partner." % (successor, epoch, args.online_timeout))
+        time.sleep(min(interval, max(deadline - time.time(), 0.01)))
+
+
+def validate(args):
+    """The checks `main` made before `reseat`, kept beside it so the command holds parsing only."""
+    if args.bound_minutes is not None and args.bound_minutes <= 0:
+        raise Stop(EXIT_BAD, "--bound-minutes must be a positive integer")
+    for timeout in (args.banner_timeout, args.online_timeout, args.launch_timeout):
+        if not 0 < timeout <= MAX_POLL_SECONDS:  # a larger one overflows subprocess's timeout after the write
+            raise Stop(EXIT_BAD, "timeouts must be positive and at most %d seconds" % MAX_POLL_SECONDS)
