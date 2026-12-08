@@ -8,10 +8,17 @@ hex digits is a parse error.
     orchestrator name= terminal= workspace= pane=          (0 or 1, the first row)
     seat name= from= session= workspace= terminal= worktree= branch= base= dispatch= dispatched= model= slice=
     retired name= workspace= terminal= archived=
-    retired-terminal terminal= of=
+    retired-terminal terminal= of=            (the orchestrator's own replaced terminal)
+    retired-terminal terminal= seat=          (a seat's replaced terminal: `set <seat> terminal=` leaves it)
+    retired-terminal terminal= of= workspace= launched=
+                                              (a terminal a session started: `orch-roster launched` stamps it)
     pr number= repo= seat= ready=
 
-Unknown keys are kept and rendered back unchanged; an unknown row kind is an error. All values are kept as strings
+`seat=` and `launched=` mark a `retired-terminal` row as not the orchestrator's: `of=` cannot, because a seat that was
+retired and purged leaves an `of=` naming nothing. Those rows are written directly after the `orchestrator` row (or
+where `me` would insert it), before the orchestrator's own rows, so the file's last `retired-terminal` row stays the
+orchestrator's for a reader that takes the last one. Unknown keys are kept and rendered back unchanged; an unknown row
+kind is an error. All values are kept as strings
 (a `pr` row's `number` is validated as an integer but stays text, so a round trip never changes it).
 
 Every write holds `address.locked(records)` and lands by temp file + `os.replace`.
@@ -160,7 +167,7 @@ def _parse_row(kind, tokens, n):
 
 
 def _check_row(kind, row, n):
-    for key in ("dispatched", "archived"):
+    for key in ("dispatched", "archived", "launched"):
         if key in row and not _iso(row[key]):
             raise RosterError("%s must be YYYY-MM-DDTHH:MM:SSZ, found %r" % (key, row[key]), n)
     if kind == "seat" and "worktree" in row and not row["worktree"].startswith("/"):
@@ -265,12 +272,45 @@ def check_edit(r):
     parse(render(r))
 
 
+def refuse_workspace_on_closed(records, r, workspace):
+    """`me` takes no token, so it must not be a way to make the `orchestrator` row name the caller's workspace once the
+    effort is closed: the close guard binds a tokenless close to that row. Raises EditRefused when the address is
+    `closed` and `workspace` would add or change the row's `workspace=`; the same value is no change. The caller holds
+    the records lock, so the address it reads here is the one the write lands under."""
+    if workspace is None:
+        return
+    addr = address.read(records)
+    if addr is None or addr["state"] != "closed":
+        return
+    old = r.orchestrator
+    if old is not None and old.get("workspace") == workspace:
+        return
+    raise EditRefused("the effort is closed: `me` does not add or change workspace= now, and this may be the wrong "
+                      "records folder; tell your partner")
+
+
 def now_iso():
     return address.stamp()
 
 
 def _resolve_now(fields):
     return {k: (now_iso() if k in ("dispatched", "archived") and v == "now" else v) for k, v in fields.items()}
+
+
+def _trail_at(r):
+    """Where a seat-trail or launch row goes: directly after the `orchestrator` row (or after leading comments when
+    there is none, where `me` would insert one), then after the earlier ones of these rows, so they stay in order and
+    before the orchestrator's own `retired-terminal` rows."""
+    at = 0
+    if r.orchestrator is not None:
+        at = _index(r, r.orchestrator) + 1
+    else:
+        while at < len(r.rows) and r.rows[at][0] is None:
+            at += 1
+    while at < len(r.rows) and r.rows[at][0] == "retired-terminal" and (
+            "seat" in r.rows[at][1] or "launched" in r.rows[at][1]):
+        at += 1
+    return at
 
 
 def _index(r, row):
@@ -337,7 +377,104 @@ def set_seat(r, name, fields):
     _clash(r, fields.get("name"), fields.get("from"), ignore=row)
     if fields.get("name", name) != name and any(p.get("seat") == name for p in r.prs):
         raise EditRefused("a pr row still names %r: change it first" % name)
+    old_terminal = row.get("terminal")
     row.update(fields)
+    if old_terminal and row.get("terminal") != old_terminal:
+        # the replaced terminal keeps a row, so the close guard can tell it was this seat's
+        # `name` may have changed in this same set: the trail names the seat as it is now
+        r.rows.insert(_trail_at(r), ("retired-terminal", {"terminal": old_terminal, "seat": row["name"]}))
+
+
+LAUNCHED_FIELDS = ("of", "workspace")
+
+
+def launched(r, terminal, fields):
+    """Record a terminal a session started, so a close of it can be judged: `retired-terminal terminal= of=
+    [workspace=] launched=<now>`. The time is stamped here, never given: `launched=`, `seat=` and `closed=` are bad
+    input (RosterError), as is any key but `of=` and `workspace=`. A terminal any roster row already names (a seat's
+    live one included) is refused (EditRefused) and never re-stamped, so the 30 minutes the judge allows cannot be restarted."""
+    if not terminal or "=" in terminal or any(c.isspace() for c in terminal):
+        raise RosterError("launched needs one terminal id with no spaces or `=`, found %r" % terminal)
+    for key in fields:
+        if key not in LAUNCHED_FIELDS:
+            raise RosterError("launched takes only of=<name> and workspace=<id>, not %s= (the time is stamped by "
+                              "the verb)" % key)
+    for key in LAUNCHED_FIELDS:
+        if key in fields and not fields[key]:
+            raise RosterError("launched: %s= is empty" % key)
+    if "of" not in fields:
+        raise RosterError("launched needs of=<seat-or-orchestrator name>")
+    if terminal in _roster_ids(r):
+        raise EditRefused("terminal %s already has a row in this roster: a launch is recorded once, and a live "
+                          "seat's terminal is not a launch" % terminal)
+    row = {"terminal": terminal, "of": fields["of"]}
+    if "workspace" in fields:
+        row["workspace"] = fields["workspace"]
+    row["launched"] = now_iso()
+    r.rows.insert(_trail_at(r), ("retired-terminal", row))
+
+
+def _scan(root, readers, wanted, except_records=None):
+    """`(matches, skipped)` over the folders under `root`: `readers` is `[(file name, reader)]`, each reader returns the
+    list of terminal ids the file names. A file that cannot be read is a skip, never the end of the scan; a folder
+    whose realpath is `except_records`' is left out."""
+    skip = os.path.realpath(except_records) if except_records else None
+    matches, skipped = [], []
+    for name in sorted(os.listdir(root)):
+        folder = os.path.join(root, name)
+        if not os.path.isdir(folder) or (skip is not None and os.path.realpath(folder) == skip):
+            continue
+        hit = False
+        for file_name, reader in readers:
+            target = os.path.join(folder, file_name)
+            if not os.path.lexists(target):
+                continue
+            if not os.path.isfile(target):
+                skipped.append((folder, "%s is not a regular file" % file_name))
+                continue
+            try:
+                ids = reader(folder)
+            except (RosterError, address.BadInput) as exc:
+                skipped.append((folder, "%s does not parse (%s)" % (file_name, exc)))
+                continue
+            except UnicodeDecodeError:
+                skipped.append((folder, "%s is not valid UTF-8" % file_name))
+                continue
+            except OSError as exc:
+                skipped.append((folder, "%s is unreadable (%s)" % (file_name, exc.strerror or exc)))
+                continue
+            hit = hit or wanted in ids
+        if hit:
+            matches.append(folder)
+    return matches, skipped
+
+
+def _roster_ids(r):
+    """Every terminal id a parsed roster names: `terminal=` of an orchestrator, seat, retired or retired-terminal row,
+    and a seat's `successor=`."""
+    ids = []
+    for kind, row in r.rows:
+        if kind in ("orchestrator", "seat", "retired", "retired-terminal"):
+            ids.extend(row[k] for k in ("terminal", "successor") if row.get(k))
+    return ids
+
+
+def _roster_terminals(folder):
+    return _roster_ids(read(folder))
+
+
+def _address_terminals(folder):
+    addr = address.read(folder)
+    return [addr["prev_terminal"]] if addr and addr["prev_terminal"] else []
+
+
+def find_terminal(root, terminal, except_records=None):
+    """The records folders under `root` that name `terminal`, as `(matches, skipped)`: on a roster row (`terminal=` of
+    an orchestrator, seat, retired or retired-terminal row, or a seat's `successor=`) or as the address's
+    `prev_terminal`. `except_records` is the caller's own folder, left out by realpath. A roster or address that
+    cannot be read or parsed is a skip, so one broken folder neither ends the scan nor stands for an answer."""
+    return _scan(root, [(ROSTER_NAME, _roster_terminals), (address.FILE_NAME, _address_terminals)], terminal,
+                 except_records)
 
 
 def retire(r, name, archived=None):

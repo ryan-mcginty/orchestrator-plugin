@@ -27,6 +27,20 @@ by default outside the worktree under the plugin data directory, and are never c
 
 `orch-notify` is a command, not a hook. `orch-notify send` writes an inbox item into the records folder of each other effort it is told to reach, under the records root. It sends no message and nothing over the network; `orch-notify match` and `scope` only read.
 
+### The records a close guard reads
+
+These are read-only lookups and record keepers, not hooks. None sends anything or closes anything.
+
+| Command | What it does |
+| --- | --- |
+| `orch-inbox address find --session <id> [--root <dir>]` | Lists the records folders under the root (else the policy's `records-root`) whose `ORCHESTRATOR` file names the session id in `session`, `closed_session` (the holder that closed the effort) or `prev_session` (the holder a new token replaced). `match <folder> state=<s> key=<k>` lines, `skipped <folder>: <why>` for a file it could not read (a skip never ends the scan), `none` first when nothing matched. Exit 0 a match, 1 none or no root, 2 bad input. Needs no `--dir`. |
+| `orch-roster find --terminal <id> [--root <dir>] [--except <records>]` | The same for a terminal id: a folder matches when a roster row names it (`terminal=` of an orchestrator, seat, retired or retired-terminal row, or a seat's `successor=`) or its address names it as `prev_terminal`. `--except` leaves the caller's own folder out, compared by `realpath`. Same lines and exits. Needs no `--dir`. |
+| `orch-roster launched <terminal> of=<name> [workspace=<id>]` | Records a terminal a session started as `retired-terminal terminal= of= workspace= launched=<now>`. The verb stamps the time; `launched=`, `seat=`, `closed=` and any other key are bad input (exit 2), and a terminal that any roster row already names (an orchestrator, seat, retired or retired-terminal row) is refused (exit 3) and never re-stamped. |
+| `orch-roster set <seat> terminal=<new>` | Over an old value, also writes `retired-terminal terminal=<old> seat=<seat>`. Trail and launch rows go directly after the `orchestrator` row, so the file's last `retired-terminal` row stays the orchestrator's own. |
+| `orch-roster me --workspace <id>` | Refused (exit 3) while the address is `closed` when it would add or change the row's `workspace=`; an empty value is bad input (exit 2). |
+
+An older core keeps `closed_session` and `prev_session` as unknown keys, so its reopen or hand-over leaves a stale id.
+
 ## Write a repo profile
 
 What is true in any repo is in the core. What names a tool many repos share is in a preset. What names *your* repo's
