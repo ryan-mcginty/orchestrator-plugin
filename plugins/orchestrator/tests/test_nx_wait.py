@@ -153,7 +153,10 @@ class NamesNx(unittest.TestCase):
                      "nx show projects;(nx build web)", "nx show projects $(nx build web)", "nx show projects `nx build web`",
                      "nx show projects >(nx build web)", 'nx show projects; sh -c "nx build web"',
                      "nx show projects; sh -c 'nx build web'", "pnpm nx show projects && x=$(nx build web)",
-                     "pnpm test --list=$( nx show projects) $(nx build web)","pnpm nx run show:build", "pnpm nx run web:show", "pnpm nx run graph:build", "pnpm nx run report:build",
+                     "pnpm test --list=$( nx show projects) $(nx build web)",
+                     # an escaped nx and other spellings of the program are not nx words to the match either
+                     "nx show projects; \\nx build web", "nx show projects; n\\x build web", "nx show projects; nx.cmd build web",
+                     "nx show projects; nx.cjs build web", "nx show projects; nx.exe build web","pnpm nx run show:build", "pnpm nx run web:show", "pnpm nx run graph:build", "pnpm nx run report:build",
                      "pnpm nx build show", "pnpm nx build graph", "pnpm nx build report", "pnpm nx build --version",
                      "pnpm nx test app --testPathPattern show", "pnpm nx affected -t show", "pnpm nx affected -t graph",
                      "pnpm nx run-many -t show", "pnpm nx run-many -t graph", "pnpm nx run-many -t show,build",
@@ -164,14 +167,17 @@ class NamesNx(unittest.TestCase):
 
     def test_the_plain_word_rule_and_the_nx_word_rule_agree(self):
         # EX5 reads a word as plain through a hand-written complement of the nx word the match reads (NX): a word the match
-        # sees as nx must also keep a read-only line a lane user, and a word it does not see must not. A spelling added to
-        # one and not the other would hide a task run, so every word here must decide the same in both places.
+        # sees as nx must also keep a read-only line a lane user. A spelling added to one and not the other would hide a task
+        # run, so no word here may be seen by the match and yet pass as plain. (The reverse may differ: `nx.cmd` is no nx word
+        # to the match, and EX5 still refuses it as plain, which only errs toward waiting.)
         words = ("nx", "nx.js", "nx@1.2.3", "/w/nx", "./nx", "x/nx.js", "x/nx@2", "nx@", "n", "nxx", "nx-x", "nx.", "nx.j",
                  "nx.jsx", "nx.cjs", "nx/", "x=nx", "a/n", "nx.js/x", "--file=nx", "--out=dist/nx", "NX", "Nx", "xnx")
         for word in words:
             seen = self.names(word + " build") == 0   # the positive match sees an nx word
             kept = self.names("nx show projects " + word) == 0  # the read-only line stays a lane user
-            self.assertEqual(seen, kept, word)
+            self.assertTrue(kept or not seen, word)
+        for word in ("a", "projects", "--json", "x/y", "nx-x", "nxx", "--file=nx"):  # control: a plain word stays plain
+            self.assertEqual(self.names("nx show projects " + word), 1, word)
 
     def test_a_read_only_command_beside_a_task_run_still_counts(self):
         self.assertEqual(self.names("pnpm nx show projects\npnpm nx build web\n"), 0)

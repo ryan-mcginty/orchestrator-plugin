@@ -237,6 +237,7 @@ listed "a version word that is a path ending in nx" "9001 1 $N/.bin/nx show proj
 listed "a task glued after a read-only command: ;nx build" "9001 1 /usr/local/bin/node /w/run.js nx show projects;nx build web"
 listed "a task glued in a substitution: \$(nx build)" "9001 1 /usr/local/bin/node /w/run.js nx show projects \$(nx build web)"
 listed "a task glued in a quote: \"nx build" "9001 1 /usr/local/bin/node /w/run.js nx show projects; sh -c \"nx build web\""
+listed "another spelling of the program after a read-only command: nx.cmd" "9001 1 /usr/local/bin/node /w/run.js nx show projects; nx.cmd build web"
 hidden "read-only with a redirection" "9001 1 $N/.bin/nx show projects 2>&1"
 hidden "read-only: nx show projects" "9001 1 $N/.bin/nx show projects"
 hidden "read-only: nx show projects --affected" "9001 1 $N/.bin/nx show projects --affected --json"
