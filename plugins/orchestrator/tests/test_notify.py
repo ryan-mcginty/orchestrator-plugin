@@ -474,6 +474,45 @@ class ScopeCmd(NotifyCase):
         self.assertEqual(proc.returncode, 2)
         self.assertIn("wants", proc.stdout + proc.stderr)
 
+    def test_scope_write_creates_the_template_and_prints_the_path(self):
+        self.standard()
+        proc = self.run_cli("scope", "--dir", self.own, "--write")
+        path = os.path.join(self.own, "SCOPE.md")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), path)
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertEqual(text, self.run_cli("scope", "--dir", self.own, "--template").stdout)
+        self.assertIn("<what this effort is working on now", text)  # the placeholders stay for the orchestrator to fill
+
+    def test_scope_write_never_overwrites_a_filled_in_scope(self):
+        self.standard()
+        path = os.path.join(self.own, "SCOPE.md")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("repo: none\nnow: real work\nwants: y\n")
+        proc = self.run_cli("scope", "--dir", self.own, "--write")
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stdout, "")
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1)
+        self.assertIn("already exists", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        with open(path, encoding="utf-8") as fh:
+            self.assertIn("real work", fh.read())
+
+    def test_scope_write_into_a_missing_folder_is_bad_input(self):
+        proc = self.run_cli("scope", "--dir", os.path.join(self.tmp, "nope"), "--write")
+        self.assertEqual(proc.returncode, 2)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_scope_template_still_only_prints(self):
+        self.standard()
+        self.run_cli("scope", "--dir", self.own, "--template")
+        self.assertFalse(os.path.exists(os.path.join(self.own, "SCOPE.md")))
+
+    def test_scope_flags_are_mutually_exclusive(self):
+        self.standard()
+        self.assertEqual(self.run_cli("scope", "--dir", self.own, "--write", "--template").returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
