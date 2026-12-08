@@ -55,7 +55,9 @@ A second, independent path closes a predecessor that DECLARED itself (`idle_tail
 `orch-own-workspace`, holds the address conditions): everything above the input box is ignored and only the tail is
 judged: the last rule, a `❯` row right above it, a rule above that, and a short footer (at most FOOTER_MAX lines)
 that names no shell, task, monitor or selection. A screen with no rule line at all but a bare `❯` row between blank lines (a read
-that lost the rules) is `degraded_box`, which the hand-over path accepts only with corroboration (`Reader.hand_over`). Whether the screen is idle is then proven by reading it twice.
+that lost the rules) is `degraded_box`, which the hand-over path accepts only with corroboration (`Reader.hand_over`). On that path the bare
+`/tasks to see subagents` footer hint also needs the continuation path and the done line (`Reader.hint_reason`), so it
+needs --continuation. Whether the screen is idle is then proven by reading it twice.
 
 `running` is checked first: `esc to interrupt` in the footer (the lines after the last rule line, or the last 3
 lines when there is no rule), or a spinner line (`<glyph> <word>… (<time>`) among the last 15 lines.
@@ -278,7 +280,8 @@ def skip_survey_and_notice(lines, i, end):
 
 
 def done_line_reason(lines, paths, end):
-    """None when the screen above line `end` (the `❯` row) ties the turn to the hand-over as `classify` does: the
+    """None when the screen above line `end` (the `❯` row on the degraded path, the input box's top rule on the
+    hand-over path's /tasks-hint check) ties the turn to the hand-over as `classify` does: the
     continuation path on a line, directly after it (blank lines apart) a `✻ <word> for <duration> · done <time>`
     line, and between that line and `end` nothing but blank lines, one feedback-survey pair, one notice line and one
     usage-credits line (the strict path's other accepted lines; a recap block is not accepted here, so a screen with one reads `other`).

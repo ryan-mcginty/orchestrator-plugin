@@ -269,15 +269,21 @@ class Reader:
             return "running", None  # the text above the input box changed between two reads: something is drawing
         return "finished", None
 
+    def continuation_paths(self):
+        """The continuation path as given and, when it differs, its realpath (the screen may show either); [] when
+        no --continuation was given."""
+        paths = [self.continuation] if self.continuation else []
+        if paths and os.path.realpath(paths[0]) != paths[0]:
+            paths.append(os.path.realpath(paths[0]))
+        return paths
+
     def hint_reason(self, lines, top):
         """None unless the footer holds the bare `/tasks to see subagents` hint without the turn's done line (the
         continuation path, then the `✻ ... done` line, nothing else above the rule `top`): then why not. The hint
         names nothing running only for a predecessor that handed over, and the done line is what shows that turn."""
         if not screens.hint_in_footer(lines):
             return None
-        paths = [self.continuation] if self.continuation else []
-        if paths and os.path.realpath(paths[0]) != paths[0]:
-            paths.append(os.path.realpath(paths[0]))
+        paths = self.continuation_paths()
         if not paths:
             return "the footer holds the /tasks hint, which needs --continuation to check the done line"
         why = screens.done_line_reason(lines, paths, top)
@@ -301,9 +307,7 @@ class Reader:
         why = self.idle_reason(tid, self.pane_agents.get(tid))
         if why:
             return why
-        paths = [self.continuation] if self.continuation else []
-        if paths and os.path.realpath(paths[0]) != paths[0]:
-            paths.append(os.path.realpath(paths[0]))
+        paths = self.continuation_paths()
         if not paths:
             return "no --continuation given: the path line cannot be checked"
         return screens.done_line_reason(lines, paths, k)
