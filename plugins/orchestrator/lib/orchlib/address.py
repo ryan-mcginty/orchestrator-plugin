@@ -16,8 +16,14 @@
 The file holds only a hash of the fencing token, because seats read it before every send and the token must never
 reach one. `is_holder` is the one place a presented token is compared with the stored value. A stored value without
 the `sha256:` prefix is a raw token written by an older version: it is compared raw, and the next write by its holder
-stores the hashed form. An older version reading a hashed file compares the raw token with the hash, never matches,
-and so refuses every holder action (it fails closed).
+stores the hashed form.
+
+An older version reading a hashed file compares the raw token with the hash and never matches, so it refuses a
+holder's claim, done, reseating, closed and rename. One older-version write is accepted: `online` with the holder's own
+token at the current epoch, which that version reads as a new token going online. It moves the epoch by one (the
+newer holder's next action is then refused and it boots again) and writes the raw token back, until the next write by a
+newer version stores the hash. That is no wider than any new token going online at the current epoch, which `set_state`
+accepts today: the epoch, not the token, fences a takeover.
 
 Unknown keys are kept in order on every write, so a later field is additive. A file with no `token` is legacy
 (the hand-written one-line form): it reads as epoch 0, and the first `online` set upgrades it to epoch 1.
