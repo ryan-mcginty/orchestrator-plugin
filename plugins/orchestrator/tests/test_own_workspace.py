@@ -108,6 +108,13 @@ def screen_text(name, path):
             .replace("@@CONTINUATION@@", path))
 
 
+def screens_footer_len(text):
+    """Non-blank lines after the last rule of a screen."""
+    lines = text.rstrip("\n").split("\n")
+    rule = max(i for i, l in enumerate(lines) if l.startswith("──────────"))
+    return len([l for l in lines[rule + 1:] if l.strip()])
+
+
 def pane(pid, tid):
     return {"id": pid, "kind": "terminal", "title": None, "terminalId": tid, "active": False, "terminalTitle": None,
             "agent": None}
@@ -1655,12 +1662,23 @@ class OwnCase(unittest.TestCase):
         lines = self.out(self.hand("--wait", "5", "--wait-interval", "0.05"))
         self.assert_hand_closes(lines)
 
-    def test_handover_footer_longer_than_five_lines_is_not_idle(self):
-        text = self.unknown_screen() + "\n  line a\n  line b\n  line c"
-        self.hand_world(reads={PREV: [text]})
+    def test_handover_footer_longer_than_the_cap_is_not_idle(self):
+        """The cap is screens.FOOTER_MAX (8): real idle captures hold 3 non-blank footer lines, a multi-row status
+        line 5, and the one real non-idle capture with a long footer (a permission dialog) 13."""
+        base = self.unknown_screen()
+        self.assertEqual(screens_footer_len(base), 3)
+        extra = "".join("\n  status row %d" % n for n in range(1, 7))  # 3 + 6 = 9
+        self.hand_world(reads={PREV: [base + extra]})
         self.assert_hand_refuses(self.out(self.hand()), "input box")
-        self.hand_world(reads={PREV: [self.unknown_screen() + "\n  line a\n  line b"]})  # control: 5 lines is idle
+        self.hand_world(reads={PREV: [base + extra.rsplit("\n", 1)[0]]})  # control: 8 lines is idle
         self.setUp_reset()
+        self.assert_hand_closes(self.out(self.hand()))
+
+    def test_handover_a_multi_row_status_line_of_five_rows_is_idle(self):
+        """The issue's report: a model/cost row, a warning row, a repo row, an ask-mode row and the permissions row."""
+        text = self.unknown_screen() + "\n  row four\n  row five"
+        self.assertEqual(screens_footer_len(text), 5)
+        self.hand_world(reads={PREV: [text]})
         self.assert_hand_closes(self.out(self.hand()))
 
     def test_handover_footer_words_of_a_selection_are_not_idle(self):
@@ -1668,6 +1686,132 @@ class OwnCase(unittest.TestCase):
             with self.subTest(word=word):
                 self.hand_world(reads={PREV: [self.unknown_screen() + "\n  " + word]})
                 self.assert_hand_refuses(self.out(self.hand()), "input box")
+
+    # the degraded input box: a read that lost the rules (a hidden terminal's buffer)
+
+    def agent_panes(self, *states):
+        """The default two-tab layout with PREV shown in one pane per entry of `states`, each pane's agent a Claude
+        agent in that state (no states: one pane, no agent)."""
+        ids = [PANE_PREV] + ["%s-%d" % (PANE_PREV, i) for i in range(1, len(states))]
+        listing = layout([[(PANE_OWN, OWN)], [(pid, PREV) for pid in ids]])
+        for p, state in zip(listing["tabs"][1]["panes"], states):
+            p["agent"] = {"id": "claude", "state": state}
+        return listing
+
+    def degraded_world(self, text=None, second=None, states=("idle",), **kw):
+        text = self.screen("finished-degraded-box.txt") if text is None else text
+        self.hand_world(reads={PREV: [text, text if second is None else second]}, panes=self.agent_panes(*states), **kw)
+
+    CAUSE = "input box rules missing from the read: the buffer may be stale; focus the pane and run again"
+
+    def test_degraded_box_issue_capture_is_closed_on_corroboration(self):
+        self.degraded_world()
+        block = self.assert_hand_closes_degraded(self.out(self.hand()))
+        self.assertIn("  prompt row: empty", block)
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["terminals", "read"]]), 2)
+
+    def assert_hand_closes_degraded(self, lines):
+        block = self.pred_lines(lines)
+        self.assertTrue(block[0].endswith(": finished"), block)
+        self.assertTrue([l for l in block if l.startswith("  by: hand-over") and "rules missing" in l], block)
+        self.assert_has_close(block)
+        return block
+
+    def assert_degraded_refuses(self, why):
+        block = self.assert_hand_refuses(self.out(self.hand()), self.CAUSE)
+        self.assertTrue([l for l in block if l.startswith("  hand-over:") and why in l], (why, block))
+        self.assertTrue(block[0].endswith(": other"), block)
+
+    def test_degraded_box_with_the_agent_working_is_other(self):
+        self.degraded_world(states=("working",))
+        self.assert_degraded_refuses("working")
+
+    def test_degraded_box_with_no_agent_state_is_other(self):
+        self.degraded_world(states=())
+        self.assert_degraded_refuses("agent")
+
+    def test_degraded_box_with_no_pane_showing_the_terminal_is_other(self):
+        text = self.screen("finished-degraded-box.txt")
+        self.hand_world(reads={PREV: [text, text]}, panes=layout([[(PANE_OWN, OWN)]]))
+        self.assert_degraded_refuses("state is unknown")
+
+    def test_degraded_box_with_one_of_two_panes_not_idle_is_other(self):
+        self.degraded_world(states=("idle", "working"))
+        self.assert_degraded_refuses("working")
+
+    def test_degraded_box_with_the_two_reads_differing_is_other(self):
+        text = self.screen("finished-degraded-box.txt")
+        self.degraded_world(second=text.replace("Crunched for 1m 28s", "Crunched for 1m 29s"))
+        self.assert_degraded_refuses("differ")
+
+    def test_degraded_box_with_a_changing_footer_alone_is_stable(self):
+        text = self.screen("finished-degraded-box.txt")
+        self.degraded_world(second=text.replace("questions: 5 acro s 4", "questions: 6 acro s 4"))
+        self.assert_hand_closes_degraded(self.out(self.hand()))
+
+    def test_degraded_box_without_a_done_line_is_other(self):
+        text = self.screen("finished-degraded-box.txt").replace("✻ Crunched for 1m 28s · done 7:14 AM", "")
+        self.degraded_world(text=text)
+        self.assert_degraded_refuses("done")
+
+    def test_degraded_box_with_a_done_line_without_a_time_is_other(self):
+        text = self.screen("finished-degraded-box.txt").replace(" · done 7:14 AM", "")
+        self.degraded_world(text=text)
+        self.assert_degraded_refuses("done")
+
+    def test_degraded_box_without_the_path_line_is_other(self):
+        text = self.screen("finished-degraded-box.txt").replace(self.cont, "/elsewhere/NOTES.md")
+        self.degraded_world(text=text)
+        self.assert_degraded_refuses("path")
+
+    def test_degraded_box_with_a_shell_footer_is_other(self):
+        text = self.screen("finished-degraded-box.txt").replace("← 1 agent", "1 shell still running")
+        self.degraded_world(text=text)
+        self.assert_degraded_refuses("shell")
+
+    def test_degraded_box_with_a_monitor_footer_is_other(self):
+        text = self.screen("finished-degraded-box.txt").replace("← 1 agent", "1 monitor running")
+        self.degraded_world(text=text)
+        self.assert_degraded_refuses("shell or a task")
+
+    def test_degraded_box_with_a_selection_footer_is_other(self):
+        text = self.screen("finished-degraded-box.txt").replace("← 1 agent", "Enter to select · ↑/↓ to navigate")
+        self.degraded_world(text=text)
+        self.assert_degraded_refuses("selection")
+
+    def test_degraded_box_with_typed_text_is_other(self):
+        text = self.screen("finished-degraded-box.txt").replace("❯\u00a0", "❯ half a message")
+        self.degraded_world(text=text)
+        self.assert_degraded_refuses("holds text")
+
+    def test_degraded_box_without_a_blank_line_around_the_row_is_other(self):
+        text = self.screen("finished-degraded-box.txt")
+        above = text.replace("Update installed · Restart to update\n\n❯", "Update installed · Restart to update\n❯")
+        below = text.replace("❯\u00a0\n\n", "❯\u00a0\n")
+        for variant in (above, below):
+            self.assertNotEqual(variant, text)
+            self.degraded_world(text=variant)
+            self.assert_degraded_refuses("blank line")
+
+    def test_degraded_box_with_one_rule_present_is_not_the_degraded_case(self):
+        """Only a screen with NO rule line at all is read as having lost them: with one present the ordinary tail
+        check judges it (and here fails)."""
+        rule = "─" * 60
+        text = self.screen("finished-degraded-box.txt").replace("❯\u00a0\n\n", "❯\u00a0\n" + rule + "\n")
+        self.degraded_world(text=text)
+        block = self.assert_hand_refuses(self.out(self.hand()), "input box")
+        self.assertFalse([l for l in block if self.CAUSE in l], block)
+
+    def test_degraded_box_on_a_running_screen_is_running(self):
+        text = self.screen("finished-degraded-box.txt") + "\n✻ Nesting… (6m 45s · ↓ 25.7k tokens)"
+        self.degraded_world(text=text)
+        block = self.pred_lines(self.out(self.hand()))
+        self.assertTrue(block[0].endswith(": running"), block)
+
+    def test_rules_missing_names_the_cause_when_nothing_accepts_it(self):
+        """The cause line ships whether or not the degraded box is accepted: a `❯` row and no rule at all."""
+        self.hand_world(reads={PREV: ["some text\n\n❯ typed", "some text\n\n❯ typed"]})
+        self.assert_hand_refuses(self.out(self.hand()), self.CAUSE)
 
     def test_handover_numbered_prompt_row_is_not_idle(self):
         text = self.unknown_screen().replace("❯ ", "❯ 1. Yes")

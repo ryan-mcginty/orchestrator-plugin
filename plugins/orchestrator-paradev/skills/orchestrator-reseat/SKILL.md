@@ -138,7 +138,10 @@ needs no `paradev-adapter` text for it:
    not), the address is `online` for your session id (`$CLAUDE_CODE_SESSION_ID`, or `--session`) and its `handover_since` (the
    time your token went online over the reseating) is under an hour ago,
    and its screen is not running and ends idle at the input box on two reads a few seconds apart; the text above the
-   box is ignored. An exit 4 or 5 predecessor is closed this way once you are online, which is what it was waiting
+   box is ignored. A read that lost the box's rules (a hidden terminal's buffer) still closes by `hand-over` when the pane listing
+   reports the predecessor's agent `idle`, two reads match, the continuation path and its `done` line are on the screen and
+   nothing in the footer names a shell, task or monitor; otherwise its `hand-over:` line says `input box rules missing from
+   the read`, and one run after the pane is focused may close it. An exit 4 or 5 predecessor is closed this way once you are online, which is what it was waiting
    for; a model-change re-seat by hand or a hand-written hand-over, with no `prev_terminal`, still needs the screen
    path. What neither path closes reads `other` (its `reason:` and `hand-over:` lines say why) and goes to your
    partner to close. Accepted risk: an owner who resumes the predecessor and leaves it idle at the prompt within the
