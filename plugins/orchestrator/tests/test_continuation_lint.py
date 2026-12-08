@@ -773,7 +773,7 @@ class ArchiveSectionTests(LintCase):
         text = self.hist()
         self.assertIn("### State\n", text)
         self.assertIn("### Next step\n", text)
-        self.assertNotIn("<!-- sections:", text)  # the default set leaves the block as it always was
+        self.assertNotIn("<!-- sections:", text)  # a default-set block carries no marker
         self.assertRegex(proc.stdout, r"archived State \(\d+ bytes\) and Next step \(\d+ bytes\) to ")
 
     def test_alternating_section_sets_each_read_unchanged(self):
@@ -788,6 +788,21 @@ class ArchiveSectionTests(LintCase):
         self.assertEqual(os.path.getsize(continuation.history_path(self.cont)), size)
         self.make(dead="Dead body TWO.")  # control: an edit to the named section appends again
         self.assertIn("archived Dead ends", self.archive("--section", "Dead ends").stdout)
+
+    def test_section_names_ignore_case_and_commas(self):
+        self.make()
+        with open(self.cont, encoding="utf-8") as fh:
+            self.write(fh.read().replace("## Traps", "## Traps, mechanisms"))
+        self.assertEqual(self.archive("--section", "Traps, mechanisms").returncode, 0)
+        self.assertIn("unchanged", self.archive("--section", "traps, mechanisms").stdout)
+        self.assertEqual(self.archive("--section", "state", "--section", "NEXT STEP").returncode, 0)
+        self.assertIn("unchanged", self.archive().stdout)  # the default pair spelled differently is the same set
+        self.assertEqual(self.hist().count("## Snapshot "), 2)  # one per distinct set
+
+    def test_archive_missing_default_section_exit_depends_on_input_kind(self):
+        self.write(over_budget({}).replace("## Next step", "## Gone"))
+        self.assertEqual(self.archive().returncode, 1)
+        self.assertEqual(self.archive("--section", "Next step").returncode, 2)
 
     def test_snapshot_function_returns_sizes_per_section(self):
         import datetime

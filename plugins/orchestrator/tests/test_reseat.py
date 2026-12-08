@@ -369,7 +369,7 @@ class HandOverTests(ReseatCase):
         proc = self.reseat("--no-background-tasks", env=self.env(STUB_SUCCESSOR="1", STUB_BANNER="1"))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.addr()["state"], "online")
-        # A passing gate still shows the sizes: the successor prunes at its first boundary, and only sees it if told.
+        # A passing gate shows the predecessor the sizes; the successor reads them by running the lint after boot.
         self.assertIn("orch-reseat: WARN section State is", proc.stderr)
         self.assertIn("orch-reseat: WARN the file is", proc.stderr)
 

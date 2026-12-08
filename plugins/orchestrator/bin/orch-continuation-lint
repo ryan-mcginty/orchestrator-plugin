@@ -76,7 +76,7 @@ def main(argv):
         try:
             hist, status, sizes = continuation.snapshot(
                 args.path, args.by, datetime.datetime.now(datetime.timezone.utc),
-                sections=tuple(args.section) or continuation.SNAPSHOT_DEFAULT)
+                sections=tuple(args.section) if args.section else None)
         except continuation.UnknownSection as err:
             parser.error(str(err))
         except continuation.SnapshotError as err:
@@ -86,8 +86,7 @@ def main(argv):
             print("unchanged since the last snapshot: %s" % os.path.abspath(hist))
             return 0
         hist = os.path.abspath(hist)  # a successor reads the line from another directory
-        parts = ["%s (%d bytes)" % pair for pair in sizes]
-        print("archived %s to %s" % (parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1], hist))
+        print("archived %s to %s" % (continuation.archived_summary(sizes), hist))
         print("keep in State: Past stretches: %s (read on demand, not at boot)" % hist)
         return 0
     try:

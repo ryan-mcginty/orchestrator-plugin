@@ -160,8 +160,9 @@ conversation is the transcript of the session `orch-boot`'s `previous:` line nam
 you report the close. Read it only through a subagent or one filter command that prints the last assistant texts
 matching a word, never a `Read` of the file: it runs to hundreds of KB.
 
-If the lint WARNs on size for the continuation you booted from, prune it at your first boundary after boot, while the
-window is empty (`context-continuation` § Clear and resume).
+Run `orch-continuation-lint --kind orchestrator <your continuation>` once after boot: the launch prompt does not carry
+the predecessor's size WARN. If it WARNs on size, prune at your first boundary, while the window is empty
+(`context-continuation` § Clear and resume).
 
 ## The bound
 
