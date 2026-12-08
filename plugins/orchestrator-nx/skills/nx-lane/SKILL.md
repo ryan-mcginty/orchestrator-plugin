@@ -164,8 +164,7 @@ write it for both.
   setting itself.
 
 **A manual `orch-nx-lane busy` or `wait` does not read the setting.** The hook reads it from its own environment; a
-plugin's options are not reliably exported to a `bin/` command run by the Bash tool (`docs/platform-notes.md`, § userConfig
-delivery). Pass the same text yourself: `orch-nx-lane busy --exclude-regex '<the pattern>'`. `orch-nx-lane run` always
+plugin's options are not reliably exported to a `bin/` command run by the Bash tool (`docs/platform-notes.md` § userConfig delivery). Pass the same text yourself: `orch-nx-lane busy --exclude-regex '<the pattern>'`. `orch-nx-lane run` always
 queues, ignored target or not.
 
 Known limits:
