@@ -2,6 +2,15 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.7.0 (2026-12-08)
+
+### Features
+
+- let the repo profile choose which re-check follows a rebase ([fc0d170](https://github.com/ryan-mcginty/orchestrator-plugin/commit/fc0d170f26de921a2e00fcdca6744a7f5099c842))
+- budget a continuation's whole size and keep evidence answers on disk ([209d7f2](https://github.com/ryan-mcginty/orchestrator-plugin/commit/209d7f24d8da132f2b69e63bd7173f40d4b158a4))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.6.3...v1.7.0
+
 ## 1.6.3 (2026-12-08)
 
 ### Fixes
