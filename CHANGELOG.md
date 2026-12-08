@@ -2,6 +2,21 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.6.0 (2026-12-08)
+
+### Features
+
+- nx_wait_ignore, a setting for light commands that skip the Nx lane wait ([03e265b](https://github.com/ryan-mcginty/orchestrator-plugin/commit/03e265bd89e7fe8ac68ebfcfa41fbe5815a78333))
+
+### Fixes
+
+- treat a seat without scratchpad_dir as unknown, not headless; flag a possibly stale orchestrator name after /clear ([d88bfcb](https://github.com/ryan-mcginty/orchestrator-plugin/commit/d88bfcba34be257f00c086998c589c35719ddf52))
+- store a hash of the fencing token in the address file, never the token ([d319133](https://github.com/ryan-mcginty/orchestrator-plugin/commit/d319133030190740f8a114b0e1273f735931ee13))
+- route a question the footer cannot show by the form, not disk ([43935a4](https://github.com/ryan-mcginty/orchestrator-plugin/commit/43935a4351366968a20d33a26924631491bc195b))
+- close an idle predecessor whose screen read lost the input box's rules ([f0f08ca](https://github.com/ryan-mcginty/orchestrator-plugin/commit/f0f08cad010b576700324dddf465d0518831037e))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.5.2...v1.6.0
+
 ## 1.5.2 (2026-12-08)
 
 ### Fixes
