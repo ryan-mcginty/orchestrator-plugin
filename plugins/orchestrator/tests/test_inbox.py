@@ -20,6 +20,8 @@ CLI = os.path.join(PLUGIN, "bin", "orch-inbox")
 LIB = os.path.join(PLUGIN, "lib")
 sys.path.insert(0, LIB)
 
+from orchlib import address
+
 EXIT_REFUSED = 3
 EXIT_BOUND = 2
 
@@ -211,7 +213,7 @@ class AddressTests(InboxCase):
         self.go_online("t1", 0)
         fields = self.address_fields()
         self.assertEqual(self.read_address().splitlines()[:2], ["orch-01", "state: online"])
-        self.assertEqual((fields["token"], fields["epoch"]), ("t1", "1"))
+        self.assertEqual((fields["token"], fields["epoch"]), (address.token_hash("t1"), "1"))
         before = self.read_address()
         # Stale expected epoch: refused, file byte-identical.
         self.go_online("t2", 0, name="orch-02", expect=EXIT_REFUSED)
@@ -515,7 +517,7 @@ class ClaimTests(InboxCase):
         # Positive control: claims really interleaved with the walk, so the lock had something to order.
         self.assertGreater(len({k for k, _ in wins}), 5, sorted({k for k, _ in wins}))
         self.assertEqual(self.address_fields()["epoch"], "10")
-        self.assertEqual(self.address_fields()["token"], "tok-10")
+        self.assertEqual(self.address_fields()["token"], address.token_hash("tok-10"))
 
     def test_done_refuses_an_older_epochs_claim_until_reclaimed(self):
         # A `reconcile` row is claimed into the current epoch before it is marked done, as the skill says.
@@ -553,7 +555,7 @@ class ReviewFixTests(InboxCase):
         self.assertIn("new token", proc.stderr)
         self.assertEqual(self.read_address(), before)
         self.go_online("t2", 1, name="orch-02")  # positive control: a new token goes online at the next epoch
-        self.assertEqual((self.address_fields()["token"], self.address_fields()["epoch"]), ("t2", "2"))
+        self.assertEqual((self.address_fields()["token"], self.address_fields()["epoch"]), (address.token_hash("t2"), "2"))
         # The holder's own online -> online set is unaffected.
         self.address_cli("set", "--token", "t2", "--epoch", "2", "--state", "online", expect=0)
 

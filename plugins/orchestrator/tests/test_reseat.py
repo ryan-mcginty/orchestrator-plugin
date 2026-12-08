@@ -4,6 +4,7 @@
 CLI prints, and (when asked) starts a fake successor that goes online in the address file a moment later, the way a
 real successor boots on its own. `orch-inbox` and `orch-continuation-lint` are the real core commands.
 """
+import hashlib
 import json
 import os
 import shutil
@@ -13,6 +14,12 @@ import tempfile
 import textwrap
 import time
 import unittest
+
+
+def stored(token):
+    """What the address file's `token:` line holds for `token`."""
+    return "sha256:" + hashlib.sha256(token.encode("utf-8")).hexdigest()
+
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.dirname(HERE)
@@ -334,7 +341,7 @@ class HandOverTests(ReseatCase):
         self.assertEqual(seen["bound_minutes"], "20")
         # The successor holds the address now.
         addr = self.addr()
-        self.assertEqual((addr["state"], addr["token"], addr["epoch"]), ("online", "successor-token", "2"))
+        self.assertEqual((addr["state"], addr["token"], addr["epoch"]), ("online", stored("successor-token"), "2"))
         calls = self.calls()
         self.assertEqual([c[:2] for c in calls], [["agents", "create"], ["terminals", "wait"]])
         create = calls[0]
@@ -367,7 +374,7 @@ class HandOverTests(ReseatCase):
         proc = self.reseat("--no-background-tasks", env=self.env(STUB_SUCCESSOR="0", STUB_BANNER="0"))
         self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
         addr = self.addr()
-        self.assertEqual((addr["state"], addr["token"], addr["epoch"]), ("reseating", "old-token", "1"))
+        self.assertEqual((addr["state"], addr["token"], addr["epoch"]), ("reseating", stored("old-token"), "1"))
         self.assertIn("no Claude Code banner", proc.stderr)  # the banner check failed, not only the epoch wait
         self.assertIn("term-successor", proc.stderr)  # the partner needs the terminal to look at
         self.assertEqual([c[:2] for c in self.calls()], [["agents", "create"], ["terminals", "wait"]])
@@ -377,13 +384,13 @@ class HandOverTests(ReseatCase):
                            env=self.env(STUB_SUCCESSOR="0", STUB_BANNER="1"))
         self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
         addr = self.addr()
-        self.assertEqual((addr["state"], addr["token"]), ("reseating", "old-token"))
+        self.assertEqual((addr["state"], addr["token"]), ("reseating", stored("old-token")))
 
     def test_launch_failure_leaves_reseating(self):
         proc = self.reseat("--no-background-tasks", env=self.env(STUB_CREATE="fail", STUB_BANNER="1"))
         self.assertEqual(proc.returncode, EXIT_LAUNCH, proc.stderr)
         addr = self.addr()
-        self.assertEqual((addr["state"], addr["token"]), ("reseating", "old-token"))
+        self.assertEqual((addr["state"], addr["token"]), ("reseating", stored("old-token")))
         self.assertEqual([c[:2] for c in self.calls()], [["agents", "create"]])
 
     def test_a_missing_command_is_caught_before_anything_is_written(self):
@@ -411,7 +418,7 @@ class HandOverTests(ReseatCase):
         self.assertEqual(proc.returncode, EXIT_LAUNCH, proc.stderr)
         self.assertIn("`reseating` stands", proc.stderr)
         addr = self.addr()
-        self.assertEqual((addr["state"], addr["token"]), ("reseating", "old-token"))
+        self.assertEqual((addr["state"], addr["token"]), ("reseating", stored("old-token")))
 
     def test_a_bad_poll_interval_is_refused_before_reseating_is_written(self):
         # ORCH_RESEAT_POLL was parsed after the write, so a typo left `reseating` standing behind a traceback.
@@ -437,7 +444,7 @@ class HandOverTests(ReseatCase):
         self.assertIn("timed out", proc.stderr)
         self.assertIn("`reseating` stands", proc.stderr)
         addr = self.addr()
-        self.assertEqual((addr["state"], addr["token"]), ("reseating", "old-token"))
+        self.assertEqual((addr["state"], addr["token"]), ("reseating", stored("old-token")))
         self.assertEqual([c[:2] for c in self.calls()], [["agents", "create"]])
 
     def test_a_timeout_that_is_not_positive_or_is_too_large_is_bad_input(self):

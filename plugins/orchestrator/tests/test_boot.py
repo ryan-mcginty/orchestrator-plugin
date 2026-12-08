@@ -247,7 +247,7 @@ class BootCase(unittest.TestCase):
         addr = address.read(self.dir)
         self.assertEqual(addr["name"], "racer-1a")
         self.assertEqual(addr["epoch"], 2)
-        self.assertEqual(addr["token"], "racer" + "0" * 27)
+        self.assertEqual(addr["token"], address.token_hash("racer" + "0" * 27))
 
     def test_bad_input_writes_nothing(self):
         base = [sys.executable, BOOT]
