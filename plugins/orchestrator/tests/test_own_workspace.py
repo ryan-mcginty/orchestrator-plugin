@@ -1951,7 +1951,7 @@ class OwnCase(unittest.TestCase):
         self.assert_has_close(block)
 
     def test_usage_credits_real_on_the_strict_screen_path_is_finished(self):
-        """U71 shape 2: the right-aligned status line is skipped like a notice, so the strict path (no hand-over)
+        """Shape 2 of a finished predecessor read as `other`: the right-aligned status line is skipped like a notice, so the strict path (no hand-over)
         reads the finished predecessor as `finished`."""
         # the capture's done time moved into the test address's window; the five-minute rule is judged elsewhere
         self.assert_finished_text(self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM"))
@@ -1969,6 +1969,23 @@ class OwnCase(unittest.TestCase):
         self.assertNotEqual(flush, real)
         self.assert_other_text(flush)  # not right-aligned: the line is the agent's own text
 
+    def test_usage_credits_and_notice_lines_are_accepted_in_either_order(self):
+        """The two status lines each appear at most once, in either order, above the rule."""
+        real = self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM")
+        notice = self.screen("finished-update-notice.txt")
+        notice_line = re.search(r"\n([^\n─❯]*Update installed[^\n]*)\n", notice).group(1)
+        credits = re.search(r"\n( +Now using usage credits)\n", real).group(1)
+        self.assert_finished_text(real.replace(credits, notice_line + "\n" + credits, 1))
+        self.assert_finished_text(real.replace(credits, credits + "\n" + notice_line, 1))
+        self.assert_other_text(real.replace(credits, notice_line + "\n" + notice_line + "\n" + credits, 1))
+
+    def test_usage_credits_line_after_a_recap_block_is_finished(self):
+        """The recap block ends at the usage-credits line (it is not read as a wrap line of the recap)."""
+        real = self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM")
+        recap = self.screen("finished-recap-notices.txt")
+        recap_line = re.search(r"\n(※ recap:[^\n]*)\n", recap).group(1)
+        self.assert_finished_text(real.replace("done 6:39 AM\n", "done 6:39 AM\n\n" + recap_line + "\n", 1))
+
     def test_two_usage_credits_lines_stay_other(self):
         """Control: the line is accepted once, like the notice; a second copy is an unrecognised line."""
         real = self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM")
@@ -1976,7 +1993,7 @@ class OwnCase(unittest.TestCase):
         self.assert_other_text(real.replace(line + "\n", line + "\n" + line + "\n", 1))
 
     def test_tasks_hint_footer_without_a_count_is_finished(self):
-        """U71 shape 1: a footer line that is exactly the `/tasks to see subagents` hint names nothing running."""
+        """Shape 1 of a finished predecessor read as `other`: a footer line that is exactly the `/tasks to see subagents` hint names nothing running."""
         text = self.screen("finished.txt").rstrip("\n") + "\n  /tasks to see subagents\n"
         self.assertIn("/tasks to see subagents", text)
         self.assert_finished_text(text)

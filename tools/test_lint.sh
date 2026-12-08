@@ -185,6 +185,12 @@ run_lint "$TB2" "$NONE" "$NONE"
 expect "two stray files are counted" 1 '^lint: FAIL \(.*stray backup files 2.*\)$'
 [ "$(grep -c '^stray backup file: ' "$OUT")" = 2 ] && PASSED=$((PASSED + 1)) || { FAILED=$((FAILED + 1)); echo "FAIL: each stray file is not on its own line"; }
 
+# a non-ASCII name is listed as is (git's default would quote it and hide the suffix behind a closing quote)
+TB4=$(mk_tree stray-utf8)
+plant "$TB4" "tools/caf$(printf '\303\251').md-E" "x\n"
+run_lint "$TB4" "$NONE" "$NONE"
+expect "a stray file with a non-ASCII name FAILs" 1 '^lint: FAIL \(.*stray backup file 1.*\)$'
+
 # near misses and untracked files pass: only a tracked file whose NAME ends in a listed suffix is a stray
 TB3=$(mk_tree stray-near)
 plant "$TB3" tools/notes.bak.md "x\n"

@@ -89,7 +89,7 @@ fi
 
 # 1b. stray backup files: a tracked name ending -E or -e (what BSD `sed -i -E` leaves on macOS), ~, .bak, .orig or .rej.
 # Always checked; it needs neither tool. Only tracked files count: an untracked backup is not in the PR.
-git ls-files > "$WORK/all.txt" 2> "$WORK/all.err" || die "file list: $(head -n 1 "$WORK/all.err")"
+git -c core.quotePath=false ls-files > "$WORK/all.txt" 2> "$WORK/all.err" || die "file list: $(head -n 1 "$WORK/all.err")"
 grep -E -- '(-E|-e|~|\.bak|\.orig|\.rej)$' "$WORK/all.txt" | sed 's/^/stray backup file: /' > "$WORK/stray.txt"
 STRAYN=$(grep -c . "$WORK/stray.txt")
 if [ "$STRAYN" -gt 0 ]; then

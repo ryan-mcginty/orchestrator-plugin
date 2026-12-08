@@ -12,11 +12,15 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
     [ONE feedback-survey block: `⏺ How is Claude doing this session?[ (optional)]` and, on the next line, its
      `<digit>: <Word>` options]                                            <- Claude Code's survey, one capture
     <blank lines>
-    [ONE notice line, the last non-blank line before the rule]             <- right-aligned harness notices
+    [ONE notice line and ONE usage-credits line, either order, the last non-blank lines before the rule]
+                                              <- right-aligned harness notices; the usage-credits line is the exact
+                                                 `Now using usage credits` after at least 20 spaces (a narrower pane
+                                                 reads `other`)
     <rule line>
     ❯<prompt text, possibly empty>
     <rule line>
-    <footer lines, none naming a shell, a task or `to manage`>
+    <footer lines, none naming a shell, a task or `to manage`; a line that is exactly `/tasks to see subagents`, with
+     no count, is not counted: it is the ruling of the orchestrator's owner, backed by one report, not a capture>
 
 Between the path and the rule, in that order only, nothing else is accepted. A notice line is any ` · `-joined
 sequence of these whole segments, each at most once, in any order, with leading whitespace: `new task? /clear to save
@@ -244,8 +248,8 @@ def prompt_text(lines):
 
 
 def skip_survey_and_notice(lines, i, end):
-    """The index after the optional feedback-survey pair and the optional notice line that may follow the done line
-    (and a recap block), with the blank lines around them; `classify` and `done_line_reason` share it, so the strict and
+    """The index after the optional feedback-survey pair and the optional notice line and usage-credits line (each at
+    most once, in either order) that may follow the done line (and a recap block), with the blank lines around them; `classify` and `done_line_reason` share it, so the strict and
     the degraded path accept the same tail."""
     if i + 1 < end and SURVEY_QUESTION.match(lines[i]) and SURVEY_OPTIONS.match(lines[i + 1]):
         i += 2
@@ -266,8 +270,8 @@ def skip_survey_and_notice(lines, i, end):
 def done_line_reason(lines, paths, end):
     """None when the screen above line `end` (the `❯` row) ties the turn to the hand-over as `classify` does: the
     continuation path on a line, directly after it (blank lines apart) a `✻ <word> for <duration> · done <time>`
-    line, and between that line and `end` nothing but blank lines, one feedback-survey pair and one notice line (the
-    strict path's two other accepted lines; a recap block is not accepted here, so a screen with one reads `other`).
+    line, and between that line and `end` nothing but blank lines, one feedback-survey pair, one notice line and one
+    usage-credits line (the strict path's other accepted lines; a recap block is not accepted here, so a screen with one reads `other`).
     Anything else there, such as a later turn, is a reason. The done time is not judged against the hand-over window
     (the hand-over path never does)."""
     p = path_line(lines[:end], paths)
