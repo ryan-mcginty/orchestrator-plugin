@@ -259,7 +259,7 @@ def reseat(args):
 
 
 def validate(args):
-    """The checks `main` made before `reseat`, kept beside it so the command holds parsing only."""
+    """The checks that run before `reseat`: here in `lib/`, so the command holds only the argument parsing."""
     if args.bound_minutes is not None and args.bound_minutes <= 0:
         raise Stop(EXIT_BAD, "--bound-minutes must be a positive integer")
     for timeout in (args.banner_timeout, args.online_timeout, args.launch_timeout):

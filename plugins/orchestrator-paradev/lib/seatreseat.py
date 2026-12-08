@@ -47,7 +47,7 @@ NO_SUCCESSOR = "-"
 
 def say(message):
     """A progress line: stderr, unbuffered, so a run cut off mid-way has said how far it got."""
-    sys.stderr.write("orch-seat-reseat: %s\n" % message)
+    sys.stderr.write("orch-seat-reseat: %s\n" % " ".join(str(message).splitlines()))
     sys.stderr.flush()
 
 
@@ -84,6 +84,7 @@ class Ctx(object):
         self.successor = None
         self.old_dispatched = None
         self.pane = None  # the pane showing the predecessor, resolved right before the pre-close read
+        self.closed = False  # the predecessor is closed: past that, a failure is a follow-up (exit 7)
 
     def call(self, cmd, timeout=CALL_TIMEOUT, failed=EXIT_REFUSED):
         return launcher.run(cmd, timeout=timeout, failed=failed)
@@ -138,12 +139,16 @@ def preflight(ctx):
     missing = [name for name in COMMANDS if shutil.which(name) is None]
     if missing:
         raise Stop(EXIT_BAD, "command not found on PATH: %s. Nothing was done" % ", ".join(missing))
+
+
+def load_row(ctx):
+    """The seat's row, read once the lock is held, so a run that waited on another sees the row that run left."""
     ctx.row = seat_row(ctx)
     ctx.workspace = ctx.row.get("workspace")
     ctx.predecessor = ctx.row.get("terminal")
     if not ctx.workspace or not ctx.predecessor:
         raise Stop(EXIT_BAD, "seat %s has no %s on its roster row: nothing to re-seat" % (
-            opts.seat, "workspace=" if not ctx.workspace else "terminal="))
+            ctx.opts.seat, "workspace=" if not ctx.workspace else "terminal="))
 
 
 def seat_row(ctx):
@@ -170,7 +175,10 @@ def take_lock(ctx):
     doubled order, a retry after a cut-off call) refuses instead of launching a second successor. The kernel drops
     the lock when the process ends, so a killed run leaves none behind. Returns the open file (keep it open)."""
     path = os.path.join(ctx.records, ".seat-reseat-%s.lock" % ctx.opts.seat)
-    fh = open(path, "a+")
+    try:
+        fh = open(path, "a+")
+    except OSError as exc:
+        raise Stop(EXIT_REFUSED, "cannot open the lock %s: %s. Nothing was launched" % (path, exc))
     try:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -364,9 +372,9 @@ def close_failed_launch(ctx, why):
     """Close the launch this run started (its id is `agents create`'s own) and exit 4; the predecessor is untouched."""
     try:
         pane = pane_of(ctx, ctx.successor)
-        closed = close_terminal(ctx, ctx.successor, pane)
-    except Stop as stop:
-        closed = str(stop)
+    except Stop:
+        pane = None  # no pane listing: `terminals close` still ends it
+    closed = close_terminal(ctx, ctx.successor, pane)
     restore_dispatched(ctx)
     if closed is None:
         ctx.roster_set("successor=-")
@@ -545,9 +553,14 @@ def cleanup_panes(ctx, closed_pane):
 # ---------------------------------------------------------------- show and roster (exit 7)
 
 def show(ctx, listing):
+    """Focus the successor's pane, opening one when none shows it. `listing` is the re-list after the close, or None
+    when it failed: then this lists the panes itself, so a pane that already shows the successor is not doubled."""
     focus = None
-    pane = (paradevws.panes_of(listing).get(ctx.successor) or [None])[0]
     try:
+        if listing is None:
+            listing = paradevws.json_of(["superset", "panes", "list", "--workspace", ctx.workspace, "--json"],
+                                        "superset panes list")
+        pane = (paradevws.panes_of(listing).get(ctx.successor) or [None])[0]
         if pane is None:
             out = paradevws.json_of(["superset", "panes", "new-tab", "--workspace", ctx.workspace, "--terminal",
                                      ctx.successor, "--json"], "superset panes new-tab")
@@ -559,20 +572,19 @@ def show(ctx, listing):
         if proc.returncode != 0:
             raise Stop(EXIT_FOLLOWUP, "panes focus failed: %s" % ((proc.stderr or "").strip() or proc.returncode))
     except Stop as stop:
-        finish = quoted(ctx.roster_cmd("terminal=%s" % ctx.successor, "model=%s" % ctx.opts.model, "successor=-",
-                                       "session=pending"))
-        raise Stop(EXIT_FOLLOWUP, "re-seated %s on %s, but showing it failed (%s): show it as references/create.md "
-                                  "§ Make a session visible says%s, then run %s" % (
-                                      ctx.opts.seat, ctx.successor, stop,
-                                      " (%s)" % quoted(focus) if focus else "", finish))
+        return "showing it failed (%s): show it as references/create.md § Make a session visible says%s" % (
+            stop, " (%s)" % quoted(focus) if focus else "")
     verdict("shown: pane %s focused" % pane)
+    return None
 
 
 def record(ctx):
+    """Point the row at the successor; None, or what to run by hand. It runs before `show`: the row is the record
+    every other command reads, and it does not depend on a pane."""
     fields = ("terminal=%s" % ctx.successor, "model=%s" % ctx.opts.model, "successor=-", "session=pending")
     if not ctx.roster_set(*fields):
-        raise Stop(EXIT_FOLLOWUP, "re-seated %s on %s, but the roster write failed: run %s" % (
-            ctx.opts.seat, ctx.successor, quoted(ctx.roster_cmd(*fields))))
+        return "the roster write failed: run %s" % quoted(ctx.roster_cmd(*fields))
+    return None
 
 
 # ---------------------------------------------------------------- the run
@@ -614,13 +626,32 @@ def run(opts, read=None):
                 raise Stop(EXIT_REFUSED, "reading %s: %s" % (tid, stop))
     lock = None if opts.dry_run else take_lock(ctx)
     try:
+        load_row(ctx)
         gated, warns, check_line = gate(ctx, read)
         if opts.dry_run:
             return dry_run(ctx, gated, warns, check_line)
         return reseat(ctx, gated, warns, check_line, read)
+    except Stop:
+        raise
+    except Exception as exc:  # the last resort: the exit code and its line must still say what is live
+        unexpected(ctx, "%s: %s" % (type(exc).__name__, exc))
     finally:
         if lock is not None:
             lock.close()
+
+
+def unexpected(ctx, what):
+    """A failure no phase handled becomes the exit its phase leaves: nothing launched (3), both sessions live (6, with
+    both close commands), or the predecessor already closed (7)."""
+    if ctx.successor is None:
+        raise Stop(EXIT_REFUSED, "an unexpected failure before the launch (%s); nothing was launched" % what)
+    if not ctx.closed:
+        not_closed(ctx, "an unexpected failure stopped the run (%s)" % what)
+    raise Stop(EXIT_FOLLOWUP, "re-seated %s on %s, then an unexpected failure (%s): finish with %s and show it as "
+                              "references/create.md § Make a session visible says" % (
+                                  ctx.opts.seat, ctx.successor, what,
+                                  quoted(ctx.roster_cmd("terminal=%s" % ctx.successor, "model=%s" % ctx.opts.model,
+                                                        "successor=-", "session=pending"))))
 
 
 def reseat(ctx, gated, warns, check_line, read):
@@ -667,23 +698,28 @@ def reseat(ctx, gated, warns, check_line, read):
 
     # Close the predecessor only when the gate's judgement still holds on a fresh read.
     now = pre_close(ctx, gated, read)
-    saved = save_row(ctx, now)
+    try:
+        saved = save_row(ctx, now)
+    except OSError as exc:
+        not_closed(ctx, "its prompt row could not be saved before the close (%s)" % exc)
     if saved:
         verdict("prompt row saved: %s" % saved)
     why = close_terminal(ctx, ctx.predecessor, ctx.pane)
     if why:
         not_closed(ctx, "the close failed: %s" % why)
+    ctx.closed = True
     verdict("closed: %s (%s)%s" % (ctx.predecessor, "pane %s" % ctx.pane if ctx.pane else "terminal close",
                                    "; prompt row %s" % json.dumps(trimmed(now.row, ROW_TEXT_MAX), ensure_ascii=False)
                                    if now.row else ""))
     try:
         listing = cleanup_panes(ctx, ctx.pane)
     except Stop as stop:
-        listing = {}
+        listing = None
         say("the pane re-list after the close failed (%s); re-list by hand" % stop)
 
-    show(ctx, listing)
-    record(ctx)
+    left = [why for why in (record(ctx), show(ctx, listing)) if why]
+    if left:
+        raise Stop(EXIT_FOLLOWUP, "re-seated %s on %s, but %s" % (opts.seat, ctx.successor, "; and ".join(left)))
     verdict("re-seated: %s on %s (%s), continuation %s; session name unknown until its first report" % (
         opts.seat, ctx.successor, opts.model, ctx.continuation))
     return 0

@@ -18,7 +18,7 @@ stopping at the first refusal:
      queued message, the idle input box (rules missing: focus the pane and run again), the last turn's done line
      with only the harness's own lines after it, the continuation path directly above that line (or --accept-turn),
      and the two reads the same.
-  3. Writes `dispatched=now` on the row (the old value is written back on exits 4 and 5).
+  3. Writes `dispatched=now` on the row (the old value, when the row had one, is written back on exits 4 and 5).
   4. Launches `superset agents create --prompt "Read <continuation> and follow it."` and writes `successor=<id>
      reseat_started=<UTC>` on the row before waiting on anything.
   5. Reads back: the Claude Code banner, then the prompt landing (a running turn, or the path above the input box).
@@ -26,8 +26,8 @@ stopping at the first refusal:
      judgement must still hold, on the same turn and the same prompt row. A prompt row with text, or a turn accepted
      by --accept-turn, is saved to `<records>/seat-reseat/<seat>-<UTC>-prompt-row.txt` first. Then closes it through
      its pane (else `terminals close`) and re-lists: a second pane on it is closed, any other dead pane is printed.
-  7. Shows the successor (focus its pane, else `panes new-tab` then focus).
-  8. Writes `terminal=<successor> model=<m> successor=- session=pending` on the row.
+  7. Writes `terminal=<successor> model=<m> successor=- session=pending` on the row.
+  8. Shows the successor (focus its pane, else `panes new-tab` then focus).
 
 --accept-turn "<why>" is the orchestrator's assertion, after reading the screen, that the seat's last turn is its stop
 though it did not end on the continuation path; the reason is printed on the `gate:` line and saved. It never passes a

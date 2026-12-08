@@ -146,6 +146,10 @@ STUB = textwrap.dedent(r'''
     if op == "panes close":
         if fails(op):
             fail(op)
+        watch = os.environ.get("STUB_WATCH_DIR")
+        if watch:  # what a test needs to have been written before the close
+            with open(os.path.join(d, "close-saw.json"), "w") as fh:
+                json.dump(sorted(os.listdir(watch)) if os.path.isdir(watch) else None, fh)
         layout = load("panes.json")
         gone = None
         for tab, pane in list(panes_in(layout)):
@@ -561,7 +565,8 @@ class GateTests(SeatReseatCase):
                             "terminal=%s" % SUCC)
 
     def test_gate_order(self):
-        """Lock, token, the flag, lint, fence, first read, model probe, second read; nothing after on a refusal."""
+        """The superset calls and the model check in order: fence, first read, model probe, second read; nothing
+        after a refusal at the second read."""
         self.world(pred=[self.screen("finished.txt"), self.screen_raw("running.txt")])
         proc = self.run_cmd()
         self.assert_refused(proc, EXIT_REFUSED, "second read")
@@ -588,8 +593,8 @@ class RunTests(SeatReseatCase):
         self.assertEqual(self.ops(), [
             "terminals list", "terminals read pred", "terminals read pred", "roster dispatched", "agents create",
             "roster successor reseat_started", "terminals wait succ", "terminals read succ", "panes list",
-            "terminals read pred", "panes close", "terminals list", "panes list", "terminals list", "panes new-tab succ",
-            "panes focus", "roster terminal model successor session"])
+            "terminals read pred", "panes close", "terminals list", "panes list", "terminals list",
+            "roster terminal model successor session", "panes new-tab succ", "panes focus"])
         out = proc.stdout.splitlines()
         self.assertEqual(out[0], "gate: ok (prompt row empty; the last turn ended on the continuation path; two reads "
                                  "match)")
@@ -673,8 +678,30 @@ class RunTests(SeatReseatCase):
         row = self.row()
         self.assertEqual((row["terminal"], row["successor"], row["prev_terminal"]), (PRED, SUCC, PRED))
 
-    def test_row_text_appears_after_gate_exit_6(self):
-        self.test_prompt_changed_before_close_keeps_both()
+    def test_row_text_cleared_after_gate_exit_6(self):
+        self.world(pred=[self.screen("finished-prompt-text.txt"), self.screen("finished-prompt-text.txt"),
+                         self.screen("finished.txt")])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stderr)
+        self.assertIn('from "/orch-questions" to ""', proc.stderr)
+        self.assertNotIn("panes close", self.ops())
+
+    def test_prompt_row_save_failure_exit_6(self):
+        with open(os.path.join(self.records, "seat-reseat"), "w") as fh:
+            fh.write("a file where the folder goes\n")
+        self.world(pred=[self.screen("finished-prompt-text.txt")])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stderr)
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertIn("could not be saved", proc.stderr)
+        self.assertIn("terminals close --workspace %s --local --terminal %s" % (WS, SUCC), proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertNotIn("panes close", self.ops())
+
+    def test_lock_that_cannot_open_refuses(self):
+        os.mkdir(os.path.join(self.records, ".seat-reseat-%s.lock" % SEAT))
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, "cannot open the lock")
 
     def test_new_turn_after_gate_exit_6(self):
         later = self.screen("finished.txt").replace(
@@ -710,7 +737,7 @@ class RunTests(SeatReseatCase):
 
     def test_prompt_row_saved_before_close(self):
         self.world(pred=[self.screen("finished-prompt-text.txt")])
-        proc = self.run_cmd()
+        proc = self.run_cmd(env={"STUB_WATCH_DIR": os.path.join(self.records, "seat-reseat")})
         self.assertEqual(proc.returncode, 0, proc.stderr)
         saved = [l for l in proc.stdout.splitlines() if l.startswith("prompt row saved: ")]
         self.assertEqual(len(saved), 1, proc.stdout)
@@ -721,6 +748,8 @@ class RunTests(SeatReseatCase):
         self.assertIn('closed: %s (pane %s); prompt row "/orch-questions"' % (PRED, PANE_PRED), proc.stdout)
         out = proc.stdout.splitlines()
         self.assertLess(out.index(saved[0]), [i for i, l in enumerate(out) if l.startswith("closed:")][0])
+        with open(os.path.join(self.stub, "close-saw.json")) as fh:
+            self.assertEqual(json.load(fh), [os.path.basename(path)])  # on disk when `panes close` ran
 
     def test_empty_row_on_path_saves_nothing(self):
         proc = self.run_cmd()
@@ -777,8 +806,8 @@ class RunTests(SeatReseatCase):
         proc = self.run_cmd(env={"STUB_FAIL": "panes focus"})
         self.assertEqual(proc.returncode, EXIT_FOLLOWUP, proc.stderr)
         self.assertIn("panes focus", proc.stderr)
-        self.assertIn("terminal=%s" % SUCC, proc.stderr)
         self.assertIn("closed: %s" % PRED, proc.stdout)
+        self.assertEqual((self.row()["terminal"], self.row()["successor"]), (SUCC, "-"))  # the row is written first
 
     def test_roster_failure_exit_7(self):
         proc = self.run_cmd(env={"STUB_ROSTER_FAIL": "terminal"})
