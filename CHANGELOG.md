@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.7.1 (2026-12-08)
+
+### Fixes
+
+- check the paradev CLI login in orch-prereqs and add orch-notify scope --write ([e39aa0f](https://github.com/ryan-mcginty/orchestrator-plugin/commit/e39aa0ff66d64f89385e52e6d8d3b23975613510))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.7.0...v1.7.1
+
 ## 1.7.0 (2026-12-08)
 
 ### Features
