@@ -1201,6 +1201,21 @@ class OutsideRootTests(NextStepCase):
         self.assertEqual(questions.how(self.records, False, 2, env=self.env)[0], "disk")
         self.assertEqual(questions.how(self.records, True, 2, env=self.env)[0], "disk+notify")
         self.assertEqual(questions.how(self.records, True, 2, env=self.env, notify=False)[0], "disk")
+        os.unlink(os.path.join(self.records, "footer-seen"))  # footer not showing: nothing would announce a disk question
+        self.assertEqual(questions.how(self.records, False, 2, env=self.env, notify=False)[0], "form")
+        path = os.path.join(self.records, "open", "q.json")
+        self.assertIn("put up the form", questions.add_steps(self.records, path, False, env=self.env, notify=False)[-1])
+
+    def test_stale_stamp_outside_the_root_is_not_seen(self):
+        open(os.path.join(self.outside, "footer-seen"), "w").close()
+        self.assertTrue(self.how(2)[1].startswith("footer: will not show this folder"))
+        self.assertEqual(self.how(2)[0], "form")
+
+    def test_missing_records_root_reads_as_unreachable_with_its_own_reason(self):
+        shutil.rmtree(self.root)
+        lines = questions.how(self.outside, False, 2, env=self.env)
+        self.assertEqual(lines[0], "form")
+        self.assertIn("no records root found", lines[1])
 
     def test_add_steps_end_with_the_form_not_the_turn(self):
         path = os.path.join(self.outside, "open", "q.json")
