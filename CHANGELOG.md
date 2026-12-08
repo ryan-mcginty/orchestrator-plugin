@@ -2,6 +2,15 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.6.1 (2026-12-08)
+
+### Fixes
+
+- tell a running session that a newer plugin version is installed ([97a461a](https://github.com/ryan-mcginty/orchestrator-plugin/commit/97a461a1a488488d0604fa3b2490af38f58b5a41))
+- read a finished predecessor as finished past the usage-credits line and a gated /tasks hint ([6cd51af](https://github.com/ryan-mcginty/orchestrator-plugin/commit/6cd51af05c22532b3b64654a4d7fe3ea9d3adf6d))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.6.0...v1.6.1
+
 ## 1.6.0 (2026-12-08)
 
 ### Features
