@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 2.1.1 (2026-12-09)
+
+### Fixes
+
+- the re-seat gate reads a harness message echo as idle, not a running turn ([8ee740c](https://github.com/ryan-mcginty/orchestrator-plugin/commit/8ee740c9bd858d764ec1a223eec10ed4e3a6c6e8))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v2.1.0...v2.1.1
+
 ## 2.1.0 (2026-12-09)
 
 ### Features
