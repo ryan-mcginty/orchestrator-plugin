@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.10.0 (2026-12-09)
+
+### Features
+
+- keep a closed effort's session id, find the records folders that name a session or terminal, and give replaced and launched terminals a row ([dcbab10](https://github.com/ryan-mcginty/orchestrator-plugin/commit/dcbab1079eb3d4c4cc60c8bc3099fb8d4f9bcea8))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.9.0...v1.10.0
+
 ## 1.9.0 (2026-12-09)
 
 ### Features
