@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 2.0.0 (2026-12-09)
+
+### Breaking changes
+
+- run the plugins' hooks only in orchestrator and seat sessions ([7764283](https://github.com/ryan-mcginty/orchestrator-plugin/commit/7764283ae45eff65b6a51111e090274a26f5f7c8))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.11.0...v2.0.0
+
 ## 1.11.0 (2026-12-09)
 
 ### Features
