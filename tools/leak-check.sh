@@ -17,9 +17,10 @@
 # --message F scans only file F, as one commit message (a PR title and body), for
 #             use before a PR is handed off: squash merge writes them into main.
 # In a commit message (--message, and the message lines of --history) the "#N" right
-# after a GitHub closing keyword (close, fix or resolve, with s, d or ed, optional
-# colon) is not a hit, and so is the one trailing " (#N)" on the subject; tracked
-# files and diff lines get neither exemption.
+# after a GitHub closing keyword (close, closes, closed, fix, fixes, fixed, resolve,
+# resolves, resolved, any case; optional colon; one or more spaces; the keyword a
+# whole word, so "prefixes" is not one) is not a hit, and neither is the one trailing
+# " (#N)" on the subject; tracked files and diff lines get neither exemption.
 # --canary F  the private pattern set must match at least one line of F, or the
 #             check fails loudly (a filter that matches nothing proves nothing).
 set -u
@@ -217,17 +218,19 @@ fi
 # keyword must be a whole word, and "#" follows it after an optional ":" and one or more spaces. Used by the --message
 # and --history awk programs only; tracked files and diff lines are never passed through it.
 CLOSEKW_AWK='
-function strip_closing(line,    low, out, pre, m, h) {
+function strip_closing(line,    out, m, h) {
+    # The sentinel " " is the boundary before the first word, and after a stripped token it becomes "0", so a keyword
+    # glued to the digits it follows is not a whole word. Case is matched by classes, not tolower(), so RSTART and
+    # RLENGTH index the line itself whatever the locale does to a multibyte letter.
     out = ""
-    while (1) {
-        low = tolower(line)
-        if (!match(low, /(^|[^a-z0-9_])(close[sd]?|fix(e[sd])?|resolve[sd]?):? +#[0-9]+/)) break
+    line = " " line
+    while (match(line, /[^A-Za-z0-9_]([Cc][Ll][Oo][Ss][Ee][SsDd]?|[Ff][Ii][Xx]([Ee][SsDd])?|[Rr][Ee][Ss][Oo][Ll][Vv][Ee][SsDd]?):? +#[0-9]+/)) {
         m = substr(line, RSTART, RLENGTH)
         h = index(m, "#")
         out = out substr(line, 1, RSTART + h - 2)
-        line = substr(line, RSTART + RLENGTH)
+        line = "0" substr(line, RSTART + RLENGTH)
     }
-    return out line
+    return substr(out line, 2)
 }'
 is_excluded() { printf '%s\n' "$EXCL" | grep -q -x -F -e "$1"; }
 
@@ -279,8 +282,8 @@ if [ "$HISTORY" -eq 1 ]; then
             { hdr = ($0 ~ /^diff --git /) }
             !indiff { sub(/^    /, "") }
             subj { subj = 0; if (where ~ /:message$/) sub(/ [(]#[0-9]+[)]$/, "") }
-            # A message line that is not a diff header: the "#N" after a closing keyword is dropped. A real header (col 0, before
-            # the first diff line) keeps its path whole, so a path named like a closing keyword is still scanned.
+            # A message line that is not a diff header: the "#N" after a closing keyword is dropped. A real header (col 0,
+            # before the first diff line) is left whole, so a path named like a closing keyword is read and labelled intact.
             !indiff && !hdr { $0 = strip_closing($0) }
             # A header is "diff --git a/P b/P" for a change in place, so P is taken by its known length (a path may itself
             # hold " b/"). A rename or copy has two different paths: the first " b/" is then the split.

@@ -307,6 +307,15 @@ new_repo kwhistbad
 (cd "$TMP/kwhistbad" && git commit -q --allow-empty -m "fix: do it" -m "Closes #""12 and #""13")
 run "$TMP/kwhistbad" --history
 expect "control: a second #N on a closing-keyword message line is still caught in history" 1
+new_repo kwhistsubj
+(cd "$TMP/kwhistsubj" && git commit -q --allow-empty -m "Fixes #""12: do it" -m "Fixes #""3, closes #""4")
+run "$TMP/kwhistsubj" --history
+expect "a closing keyword's #N passes on a commit subject and twice on a body line in --history" 0
+new_repo kwnext
+printf 'Fixes #%s\n' "71" > "$TMP/kwnext/n.txt"
+(cd "$TMP/kwnext" && git add -A && git commit -q -m "fix: do it" -m "Fixes #""12")
+run "$TMP/kwnext" --history
+expect "control: a message's keyword exemption does not reach the diff lines of the same commit" 1 ":n.txt:"
 new_repo kwfile
 printf 'Fixes #%s\n' "71" > "$TMP/kwfile/n.txt"
 commit_all "$TMP/kwfile" "chore: add notes"
@@ -520,6 +529,10 @@ msgcase kw7 "prefix${H}71" 0 "a #N glued to a word was never a hit, and is not o
 msgcase kw8 "Prefixes ${H}71" 1 "control: a keyword inside a longer word is not a keyword"
 msgcase kw9 "Fixes ${H}71, closes ${H}3" 0 "--message lets two closing-keyword tokens on one line through"
 msgcase kw10 "Fixes (${H}71)" 1 "control: a parenthesised #N after a keyword is still caught"
+msgcase kw11 "Fixes ${H}1fixes ${H}2" 1 "control: a keyword glued to the digits of the token before it is not a keyword"
+# tolower() can change a multibyte letter's byte length in a UTF-8 locale (macOS awk), which would skew the offsets.
+WIDE=$(printf '\310\272\310\272')
+LC_ALL=en_US.UTF-8 msgcase kw12 "$WIDE Fixes ${H}1 ${H}2" 1 "control: multibyte letters before a keyword do not hide a later #N (UTF-8 locale)"
 printf 'fix: do it\n\nFixes %s and mail %s\n' "${H}71" "$MAIL" > "$TMP/msg.kwmail"
 run "$TMP/msg" --message "$TMP/msg.kwmail"
 expect "control: another hit on a closing-keyword line still fires" 1
