@@ -120,6 +120,14 @@ SPINNER = re.compile(r"^\s*[^\w\s] \S+… \(\d+[hms]\b")
 # The hand-over path judges liveness from the screen alone, so it uses a wider test: any spinner-shaped line (a glyph,
 # a label of several words, an ellipsis), with or without a timer, in the last 15 lines.
 SPINNER_WIDE = re.compile(r"^\s*[^\w\s] .{1,80}…")
+# Lines the harness itself prints into an idle session, not the agent's output and not a turn: the echo of an inbound
+# cross-session message (`› Message from @<name, truncated with …>: <text>`, which the glyph-and-ellipsis shape of
+# SPINNER_WIDE would otherwise read as a spinner) and the notice that a process asked to be told when the session is next
+# idle (`∷ ... asked to be told when this session is next idle`). Matched by the fixed prefix and fixed closing words
+# only, never by glyph: any other line is still the agent's. Both strings come from a peer's report of what an idle
+# seat showed, not from a capture held here. `is_running_wide` does not count them as spinners and `after_done` lets
+# them sit between the done line and the input box.
+HARNESS_NOTICE = re.compile(r"^\s*(?:› Message from @\S|∷ .*asked to be told when this session is next idle\s*$)")
 # The footer's bare hint to open the task list, with no running count. Only the hand-over path, with the done-line
 # check holding, may drop it before FOOTER_BUSY reads the footer (`footer_reason`). Any other text on the line (a
 # count, a shell) keeps the footer busy everywhere.
@@ -177,7 +185,7 @@ def is_running(lines):
 
 def is_running_wide(lines):
     """`is_running`, plus any spinner-shaped line in the last 15 lines (the hand-over path's liveness test)."""
-    return is_running(lines) or any(SPINNER_WIDE.match(line) for line in lines[-15:])
+    return is_running(lines) or any(SPINNER_WIDE.match(line) and not HARNESS_NOTICE.match(line) for line in lines[-15:])
 
 
 def hint_in_footer(lines):
@@ -259,23 +267,28 @@ def prompt_text(lines):
     return lines[k][1:] if k is not None else None
 
 
+def skip_harness(lines, i, end):
+    """The index after any `HARNESS_NOTICE` lines at `i` and the blank lines around them."""
+    while i < end and (HARNESS_NOTICE.match(lines[i]) or is_blank(lines[i])):
+        i += 1
+    return i
+
+
 def skip_survey_and_notice(lines, i, end):
     """The index after the optional feedback-survey pair and the optional notice line and usage-credits line (each at
-    most once, in either order) that may follow the done line (and a recap block), with the blank lines around them; `classify` and `done_line_reason` share it, so the strict and
+    most once, in either order) that may follow the done line (and a recap block), with the blank lines around them, and
+    any number of `HARNESS_NOTICE` lines between them; `classify` and `done_line_reason` share it, so the strict and
     the degraded path accept the same tail."""
+    i = skip_harness(lines, i, end)
     if i + 1 < end and SURVEY_QUESTION.match(lines[i]) and SURVEY_OPTIONS.match(lines[i + 1]):
-        i += 2
-        while i < end and is_blank(lines[i]):
-            i += 1
+        i = skip_harness(lines, i + 2, end)
     pending = [NOTICE_LINE.match, USAGE_CREDITS_LINE.match]  # each at most once, in either order
     while i < end:
         hit = next((m for m in pending if m(lines[i])), None)
         if hit is None:
             break
         pending.remove(hit)
-        i += 1
-        while i < end and is_blank(lines[i]):
-            i += 1
+        i = skip_harness(lines, i + 1, end)
     return i
 
 
