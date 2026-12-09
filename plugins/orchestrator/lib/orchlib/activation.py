@@ -98,10 +98,11 @@ def touch(data_dir, session, now=None):
 
 # ---- the auto-compact hold's record ------------------------------------------------------------------------------
 
-def rearm_seam(data_dir, session):
+def rearm_seam(data_dir, session, soft_only=False):
     """After a compaction, forget that the seam notices fired: remove the session's soft record (`hooks/gate.sh block`
-    holds only while it exists) and its soft and hard tier markers, so the notices speak again on the way back up.
-    The session's `config` markers stay. Only the marked session's files go; another session's are never matched."""
+    holds only while it exists) and, unless `soft_only`, its soft and hard tier markers, so the notices speak again on
+    the way back up. The session's `config` markers stay. Only this session's files go; another session's are never
+    matched."""
     directory = os.path.join(data_dir, SEAM)
     if not _valid(session):
         return
@@ -114,7 +115,7 @@ def rearm_seam(data_dir, session):
         if rest is None:
             continue
         tier = rest[len("hard."):] if rest.startswith("hard.") else rest
-        if rest == "soft" or tier.isdigit():
+        if rest == "soft" or (tier.isdigit() and not soft_only):
             try:
                 os.remove(os.path.join(directory, name))
             except OSError:
@@ -547,9 +548,8 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
         return
     session = payload["session_id"]
     if payload.get("source") == "compact":
-        try:
-            if is_marked(data_dir, session):
-                rearm_seam(data_dir, session)
+        try:  # an unmarked session loses only its soft record: a later re-mark must not inherit a hold from before
+            rearm_seam(data_dir, session, soft_only=not is_marked(data_dir, session))
         except Exception:
             pass
     start = payload.get("source") in sessionstate.START_EVENTS or payload.get("source") is None

@@ -683,7 +683,7 @@ class BootMigrationTests(BootHelpers):
             json.dump({"autoCompactEnabled": value}, fh)
 
     def arrows(self, proc):
-        return [l for l in self.lines(proc) if "auto-compact is off for every session" in l]
+        return [l for l in self.lines(proc) if "auto-compact is off in your user settings" in l]
 
     def test_boot_prints_arrow_while_pending(self):
         self.settings(False)
@@ -691,7 +691,9 @@ class BootMigrationTests(BootHelpers):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         lines = self.arrows(proc)
         self.assertEqual(len(lines), 1, proc.stdout)
-        self.assertTrue(lines[0].startswith("-> auto-compact is off for every session"), lines[0])
+        self.assertTrue(lines[0].startswith("-> auto-compact is off in your user settings"), lines[0])
+        self.assertNotIn("every session", lines[0])
+        self.assertIn("project's own settings can still turn it on", lines[0])
         self.assertIn("settings.json", lines[0])
 
     def test_boot_silent_when_resolved(self):

@@ -448,7 +448,18 @@ class RearmTests(DispatcherCase):
     def test_compact_start_leaves_unmarked_tiers(self):
         self.seam_files()
         self.start(source="compact")
-        self.assertEqual(len(self.left()), 6)
+        self.assertEqual(self.left(), ["%s.12" % SID, "%s.config.manifest" % SID, "%s.hard.20" % SID,
+                                       "other-session.12", "other-session.soft"])
+
+    def test_compaction_while_unmarked_still_ends_a_soft_record_written_before_it(self):
+        """marked, soft notice recorded, unmarked, compaction, re-marked: the record must not survive to hold again."""
+        activation.mark(self.data, SID)
+        self.seam_files()
+        os.remove(os.path.join(self.data, "active", SID))
+        self.start(source="compact")
+        activation.mark(self.data, SID)
+        self.assertNotIn("%s.soft" % SID, self.left())
+        self.assertIn("other-session.soft", self.left())
 
     def test_other_sources_leave_the_record(self):
         activation.mark(self.data, SID)

@@ -86,7 +86,7 @@ on a 200k window with the default tiers the notice never fires, so the hold neve
 `seam_hard` in `/plugin configure` to use it).
 
 Then run `orch-migrate list`. When it prints `autocompact-global: pending`, an earlier setup (or the person) turned
-auto-compact off for every session, which the plugin no longer does. Say where the value is set (the `where:` or
+auto-compact off in the user settings (so off everywhere a project's own settings do not turn it on), which the plugin no longer does. Say where the value is set (the `where:` or
 `autoCompactEnabled is set to false in <path>` line), and ask: revert it, or keep it off. It is the person's call; and
 "leave it" is a complete answer that needs no write (the notice then returns at the next session start).
 

@@ -79,9 +79,9 @@ def notice(env, data_dir, managed_path=None, lead="orchestrator plugin: "):
     if "autocompact-global" not in pending(env, data_dir, managed_path):
         return None
     path = autocompact_global(env)[0]
-    return ("%sauto-compact is off for every session (autoCompactEnabled is set to false in %s). "
-            "The plugin now holds it off only in orchestrator and seat sessions. To turn it back on for normal "
-            "sessions, or to keep it off and stop this notice, run %s (step Auto-compact)."
+    return ("%sauto-compact is off in your user settings (autoCompactEnabled is set to false in %s); a project's own "
+            "settings can still turn it on. The plugin now holds it off only in orchestrator and seat sessions. To "
+            "turn it back on for normal sessions, or to keep it off and stop this notice, run %s (step Auto-compact)."
             % (lead, path, SETUP_COMMAND))
 
 
