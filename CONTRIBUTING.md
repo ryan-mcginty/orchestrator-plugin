@@ -14,6 +14,15 @@ Thanks for helping. Changes go through pull requests, squash merged, with a conv
   paths, private repo names and credentials out of the tree. In a commit message or PR body (not in a file) it lets two
   PR-number shapes through: the squash subject's one trailing ` (#N)` and the `#N` right after a closing keyword such
   as `Fixes`, `Closes` or `Resolves`.
+- Once per clone, after a fetch that brought `tools/prepush-check.sh` into `origin/main`, run `sh tools/install-prepush.sh`.
+  It installs a pre-push hook that scans exactly what a push publishes (`tools/leak-check.sh --range`: commit messages,
+  author and committer addresses, paths, added lines, merge resolutions, ref names and annotated tags) and refuses the
+  push on a hit. The hook runs a copy of `tools/` taken from `origin/main`, never the checked-out branch's own, so every
+  remote you push to is checked with the check `origin/main` carries (in a contributor's clone `origin` is the fork, so its
+  `main` must carry `tools/` too). It trusts the last fetch: the range is what the remote's tracking refs do not hold.
+  `git push --no-verify` skips it, and a `core.hooksPath` set later turns it off silently (`sh tools/install-prepush.sh --check`
+  reports both states); CI's leak check is the backstop. Private patterns reach it only through `LEAK_PATTERNS_PRIVATE` in the
+  pushing shell, as an absolute path; unset, the hook says so and checks the public patterns only.
 
 ## Continuous integration
 
@@ -77,7 +86,7 @@ fails when one is broken, and where nothing does.
 | Standard | Enforced by | Proven by | Gap |
 | --- | --- | --- | --- |
 | Stdlib only, 3.9 syntax | `test_stdlib_only` (the file set comes from `tools/pyfiles.py`) | `test_stdlib_only` `PlantedTree` (a planted third-party import, a post-3.9 module, a `match` statement) | 3.9 runtime behaviour (a call that exists only on a newer Python) is caught only by the unit suite under `CI_REQUIRE_PY=3.9`. Python embedded in shell (`tools/acceptance.sh`, `tools/ci-suites.sh`) is outside the walk. Only `import` statements are read: `__import__` and `importlib.import_module` are not. A tracked file named like a package (`requests.py`) makes that import pass. |
-| Python and shell lint | the `lint` suite (`tools/lint.sh`, pins in `tools/lint-requirements.txt`) | `tools/test_lint.sh` (a hit from a fake linter, a stray backup file, an empty file set) | It runs where the pinned tools are installed; elsewhere it skips, and only `unit-linux` requires it. Its test runs fake linters, so `ruff.toml` itself is not exercised. Shellcheck lints every script as POSIX `sh`; a bin script with a bash shebang is not linted. |
+| Python and shell lint | the `lint` suite (`tools/lint.sh`, pins in `tools/lint-requirements.txt`) | `tools/test_lint.sh` (a hit from a fake linter, a stray backup file, an empty file set) | It runs where the pinned tools are installed; elsewhere it skips, and only `unit-linux` requires it. Its test runs fake linters, so `ruff.toml` itself is not exercised. Shellcheck lints every script as POSIX `sh`; a bin script with a bash shebang is not linted. The pre-push shim is written by `tools/install-prepush.sh` from a heredoc and is outside the lint scope; the suite runs it. |
 | Suppressions carry a code and a reason | `tools/lint.sh` | `tools/test_lint.sh` (planted suppressions without a code or a reason) | The scan runs without the linters, but only over the files `tools/lint.sh` names (`tools/*.sh`, `plugins/*/tests/*.sh`, `plugins/*/hooks/*.sh` and the bin files whose shebang is sh or dash): a bash script elsewhere is not scanned. |
 | Reuse before you write | review | none | No duplicate check in CI, by decision. |
 | Layering: logic in `lib/` | review | none | Known exceptions that hold logic outside `lib/`: `orch-session-alive`. Each plugin's args module (`orchlib/cliargs.py`, `paradev_cliargs.py`) may parse arguments; nothing checks that no other `lib/` file does. |
@@ -93,7 +102,7 @@ fails when one is broken, and where nothing does.
 | Hook registrations and seam thresholds | `test_manifests` | `test_manifests` (`test_table_check_catches_*`, `test_thresholds_check_fails_on_planted_literal`) | The hook table reads three plugins' `hooks.json`, not the superpowers preset's. The threshold scan skips `docs/` and `CHANGELOG.md`. The shared version and changelog-heading checks have no planted case. |
 | Every section reference resolves | `tools/check-section-refs.py` (the `section-refs` suite of `tools/ci-suites.sh`, and `tools/acceptance.sh`) | `test_section_refs` (a planted dangling reference in a skill, `REVIEW.md` and `CONTRIBUTING.md`) | Only the scanned files: skills, `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `REVIEW.md`, `docs/**`. A reference resolves when it starts with a heading's text, so trailing words after a real heading pass, and so does a reference of two or more words that only starts a longer heading; an unbackticked misspelt skill name falls back to the citing file. |
 | Skill text never runs a raw close or archive | `test_close_guard_text` | `test_close_guard_text` `test_planted_raw_line_fails_the_scan` | Only `*.md` under `plugins/`, tests excluded. Any line of an allow-listed file that contains its marker passes. |
-| No private material in tracked files, history or PR text | `tools/leak-check.sh` (CI, and `--history`, `--message` by hand) | `tools/test_leak_check.sh` (a planted leak per pattern shape, in a file, a commit and a message) | Private patterns never run in CI. Author and committer emails, binary files, branch names, tags and PR comments are not scanned. |
+| No private material in tracked files, history or PR text | `tools/leak-check.sh` (CI, and `--history`, `--message` by hand) | `tools/test_leak_check.sh` (a planted leak per pattern shape, in a file, a commit and a message) | Private patterns never run in CI. Binary files and PR comments are not scanned, and author and committer emails, ref names and tags are read only by the pre-push hook, where it is installed and not bypassed. |
 | PR title and no hand release edit | the `pr-meta` workflow (`tools/release.py check-title`, `check-hand-release`; `tools/leak-check.sh --message`) | `test_release` `CheckTitleTests`, `HandReleaseEditTests`; `tools/test_leak_check.sh` | The title's type is not compared with the diff, so a releasing type on a docs-only change passes. Nothing runs the workflow file itself on a bad PR. |
 
 ## Use a GitHub noreply address for your commits
@@ -106,8 +115,9 @@ git config user.email "<id>+<username>@users.noreply.github.com"
 ```
 
 In your GitHub email settings, turn on "Keep my email addresses private" and "Block command line pushes that expose my
-email", so a commit made with a personal address is refused instead of published. The leak check does not read author
-or committer emails, so this is your own safeguard.
+email", so a commit made with a personal address is refused instead of published. `--history` and the tree scan do not
+read author or committer emails; the pre-push hook above does, but only where it is installed and not bypassed, so this
+stays your own safeguard.
 
 ## Pull request text
 
