@@ -11,7 +11,9 @@ Thanks for helping. Changes go through pull requests, squash merged, with a conv
   (into a virtual environment, so nothing is installed system-wide). Without them it prints `lint: skipped (...)`, which
   CI does not accept. A suppression carries a rule code and a reason.
 - Run `tools/leak-check.sh` before every commit. It scans for personal or private content, so keep real names, home
-  paths, private repo names and credentials out of the tree.
+  paths, private repo names and credentials out of the tree. In a commit message or PR body (not in a file) it lets two
+  PR-number shapes through: the squash subject's one trailing ` (#N)` and the `#N` right after a closing keyword such
+  as `Fixes`, `Closes` or `Resolves`.
 
 ## Continuous integration
 

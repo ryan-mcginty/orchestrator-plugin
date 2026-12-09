@@ -16,6 +16,11 @@
 #             in tools/leak-history-accepted.txt is dropped.
 # --message F scans only file F, as one commit message (a PR title and body), for
 #             use before a PR is handed off: squash merge writes them into main.
+# In a commit message (--message, and the message lines of --history) the "#N" right
+# after a GitHub closing keyword (close, closes, closed, fix, fixes, fixed, resolve,
+# resolves, resolved, any case; optional colon; one or more spaces; the keyword a
+# whole word, so "prefixes" is not one) is not a hit, and neither is the one trailing
+# " (#N)" on the subject; tracked files and diff lines get neither exemption.
 # --canary F  the private pattern set must match at least one line of F, or the
 #             check fails loudly (a filter that matches nothing proves nothing).
 set -u
@@ -35,7 +40,8 @@ Scans the tracked and untracked (not ignored) files for owner-identifying conten
   --message FILE scan only FILE, as one commit message (line 1 the title, then the
                  body): generic and private
                  patterns, the allowlist, and the subject rule (one trailing
-                 " (#N)" on the first line is dropped). Run it on a PR's title and
+                 " (#N)" on the first line is dropped, and so is the "#N" right
+                 after a closing keyword such as "Fixes"). Run it on a PR's title and
                  body before the PR is handed off, since squash merge writes both
                  into main. Not combinable with --history; an empty file exits 2
   --canary FILE  fail unless the private patterns match at least one line of FILE
@@ -207,6 +213,25 @@ if [ -n "$PRIVATE" ]; then
 ${PREL#/}${PREL:+/}$(basename "$PRIVATE")" ;;
     esac
 fi
+# A GitHub closing keyword ("Fixes #N") names this repo's own issue or PR, so in message text the "#N" right after one
+# is dropped before matching. Only that token goes: the keyword stays and any other hit on the line still fires. The
+# keyword must be a whole word, and "#" follows it after an optional ":" and one or more spaces. Used by the --message
+# and --history awk programs only; tracked files and diff lines are never passed through it.
+CLOSEKW_AWK='
+function strip_closing(line,    out, m, h) {
+    # The sentinel " " is the boundary before the first word, and after a stripped token it becomes "0", so a keyword
+    # glued to the digits it follows is not a whole word. Case is matched by classes, not tolower(), so RSTART and
+    # RLENGTH index the line itself whatever the locale does to a multibyte letter.
+    out = ""
+    line = " " line
+    while (match(line, /[^A-Za-z0-9_]([Cc][Ll][Oo][Ss][Ee][SsDd]?|[Ff][Ii][Xx]([Ee][SsDd])?|[Rr][Ee][Ss][Oo][Ll][Vv][Ee][SsDd]?):? +#[0-9]+/)) {
+        m = substr(line, RSTART, RLENGTH)
+        h = index(m, "#")
+        out = out substr(line, 1, RSTART + h - 2)
+        line = "0" substr(line, RSTART + RLENGTH)
+    }
+    return substr(out line, 2)
+}'
 is_excluded() { printf '%s\n' "$EXCL" | grep -q -x -F -e "$1"; }
 
 # --- build the corpus: parallel files of "where" and "text" lines -------------
@@ -221,9 +246,10 @@ if [ "$MESSAGE_SET" -eq 1 ]; then
     [ -r "$MESSAGE" ] || fail_guard "message file unreadable: $MESSAGE"
     [ -s "$MESSAGE" ] || fail_guard "message file is empty: $MESSAGE"
     # A PR body edited on the web is often CRLF; a trailing CR would defeat the subject rule, so strip it.
-    awk -v wf="$WORK/where" -v tf="$WORK/text" '
+    awk -v wf="$WORK/where" -v tf="$WORK/text" "$CLOSEKW_AWK"'
         { sub(/\r$/, "") }
         NR == 1 { sub(/ [(]#[0-9]+[)]$/, "") }
+        { $0 = strip_closing($0) }
         { print "message" >> wf; print $0 >> tf }' "$MESSAGE"
 else
     # NUL-separated, so a non-ASCII path is not quoted and skipped. The path itself is scanned too.
@@ -246,7 +272,7 @@ if [ "$HISTORY" -eq 1 ]; then
     # git's own exit status is read: a failure ends the check (exit 2) instead of scanning nothing and passing.
     git -c core.quotePath=false log --all -p --src-prefix=a/ --dst-prefix=b/ --format='@@COMMIT %H%n%w(0,4,4)%B' \
         > "$WORK/gitlog" 2> "$WORK/giterr" || fail_guard "git log failed: $(tr '\n' ' ' < "$WORK/giterr")"
-    EXCL="$EXCL" awk -v wf="$WORK/where" -v tf="$WORK/text" '
+    EXCL="$EXCL" awk -v wf="$WORK/where" -v tf="$WORK/text" "$CLOSEKW_AWK"'
             BEGIN { n = split(ENVIRON["EXCL"], a, "\n"); for (i = 1; i <= n; i++) ex[a[i]] = 1 }
             # GitHub squash-merges append " (#N)" to the subject (the first message line). That is this repo'"'"'s own
             # PR number, not a leak, so exactly one trailing one is dropped from the subject; nothing else is.
@@ -256,6 +282,9 @@ if [ "$HISTORY" -eq 1 ]; then
             { hdr = ($0 ~ /^diff --git /) }
             !indiff { sub(/^    /, "") }
             subj { subj = 0; if (where ~ /:message$/) sub(/ [(]#[0-9]+[)]$/, "") }
+            # A message line that is not a diff header: the "#N" after a closing keyword is dropped. A real header (col 0,
+            # before the first diff line) is left whole, so a path named like a closing keyword is read and labelled intact.
+            !indiff && !hdr { $0 = strip_closing($0) }
             # A header is "diff --git a/P b/P" for a change in place, so P is taken by its known length (a path may itself
             # hold " b/"). A rename or copy has two different paths: the first " b/" is then the split.
             hdr {

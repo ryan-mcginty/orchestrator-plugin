@@ -298,6 +298,37 @@ new_repo sqtwo
 run "$TMP/sqtwo" --history
 expect "control: only the one trailing (#N) is allowed" 1
 
+# --- 5c. a closing keyword's #N passes in a commit message, never in a file or diff ---
+new_repo kwhist
+(cd "$TMP/kwhist" && git commit -q --allow-empty -m "fix: do it" -m "Closes #""12")
+run "$TMP/kwhist" --history
+expect "a history commit message with 'Closes #N' passes --history" 0
+new_repo kwhistbad
+(cd "$TMP/kwhistbad" && git commit -q --allow-empty -m "fix: do it" -m "Closes #""12 and #""13")
+run "$TMP/kwhistbad" --history
+expect "control: a second #N on a closing-keyword message line is still caught in history" 1
+new_repo kwhistsubj
+(cd "$TMP/kwhistsubj" && git commit -q --allow-empty -m "Fixes #""12: do it" -m "Fixes #""3, closes #""4")
+run "$TMP/kwhistsubj" --history
+expect "a closing keyword's #N passes on a commit subject and twice on a body line in --history" 0
+new_repo kwnext
+printf 'Fixes #%s\n' "71" > "$TMP/kwnext/n.txt"
+(cd "$TMP/kwnext" && git add -A && git commit -q -m "fix: do it" -m "Fixes #""12")
+run "$TMP/kwnext" --history
+expect "control: a message's keyword exemption does not reach the diff lines of the same commit" 1 ":n.txt:"
+new_repo kwfile
+printf 'Fixes #%s\n' "71" > "$TMP/kwfile/n.txt"
+commit_all "$TMP/kwfile" "chore: add notes"
+run "$TMP/kwfile"
+expect "control: a tracked file holding 'Fixes #N' still fails the tree scan" 1 "n.txt"
+run "$TMP/kwfile" --history
+expect "control: a diff line holding 'Fixes #N' still fails --history" 1
+new_repo kwhdr
+printf 'mail %s\n' "$MAIL" > "$TMP/kwhdr/Fixes #""5.txt"
+commit_all "$TMP/kwhdr" "chore: add a file"
+run "$TMP/kwhdr" --history
+expect "control: a diff header is not message text, so its path keeps its closing keyword and #N" 1 ":Fixes #""5.txt:"
+
 # --- 6. author and committer emails are not checked; the same address in a message still is ---
 new_repo ident
 (cd "$TMP/ident" && GIT_COMMITTER_EMAIL="$BAD_ID" git -c user.email="$BAD_ID" commit -q --allow-empty -m "chore: x")
@@ -481,6 +512,33 @@ expect "--message applies the private patterns" 1 "message:$PRIV_WORD"
 run "$TMP/msg" --message "$TMP/msg.clean"
 expect "control: the private patterns pass a clean message" 0
 unset LEAK_PATTERNS_PRIVATE
+# A GitHub closing keyword's own "#N" is the one message-only shape let through: the token, never the line.
+H="#"
+msgcase() { # msgcase <name> <body line> <expected exit> <label>
+    printf 'fix: do it\n\n%s\n' "$2" > "$TMP/msg.$1"
+    run "$TMP/msg" --message "$TMP/msg.$1"
+    expect "$4" "$3"
+}
+msgcase kw1 "Fixes ${H}71" 0 "--message lets a closing keyword's #N through (Fixes)"
+msgcase kw2 "closes: ${H}3" 0 "--message lets 'closes: #N' through (optional colon)"
+msgcase kw3 "Resolved ${H}12" 0 "--message lets 'Resolved #N' through (case-insensitive)"
+msgcase kw4 "RESOLVES   ${H}12" 0 "--message lets several spaces before #N through"
+msgcase kw5 "see ${H}71" 1 "control: a bare #N after a non-keyword is still caught"
+msgcase kw6 "Fixes ${H}71 and ${H}72" 1 "control: a second #N on a closing-keyword line is still caught"
+msgcase kw7 "prefix${H}71" 0 "a #N glued to a word was never a hit, and is not one now"
+msgcase kw8 "Prefixes ${H}71" 1 "control: a keyword inside a longer word is not a keyword"
+msgcase kw9 "Fixes ${H}71, closes ${H}3" 0 "--message lets two closing-keyword tokens on one line through"
+msgcase kw10 "Fixes (${H}71)" 1 "control: a parenthesised #N after a keyword is still caught"
+msgcase kw11 "Fixes ${H}1fixes ${H}2" 1 "control: a keyword glued to the digits of the token before it is not a keyword"
+# tolower() can change a multibyte letter's byte length in a UTF-8 locale (macOS awk), which would skew the offsets.
+WIDE=$(printf '\310\272\310\272')
+LC_ALL=en_US.UTF-8 msgcase kw12 "$WIDE Fixes ${H}1 ${H}2" 1 "control: multibyte letters before a keyword do not hide a later #N (UTF-8 locale)"
+printf 'fix: do it\n\nFixes %s and mail %s\n' "${H}71" "$MAIL" > "$TMP/msg.kwmail"
+run "$TMP/msg" --message "$TMP/msg.kwmail"
+expect "control: another hit on a closing-keyword line still fires" 1
+printf 'Fixes %s: do it\n\nclean\n' "${H}71" > "$TMP/msg.kwsubj"
+run "$TMP/msg" --message "$TMP/msg.kwsubj"
+expect "--message lets a closing keyword's #N through on the subject too" 0
 : > "$TMP/msg.empty"
 run "$TMP/msg" --message "$TMP/msg.empty"
 expect "an empty message file fails loudly" 2 "empty"
