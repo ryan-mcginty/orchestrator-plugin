@@ -33,7 +33,8 @@ def question(header="Pick"):
             "options": [{"label": l, "description": "the %s way" % l} for l in ("A (Recommended)", "B")]}
 
 
-class BootCase(unittest.TestCase):
+class BootHelpers(unittest.TestCase):
+    """The fixtures every boot test class shares; it has no tests of its own."""
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
@@ -75,6 +76,8 @@ class BootCase(unittest.TestCase):
         proc = self.run_cmd(argv)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
+
+class BootCase(BootHelpers):
     def after(self, lines, prefix):
         """The line after the first line starting with `prefix`."""
         for i, line in enumerate(lines):
@@ -573,7 +576,7 @@ class BootCase(unittest.TestCase):
         self.assertIn(self.NAMED.rsplit("§ ", 1)[1], headings)
 
 
-class BootMarkTests(BootCase):
+class BootMarkTests(BootHelpers):
     """`orch-boot` marks its own session, after the header, and seeds its state."""
 
     def setUp(self):
