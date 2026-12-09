@@ -15,6 +15,12 @@
       "description": "How long the orchestrator's address may stand at reseating before seats stop waiting and tell their human.",
       "default": 20,
       "min": 1
+    },
+    "close_guard_mode": {
+      "type": "string",
+      "title": "Close guard mode (log or refuse)",
+      "description": "What the close guard hook does when a Bash call in an orchestrator session runs a raw `superset panes close`, `terminals close` or `workspaces archive` (or another destructive verb). `log` (the default) lets the call run and appends one line to the plugin's data folder; `refuse` blocks the call and names `orch-close`. Anything else reads as `log`.",
+      "default": "log"
     }
   }
 }

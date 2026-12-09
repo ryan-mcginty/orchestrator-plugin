@@ -170,8 +170,8 @@ def start_retrier(hook_script, records, session, env, workspace=None):
     return "started"
 
 
-def core_bin(plugin_root, env):
-    """The core plugin's bin/ directory holding `orch-questions`, or None. From installed_plugins.json
+def core_bin(plugin_root, env, marker="orch-questions"):
+    """The core plugin's bin/ directory holding `marker` (a core command), or None. From installed_plugins.json
     (`orchestrator@<marketplace>`), else the sibling of this plugin (a marketplace loaded in place). A copy of
     `orchestrator-nx`'s lookup: plugins install separately."""
     cfg = env.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
@@ -186,10 +186,10 @@ def core_bin(plugin_root, env):
             continue
         for item in items:
             path = item.get("installPath") if isinstance(item, dict) else None
-            if path and os.path.isfile(os.path.join(path, "bin", "orch-questions")):
+            if path and os.path.isfile(os.path.join(path, "bin", marker)):
                 return os.path.join(path, "bin")
     sibling = os.path.join(os.path.dirname(plugin_root), "orchestrator", "bin")
-    return sibling if os.path.isfile(os.path.join(sibling, "orch-questions")) else None
+    return sibling if os.path.isfile(os.path.join(sibling, marker)) else None
 
 
 def hook_sync(core, payload_text, env, timeout=10, context=False):

@@ -49,6 +49,7 @@ EXPECTED_ENTRIES = {
     ("orchestrator", "StopFailure", None): [_gated("state", "session_state.py", 15)],
     ("orchestrator", "SessionEnd", None): [_gated("state", "session_state.py", 15)],
     ("orchestrator-paradev", "PreToolUse", "AskUserQuestion"): [_gated("marked", "question_mark.py", 30)],
+    ("orchestrator-paradev", "PreToolUse", "Bash"): [_gated("marked", "close_guard.py", 10)],
     ("orchestrator-paradev", "PostToolUse", "AskUserQuestion"): [_gated("marked", "question_mark.py", 30)],
     ("orchestrator-paradev", "PostToolUse", "Bash"): [_gated("marked", "question_mark.py", 30)],
     ("orchestrator-paradev", "Stop", None): [_gated("marked", "question_mark.py", 30)],
