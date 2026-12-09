@@ -249,7 +249,9 @@ scan() {
             listening = ENVIRON["LANE_LISTENERS"] != ""
             for (i = 1; i < nl; i++) {
                 split(ls[i], lp, " ")
-                portof[lp[1]] = (lp[1] in portof) ? portof[lp[1]] ", " lp[2] : lp[2]
+                # an if, not one expression: mawk creates the left side before it tests `in`
+                if (lp[1] in portof) portof[lp[1]] = portof[lp[1]] ", " lp[2]
+                else portof[lp[1]] = lp[2]
             }
             found = 0
             for (i = 1; i <= n; i++) {
