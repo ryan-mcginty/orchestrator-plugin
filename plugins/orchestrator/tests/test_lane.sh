@@ -106,6 +106,7 @@ cat > "$TMP/psbin/lsof" <<LSOFEOF
 #!/bin/sh
 case "\$*" in
     *-iTCP:*) [ -e "$TMP/lsof-fail" ] && exit 2
+        [ -e "$TMP/lsof-warn" ] && { echo "lsof: WARNING: can't read the socket table" >&2; exit 1; }
         p=\$(printf '%s' "\$*" | sed -n 's/.*-iTCP:\([0-9]*\).*/\1/p')
         out=\$(awk -v p="\$p" '\$1 == p { print "p" \$2 }' "$TMP/lsof-ports" 2>/dev/null)
         [ -n "\$out" ] && { echo "\$out"; exit 0; }
@@ -537,6 +538,8 @@ contains "--port: busy names the port on the holder line" "$OUT" "listening on p
 contains "--port: busy names the listener's cwd" "$OUT" "cwd /w/port-tree"
 portlane busy --port 5554 --port 5555 >/dev/null 2>&1
 expect "--port is repeatable: the second port is probed" 0 $?
+OUT=$(portlane busy --port 5555 --port 05555 2>&1)
+contains "--port: a repeated port is named once" "$OUT" "(listening on port 5555)"
 portlane busy --port 5554 >/dev/null 2>&1
 expect "--port: a listener on another port does not hold this lane" 1 $?
 portlane busy --port 5554 --match nothingnamedthis >/dev/null 2>&1
@@ -587,6 +590,14 @@ OUT=$(portlane run lane-port-f --port 5556 --timeout 1 -- echo STARTED 2>&1); RC
 expect "--port: a failing lsof: run does not start" 124 "$RC"
 lacks "--port: a failing lsof: the command did not run" "$OUT" "STARTED"
 rm -f "$TMP/lsof-fail"
+# lsof exits 1 for "nothing listens", and also when it could not look (warnings on stderr, no output): that is a failure
+: > "$TMP/lsof-warn"
+OUT=$(portlane busy --port 5556 2>&1); RC=$?
+expect "--port: an lsof that exits 1 with a warning and no output reads busy" 0 "$RC"
+contains "--port: that failure says so" "$OUT" "port check failed"
+rm -f "$TMP/lsof-warn"
+portlane busy --port 5556 >/dev/null 2>&1
+expect "control: exit 1 with no warning is a free port" 1 $?
 mkdir -p "$TMP/nolsof"
 for t in sh ps awk sed od tr date sleep ls mkdir mv rm rmdir kill cat id head readlink true grep chmod; do
     p=$(command -v "$t") && [ -x "$p" ] && ln -sf "$p" "$TMP/nolsof/$t"

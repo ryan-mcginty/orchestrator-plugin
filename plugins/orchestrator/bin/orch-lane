@@ -49,6 +49,10 @@
 #  - The lane's own lock is the guarantee between lane runs: while one run holds it, the next run waits.
 #  - Seeing processes started outside the lane (--match) is best-effort, read from `ps`; --port reads lsof.
 #  - A node process that renames its title (process.title) is not seen.
+#  - --port: lsof has no time bound here, so a hung mount can stall it past --timeout. Every listener pid is a job of
+#    its own under --slots, even one a matched launcher started, so such a lane reads fuller, never freer. A server
+#    started by an outer `run` of the same lane holds it against a nested `run` that has a --port. A listener of
+#    another user is not seen without root.
 #  - A lock directory shared across users (uids) is not supported: keep ORCH_LANE_DIR per user, as the default is.
 #  - The lane tracks the command's pid, not its process tree. A grandchild of a killed command can outlive the lock,
 #    so a second run can overlap it.
@@ -113,7 +117,7 @@ while [ $# -gt 0 ]; do
             while [ ${#port} -gt 1 ] && [ "${port#0}" != "$port" ]; do port=${port#0}; done
             { [ ${#port} -le 5 ] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ]; } ||
                 { echo "orch-lane: --port needs a TCP port from 1 to 65535, got '$2'" >&2; exit 2; }
-            PORTS="$PORTS$port$NL"
+            case "$NL$PORTS" in *"$NL$port$NL"*) ;; *) PORTS="$PORTS$port$NL" ;; esac
             shift ;;
         --slots) [ $# -ge 2 ] || { echo "orch-lane: --slots needs a whole number from 1 to 64" >&2; usage; }; SLOTS=$2; shift ;;
         --) shift; break ;;
@@ -296,15 +300,20 @@ scan() {
 # in sh: lib/ is Python, and orch-lane is a POSIX sh tool (porting it is a separate change).
 listeners() {
     command -v lsof >/dev/null 2>&1 || return 4
+    LSOF_ERR=$(mktemp "${TMPDIR:-/tmp}/orch-lane-lsof.XXXXXX" 2>/dev/null) || return 4
     pairs=""
     for lp in $(printf '%s' "$PORTS"); do
-        lout=$(lsof -nP -iTCP:"$lp" -sTCP:LISTEN -Fp 2>/dev/null)
+        lout=$(lsof -nP -iTCP:"$lp" -sTCP:LISTEN -Fp 2>"$LSOF_ERR")
         lrc=$?
-        [ "$lrc" -le 1 ] || return 4
+        [ "$lrc" -le 1 ] || { rm -f "$LSOF_ERR"; return 4; }
+        # exit 1 with nothing on stdout is "nothing listens" only when lsof said nothing on stderr: a lsof that could not
+        # look (warnings, a refused option) also exits 1, and that must not read free
+        if [ -z "$lout" ] && [ -s "$LSOF_ERR" ]; then rm -f "$LSOF_ERR"; return 4; fi
         for lpid in $(printf '%s\n' "$lout" | sed -n 's/^p\([0-9][0-9]*\)$/\1/p'); do
             pairs="$pairs$lpid $lp$NL"
         done
     done
+    rm -f "$LSOF_ERR"
     [ -n "$pairs" ] || return 1
     scan "$pairs"
     lrc=$?
@@ -312,7 +321,8 @@ listeners() {
     return "$lrc"
 }
 
-# matches plus listeners. Without --port it is matches. Output: the match lines, then the listener lines that are not
+# matches plus listeners. Without --port it is matches. It sets shared variable names (jobs, nl, lp, lrc, pairs): call
+# it only inside $( ), as the callers do, so the caller's own values stay. Output: the match lines, then the listener lines that are not
 # matched processes already, and with --slots above 1 a last line `#jobs <n>`. Returns 0 busy, 1 free, 3 the process
 # check failed, 4 the port check failed.
 probe() {
