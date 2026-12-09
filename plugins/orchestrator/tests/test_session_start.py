@@ -358,6 +358,72 @@ class RuleTests(DispatcherCase):
         self.assertIn(cont, self.out[0]["hookSpecificOutput"]["additionalContext"])
 
 
+class NoticeTests(DispatcherCase):
+    """The migration notice: one `systemMessage` on `startup` and `clear` while the global auto-compact value is false."""
+
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"autoCompactEnabled": False}, fh)
+        self.proj = os.path.join(self.tmp, "proj")
+        os.makedirs(self.proj)
+
+    def messages(self):
+        return [o.get("systemMessage") for o in self.out if o.get("systemMessage")]
+
+    def test_notice_on_startup_and_clear_only(self):
+        for source in ("startup", "clear"):
+            self.out = []
+            self.start(source=source)
+            self.assertEqual(len(self.messages()), 1, source)
+            self.assertIn("autoCompactEnabled is set to false", self.messages()[0])
+        for source in ("resume", "compact"):
+            self.out = []
+            self.start(source=source)
+            self.assertEqual(self.messages(), [], source)
+
+    def test_notice_skipped_for_sdk_and_child_sessions(self):
+        self.start(env=self.env(CLAUDE_CODE_ENTRYPOINT="sdk-cli"))
+        self.start(env=self.env(CLAUDE_CODE_CHILD_SESSION="1"))
+        self.assertEqual(self.messages(), [])
+        self.start(env=self.env(CLAUDE_CODE_ENTRYPOINT="cli"))  # control: an interactive entrypoint is told
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_notice_stops_when_resolved_or_kept(self):
+        from orchlib import migrations
+        migrations.keep(self.data, "autocompact-global", "x", 0)
+        self.start()
+        self.assertEqual(self.messages(), [])
+        migrations.unkeep(self.data, "autocompact-global")
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"autoCompactEnabled": True}, fh)
+        self.start()
+        self.assertEqual(self.messages(), [])
+
+    def test_notice_and_pointer_in_one_json_object(self):
+        target = os.path.join(self.proj, "CONT.md")
+        open(target, "w").close()
+        pointer.write(self.data, self.proj, target)
+        self.start(source="clear", cwd=self.proj)
+        self.assertEqual(len(self.out), 1)
+        self.assertIn(target, self.out[0]["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("autoCompactEnabled", self.out[0]["systemMessage"])
+
+    def test_notice_writes_nothing_in_a_plain_session(self):
+        self.start()
+        self.assertEqual(self.files(), [])
+        self.assertEqual(self.ps.calls, [])
+
+    def test_unreadable_notice_never_stops_the_pointer(self):
+        target = os.path.join(self.proj, "CONT.md")
+        open(target, "w").close()
+        pointer.write(self.data, self.proj, target)
+        with mock.patch("orchlib.migrations.notice", side_effect=RuntimeError("boom")):
+            self.start(source="clear", cwd=self.proj)
+        self.assertEqual(len(self.out), 1)
+        self.assertNotIn("systemMessage", self.out[0])
+
+
 class RearmTests(DispatcherCase):
     """A compaction ends the hold: the soft record and the notice tiers of a marked session are removed, so the hold
     is off until the next notice and the notices fire again on the way back up."""

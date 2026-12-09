@@ -19,7 +19,7 @@ import os
 import shutil
 import time
 
-from orchlib import pointer, prwatchstate, questioncount, roster, sessionstate
+from orchlib import config, migrations, pointer, prwatchstate, questioncount, roster, sessionstate
 from orchlib import procs
 
 ACTIVE = "active"
@@ -31,6 +31,8 @@ ENTRY_DEADLINE = 8  # a SessionStart stage that would begin later than this many
 PS_BUDGET = 10  # `ps` plus the lock stay inside the hook's own 15 s timeout
 EMPTY_WATCH_AGE = 60
 _ENTRY_NAME_LEN = 16
+MANIFEST = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                        ".claude-plugin", "plugin.json")
 
 Origin = collections.namedtuple("Origin", "path row criterion dispatched")
 Decision = collections.namedtuple("Decision", "kind reason origins")
@@ -501,6 +503,20 @@ def pointer_text(record):
             "continuation path." % target)
 
 
+def _migration_notice(payload, env, data_dir):
+    """The migration notice for a session that renders it: `startup` and `clear` (a `resume` shows no SessionStart
+    message) in an interactive session (not an SDK or child one, which nobody reads). A read only, so a plain session
+    still writes nothing. Any failure is no notice."""
+    if payload.get("source") not in ("startup", "clear") or not data_dir:
+        return None
+    if str(env.get("CLAUDE_CODE_ENTRYPOINT") or "").startswith("sdk-") or env.get("CLAUDE_CODE_CHILD_SESSION"):
+        return None
+    try:
+        return migrations.notice(env, data_dir)
+    except Exception:
+        return None
+
+
 def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.default_ps, emit=None):
     """The one SessionStart hook flow, in stages that each fail alone: (b) on `clear` the resume pointer, (d) print one
     JSON object (flushed by `emit`) before anything that can be slow, (e) decide, (f) mark or watch and record, (g)
@@ -519,8 +535,14 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
                 text = pointer_text(record)
         except Exception:
             record = None
-    if text and emit:
-        emit({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}})
+    notice = _migration_notice(payload, env, data_dir)
+    if (text or notice) and emit:  # one object: the pointer for the model, the notice for the person
+        out = {}
+        if text:
+            out["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": text}
+        if notice:
+            out["systemMessage"] = notice
+        emit(out)
     if not data_dir or not isinstance(payload.get("session_id"), str):
         return
     session = payload["session_id"]
@@ -584,7 +606,8 @@ def boot_lines(records, data_dir, session, before, env, cwd, now, ps=sessionstat
     if not session:
         return lines
     hint = "run orch-mark --data-dir <dir>"
-    off = "-> this session is not marked (%s): the context-seam notice is off in it; " + hint
+    off = ("-> this session is not marked (%s): the context-seam notice and the auto-compaction hold are off in it; "
+           + hint)
     if not data_dir:
         return lines + [off % "no plugin data dir"]
     reason = mark(data_dir, session, now)
@@ -599,7 +622,8 @@ def boot_lines(records, data_dir, session, before, env, cwd, now, ps=sessionstat
     hooks_dir = env.get("CLAUDE_PLUGIN_DATA")
     if hooks_dir and os.path.realpath(hooks_dir) != os.path.realpath(data_dir):
         return lines + ["-> marked %s, but the hooks read %s: run orch-mark --data-dir \"$CLAUDE_PLUGIN_DATA\"" % (data_dir, hooks_dir)]
-    lines.append("active: %s (hooks on)" % session)
+    held = "; auto-compaction held after the soft seam notice" if config.autocompact_hold(env, MANIFEST) else ""
+    lines.append("active: %s (hooks on%s)" % (session, held))
     if failed:
         lines.append("-> could not record this session's state (%s): `orch-check-in` may read it as unknown" % failed)
     return lines

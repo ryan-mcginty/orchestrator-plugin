@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""orch-migrate list | keep <ident> | unkeep <ident> [--data-dir <dir>]
+
+Answer the plugin's notice about a setting it used to change. The one ident is `autocompact-global`: Claude Code's
+auto-compact is off in the user settings for every session, which the plugin no longer does (it holds auto-compaction
+off only in orchestrator and seat sessions). `keep` records that the person wants it that way and ends the notice;
+`unkeep` brings the notice back. To turn auto-compact back on, the setup skill's step Auto-compact changes the setting.
+
+  list     <ident>: pending | kept | clear   (one line per ident)
+  keep     kept: <ident>  |  not pending: <ident>  (nothing is written when there is nothing to keep)
+  unkeep   unkept: <ident>  |  no keep record: <ident>
+
+Exit 0; 2 for bad input (one line on stderr), including a data dir that cannot be found.
+"""
+import argparse
+import os
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+
+from orchlib import migrations, pointer
+
+
+class OneLineParser(argparse.ArgumentParser):
+    def error(self, message):
+        sys.stderr.write("orch-migrate: %s\n" % message)
+        sys.exit(2)
+
+
+def main(argv):
+    p = OneLineParser(prog="orch-migrate", description=__doc__.split("\n\n")[0])
+    p.add_argument("verb", choices=("list", "keep", "unkeep"))
+    p.add_argument("ident", nargs="?", help="the migration: %s" % ", ".join(migrations.IDENTS))
+    p.add_argument("--data-dir", help="the plugin data dir")
+    args = p.parse_args(argv)
+    if args.verb != "list" and args.ident is None:
+        p.error("%s needs an ident (%s)" % (args.verb, ", ".join(migrations.IDENTS)))
+    if args.ident is not None and args.ident not in migrations.IDENTS:
+        p.error("unknown migration %r (known: %s)" % (args.ident, ", ".join(migrations.IDENTS)))
+    data_dir = pointer.data_dir_for(args.data_dir, os.environ, os.path.realpath(__file__))
+    if not data_dir:
+        p.error("cannot find the plugin data dir; pass --data-dir <dir>")
+    idents = [args.ident] if args.ident else list(migrations.IDENTS)
+    if args.verb == "list":
+        waiting = migrations.pending(os.environ, data_dir)
+        for ident in idents:
+            state = "pending" if ident in waiting else ("kept" if migrations.kept(data_dir, ident) else "clear")
+            print("%s: %s" % (ident, state))
+        return 0
+    if args.verb == "unkeep":
+        print(("unkept: %s" if migrations.unkeep(data_dir, args.ident) else "no keep record: %s") % args.ident)
+        return 0
+    if args.ident not in migrations.pending(os.environ, data_dir):
+        print("not pending: %s" % args.ident)
+        return 0
+    try:
+        migrations.keep(data_dir, args.ident, migrations.autocompact_global(os.environ)[0], time.time())
+    except OSError as exc:
+        sys.stderr.write("orch-migrate: cannot record the choice: %s\n" % (exc.strerror or exc))
+        return 2
+    print("kept: %s" % args.ident)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -32,7 +32,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import activation, address, bootrows, cliargs, inbox, notify, pluginupdate, pointer, questions
+from orchlib import activation, address, bootrows, cliargs, inbox, migrations, notify, pluginupdate, pointer, questions
 
 EXIT_STEP = 1
 EXIT_BAD = 2
@@ -143,6 +143,12 @@ def main(argv):
     update = pluginupdate.notice(ROOT, os.environ)
     if update:
         print(update)
+    try:  # the global auto-compact value this plugin no longer sets: told until the person reverts or keeps it
+        pending = migrations.notice(os.environ, pointer.data_dir_for(args.data_dir, os.environ, __file__), lead="-> ")
+    except Exception:
+        pending = None
+    if pending:
+        print(pending)
     sys.stdout.flush()
     try:  # after the header: marking this session never changes the boot's output above it or its exit code
         for line in activation.boot_lines(records, pointer.data_dir_for(args.data_dir, os.environ, __file__), session,

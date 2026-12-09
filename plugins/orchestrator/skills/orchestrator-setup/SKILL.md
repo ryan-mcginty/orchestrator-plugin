@@ -1,6 +1,6 @@
 ---
 name: orchestrator-setup
-description: Use when setting up the orchestrator plugin on a machine, when asked to write or change the personal orchestrator policy, to retire a hand-installed context-seam hook, to turn auto-compact off, or to check which prerequisites the orchestrator skills need, when asked to set up or draft this repo's orchestrator profile, or when a teammate starts in a repo that has one.
+description: Use when setting up the orchestrator plugin on a machine, when asked to write or change the personal orchestrator policy, to retire a hand-installed context-seam hook, to turn auto-compact back on after the old global setting, or to check which prerequisites the orchestrator skills need, when asked to set up or draft this repo's orchestrator profile, or when a teammate starts in a repo that has one.
 ---
 
 # Orchestrator setup
@@ -77,19 +77,30 @@ a listed script; "leave them" is a complete answer. The plugin's own hook script
 
 ### 3. Auto-compact
 
-Offer to turn auto-compact off: `orch-settings-merge plan set-autocompact false`. The reason to offer it is that auto-compact
-summarises a session silently, while a continuation keeps what the next session cannot re-derive. It is the person's
-call; "leave it" is a complete answer and needs no write.
+Setup no longer turns auto-compact off. The plugin holds auto-compaction off only in orchestrator and seat sessions
+(option `autocompact_hold`, on by default), and only after the session's soft context-seam notice has told it to write
+its continuation. Before that notice Claude Code compacts as it always does. After it, an automatic compaction is
+refused, so at its window the session stops with `Prompt is too long` instead of being summarised; a manual `/compact`
+still works. Every other session keeps Claude Code's auto-compact. State this to the person in those terms, and that
+on a 200k window with the default tiers the notice never fires, so the hold never engages there (lower `seam_soft` and
+`seam_hard` in `/plugin configure` to use it).
 
-Claude Code's `/config` writes the value to the user `settings.json`. A legacy `~/.claude.json` (or
-`$CLAUDE_CONFIG_DIR/.claude.json`) holding the same value counts too, while no settings file sets the key: the plan then
-prints `no change` and a `where:` line naming that file. Relay the `where:` line; it is not an override and needs no
-action. The tool reads that file and never writes it.
+Then run `orch-migrate list`. When it prints `autocompact-global: pending`, an earlier setup (or the person) turned
+auto-compact off for every session, which the plugin no longer does. Say where the value is set (the `where:` or
+`autoCompactEnabled is set to false in <path>` line), and ask: revert it, or keep it off. It is the person's call; and
+"leave it" is a complete answer that needs no write (the notice then returns at the next session start).
+
+- **Revert:** `orch-settings-merge plan set-autocompact true`, then the diff and fingerprint as in the rules above, and
+  `apply` after a plain yes. It writes `true` to the user `settings.json`, which then decides alone: a legacy
+  `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`) value is ignored once the settings file sets the key, and
+  the tool never writes that legacy file.
+- **Keep it off:** `orch-migrate keep autocompact-global` records the choice and ends the notice;
+  `orch-migrate unkeep autocompact-global` brings it back.
 
 When the plan prints a `note:` line, relay it to the person verbatim, before you ask for the yes. The note means a
-managed, project or environment setting overrides the user file, so the write will not change the effective value.
-Auto-compact then stays on and the safety net the person expected is gone, and only the person can act on that (ask
-an administrator, or change the project setting). Do not paraphrase it or drop it because the diff looks harmless.
+managed, project or environment setting overrides the user file, so the write will not change the effective value, and
+only the person can act on that (ask an administrator, or change the project setting). Do not paraphrase it or drop it
+because the diff looks harmless.
 
 ### 4. The policy questions
 
