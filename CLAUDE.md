@@ -86,7 +86,7 @@ Each rule names what enforces it; "review" means judgement only. The table in `C
 - **CLI errors.** Bad input is one line on stderr and exit 2; every other failure is one line and the script's
   documented exit code; never a traceback. (review)
 - **Hooks.** A hook's own failure never blocks or breaks the session (exit 0); a hook blocks only as its documented
-  function (`nx_wait` exit 2). (review)
+  function (`nx_wait` exit 2, the `PreCompact` hold's `gate.sh block` exit 2). (review)
 
 ## Specs, plans and local files
 

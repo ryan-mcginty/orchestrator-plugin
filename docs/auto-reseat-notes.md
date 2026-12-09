@@ -40,7 +40,7 @@ Earlier option also offered and declined for now: a SessionStart(`clear`) hook t
 - **Idempotence (real gap):** a report acted on before `reseating` is still in the inbox, so the successor re-acts
   (duplicate dispatch / ticket). Fix: acting on an item MOVES it to `inbox/done/`; the continuation is written after
   the last move; the successor processes only `inbox/`.
-- **Backstop:** if no boundary arrives, the gated re-seat never fires and the window fills (auto-compact is OFF).
+- **Backstop:** if no boundary arrives, the gated re-seat never fires and the window fills (auto-compact is held off once the soft notice has fired).
   Define a forced path at the hard tier.
 - **Split-brain:** the old session must truly stop acting after writing `reseating`.
 - The orchestrator's own continuation has no validator (seats do); compaction shares this flaw.
