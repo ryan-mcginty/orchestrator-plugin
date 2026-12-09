@@ -18,7 +18,7 @@ FILE_LIMIT = 32768
 # (heading, what goes under it). Order is the template's order.
 SEAT_SECTIONS = [
     ("State", "What is true now, each identifier re-derivable and stamped (branch, head SHA, PR, paths, and any access or permission claim: principal, resource, read-only command, when, plus a positive control for a no-access claim; an unstamped one is written as unverified) with when it was last read. Say what moves on its own. Past stretches are in this file's name plus `-history.md` beside it: read on demand, not at boot."),
-    ("Next step", "The stop point, the next step, and the model TIER the next stretch needs, with the reason (about the work). Not an ID."),
+    ("Next step", "The stop point, the next step, and the model TIER the next stretch needs, with the reason (about the work). Not an ID. A seat's successor runs orch-mark first."),
     ("Done and proven", "What is finished, with the evidence for each item: what the next stretch must not redo. A merged slice's entries go to the history file (`--archive --section`) before you prune them."),
     ("Blocked", "What is blocked, on what, and who owns the unblock. Write None if nothing is."),
     ("Rulings settled", "Each ruling that still steers open work, with its reason. Do not reopen. The rest go to the history file (`--archive --section`) before you prune them."),

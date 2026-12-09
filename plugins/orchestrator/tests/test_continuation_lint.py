@@ -398,6 +398,9 @@ class SizeWarningTests(LintCase):
         self.assertIn("read on demand only", orch)
         self.assertIn("-history.md", continuation.template("seat"))
 
+    def test_seat_template_tells_the_successor_to_mark(self):
+        self.assertIn("A seat's successor runs orch-mark first.", continuation.template("seat"))
+
 
 class ArchiveTests(LintCase):
     def archive(self, *extra, path=None):

@@ -14,7 +14,7 @@ can clear a session.
   (`orch-resume-pointer set --cwd <worktree> --data-dir "${CLAUDE_PLUGIN_DATA}" <continuation path>`). Your partner
   runs `/clear` in that session; **send the next dispatch only after they confirm the clear:** a message sent before
   it goes into the old context and is lost. The plugin's `SessionStart(clear)` hook tells the fresh session to read
-  the pointer's file. If the model is changing, your partner starts a new session with the model passed instead of
+  the pointer's file, and, in a marked session's successor, to run `orch-mark` first. If the model is changing, your partner starts a new session with the model passed instead of
   clearing, because the in-session model switch rewrites the global default.
 - **Replacing yourself:** **first decide how.** With a backend preset that launches sessions and a `reseat-self`
   grant in the policy, this section doesn't apply: use `orchestrator-reseat`, and don't set `reseating` yourself
