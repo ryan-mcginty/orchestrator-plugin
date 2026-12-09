@@ -10,7 +10,8 @@
 #           It never starts python: it runs before every model call once past the compaction threshold.
 # The data dir is $CLAUDE_PLUGIN_DATA and the session id $CLAUDE_CODE_SESSION_ID, both in every hook's environment.
 # When either is missing, or the id is not one the markers can name, the script runs: a plain session then gets the
-# behaviour it had before the gate; block never holds on a guess and exits 0. An unknown mode exits 0. `exec` keeps python's parent the Claude process.
+# behaviour it had before the gate; block never holds on a guess and exits 0. An unknown mode exits 0. `exec` keeps
+# python's parent the Claude process.
 
 mode=$1
 script=$2

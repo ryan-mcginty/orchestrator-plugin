@@ -50,7 +50,12 @@ def main(argv):
             print("%s: %s" % (ident, state))
         return 0
     if args.verb == "unkeep":
-        print(("unkept: %s" if migrations.unkeep(data_dir, args.ident) else "no keep record: %s") % args.ident)
+        try:
+            removed = migrations.unkeep(data_dir, args.ident)
+        except OSError as exc:
+            sys.stderr.write("orch-migrate: cannot remove the record: %s\n" % (exc.strerror or exc))
+            return 2
+        print(("unkept: %s" if removed else "no keep record: %s") % args.ident)
         return 0
     if args.ident not in migrations.pending(os.environ, data_dir):
         print("not pending: %s" % args.ident)

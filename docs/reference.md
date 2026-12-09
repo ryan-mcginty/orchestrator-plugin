@@ -6,7 +6,7 @@ the questions footer stay in the README. For walk-throughs of real efforts, see 
 
 ## What each hook reads and stores
 
-The plugins ship eight hooks. None edits a settings file, and none sends anything over the network except the prose-ask hook's Haiku call (the `claude` binary it starts makes it, with your own login).
+The plugins ship nine hooks. None edits a settings file, and none sends anything over the network except the prose-ask hook's Haiku call (the `claude` binary it starts makes it, with your own login).
 
 | Hook | Runs | Reads | Writes |
 | --- | --- | --- | --- |

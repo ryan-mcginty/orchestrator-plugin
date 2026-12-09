@@ -171,6 +171,38 @@ class CliTests(MigrationCase):
             self.assertEqual(len(proc.stderr.strip().splitlines()), 1, (args, proc.stderr))
             self.assertNotIn("Traceback", proc.stderr)
 
+    def test_keep_with_a_file_where_the_folder_belongs_is_one_line_exit_2(self):
+        os.makedirs(self.data)
+        open(os.path.join(self.data, "migrations"), "w").close()
+        self.write("settings.json", {"autoCompactEnabled": False})
+        proc = self.run_cli("keep", IDENT, "--data-dir", self.data)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        # control: the same data dir with the file gone keeps fine
+        os.remove(os.path.join(self.data, "migrations"))
+        self.assertEqual(self.run_cli("keep", IDENT, "--data-dir", self.data).returncode, 0)
+
+    def test_unkeep_that_cannot_remove_the_record_is_one_line_exit_2(self):
+        self.write("settings.json", {"autoCompactEnabled": False})
+        migrations.keep(self.data, IDENT, self.settings(), 0)
+        folder = os.path.join(self.data, "migrations")
+        os.chmod(folder, 0o500)
+        self.addCleanup(os.chmod, folder, 0o700)
+        if os.access(folder, os.W_OK):
+            self.skipTest("this user can write a read-only folder (root)")
+        proc = self.run_cli("unkeep", IDENT, "--data-dir", self.data)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_a_failed_keep_leaves_no_temp_file(self):
+        os.makedirs(os.path.join(self.data, "migrations"))
+        with mock.patch("orchlib.migrations.os.replace", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                migrations.keep(self.data, IDENT, "x", 0)
+        self.assertEqual(os.listdir(os.path.join(self.data, "migrations")), [])
+
     def test_no_data_dir_is_exit_2(self):
         proc = self.run_cli("list")
         self.assertEqual(proc.returncode, 2)

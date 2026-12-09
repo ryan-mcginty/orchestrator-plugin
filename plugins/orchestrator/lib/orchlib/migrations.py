@@ -94,17 +94,25 @@ def keep(data_dir, ident, seen_path, now):
         raise OSError("cannot use %s" % directory)
     stamp = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     tmp = "%s.tmp.%d" % (path, os.getpid())
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump({"at": stamp, "path": seen_path}, fh)
-    os.replace(tmp, path)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"at": stamp, "path": seen_path}, fh)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
     return path
 
 
 def unkeep(data_dir, ident):
-    """Remove the keep record; True when there was one."""
+    """Remove the keep record; True when there was one. Raises OSError when it cannot be removed (the data dir's
+    `migrations` is not a usable folder, or is read-only)."""
     try:
         os.remove(keep_path(data_dir, ident))
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return False
     return True
