@@ -1946,6 +1946,36 @@ class OwnCase(unittest.TestCase):
         self.assertTrue(block[0].endswith(": running"), block)
         self.assertFalse([l for l in block if l.strip().startswith("close:")], block)
 
+    # A harness message echo and idle-subscription notice between the done line and the rule. The strings are a peer's
+    # observation (a report of an idle seat's screen), not a capture held here.
+
+    def test_message_echo_above_the_done_line_is_closable_by_hand_over(self):
+        text = "› Message from @orchestrator-peer…: go on\n\n" + self.screen("finished-usage-credits-real.txt").replace(
+            "✻ Crunched for 17m 39s · done 4:07 PM",
+            "✻ Crunched for 17m 39s · done 4:07 PM\n\n"
+            "∷ A process claiming the address asked to be told when this session is next idle")
+        self.hand_world(reads={PREV: [text]})
+        block = self.assert_hand_closes(self.out(self.hand()))
+        self.assertTrue(block[0].endswith(": finished"), block)
+
+    def test_message_echo_below_the_done_line_is_not_closable_by_hand_over(self):
+        text = self.screen("finished-usage-credits-real.txt").replace(
+            "✻ Crunched for 17m 39s · done 4:07 PM",
+            "✻ Crunched for 17m 39s · done 4:07 PM\n\n› Message from @orchestrator-peer…: go on")
+        self.hand_world(reads={PREV: [text]})
+        block = self.pred_lines(self.out(self.hand()), PREV)
+        self.assertTrue(block[0].endswith(": other"), block)
+        self.assertIn("a message arrived after the last turn", "\n".join(block))
+        self.assertFalse([l for l in block if l.strip().startswith("close:")], block)
+
+    def test_message_echo_beside_a_real_spinner_reads_running_by_hand_over(self):
+        text = self.screen("finished-usage-credits-real.txt").replace(
+            "✻ Crunched for 17m 39s · done 4:07 PM",
+            "✻ Crunched for 17m 39s · done 4:07 PM\n\n› Message from @orchestrator-peer…: go\n✻ Reading a few files…")
+        self.hand_world(reads={PREV: [text]})
+        block = self.pred_lines(self.out(self.hand()), PREV)
+        self.assertTrue(block[0].endswith(": running"), block)
+
     def assert_finished_text(self, text):
         """The strict screen path (no hand-over) reads `text` as a finished predecessor and prints the close line."""
         self.world(reads={PREV: [text]})
