@@ -535,3 +535,35 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
             prune(data_dir, clock(), keep, origin_state)
         except Exception:
             pass
+
+
+# ---- orch-boot ---------------------------------------------------------------------------------------------------
+
+def boot_lines(records, data_dir, session, before, env, cwd, now, ps=sessionstate.default_ps):
+    """What `orch-boot` prints about hook gating, after its header: the line saying this session is marked (or why
+    not), seeding of its state, the previous holder's unmark after a self re-seat, the stale resume pointer, and a note
+    when `records` is outside the records root. Marking is one `->` line when it fails, never an exception."""
+    lines = []
+    root = questioncount.records_root(env)
+    if root is not None and os.path.dirname(os.path.realpath(records)) != root:
+        lines.append("-> %s is not under the records root (%s): seats launched from it are not recognised at their "
+                     "start; run orch-mark in each seat" % (records, root))
+    if not session:
+        return lines
+    hint = "run orch-mark --data-dir <dir>"
+    off = "-> this session is not marked (%s): the context-seam notice is off in it; " + hint
+    if not data_dir:
+        return lines + [off % "no plugin data dir"]
+    reason = mark(data_dir, session, now)
+    if reason is not None:
+        return lines + [off % reason]
+    failed = seed(data_dir, session, cwd, env, now, ps=ps)
+    if before and before.get("state") == "reseating" and before.get("session") and before["session"] != session:
+        unmark(data_dir, before["session"])  # a self re-seat: the old holder is no longer an orchestrator
+    stale = pointer.find(data_dir, cwd)  # a successor that came through the pointer consumed it; this is a stale one
+    if os.path.exists(stale):
+        pointer.remove(stale)
+    lines.append("active: %s (hooks on)" % session)
+    if failed:
+        lines.append("-> could not record this session's state (%s): `orch-check-in` may read it as unknown" % failed)
+    return lines

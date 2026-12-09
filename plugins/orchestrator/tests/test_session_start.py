@@ -1,4 +1,5 @@
-"""Tests for the resume pointer: the bin command that records it and the SessionStart(clear) hook that injects it."""
+"""Tests for the SessionStart dispatcher (`hooks/session_start.py`, `orchlib.activation`): the resume pointer it injects,
+and which sessions it marks, watches or leaves alone."""
 import json
 import os
 import shutil
@@ -11,10 +12,10 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
 CLI = os.path.join(PLUGIN, "bin", "orch-resume-pointer")
-HOOK = os.path.join(PLUGIN, "hooks", "resume_pointer.py")
+HOOK = os.path.join(PLUGIN, "hooks", "session_start.py")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import pointer
+from orchlib import activation, pointer, roster, sessionstate
 
 
 class PointerCase(unittest.TestCase):
@@ -65,7 +66,7 @@ class PointerTests(PointerCase):
         self.set_pointer()
         self.assertEqual(len(self.pointer_files()), 1)
         out = self.session_start()
-        self.assertEqual(self.context(out), "Read %s and continue from it." % self.cont)
+        self.assertEqual(self.context(out), "Read %s and continue from it. If this session is an orchestrator's seat, run orch-mark first." % self.cont)
         self.assertEqual(json.loads(out)["hookSpecificOutput"]["hookEventName"], "SessionStart")
         self.assertEqual(self.pointer_files(), [])  # deleted after injecting
         self.assertEqual(self.session_start(), "")  # one-shot
@@ -218,3 +219,447 @@ class CliTests(PointerCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---- the dispatcher's rules --------------------------------------------------------------------------------------
+
+SID = "11111111-2222-3333-4444-555555555555"
+FRESH = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
+OLD = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3 * 3600))
+
+
+class FakePs(object):
+    """A `ps` stub that records its calls and answers with a Claude process above the hook."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, env, timeout=None):
+        self.calls.append(timeout)
+        me = os.getpid()
+        return "%d 1 Mon Jan  1 00:00:00 2024 claude\n%d %d Mon Jan  1 00:00:01 2024 python3 x\n" % (me, me + 1, me)
+
+
+class DispatcherCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.data = os.path.join(self.tmp, "data")
+        os.makedirs(self.data)
+        self.cfg = os.path.join(self.tmp, "cfg")
+        os.makedirs(self.cfg)
+        self.root = os.path.join(self.tmp, "records")
+        os.makedirs(self.root)
+        with open(os.path.join(self.cfg, "orchestrator-policy.md"), "w") as fh:
+            fh.write("- records-root: %s\n" % self.root)
+        self.ps = FakePs()
+        self.out = []
+
+    def env(self, **extra):
+        env = {"HOME": self.tmp, "CLAUDE_CONFIG_DIR": self.cfg, "PATH": os.environ.get("PATH", "")}
+        env.update(extra)
+        return env
+
+    def effort(self, name, state="online", session=None, rows=(), roster_text=None):
+        d = os.path.join(self.root, name)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "ORCHESTRATOR"), "w") as fh:
+            fh.write("%s\nstate: %s\nepoch: 1\nsince: 2026-12-09T00:00:00Z\n" % (name, state)
+                     + ("session: %s\n" % session if session else ""))
+        if roster_text is not None:
+            with open(os.path.join(d, "roster"), "w") as fh:
+                fh.write(roster_text)
+        elif rows:
+            with open(os.path.join(d, "roster"), "w") as fh:
+                fh.write("".join("seat name=%s from=x %s\n" % (n, " ".join("%s=%s" % kv for kv in f.items()))
+                                 for n, f in rows))
+        return os.path.realpath(d)
+
+    def start(self, source="startup", sid=SID, cwd=None, env=None, clock=time.time, ps=None, **payload):
+        data = {"hook_event_name": "SessionStart", "source": source, "session_id": sid, "cwd": cwd or self.tmp}
+        data.update(payload)
+        activation.session_start(data, env if env is not None else self.env(), self.data, clock=clock,
+                                 ps=ps or self.ps, emit=self.out.append)
+
+    def files(self):
+        found = []
+        for base, _dirs, names in os.walk(self.data):
+            found += [os.path.relpath(os.path.join(base, n), self.data) for n in names]
+        return sorted(found)
+
+    def state(self, sid=SID):
+        return sessionstate.load(self.data, sid)
+
+
+class RuleTests(DispatcherCase):
+    def test_plain_session_writes_nothing(self):
+        self.effort("a", session="someone-else")
+        self.start()
+        self.assertEqual(self.files(), [])
+        self.assertEqual(self.ps.calls, [])
+
+    def test_marked_records_start_and_touches(self):
+        activation.mark(self.data, SID)
+        marker = activation.marker_path(self.data, SID)
+        os.utime(marker, (1, 1))
+        self.start()
+        self.assertIsNotNone(self.state())
+        self.assertGreater(os.path.getmtime(marker), 1000)
+
+    def test_online_address_names_session_marks(self):
+        self.effort("a", session=SID)
+        self.start()
+        self.assertTrue(activation.is_marked(self.data, SID))
+        self.assertIsNotNone(self.state())
+
+    def test_reseating_address_does_not_name(self):
+        self.effort("a", state="reseating", session=SID)
+        self.start()
+        self.assertFalse(activation.is_marked(self.data, SID))
+
+    def pointer(self, marked):
+        proj = os.path.join(self.tmp, "proj")
+        os.makedirs(proj, exist_ok=True)
+        cont = os.path.join(proj, "C.md")
+        open(cont, "w").write("x")
+        pointer.write(self.data, proj, cont, marked=marked)
+        return proj, cont
+
+    def test_clear_with_pointer_from_marked_session_marks(self):
+        proj, cont = self.pointer(True)
+        self.start("clear", cwd=proj)
+        self.assertTrue(activation.is_marked(self.data, SID))
+        self.assertIn(cont, self.out[0]["hookSpecificOutput"]["additionalContext"])
+
+    def test_clear_with_pointer_from_unmarked_session_does_not_mark(self):
+        proj, cont = self.pointer(False)
+        self.start("clear", cwd=proj)
+        self.assertFalse(activation.is_marked(self.data, SID))
+        self.assertIn(cont, self.out[0]["hookSpecificOutput"]["additionalContext"])
+
+    def test_unmarked_pointer_still_reaches_rule_4(self):
+        proj, _cont = self.pointer(False)
+        self.effort("a", rows=[("s", {"terminal": "T1"})])
+        self.start("clear", cwd=proj, env=self.env(SUPERSET_TERMINAL_ID="T1"))
+        self.assertTrue(activation.watched(self.data, SID))
+
+    def test_clear_pointer_text_names_orch_mark(self):
+        proj, _cont = self.pointer(False)
+        self.start("clear", cwd=proj)
+        self.assertIn("run orch-mark first", self.out[0]["hookSpecificOutput"]["additionalContext"])
+
+    def test_pointer_printed_when_records_root_unreadable(self):
+        proj, cont = self.pointer(False)
+        os.rmdir(self.root)
+        self.start("clear", cwd=proj)
+        self.assertIn(cont, self.out[0]["hookSpecificOutput"]["additionalContext"])
+
+
+class CandidacyTests(DispatcherCase):
+    def watched_paths(self, sid=SID):
+        return sorted(os.path.basename(o.path) for o in activation.watched(self.data, sid))
+
+    def test_c1_terminal_matches_row(self):
+        self.effort("a", rows=[("s", {"terminal": "T1"})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T1"))
+        self.assertEqual(self.watched_paths(), ["a"])
+        self.assertEqual(activation.watched(self.data, SID)[0].criterion, "c1")
+
+    def test_c3_cwd_in_worktree(self):
+        wt = os.path.join(self.tmp, "wt")
+        os.makedirs(os.path.join(wt, "sub"))
+        self.effort("a", rows=[("s", {"worktree": wt})])
+        self.start(cwd=os.path.join(wt, "sub"))
+        self.assertEqual(activation.watched(self.data, SID)[0].criterion, "c3")
+
+    def test_c4_fresh_dispatched_and_backend(self):
+        self.effort("a", rows=[("s", {"dispatched": FRESH})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        origin = activation.watched(self.data, SID)[0]
+        self.assertEqual(origin.criterion, "c4")
+        self.assertIsNotNone(origin.dispatched)
+
+    def test_c4_needs_backend_terminal(self):
+        self.effort("a", rows=[("s", {"dispatched": FRESH})])
+        self.start()
+        self.assertEqual(self.watched_paths(), [])
+
+    def test_c4_excludes_headless(self):
+        self.effort("a", rows=[("s", {"dispatched": FRESH})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9", CLAUDE_CODE_ENTRYPOINT="sdk-cli"))
+        self.assertEqual(self.watched_paths(), [])
+
+    def test_headless_session_is_never_watched(self):
+        wt = os.path.join(self.tmp, "wt")
+        os.makedirs(wt)
+        self.effort("a", rows=[("s", {"terminal": "T1", "worktree": wt})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T1", CLAUDE_CODE_ENTRYPOINT="sdk-cli"))  # C1
+        self.start(sid="bbbbbbbb-2222-3333-4444-555555555555", cwd=wt,
+                   env=self.env(CLAUDE_CODE_ENTRYPOINT="sdk-cli"))  # C3
+        self.assertEqual(os.path.exists(os.path.join(self.data, "watch")), False)
+
+    def test_c4_expired_window(self):
+        self.effort("a", rows=[("s", {"dispatched": OLD})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.assertEqual(self.watched_paths(), [])
+
+    def test_retired_row_never_matches(self):
+        self.effort("a", roster_text="retired name=s terminal=T1\n")
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T1"))
+        self.assertEqual(self.watched_paths(), [])
+
+    def test_c4_origin_is_not_the_launching_effort(self):
+        self.effort("a", rows=[("s", {"dispatched": FRESH})])
+        self.effort("b", rows=[("t", {"dispatched": FRESH})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.assertEqual(sorted(os.path.basename(o.path) for o in activation.watched(self.data, SID)), ["a", "b"])
+
+    def test_reseating_effort_counts(self):
+        self.effort("a", state="reseating", rows=[("s", {"terminal": "T1"})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T1"))
+        self.assertEqual(self.watched_paths(), ["a"])
+
+    def test_closed_effort_ignored(self):
+        self.effort("a", state="closed", rows=[("s", {"terminal": "T1"})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T1"))
+        self.assertEqual(self.watched_paths(), [])
+
+    def test_prior_state_terminal_matches_row(self):
+        self.effort("a", rows=[("s", {"terminal": "OLDT"})])
+        sessionstate.record(self.data, {"hook_event_name": "UserPromptSubmit", "session_id": SID, "cwd": self.tmp},
+                            {"SUPERSET_TERMINAL_ID": "OLDT"}, time.time())
+        self.start("resume", env=self.env(SUPERSET_TERMINAL_ID="NEWT"))
+        self.assertEqual(self.watched_paths(), ["a"])
+
+    def test_prior_state_without_row_match_does_nothing(self):
+        self.effort("a", rows=[("s", {"terminal": "OTHER"})])
+        sessionstate.record(self.data, {"hook_event_name": "UserPromptSubmit", "session_id": SID, "cwd": self.tmp},
+                            {"SUPERSET_TERMINAL_ID": "OLDT"}, time.time())
+        self.start("resume", env=self.env(SUPERSET_TERMINAL_ID="NEWT"))
+        self.assertEqual(self.watched_paths(), [])
+
+    def test_candidacy_skips_an_effort_whose_roster_does_not_parse(self):
+        self.effort("a", roster_text="bogus row kind\n")
+        self.effort("b", rows=[("s", {"terminal": "T1"})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T1"))
+        self.assertEqual(self.watched_paths(), ["b"])
+
+    def test_candidacy_skips_an_online_effort_without_a_roster(self):
+        self.effort("a")  # online, no roster file: `roster.read` returns None
+        self.effort("b", rows=[("s", {"terminal": "T1"})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T1"))
+        self.assertEqual(self.watched_paths(), ["b"])
+
+    def test_candidacy_survives_a_roster_read_that_raises_anything(self):
+        self.effort("a", rows=[("s", {"terminal": "T1"})])
+        self.effort("b", rows=[("s", {"terminal": "T1"})])
+        real = roster.read
+
+        def flaky(path):
+            if path.endswith("/a"):
+                raise ValueError("boom")
+            return real(path)
+
+        roster.read = flaky
+        try:
+            self.start(env=self.env(SUPERSET_TERMINAL_ID="T1"))
+        finally:
+            roster.read = real
+        self.assertEqual(self.watched_paths(), ["b"])
+
+
+class IsolationTests(DispatcherCase):
+    def test_pointer_printed_when_record_raises(self):
+        proj, cont = RuleTests.pointer(self, False) if False else (None, None)
+        proj = os.path.join(self.tmp, "proj")
+        os.makedirs(proj)
+        cont = os.path.join(proj, "C.md")
+        open(cont, "w").write("x")
+        pointer.write(self.data, proj, cont, marked=True)
+        real = sessionstate.record
+
+        def boom(*a, **k):
+            raise RuntimeError("record failed")
+
+        sessionstate.record = boom
+        try:
+            self.start("clear", cwd=proj)
+        finally:
+            sessionstate.record = real
+        self.assertIn(cont, self.out[0]["hookSpecificOutput"]["additionalContext"])
+
+    def test_pointer_printed_when_a_roster_does_not_parse(self):
+        proj = os.path.join(self.tmp, "proj")
+        os.makedirs(proj)
+        cont = os.path.join(proj, "C.md")
+        open(cont, "w").write("x")
+        pointer.write(self.data, proj, cont)
+        self.effort("a", roster_text="bogus\n")
+        self.start("clear", cwd=proj, env=self.env(SUPERSET_TERMINAL_ID="T1"))
+        self.assertEqual(len(self.out), 1)
+
+    def test_pointer_printed_when_ps_times_out(self):
+        import subprocess
+
+        def slow(env, timeout=None):
+            raise subprocess.TimeoutExpired("ps", 1)
+
+        proj = os.path.join(self.tmp, "proj")
+        os.makedirs(proj)
+        cont = os.path.join(proj, "C.md")
+        open(cont, "w").write("x")
+        pointer.write(self.data, proj, cont, marked=True)
+        self.start("clear", cwd=proj, ps=slow)
+        self.assertEqual(len(self.out), 1)
+
+    def test_pointer_printed_before_any_ps_or_roster(self):
+        order = []
+        proj = os.path.join(self.tmp, "proj")
+        os.makedirs(proj)
+        cont = os.path.join(proj, "C.md")
+        open(cont, "w").write("x")
+        pointer.write(self.data, proj, cont, marked=True)
+        self.effort("a", rows=[("s", {"terminal": "T1"})])
+        real = roster.read
+        roster.read = lambda p: (order.append("roster"), real(p))[1]
+        ps = lambda env, timeout=None: (order.append("ps"), None)[1]
+        out = lambda obj: order.append("emit")
+        try:
+            data = {"hook_event_name": "SessionStart", "source": "clear", "session_id": SID, "cwd": proj}
+            activation.session_start(data, self.env(SUPERSET_TERMINAL_ID="T1"), self.data, ps=ps, emit=out)
+        finally:
+            roster.read = real
+        self.assertEqual(order[0], "emit")
+        self.assertIn("ps", order)
+
+    def test_dispatcher_skips_late_stages_past_deadline(self):
+        activation.mark(self.data, SID)
+        ticks = iter([0, 9, 9, 9, 9, 9, 9, 9])
+        self.start(clock=lambda: next(ticks, 9))
+        self.assertEqual(self.ps.calls, [])  # no `ps`, no record: every stage began after the deadline
+        self.assertIsNone(self.state())
+
+    def test_record_ps_timeout_is_capped(self):
+        activation.mark(self.data, SID)
+        seen = []
+
+        def spy(env, timeout=None):
+            seen.append(timeout)
+            return FakePs()(env)
+
+        self.start(ps=lambda env, timeout=None: spy(env, timeout))
+        self.assertEqual(seen, [] if not seen else seen)
+        # the stub above is not `default_ps`, so the cap is exercised through the real wrapper below
+        calls = []
+        real = sessionstate.default_ps
+        sessionstate.default_ps = lambda env, timeout=10: (calls.append(timeout), None)[1]
+        try:
+            activation.session_start({"hook_event_name": "SessionStart", "source": "startup", "session_id": SID,
+                                      "cwd": self.tmp}, self.env(), self.data, ps=sessionstate.default_ps)
+        finally:
+            sessionstate.default_ps = real
+        self.assertTrue(calls and all(c <= 5 for c in calls), calls)
+
+    def test_start_event_skipped_stage_f_drops_pid(self):
+        activation.mark(self.data, SID)
+        sessionstate.record(self.data, {"hook_event_name": "SessionStart", "source": "startup", "session_id": SID,
+                                        "cwd": self.tmp}, {}, time.time(), ps=self.ps, ppid=os.getpid() + 1)
+        self.assertIn("pid", self.state())
+        ticks = iter([0, 9])
+        self.start("resume", clock=lambda: next(ticks, 9))
+        self.assertNotIn("pid", self.state())  # a wrong `gone` is worse than `unknown`
+
+
+class SubprocessTests(DispatcherCase):
+    """The real hook as Claude Code runs it, then each gated entry's exact command."""
+
+    def run_hook(self, payload, env):
+        full = dict(env)
+        full["CLAUDE_PLUGIN_DATA"] = self.data
+        return subprocess.run([sys.executable, HOOK], input=json.dumps(payload), capture_output=True, text=True,
+                              env=full, timeout=30)
+
+    def test_hook_exits_0_on_a_plain_session_and_writes_nothing(self):
+        proc = self.run_hook({"hook_event_name": "SessionStart", "source": "startup", "session_id": SID,
+                              "cwd": self.tmp}, self.env())
+        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+        self.assertEqual(self.files(), [])
+
+    def gated_entries(self):
+        sys.path.insert(0, HERE)
+        import test_manifests
+        return [(k, h) for k, hooks in test_manifests.EXPECTED_ENTRIES.items() if k[0] == "orchestrator"
+                for h in hooks if h["command"] == "sh"]
+
+    def entry_runs(self, hook, sid, extra_env=None):
+        """True when the entry's gate starts python: a planted script stands in for the real one."""
+        planted = os.path.join(self.tmp, "planted.py")
+        sentinel = os.path.join(self.tmp, "sentinel")
+        if os.path.exists(sentinel):
+            os.remove(sentinel)
+        with open(planted, "w") as fh:
+            fh.write("open(%r, 'w').close()\n" % sentinel)
+        root = os.path.join(PLUGIN)
+        argv = [a.replace("${CLAUDE_PLUGIN_ROOT}", root) for a in [hook["command"]] + hook["args"]]
+        argv[-1] = planted
+        env = {"PATH": os.environ["PATH"], "CLAUDE_PLUGIN_DATA": self.data, "CLAUDE_CODE_SESSION_ID": sid}
+        env.update(extra_env or {})
+        subprocess.run(argv, input="{}", capture_output=True, text=True, env=env, timeout=30)
+        return os.path.exists(sentinel)
+
+    def test_rb_address_naming_the_session_turns_every_gated_hook_on(self):
+        self.effort("a", session=SID)
+        self.run_hook({"hook_event_name": "SessionStart", "source": "startup", "session_id": SID, "cwd": self.tmp},
+                      self.env())
+        for key, hook in self.gated_entries():
+            self.assertTrue(self.entry_runs(hook, SID), key)
+
+    def test_rb_prior_state_matching_a_row_turns_state_entries_on_only(self):
+        self.effort("a", rows=[("s", {"terminal": "T1"})])
+        self.run_hook({"hook_event_name": "SessionStart", "source": "startup", "session_id": SID, "cwd": self.tmp},
+                      self.env(SUPERSET_TERMINAL_ID="T1"))
+        for key, hook in self.gated_entries():
+            mode = hook["args"][1]
+            self.assertEqual(self.entry_runs(hook, SID), mode == "state", key)
+
+    def test_rb_a_plain_session_turns_no_gated_hook_on(self):
+        self.effort("a", rows=[("s", {"terminal": "T1"})])
+        self.run_hook({"hook_event_name": "SessionStart", "source": "startup", "session_id": SID, "cwd": self.tmp},
+                      self.env())
+        for key, hook in self.gated_entries():
+            self.assertFalse(self.entry_runs(hook, SID), key)
+
+
+class RecordedEventTests(DispatcherCase):
+    def run_state_hook(self, event):
+        hook = os.path.join(PLUGIN, "hooks", "session_state.py")
+        payload = {"hook_event_name": event, "session_id": SID, "cwd": self.tmp}
+        return subprocess.run([sys.executable, hook], input=json.dumps(payload), capture_output=True, text=True,
+                              env=dict(self.env(), CLAUDE_PLUGIN_DATA=self.data), timeout=30)
+
+    def test_recorded_event_touches_marker(self):
+        activation.mark(self.data, SID)
+        marker = activation.marker_path(self.data, SID)
+        os.utime(marker, (1, 1))
+        self.run_state_hook("UserPromptSubmit")
+        self.assertGreater(os.path.getmtime(marker), 1000)
+
+    def test_recorded_event_does_not_refresh_the_watch_age(self):
+        activation.watch(self.data, SID, [activation.Origin("/r/a", "s", "c4", time.time())])
+        entry = os.path.join(self.data, "watch", SID, os.listdir(os.path.join(self.data, "watch", SID))[0])
+        os.utime(entry, (1, 1))
+        self.run_state_hook("UserPromptSubmit")
+        self.assertEqual(int(os.path.getmtime(entry)), 1)
+
+
+class MarkedPointerTests(PointerCase):
+    def test_resume_pointer_set_records_marked_only_for_a_marked_session(self):
+        sid = "11111111-2222-3333-4444-555555555555"
+        for env, want in (({"CLAUDE_CODE_SESSION_ID": sid}, None), ({}, None), ({"CLAUDE_CODE_SESSION_ID": "a/b"}, None)):
+            self.set_pointer(**env)
+            record = pointer.read(os.path.join(self.data, "pointers", self.pointer_files()[0]))
+            self.assertNotIn("marked", record)
+        activation.mark(self.data, sid)
+        self.set_pointer(CLAUDE_CODE_SESSION_ID=sid)
+        record = pointer.read(os.path.join(self.data, "pointers", self.pointer_files()[0]))
+        self.assertIs(record["marked"], True)

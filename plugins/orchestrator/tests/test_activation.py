@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -310,6 +311,96 @@ class SeedTests(ActivationCase):
     def test_seed_transcript_argument_wins(self):
         activation.seed(self.data, SID, self.tmp, {}, NOW, ps=self.ps, ppid=os.getpid() + 1, transcript="/t/x.jsonl")
         self.assertEqual(self.load()["transcript_path"], "/t/x.jsonl")
+
+
+class OrchMarkTests(ActivationCase):
+    BIN = os.path.join(PLUGIN, "bin", "orch-mark")
+
+    def setUp(self):
+        super().setUp()
+        shim = os.path.join(self.tmp, "shim")
+        os.makedirs(shim)
+        with open(os.path.join(shim, "ps"), "w") as fh:  # the test process stands in for `claude`
+            fh.write("#!/bin/sh\necho '%d 1 Mon Jan  1 00:00:00 2024 claude'\n" % os.getpid())
+        os.chmod(os.path.join(shim, "ps"), 0o755)
+        self.shim = shim
+
+    def run_mark(self, *args, env=None, expect=0):
+        full = {"PATH": self.shim + os.pathsep + os.environ["PATH"], "HOME": self.tmp,
+                "CLAUDE_CONFIG_DIR": os.path.join(self.tmp, "cfg")}
+        full.update(env or {})
+        proc = subprocess.run([sys.executable, self.BIN] + list(args), capture_output=True, text=True, env=full,
+                              timeout=30, cwd=self.tmp)
+        self.assertEqual(proc.returncode, expect, proc.stdout + proc.stderr)
+        return proc
+
+    def state(self):
+        with open(os.path.join(self.data, "sessions", SID + ".json"), encoding="utf-8") as fh:
+            return json.load(fh)
+
+    def test_orch_mark_marks_env_session(self):
+        proc = self.run_mark("--data-dir", self.data, env={"CLAUDE_CODE_SESSION_ID": SID})
+        self.assertTrue(proc.stdout.startswith("marked: " + SID))
+        self.assertTrue(activation.is_marked(self.data, SID))
+
+    def test_orch_mark_seeds_state_when_absent(self):
+        proc = self.run_mark("--data-dir", self.data, "--session", SID)
+        self.assertIn("seeded: sessions/%s.json" % SID, proc.stdout)
+        st = self.state()
+        self.assertEqual((st["pid"], st["turn"]), (os.getpid(), "open"))
+        self.assertIn("prompt_at", st)
+
+    def test_orch_mark_seeds_state_without_pid(self):
+        sessionstate.record(self.data, {"hook_event_name": "Stop", "session_id": SID, "cwd": self.tmp}, {}, NOW)
+        self.assertNotIn("pid", self.state())
+        self.run_mark("--data-dir", self.data, "--session", SID)
+        self.assertEqual(self.state()["pid"], os.getpid())
+
+    def test_orch_mark_does_not_reseed_state_with_pid(self):
+        self.state_file = self.state_with_pid()
+        proc = self.run_mark("--data-dir", self.data, "--session", SID)
+        self.assertNotIn("seeded", proc.stdout)
+        self.assertEqual(self.state()["pid"], 77)
+
+    def state_with_pid(self):
+        sessionstate.safe_dir(sessionstate.sessions_dir(self.data))
+        with open(os.path.join(self.data, "sessions", SID + ".json"), "w") as fh:
+            json.dump({"v": 1, "session": SID, "event": "start", "turn": "closed", "pid": 77, "pid_start": "x"}, fh)
+
+    def test_orch_mark_removes_watch(self):
+        activation.watch(self.data, SID, [origin("/r/a"), origin("/r/b", "seat-b")])
+        self.run_mark("--data-dir", self.data, "--session", SID)
+        self.assertFalse(os.path.exists(os.path.join(self.data, "watch", SID)))
+
+    def test_orch_mark_transcript_flag(self):
+        self.run_mark("--data-dir", self.data, "--session", SID, "--transcript", "/t/x.jsonl")
+        self.assertEqual(self.state()["transcript_path"], "/t/x.jsonl")
+
+    def test_orch_mark_remove(self):
+        activation.mark(self.data, SID)
+        self.assertEqual(self.run_mark("--remove", "--data-dir", self.data, "--session", SID).stdout.strip(),
+                         "removed: " + SID)
+        self.assertEqual(self.run_mark("--remove", "--data-dir", self.data, "--session", SID).stdout.strip(),
+                         "not marked: " + SID)
+
+    def test_orch_mark_status(self):
+        out = lambda: self.run_mark("--status", "--data-dir", self.data, "--session", SID).stdout.strip()
+        self.assertEqual(out(), "status: unmarked " + SID)
+        activation.watch(self.data, SID, [origin("/r/a")])
+        self.assertEqual(out(), "status: watched " + SID)
+        activation.mark(self.data, SID)
+        self.assertEqual(out(), "status: marked " + SID)
+
+    def test_orch_mark_bad_session_exit_2(self):
+        for bad in ("../x", "a_b", "a" * 65):
+            proc = self.run_mark("--data-dir", self.data, "--session", bad, expect=2)
+            self.assertEqual(len(proc.stderr.splitlines()), 1)
+            self.assertNotIn("Traceback", proc.stderr)
+        self.run_mark("--data-dir", self.data, expect=2)  # no session at all
+
+    def test_orch_mark_no_data_dir_exit_2(self):
+        proc = self.run_mark("--session", SID, expect=2)
+        self.assertIn("cannot find the plugin data dir; pass --data-dir <dir>", proc.stderr)
 
 
 if __name__ == "__main__":

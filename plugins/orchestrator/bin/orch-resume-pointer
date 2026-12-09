@@ -2,7 +2,8 @@
 """orch-resume-pointer set --cwd <project root> [--data-dir <dir>] <absolute continuation path>
 orch-resume-pointer clear --cwd <project root> [--data-dir <dir>]
 
-Record (or remove) the pointer that the SessionStart(clear) hook injects after a human /clear. Pass the session's
+Record (or remove) the pointer that the SessionStart hook injects after a human /clear. A pointer set from a marked
+session (its id in $CLAUDE_CODE_SESSION_ID) also marks the cleared session. Pass the session's
 project root as --cwd, not the shell's current directory. The data dir is --data-dir, else $CLAUDE_PLUGIN_DATA (a
 skill passes "${CLAUDE_PLUGIN_DATA}"), else the one implied by a cached install layout.
 """
@@ -13,7 +14,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import pointer
+from orchlib import activation, pointer
 
 
 def data_dir_for(args):
@@ -50,7 +51,8 @@ def main(argv):
     if not os.path.isfile(args.path):
         sys.stderr.write("orch-resume-pointer: no such file: %s\n" % args.path)
         return 2
-    pointer.write(data_dir, args.cwd, args.path)
+    marked = activation.is_marked(data_dir, os.environ.get("CLAUDE_CODE_SESSION_ID"))
+    pointer.write(data_dir, args.cwd, args.path, marked=marked)
     print("pointer set for %s -> %s" % (os.path.realpath(args.cwd), args.path))
     return 0
 
