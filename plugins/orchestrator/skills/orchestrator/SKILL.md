@@ -310,8 +310,8 @@ Several orchestrators can share one machine, and every seat shows up in one agen
 
 - **A seat is yours only if it is on your roster.** The roster is the file `<records>/roster`, edited with
   `orch-roster --dir <records>`; the continuation's *Roster* names the file. Without it, a successor can't tell its own
-  seats from another pool's. **Its `orchestrator` row is you:** `orch-roster me`, at every boot after the
-  own-workspace step. With no roster file, run `orch-roster me`, then `add` per seat. If you can't tell which terminal
+  seats from another pool's. **Its `orchestrator` row is you:** `orch-roster me` (with your backend's workspace id, `--workspace`, when it
+  gives one), at every boot after the own-workspace step. With no roster file, run `orch-roster me`, then `add` per seat. If you can't tell which terminal
   is yours, leave `--terminal` off: a guessed id gets a seat's terminal closed.
 - **A seat joins the roster when your partner assigns it or you start it, and leaves when you hand it off, close it or
   archive it:** `orch-roster add` / `retire`. A roster that isn't maintained at those moments drifts from reality.

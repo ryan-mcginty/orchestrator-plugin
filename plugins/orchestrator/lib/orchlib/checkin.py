@@ -546,7 +546,8 @@ def read_pr(records, row, now, runner):
 def _no_roster(records):
     path = roster.path(records)
     return ["no roster file at %s" % path,
-            "  -> orch-roster --dir %s me --name <orchestrator session> --terminal <terminal id>" % shlex.quote(records),
+            "  -> orch-roster --dir %s me --name <orchestrator session> --terminal <terminal id> "
+            "--workspace \"$SUPERSET_WORKSPACE_ID\"" % shlex.quote(records),
             "  -> orch-roster --dir %s add <seat> from=<--from name> terminal=<terminal id> worktree=<absolute path> "
             "dispatched=now" % shlex.quote(records)]
 

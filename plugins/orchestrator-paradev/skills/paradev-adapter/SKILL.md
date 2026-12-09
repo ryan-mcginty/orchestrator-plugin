@@ -27,7 +27,7 @@ Check a command's flags with `superset <group> <command> -h`; `--help` after a s
 
 After `orch-boot`, run `orch-own-workspace --dir <records> [--continuation <the path you were started from>] --domain
 <domain> --wait 240` (leave `--continuation` off only on a first boot, when no continuation exists yet; give the Bash
-call a timeout above the wait: 300000 ms), act on each `->` and `close:` line, run
+call a timeout above the wait: 300000 ms), act on each `->` and `close:` line (a `close:` line is an `orch-close` command: fill in `--token <yours>` and run it), run
 `orch-workspace-mark --dir <records> --token <yours>` at boot, after applying any printed name/tag fix, and report every
 `report:`, `other terminal` and `dead pane` line to your partner. A `report:` line whose close or keep is your partner's decision is asked as a question (`orchestrator` § Surfacing a decision), not reported in prose. A close is done only when a run prints no `close:`
 and no `running` line; never message a predecessor.
@@ -51,21 +51,39 @@ it. Read every file the row names.
 
 ## Close through the pane
 
-1. `superset panes list --workspace <id> --json` and find the pane whose terminal is the one you're closing.
-2. If a pane shows it: `superset panes close --workspace <id> --pane <paneId> --json`. That ends the terminal too,
-   **even when a second pane shows the same terminal** (observed once, on a plain shell with two panes in separate
-   tabs: the survivor stayed in `panes list`, but its terminal was gone from `terminals list` and `terminals read`
-   errored). So never close one of two panes on a terminal you mean to keep.
-   If no pane shows it (it was never made visible): `superset terminals close --workspace <id> --local
-   --terminal <terminalId> --json`, and check that `status` reads `disposed`.
-3. **Re-check:** run `panes list` and `terminals list` again. The closed terminal is gone, and every remaining pane's
-   terminal is still listed with `exited: false`. A pane pointing at a gone or exited terminal is a dead pane. Close
-   it too only when it is a pane you just closed out of (the second pane on the terminal you closed, or the pane of
-   one you closed). **A dead pane whose terminal you never recorded is reported, not closed:** it may be the owner's.
+Run `orch-close`; it is the one checked way to close a terminal or a pane or to archive a workspace:
 
-Close only terminals on your records: the roster file's `seat` rows, or a `retired` / `retired-terminal` row's terminal; the one other case is
-your own predecessor's, once positively identified (`references/reconcile.md` § *Your own workspace*). A session you don't own is hands off,
-even when it looks idle.
+```
+orch-close --dir <records> --token <yours> --workspace <id> --terminal <terminalId>
+orch-close --dir <records> --token <yours> --workspace <id> --pane <paneId> [--keep-terminal]
+```
+
+Add `--continuation <path> --session <id>` for your own predecessor (the `close:` line `orch-own-workspace` prints
+already carries them), and `--dry-run` to see the verdict without acting. It judges the target against the roster and
+the address AND against what the host lists right now (the target must be live in its workspace; your own terminal is
+never closable), then does the three steps below itself:
+
+1. It finds the pane whose terminal is the one you're closing (`panes list`).
+2. If a pane shows it, it runs `panes close --pane`. That ends the terminal too, **even when a second pane shows the
+   same terminal** (observed once, on a plain shell with two panes in separate tabs: the survivor stayed in `panes
+   list`, but its terminal was gone from `terminals list` and `terminals read` errored). So never close one of two
+   panes on a terminal you mean to keep. If no pane shows it (it was never made visible), it runs `terminals close
+   --local` and checks that `status` reads `disposed`.
+3. It re-lists (`panes list` and `terminals list`): the closed terminal is gone. A pane pointing at a gone or exited
+   terminal is a dead pane; it closes the second pane of the terminal it just closed and **reports any other dead
+   pane, never closing it:** it may be the owner's.
+
+Exit 0 is done and re-listed; 1 a `superset` call failed; 2 bad input; 3 refused; 6 the close ran and the re-list
+disagrees (look before any retry). A refusal prints `refused: <the failed condition>` and `partner: ! <the raw
+command>`: that line is for your partner to type at your prompt, never yours to run. The other two forms: `orch-close
+--dir <records> [--token <yours>] --archive <workspace id>` (a clean worktree on a roster row, or any tagged workspace
+once the address is `closed`; no token needed then) and `--archive <your workspace id> --own` (closed address only;
+it clears your tags first, since the archive ends your session).
+
+`orch-close` enforces this rule: close only terminals on your records (the roster file's `seat` rows, a `retired` row's
+terminal, a `retired-terminal` row with `seat=`, or one `orch-roster launched` row's terminal within 30 minutes of the
+row); the one other case is your own predecessor's, once positively identified (`references/reconcile.md` § *Your own
+workspace*). A session you don't own is hands off, even when it looks idle.
 
 ## Quick reference
 
@@ -81,8 +99,8 @@ even when it looks idle.
 | Wait for the banner | `superset terminals wait --workspace <id> --local --terminal <tid> --match 'Claude Code v[0-9]' --timeout 120` | `references/reseat.md` |
 | Show a terminal | `superset panes new-tab --workspace <id> --terminal <tid> --json`, then `superset panes focus --workspace <id> --pane <paneId> --json` | `references/create.md` (§ Make a session visible) |
 | Reconcile after a restart | `panes list` + `terminals list` per `seat` row of the roster file and your own; close by pane only a recorded retired terminal (a `retired` / `retired-terminal` row) (or your predecessor's, once positively identified); report the rest | `references/reconcile.md`, `references/reseat.md` |
-| Close | `panes list` → `panes close --pane <pid>`, or `terminals close --terminal <tid>`; then re-list | this file, § Close through the pane |
-| Archive | `superset workspaces archive <id> --local` after the close-out gate | `references/archive.md` |
+| Close | `orch-close --dir <records> --token <yours> --workspace <id> --terminal <tid>` (or `--pane <pid>`) | this file, § Close through the pane |
+| Archive | `orch-close --dir <records> --token <yours> --archive <id>` after the close-out gate | `references/archive.md` |
 
 ## Common mistakes
 
@@ -96,8 +114,8 @@ even when it looks idle.
 | Messaging a seat by terminal id | Once a seat's name and ref are on the roster, message it by `<name> [<ref>]`: a terminal id names a pane a re-seat or restart reuses, so the message lands in the wrong session or none. The one send by terminal id is the create's prompt-landing step (`references/create.md`), before any name exists |
 | Predicting a successor's name (`-02`) | Names carry a random suffix; take it from the session's own `ListAgents` line |
 | Switching a seat's model with `/model` | A fresh session with `--model` |
-| Closing a terminal because it isn't a `seat` row's terminal | Paradev records no creator: close only ids recorded in a `retired` / `retired-terminal` row, and report the rest |
-| Closing a terminal and not re-listing | Re-run `panes list` and `terminals list`; a dead pane you just closed out of is a leftover to close. One you never recorded is reported |
+| Closing a terminal because it isn't a `seat` row's terminal | Paradev records no creator: `orch-close` closes only ids recorded on your records, and reports the rest |
+| Closing with a raw `superset panes close`, `terminals close` or `workspaces archive` | `orch-close`: it judges the id against the roster and the live listing and re-lists. A refusal's `partner: ! ...` line is your partner's to type |
 | Opening a second pane on a terminal a pane already shows | `panes list` first; closing either pane ends the terminal and strands the other |
 | Typing `? ` into a workspace name, or fixing the name and leaving the mark off | The mark owns the prefix: run `orch-workspace-mark` after any name or tag fix. A partner's rename between its read and its write is overwritten |
 | Archiving at "ready to merge" | Archive after the merge is read from the forge |

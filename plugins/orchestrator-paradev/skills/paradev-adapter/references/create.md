@@ -46,17 +46,20 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    holds that branch, and still started your agent in it with your prompt.** Observed: the result carries the
    existing workspace's id and name (your `--name` is dropped) and a new `agents[0].sessionId`, and that session runs
    your prompt in the existing worktree. List its terminals at once (`superset terminals list --workspace <id>
-   --local --json`). If that workspace isn't this slice's on your roster, close the terminal your create started
-   (`agents[0].sessionId`; no pane shows it yet, so `terminals close`, § Close through the pane in `SKILL.md`), check that tree's
+   --local --json`). If that workspace isn't this slice's on your roster, record and close the terminal your create started
+   (`agents[0].sessionId`): `orch-roster --dir <records> launched <sessionId> of=<your name> workspace=<workspace.id>` first,
+   then `orch-close` (§ Close through the pane in `SKILL.md`; the launch row is what lets the guard close that one
+   terminal in a workspace that is not yours, within 30 minutes), check that tree's
    `git status --porcelain`, and tell your partner. **One that isn't on your roster isn't yours,** whatever its name: don't dispatch into it, add it or close
    anything else in it. To give a seat a branch already in progress, create a new branch based on it (`--branch
    <new> --base-branch <existing>`, still with `--skip-branch-prefix`). If it is this slice's workspace and `orch-roster show` lists a live `seat` row for it, the create started a second session beside that seat: close the new one
-   (`agents[0].sessionId`) the same way and record nothing. Otherwise keep `workspace.id` and `agents[0].sessionId`
+   (`agents[0].sessionId`) the same way (the launch row first, then `orch-close`) and record nothing else. Otherwise keep `workspace.id` and `agents[0].sessionId`
    (the seat's terminal id) for step 6, which gates `orch-roster set <name> terminal=<id> workspace=<id>`.
 6. Once step 5 leaves the new session standing, read it back as `references/reseat.md` § *Re-seat a seat* step 3 does (`terminals wait` for
    the banner, then read the screen, with `--workspace <workspace.id> --local --terminal
    <agents[0].sessionId>`): the banner names the model you passed. Set the row's `terminal=` only once it
-   matches (a mismatch retires the row). If it doesn't, close the new session as in step 5 and tell your partner. **Then check that the prompt
+   matches (a mismatch retires the row). If it doesn't, close the new session as in step 5 (`orch-roster launched` with the
+   workspace id, then `orch-close`) and tell your partner. **Then check that the prompt
    landed:** read the screen (`terminals read`): a seat that is working shows a running turn and a token count. If it
    shows neither a few minutes after the banner, the prompt didn't land. Send it once, and only then, with
    `superset terminals send --workspace <id> --local --terminal <tid> --text "Read <dispatch path> and follow it."

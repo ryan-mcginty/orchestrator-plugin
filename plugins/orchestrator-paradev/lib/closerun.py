@@ -1,0 +1,262 @@
+"""The logic of `orch-close`: gather the facts, judge the target (`closeguard.judge`), then close or archive. The command
+(`bin/orch-close`) holds the argument parsing, the usage text and the exit; `run` takes the parsed options, prints the
+verdict lines, and returns the exit code or raises `paradevws.Stop` with it.
+
+Exits: 0 done and re-listed (or `--dry-run` and allowed); 1 a CLI call failed; 2 bad input; 3 refused; 6 the close ran
+and the re-list disagrees.
+"""
+import os
+import shlex
+import subprocess
+import sys
+
+import closeguard
+import ownworkspace
+import paradevws
+from closeguard import EXIT_BAD, EXIT_FAILED, EXIT_NOT_CLOSED, EXIT_REFUSED
+from paradevws import Stop
+
+
+def say(line):
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
+
+
+def quoted(cmd):
+    return " ".join(shlex.quote(part) for part in cmd)
+
+
+class Refused(Exception):
+    pass
+
+
+def clean_id(flag, value):
+    if not value or not value.strip() or any(ch.isspace() for ch in value):
+        raise Stop(EXIT_BAD, "%s takes one id with no spaces, found %r" % (flag, value))
+    return value
+
+
+def build_target(args):
+    """The judge's target and the raw command the partner would type, from the parsed options (Stop 2 on a bad mix)."""
+    if args.archive:
+        if args.workspace:
+            raise Stop(EXIT_BAD, "--archive takes the workspace id itself: --workspace is for --pane and --terminal")
+        if args.keep_terminal:
+            raise Stop(EXIT_BAD, "--keep-terminal is for --pane")
+        wid = clean_id("--archive", args.archive)
+        return {"kind": "archive", "id": wid, "workspace": wid, "own": bool(args.own)}, closeguard.archive_cmd(wid)
+    if args.own:
+        raise Stop(EXIT_BAD, "--own is for --archive")
+    if not args.workspace:
+        raise Stop(EXIT_BAD, "--workspace is required with --pane and --terminal")
+    wid = clean_id("--workspace", args.workspace)
+    if args.pane:
+        if args.keep_terminal is None:
+            args.keep_terminal = False
+        pid = clean_id("--pane", args.pane)
+        return ({"kind": "pane", "id": pid, "workspace": wid, "keep_terminal": bool(args.keep_terminal)},
+                closeguard.pane_cmd(wid, pid, bool(args.keep_terminal)))
+    if args.keep_terminal:
+        raise Stop(EXIT_BAD, "--keep-terminal is for --pane")
+    tid = clean_id("--terminal", args.terminal)
+    return {"kind": "terminal", "id": tid, "workspace": wid}, closeguard.terminal_cmd(wid, tid)
+
+
+def read_address(call, records, token, target, own_flag):
+    """The address fields, after the gate: `reseating` refuses; a close or an archive on an `online` address needs
+    `--token` holding it; an archive on a `closed` address and `--own` need none. Raises Refused."""
+    proc = call(["orch-inbox", "address", "get", "--dir", records] + (["--token", token] if token else []))
+    if proc.returncode != 0:
+        raise Refused("cannot read the address: %s" % ((proc.stderr or "").strip() or proc.returncode))
+    addr = paradevws.address_fields(proc.stdout)
+    state = addr.get("state")
+    if state == "reseating":
+        raise Refused("the address is reseating: a re-seat in flight owns the ids")
+    tokenless = target["kind"] == "archive" and (own_flag or state == "closed")
+    if not tokenless:
+        if state != "online":
+            raise Refused("the address is %s, not online" % (state or "unknown"))
+        if not token:
+            raise Refused("--token is required while the address is online (the orchestrator's own token)")
+        if addr.get("legacy") == "true" or addr.get("holder") != "yes":
+            raise Refused("--token does not hold the address (epoch %s): only the orchestrator closes through the guard"
+                          % addr.get("epoch", "?"))
+    return addr
+
+
+def read_roster(call, records):
+    """The roster rows ([] with no roster file); Refused when it cannot be read."""
+    if not os.path.exists(os.path.join(records, "roster")):
+        return []
+    proc = call(["orch-roster", "--dir", records, "show"])
+    if proc.returncode != 0:
+        why = (proc.stderr or proc.stdout or "").strip().splitlines()
+        raise Refused("the roster file is not readable (%s)" % (why[-1] if why else proc.returncode))
+    return closeguard.parse_roster(proc.stdout)
+
+
+def elsewhere(call, records, tid):
+    """True when another records folder under the root names `tid`. A folder that could not be read, or no root, is a
+    printed note and does not refuse."""
+    try:
+        proc = call(["orch-roster", "find", "--terminal", tid, "--except", records])
+    except Stop as stop:
+        say("note: could not look for other records folders naming %s (%s)" % (tid, stop))
+        return False
+    found = False
+    for line in (proc.stdout or "").splitlines():
+        if line.startswith("match "):
+            found = True
+        elif line.startswith("skipped "):
+            say("note: " + line)
+    if proc.returncode not in (0, 1):
+        say("note: could not look for other records folders naming %s (orch-roster find exited %s)" % (tid, proc.returncode))
+    elif proc.returncode == 1 and not (proc.stdout or "").strip():
+        say("note: no records root to look for other folders naming %s" % tid)
+    return found
+
+
+def worktree_dirty(path):
+    """True/False from `git status --porcelain` of `path`, None when it cannot be read."""
+    if not path or not os.path.isdir(path):
+        return None
+    try:
+        proc = subprocess.run(["git", "-C", path, "status", "--porcelain"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return bool(proc.stdout.strip())
+
+
+def live_workspaces():
+    out = {}
+    for entry in paradevws.entries():
+        if entry.get("id"):
+            out[entry["id"]] = {"name": entry.get("name"), "tags": sorted(ownworkspace.tag_set(entry.get("tags"))),
+                                "path": entry.get("worktreePath")}
+    return out
+
+
+def pane_showing(live, tid):
+    for pid, pane in live.panes.items():
+        if pane.get("terminalId") == tid:
+            return pid
+    return None
+
+
+def run(args):
+    records = os.path.abspath(args.dir)
+    if not os.path.isdir(records):
+        raise Stop(EXIT_BAD, "--dir is not a directory: %s" % args.dir)
+    if args.continuation is not None and not args.continuation:
+        raise Stop(EXIT_BAD, "--continuation must not be empty")
+    if args.token is not None and not args.token.strip():
+        raise Stop(EXIT_BAD, "--token must not be empty")
+    target, raw = build_target(args)
+    call = closeguard.call_default
+    env_terminal = args.own_terminal or os.environ.get("SUPERSET_TERMINAL_ID") or None
+    env_workspace = os.environ.get("SUPERSET_WORKSPACE_ID") or None
+    session_id = args.session or os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+    try:
+        addr = read_address(call, records, args.token, target, bool(args.own))
+        rows = read_roster(call, records)
+        owned = closeguard.owned(rows, addr)
+        live, own = gather(call, records, target, args, env_terminal, env_workspace, session_id, rows, owned)
+        verdict = closeguard.judge(target, owned, live, own)
+        if not verdict.allowed:
+            raise Refused(verdict.reason)
+    except Refused as why:
+        say("refused: %s" % why)
+        say("partner: ! %s" % quoted(raw))
+        return EXIT_REFUSED
+    say("allowed: %s" % verdict.reason)
+    if args.dry_run:
+        say("dry run: nothing was closed. The command: %s" % quoted(raw))
+        return 0
+    if target["kind"] == "archive":
+        return act_archive(call, target, owned, args)
+    return act_close(call, target, live)
+
+
+def gather(call, records, target, args, env_terminal, env_workspace, session_id, rows, owned):
+    """The live facts the judge needs for `target`, and the caller's own. A listing that cannot be read is a Stop 1,
+    never a silent allow."""
+    wid = target["workspace"]
+    if target["kind"] == "archive":
+        workspaces = live_workspaces()
+        dirty = {}
+        if not target.get("own") and wid in workspaces:
+            dirty[wid] = worktree_dirty(workspaces[wid].get("path"))
+        return closeguard.Live(workspaces=workspaces, dirty=dirty), closeguard.Own(env_terminal, env_workspace)
+    sessions = paradevws.sessions(wid)
+    listing = paradevws.json_of(["superset", "panes", "list", "--workspace", wid, "--json"], "superset panes list")
+    live = closeguard.Live(sessions.keys(), closeguard.listed_panes(listing))
+    tid = target["id"] if target["kind"] == "terminal" else (live.panes.get(target["id"]) or {}).get("terminalId")
+    classes = {}
+    if tid and env_workspace and wid == env_workspace and env_terminal:
+        try:
+            classes = ownworkspace.predecessor_classes(records, wid, env_terminal, args.continuation, session_id,
+                                                       args.read_gap, only=set([tid]))
+        except Stop as stop:
+            say("note: the predecessor read failed (%s): no own-workspace close" % stop)
+    if tid and tid in owned.launches:
+        live.elsewhere[tid] = elsewhere(call, records, tid)
+    return live, closeguard.Own(env_terminal, env_workspace, classes)
+
+
+def relist_pane_gone(wid, pid):
+    listing = paradevws.json_of(["superset", "panes", "list", "--workspace", wid, "--json"], "superset panes list")
+    return pid not in closeguard.listed_panes(listing)
+
+
+def act_close(call, target, live):
+    wid = target["workspace"]
+    if target["kind"] == "pane":
+        pid = target["id"]
+        tid = live.panes[pid].get("terminalId")
+        if target.get("keep_terminal") or not tid:
+            proc = call(closeguard.pane_cmd(wid, pid, bool(target.get("keep_terminal"))))
+            if proc.returncode != 0:
+                raise Stop(EXIT_FAILED, "panes close failed: %s" % ((proc.stderr or "").strip() or proc.returncode))
+            if not relist_pane_gone(wid, pid):
+                raise Stop(EXIT_NOT_CLOSED, "pane %s is still listed after the close" % pid)
+            say("closed: pane %s (%s)" % (pid, "terminal kept" if tid else "no terminal"))
+            return 0
+        pane = pid
+    else:
+        tid = target["id"]
+        pane = pane_showing(live, tid)
+    why = closeguard.close_terminal(call, wid, tid, pane)
+    if why:
+        raise Stop(EXIT_NOT_CLOSED if getattr(why, "ran", False) else EXIT_FAILED, str(why))
+    say("closed: %s (%s)" % (tid, "pane %s" % pane if pane else "terminal close"))
+    try:
+        closeguard.cleanup_panes(call, wid, tid, pane, say)
+    except Stop as stop:
+        say("note: the pane re-list after the close failed (%s); re-list by hand" % stop)
+    return 0
+
+
+def act_archive(call, target, owned, args):
+    wid = target["id"]
+    closed = owned.state == "closed"
+    clear = closeguard.clear_tags_cmd(wid)
+    if target.get("own"):  # the archive ends this session, so the tags are cleared first and nothing runs after it
+        proc = call(clear)
+        if proc.returncode != 0:
+            raise Stop(EXIT_FAILED, "clearing the tags failed: %s: the archive was not run" % (
+                (proc.stderr or "").strip() or proc.returncode))
+        say("tags cleared: %s" % wid)
+    proc = call(closeguard.archive_cmd(wid), timeout=600)
+    why = closeguard.archive_failure(proc, wid)
+    if why:
+        raise Stop(EXIT_FAILED if proc.returncode != 0 else EXIT_NOT_CLOSED, why)
+    say("archived: %s" % wid)
+    if closed and not target.get("own"):
+        proc = call(clear)
+        if proc.returncode != 0:
+            raise Stop(EXIT_FAILED, "archived %s, but clearing its tags failed: %s: run %s" % (
+                wid, (proc.stderr or "").strip() or proc.returncode, quoted(clear)))
+        say("tags cleared: %s" % wid)
+    return 0

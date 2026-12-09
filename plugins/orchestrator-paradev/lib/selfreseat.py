@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 
+import closeguard
 import launcher
 import paradevws
 from paradevws import Stop
@@ -130,7 +131,9 @@ def plan(args, bound, terminal, prompt):
 
 
 def model_check(args, launch, call_timeout):
-    return launcher.model_check(args.agent, args.model, launch, args.workspace, call_timeout)
+    def close(tid):  # a session the check itself started: its id is `agents create`'s own output
+        return closeguard.close_terminal(lambda cmd: run(cmd, timeout=call_timeout), args.workspace, tid, None)
+    return launcher.model_check(args.agent, args.model, launch, args.workspace, call_timeout, close=close)
 
 
 def reseat(args):
