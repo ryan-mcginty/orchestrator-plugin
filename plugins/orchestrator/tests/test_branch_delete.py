@@ -1,0 +1,271 @@
+"""Tests for `branchdelete` (the orchestrator-paradev plugin's "is this branch safe to delete" helper), against real
+temp git repos with a bare repo as the remote. Nothing here touches a real repository: every path is under a temp dir
+and `HOME` points there too.
+
+The remote is a local bare repo; its `refs/pull/<n>/head` ref is made by hand, the way the forge keeps a pull request's
+head after a squash merge deletes the branch.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PARADEV_LIB = os.path.join(os.path.dirname(os.path.dirname(HERE)), "orchestrator-paradev", "lib")
+sys.path.insert(0, PARADEV_LIB)
+import branchdelete  # noqa: E402  (the lib path is inserted just above)
+
+
+def git(cwd, *args, check=True):
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@localhost", GIT_COMMITTER_NAME="t",
+               GIT_COMMITTER_EMAIL="t@localhost", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    proc = subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, env=env)
+    if check and proc.returncode != 0:
+        raise AssertionError("git %s: %s" % (args, proc.stderr))
+    return proc.stdout.strip()
+
+
+class RepoCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.remote = os.path.join(self.tmp, "remote.git")
+        self.work = os.path.join(self.tmp, "work")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.remote], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", self.work], check=True)
+        git(self.work, "remote", "add", "origin", self.remote)
+        self.commit(self.work, "base")
+        git(self.work, "push", "-q", "origin", "main")
+        git(self.work, "fetch", "-q", "origin")
+
+    def commit(self, tree, name):
+        with open(os.path.join(tree, name), "w") as fh:
+            fh.write(name)
+        git(tree, "add", name)
+        git(tree, "commit", "-q", "-m", name)
+
+    def branch_with_commit(self, name="feat", push=False):
+        git(self.work, "switch", "-q", "-c", name)
+        self.commit(self.work, name + "-file")
+        if push:
+            git(self.work, "push", "-q", "origin", name)
+        git(self.work, "switch", "-q", "main")
+
+    def exists(self, name):
+        return git(self.work, "rev-parse", "--verify", "--quiet", "refs/heads/" + name, check=False) != ""
+
+    def squash_merge_and_delete_remote_branch(self, name="feat", pr=7):
+        """The forge's state after `gh pr merge --squash --delete-branch`: main has a new commit, the branch is gone,
+        and the PR's head ref still names the branch's last commit."""
+        tip = git(self.work, "rev-parse", "refs/heads/" + name)
+        git(self.remote, "update-ref", "refs/pull/%d/head" % pr, tip)
+        git(self.work, "switch", "-q", "main")
+        self.commit(self.work, "squashed")
+        git(self.work, "push", "-q", "origin", "main")
+        git(self.remote, "update-ref", "-d", "refs/heads/" + name, check=False)
+
+
+class AssessTests(RepoCase):
+    def test_a_branch_whose_commits_are_all_on_a_remote_is_deleted(self):
+        self.branch_with_commit(push=True)
+        verdict = branchdelete.assess(self.work, "feat")
+        self.assertTrue(verdict.delete, verdict.reason)
+
+    def test_a_branch_with_a_unique_commit_is_kept_and_the_reason_counts_it(self):
+        self.branch_with_commit(push=False)
+        verdict = branchdelete.assess(self.work, "feat")
+        self.assertFalse(verdict.delete)
+        self.assertIn("1 commit", verdict.reason)
+        self.assertIn("on no remote", verdict.reason)
+
+    def test_two_unique_commits_are_counted(self):
+        self.branch_with_commit(push=True)
+        git(self.work, "switch", "-q", "feat")
+        self.commit(self.work, "more-1")
+        self.commit(self.work, "more-2")
+        git(self.work, "switch", "-q", "main")
+        verdict = branchdelete.assess(self.work, "feat")
+        self.assertFalse(verdict.delete)
+        self.assertIn("2 commits", verdict.reason)
+
+    def test_a_squash_merged_branch_with_its_remote_branch_deleted_is_kept_without_the_pr_number(self):
+        self.branch_with_commit(push=True)
+        self.squash_merge_and_delete_remote_branch()
+        verdict = branchdelete.assess(self.work, "feat")
+        self.assertFalse(verdict.delete)
+        self.assertIn("1 commit", verdict.reason)
+
+    def test_a_squash_merged_branch_is_deleted_once_the_pr_head_is_fetched(self):
+        self.branch_with_commit(push=True)
+        self.squash_merge_and_delete_remote_branch(pr=7)
+        verdict = branchdelete.assess(self.work, "feat", pr_numbers=lambda: [7])
+        self.assertTrue(verdict.delete, verdict.reason)
+        # the fetched PR head is a remote-tracking ref only while the check runs
+        self.assertEqual(git(self.work, "for-each-ref", "refs/remotes/orch-pr"), "")
+
+    def test_a_pr_head_that_lacks_a_local_commit_does_not_make_the_branch_safe(self):
+        self.branch_with_commit(push=True)
+        self.squash_merge_and_delete_remote_branch(pr=7)
+        git(self.work, "switch", "-q", "feat")
+        self.commit(self.work, "after-the-pr")
+        git(self.work, "switch", "-q", "main")
+        verdict = branchdelete.assess(self.work, "feat", pr_numbers=lambda: [7])
+        self.assertFalse(verdict.delete)
+        self.assertIn("1 commit", verdict.reason)
+
+    def test_the_pr_lookup_runs_only_when_the_plain_check_finds_a_unique_commit(self):
+        self.branch_with_commit(push=True)
+        calls = []
+        verdict = branchdelete.assess(self.work, "feat", pr_numbers=lambda: calls.append(1) or [])
+        self.assertTrue(verdict.delete)
+        self.assertEqual(calls, [])
+
+    def test_a_remote_branch_deleted_without_a_merge_does_not_leave_the_branch_safe(self):
+        self.branch_with_commit(push=True)
+        git(self.remote, "update-ref", "-d", "refs/heads/feat")  # the local remote-tracking ref is now stale
+        verdict = branchdelete.assess(self.work, "feat")
+        self.assertFalse(verdict.delete)
+        self.assertIn("1 commit", verdict.reason)
+
+    def test_a_branch_checked_out_in_a_live_worktree_is_kept(self):
+        self.branch_with_commit(push=True)
+        other = os.path.join(self.tmp, "other")
+        git(self.work, "worktree", "add", "-q", other, "feat")
+        verdict = branchdelete.assess(self.work, "feat")
+        self.assertFalse(verdict.delete)
+        self.assertIn("checked out", verdict.reason)
+        self.assertIn(other, verdict.reason)
+
+    def test_the_callers_own_worktree_is_the_one_checkout_that_does_not_block(self):
+        self.branch_with_commit(push=True)
+        own = os.path.join(self.tmp, "own")
+        git(self.work, "worktree", "add", "-q", own, "feat")
+        self.assertTrue(branchdelete.assess(self.work, "feat", own_worktree=own).delete)
+        second = os.path.join(self.tmp, "second")
+        git(self.work, "worktree", "add", "-q", "--detach", second)
+        git(second, "switch", "-q", "--ignore-other-worktrees", "feat")
+        verdict = branchdelete.assess(self.work, "feat", own_worktree=own)
+        self.assertFalse(verdict.delete)
+        self.assertIn(second, verdict.reason)
+
+    def test_a_worktree_entry_whose_folder_is_gone_is_kept_with_the_prune_hint(self):
+        self.branch_with_commit(push=True)
+        gone = os.path.join(self.tmp, "gone")
+        git(self.work, "worktree", "add", "-q", gone, "feat")
+        shutil.rmtree(gone)
+        verdict = branchdelete.assess(self.work, "feat")
+        self.assertFalse(verdict.delete)
+        self.assertIn("git worktree prune", verdict.reason)
+
+    def test_a_missing_branch_is_kept_with_that_reason(self):
+        verdict = branchdelete.assess(self.work, "no-such-branch")
+        self.assertFalse(verdict.delete)
+        self.assertIn("no such branch", verdict.reason)
+
+    def test_a_remote_that_cannot_be_fetched_keeps_the_branch(self):
+        self.branch_with_commit(push=True)
+        git(self.work, "remote", "set-url", "origin", os.path.join(self.tmp, "nowhere.git"))
+        verdict = branchdelete.assess(self.work, "feat")
+        self.assertFalse(verdict.delete)
+        self.assertIn("could not fetch origin", verdict.reason)
+
+    def test_the_branchs_own_upstream_remote_is_the_one_fetched(self):
+        self.branch_with_commit(push=True)
+        git(self.work, "config", "branch.feat.remote", "elsewhere")
+        git(self.work, "remote", "add", "elsewhere", self.remote)
+        self.assertEqual(branchdelete.remote_of(self.work, "feat"), "elsewhere")
+        self.assertEqual(branchdelete.remote_of(self.work, "main"), "origin")
+
+    def test_a_repo_with_no_remote_keeps_every_branch_with_commits(self):
+        solo = os.path.join(self.tmp, "solo")
+        subprocess.run(["git", "init", "-q", "-b", "main", solo], check=True)
+        self.commit(solo, "one")
+        git(solo, "switch", "-q", "-c", "feat")
+        self.commit(solo, "two")
+        git(solo, "switch", "-q", "main")
+        verdict = branchdelete.assess(solo, "feat")
+        self.assertFalse(verdict.delete)
+        self.assertIn("on no remote", verdict.reason)
+
+
+class DeleteTests(RepoCase):
+    def test_delete_removes_the_branch_even_when_it_was_squash_merged(self):
+        self.branch_with_commit(push=True)
+        self.squash_merge_and_delete_remote_branch()
+        git(self.work, "fetch", "-q", "origin", "+refs/pull/%d/head:refs/remotes/pr%d" % (7, 7))
+        self.assertIsNone(branchdelete.delete(self.work, "feat"))
+        self.assertFalse(self.exists("feat"))
+
+    def test_delete_returns_git_s_refusal_in_one_line_and_leaves_the_branch(self):
+        self.branch_with_commit(push=True)
+        other = os.path.join(self.tmp, "other")
+        git(self.work, "worktree", "add", "-q", other, "feat")
+        why = branchdelete.delete(self.work, "feat")
+        self.assertTrue(why)
+        self.assertEqual(len(why.splitlines()), 1)
+        self.assertTrue(self.exists("feat"))
+
+    def test_delete_with_detach_in_leaves_the_worktree_on_the_same_commit_and_deletes_the_branch(self):
+        self.branch_with_commit(push=True)
+        own = os.path.join(self.tmp, "own")
+        git(self.work, "worktree", "add", "-q", own, "feat")
+        tip = git(own, "rev-parse", "HEAD")
+        self.assertIsNone(branchdelete.delete(self.work, "feat", detach_in=own))
+        self.assertFalse(self.exists("feat"))
+        self.assertEqual(git(own, "rev-parse", "HEAD"), tip)
+        self.assertEqual(git(own, "branch", "--show-current"), "")
+
+
+class FactTests(RepoCase):
+    def test_repo_of_a_linked_worktree_is_the_main_repos_git_dir_and_current_branch_is_its_branch(self):
+        self.branch_with_commit(push=True)
+        own = os.path.join(self.tmp, "own")
+        git(self.work, "worktree", "add", "-q", own, "feat")
+        self.assertEqual(branchdelete.repo_of(own), os.path.join(self.work, ".git"))
+        self.assertEqual(branchdelete.current_branch(own), "feat")
+        self.assertEqual(branchdelete.repo_of(os.path.join(self.tmp, "no-such-folder")), None)
+        git(own, "switch", "-q", "--detach")
+        self.assertIsNone(branchdelete.current_branch(own))
+
+    def test_assess_and_delete_work_from_the_git_dir_after_the_worktree_folder_is_gone(self):
+        self.branch_with_commit(push=True)
+        own = os.path.join(self.tmp, "own")
+        git(self.work, "worktree", "add", "-q", own, "feat")
+        repo = branchdelete.repo_of(own)
+        git(self.work, "worktree", "remove", "--force", own)
+        self.assertTrue(branchdelete.assess(repo, "feat").delete)
+        self.assertIsNone(branchdelete.delete(repo, "feat"))
+        self.assertFalse(self.exists("feat"))
+
+
+class PrLookupTests(unittest.TestCase):
+    def fake(self, stdout="", code=0, raises=None):
+        calls = []
+
+        def run(cmd, cwd=None):
+            calls.append((cmd, cwd))
+            if raises:
+                raise raises
+            return subprocess.CompletedProcess(cmd, code, stdout, "boom" if code else "")
+        return run, calls
+
+    def test_merged_pr_numbers_reads_the_forge_by_branch_name(self):
+        run, calls = self.fake('[{"number": 78}, {"number": 12}]')
+        self.assertEqual(branchdelete.merged_pr_numbers("/repo", "feat/x", run), [78, 12])
+        cmd, cwd = calls[0]
+        self.assertEqual(cmd[:3], ["gh", "pr", "list"])
+        self.assertIn("merged", cmd)
+        self.assertEqual(cmd[cmd.index("--head") + 1], "feat/x")
+        self.assertEqual(cwd, "/repo")
+
+    def test_a_failed_lookup_is_no_numbers(self):
+        for kwargs in ({"code": 1}, {"stdout": "not json{"}, {"stdout": '{"number": 1}'}, {"raises": OSError("no gh")},
+                       {"stdout": '[{"number": "x"}, {"nope": 1}]'}):
+            run, _ = self.fake(**kwargs)
+            self.assertEqual(branchdelete.merged_pr_numbers("/repo", "feat", run), [], kwargs)
+
+
+if __name__ == "__main__":
+    unittest.main()

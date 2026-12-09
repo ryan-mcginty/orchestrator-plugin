@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import sys
 
+import branchdelete
 import closeguard
 import ownworkspace
 import paradevws
@@ -44,7 +45,10 @@ def build_target(args):
         if args.keep_terminal:
             raise Stop(EXIT_BAD, "--keep-terminal is for --pane")
         wid = clean_id("--archive", args.archive)
-        return {"kind": "archive", "id": wid, "workspace": wid, "own": bool(args.own)}, closeguard.archive_cmd(wid)
+        return {"kind": "archive", "id": wid, "workspace": wid, "own": bool(args.own),
+                "keep_branch": bool(args.keep_branch)}, closeguard.archive_cmd(wid)
+    if args.keep_branch:
+        raise Stop(EXIT_BAD, "--keep-branch is for --archive")
     if args.own:
         raise Stop(EXIT_BAD, "--own is for --archive")
     if not args.workspace:
@@ -173,7 +177,7 @@ def run(args):
         say("dry run: nothing was closed. The command: %s" % quoted(raw))
         return 0
     if target["kind"] == "archive":
-        return act_archive(call, target, owned, args)
+        return act_archive(call, target, owned, live, rows)
     return act_close(call, target, live)
 
 
@@ -236,11 +240,47 @@ def act_close(call, target, live):
     return 0
 
 
-def act_archive(call, target, owned, args):
+def branch_facts(target, live, rows):
+    """(repo git dir, branch, worktree path) for the workspace being archived, read before the archive removes the
+    worktree: the branch the worktree has checked out, else the roster row's `branch=`. None parts when unreadable."""
+    wid = target["id"]
+    path = (live.workspaces.get(wid) or {}).get("path")
+    branch = branchdelete.current_branch(path)
+    if not branch:
+        for kind, row in rows:
+            if kind == "seat" and row.get("workspace") == wid and row.get("branch") not in (None, "", "-"):
+                branch = row["branch"]
+    return branchdelete.repo_of(path), branch, path
+
+
+def branch_step(facts, own):
+    """Print the one `branch:` line for the workspace being archived, deleting the branch when it is safe. For `own`
+    the worktree is detached first (git will not delete a checked-out branch), which is why this runs before the
+    archive there."""
+    repo, branch, path = facts
+    if not repo or not branch:
+        say("branch: kept (unknown): the workspace's branch could not be read, so none was deleted")
+        return
+    verdict = branchdelete.assess(repo, branch, pr_numbers=lambda: branchdelete.merged_pr_numbers(repo, branch),
+                                  own_worktree=path if own else None)
+    if not verdict.delete:
+        say("branch: kept %s: %s" % (branch, verdict.reason))
+        return
+    why = branchdelete.delete(repo, branch, detach_in=path if own else None)
+    say("branch: kept %s: %s" % (branch, why) if why else "branch: deleted %s" % branch)
+
+
+def act_archive(call, target, owned, live, rows):
     wid = target["id"]
     closed = owned.state == "closed"
     clear = closeguard.clear_tags_cmd(wid)
-    if target.get("own"):  # the archive ends this session, so the tags are cleared first and nothing runs after it
+    facts = branch_facts(target, live, rows)
+    if target.get("keep_branch"):
+        say("branch: kept %s: --keep-branch" % (facts[1] or "(unknown)"))
+        facts = None
+    if target.get("own"):  # the archive ends this session, so the branch step and the tags come first and nothing runs after it
+        if facts:
+            branch_step(facts, own=True)
         proc = call(clear)
         if proc.returncode != 0:
             raise Stop(EXIT_FAILED, "clearing the tags failed: %s: the archive was not run" % (
@@ -251,6 +291,8 @@ def act_archive(call, target, owned, args):
     if why:
         raise Stop(EXIT_FAILED if proc.returncode != 0 else EXIT_NOT_CLOSED, why)
     say("archived: %s" % wid)
+    if facts and not target.get("own"):
+        branch_step(facts, own=False)
     if closed and not target.get("own"):
         proc = call(clear)
         if proc.returncode != 0:

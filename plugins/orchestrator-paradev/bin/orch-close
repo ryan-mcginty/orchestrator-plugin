@@ -7,7 +7,7 @@ the pane (else `terminals close`), checks `disposed`, and re-lists; an archive c
   orch-close --dir <records> --token <yours> [--continuation <path>] [--session <id>] [--own-terminal <id>]
              --workspace <id> (--pane <paneId> [--keep-terminal] | --terminal <id>) [--dry-run]
   orch-close --dir <records> [--token <yours>] [--continuation <path>] [--session <id>]
-             --archive <workspace id> [--own] [--dry-run]
+             --archive <workspace id> [--own] [--keep-branch] [--dry-run]
 
 A close needs --token holding the address at `online`; an archive needs it too while `online`, and none on a `closed`
 address. `--continuation`, `--session` and `--own-terminal` are the arguments `orch-own-workspace` takes: the printed
@@ -15,6 +15,11 @@ address. `--continuation`, `--session` and `--own-terminal` are the arguments `o
 `partner: ! <the raw command>` (the partner types it in this pane; a `!` command is the override), exit 3. `--dry-run`
 prints the verdict and acts on nothing. A hand-written roster row is trusted: the guard stops a mistaken id, not a
 hostile agent.
+
+An archive then deletes the workspace's branch when every commit on it is on a remote ref (`branchdelete`: the remote
+is fetched first, and the head of the branch's merged pull request, so a squash-merged branch counts), and prints one
+line: `branch: deleted <name>` or `branch: kept <name>: <why>`. `--keep-branch` opts out. With `--own` the line comes
+before the archive, which ends this session. A branch kept for any reason is never an error: the exit is the archive's.
 
 Allowed targets: a terminal live in a roster workspace and named by a seat-side row; your own workspace's predecessor
 (`orch-own-workspace`'s classes exited, finished, gone) or a pane of a diff, file or browser kind; the one terminal a
@@ -56,6 +61,7 @@ def main(argv):
     group.add_argument("--archive", help="archive this workspace")
     p.add_argument("--keep-terminal", action="store_true", default=None, help="with --pane: keep the terminal")
     p.add_argument("--own", action="store_true", help="with --archive: your own workspace, on a closed address")
+    p.add_argument("--keep-branch", action="store_true", help="with --archive: do not delete the workspace's branch")
     p.add_argument("--dry-run", action="store_true", help="print the verdict and act on nothing")
     p.add_argument("--read-gap", type=nonneg_float, default=3.0, help=argparse.SUPPRESS)
     args = p.parse_args(argv)

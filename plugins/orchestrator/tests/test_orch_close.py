@@ -6,7 +6,8 @@ workspaces, terminals and panes in `state.json`; `panes close` ends the pane's t
 the tags. `STUB_FAIL=<op>` makes an operation exit 1; `STUB_DISPOSE=<status>` changes what `terminals close` reports;
 `STUB_ARCHIVE=failed` makes the archive report a failure; `STUB_BAD_JSON=<op>` prints garbage for an operation.
 `orch-roster` and `orch-inbox` are the real core commands, run against a temp records folder. Nothing here touches a
-real workspace.
+real workspace. `STUB_REMOVE_TREE=1` makes the stub's archive remove the worktree the way the real one does; the branch
+tests put a fake `gh` on PATH and run against temp git repos (a bare repo is their remote), so no real branch is touched.
 """
 import json
 import os
@@ -29,7 +30,7 @@ TOKEN = "t" * 32
 
 STUB = textwrap.dedent(r'''
     #!/usr/bin/env python3
-    import json, os, sys
+    import json, os, subprocess, sys
     d = os.environ["STUB_DIR"]
     args = sys.argv[1:]
     with open(os.path.join(d, "calls.log"), "a") as fh:
@@ -76,6 +77,11 @@ STUB = textwrap.dedent(r'''
         else:
             st["archived"].append(wid)
             save(st)
+            if os.environ.get("STUB_REMOVE_TREE"):  # the real archive removes the worktree folder (and the git entry)
+                path = [w for w in st["workspaces"] if w["id"] == wid][0]["worktreePath"]
+                common = subprocess.run(["git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                        capture_output=True, text=True).stdout.strip()
+                subprocess.run(["git", "-C", common, "worktree", "remove", "--force", path], capture_output=True)
             print(json.dumps({"deleted": [{"id": wid}], "failed": []}))
     elif op == "workspaces update":
         for w in st["workspaces"]:
@@ -337,6 +343,207 @@ class ArchiveTests(CloseCase):
         proc = self.close("--archive", WS_OWN, "--own")
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         self.assertEqual(self.mutating(), [])
+
+
+GH = textwrap.dedent(r"""
+    #!/usr/bin/env python3
+    import json, os, sys
+    with open(os.path.join(os.environ["STUB_DIR"], "gh.log"), "a") as fh:
+        fh.write(json.dumps(sys.argv[1:]) + "\n")
+    if os.environ.get("GH_FAIL"):
+        sys.stderr.write("gh: no\n")
+        sys.exit(1)
+    print(json.dumps([{"number": int(n)} for n in os.environ.get("GH_PRS", "").split()]))
+""").lstrip()
+
+
+def git(cwd, *args):
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@localhost", GIT_COMMITTER_NAME="t",
+               GIT_COMMITTER_EMAIL="t@localhost", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    proc = subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, env=env)
+    if proc.returncode != 0:
+        raise AssertionError("git %s: %s" % (args, proc.stderr))
+    return proc.stdout.strip()
+
+
+class BranchTests(CloseCase):
+    """The branch step of an archive: a real repo with a bare remote, the seat's and the own workspace's worktrees
+    linked to it, the archive stub removing the worktree, a fake `gh` for the pull request lookup."""
+
+    SEAT_BRANCH, OWN_BRANCH = "feat/seat-work", "feat/own-work"
+
+    def setUp(self):
+        super().setUp()
+        path = os.path.join(self.stub, "gh")
+        with open(path, "w") as fh:
+            fh.write(GH)
+        os.chmod(path, 0o755)
+        self.env["STUB_REMOVE_TREE"] = "1"
+        self.remote = os.path.join(self.tmp, "remote.git")
+        self.main = os.path.join(self.tmp, "main")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.remote], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", self.main], check=True)
+        git(self.main, "remote", "add", "origin", self.remote)
+        self.commit(self.main, "base")
+        git(self.main, "push", "-q", "origin", "main")
+        git(self.main, "fetch", "-q", "origin")
+        for ws, branch in ((WS_SEAT, self.SEAT_BRANCH), (WS_OWN, self.OWN_BRANCH)):
+            shutil.rmtree(self.trees[ws])
+            git(self.main, "worktree", "add", "-q", "-b", branch, self.trees[ws])
+        self.core("orch-roster", "--dir", self.dir, "set", "seat-x", "branch=" + self.SEAT_BRANCH)
+
+    def commit(self, tree, name):
+        with open(os.path.join(tree, name), "w") as fh:
+            fh.write(name)
+        git(tree, "add", name)
+        git(tree, "commit", "-q", "-m", name)
+
+    def push(self, ws, branch):
+        git(self.trees[ws], "push", "-q", "origin", branch)
+
+    def exists(self, branch):
+        proc = subprocess.run(["git", "-C", self.main, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch],
+                              capture_output=True, text=True)
+        return proc.returncode == 0
+
+    def gh_calls(self):
+        path = os.path.join(self.stub, "gh.log")
+        if not os.path.exists(path):
+            return []
+        with open(path) as fh:
+            return [json.loads(line) for line in fh if line.strip()]
+
+    def lines(self, proc):
+        return proc.stdout.splitlines()
+
+    def test_a_seat_archive_deletes_the_branch_after_the_archive_when_every_commit_is_on_a_remote(self):
+        self.commit(self.trees[WS_SEAT], "work")
+        self.push(WS_SEAT, self.SEAT_BRANCH)
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        lines = self.lines(proc)
+        self.assertIn("branch: deleted %s" % self.SEAT_BRANCH, lines)
+        self.assertLess(lines.index("archived: %s" % WS_SEAT), lines.index("branch: deleted %s" % self.SEAT_BRANCH))
+        self.assertFalse(self.exists(self.SEAT_BRANCH))
+        self.assertEqual(self.gh_calls(), [])  # the plain check was enough
+
+    def test_a_seat_branch_with_a_unique_commit_is_kept_and_the_line_says_why(self):
+        self.commit(self.trees[WS_SEAT], "only-here")
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        kept = [l for l in self.lines(proc) if l.startswith("branch: kept ")]
+        self.assertEqual(len(kept), 1, proc.stdout)
+        self.assertTrue(kept[0].startswith("branch: kept %s: 1 commit" % self.SEAT_BRANCH), kept[0])
+        self.assertTrue(self.exists(self.SEAT_BRANCH))
+        self.assertIn(["workspaces", "archive", WS_SEAT, "--local", "--json"], self.calls())
+
+    def squash_merged(self, pr="7"):
+        self.commit(self.trees[WS_SEAT], "pr-work")
+        self.push(WS_SEAT, self.SEAT_BRANCH)
+        tip = git(self.trees[WS_SEAT], "rev-parse", "HEAD")
+        git(self.remote, "update-ref", "refs/pull/%s/head" % pr, tip)
+        self.commit(self.main, "squashed")
+        git(self.main, "push", "-q", "origin", "main")
+        git(self.remote, "update-ref", "-d", "refs/heads/" + self.SEAT_BRANCH)
+
+    def test_a_squash_merged_branch_is_deleted_when_the_pr_is_found_by_branch_name(self):
+        self.squash_merged()
+        proc = self.close("--archive", WS_SEAT, env=dict(self.env, GH_PRS="7"))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("branch: deleted %s" % self.SEAT_BRANCH, self.lines(proc))
+        self.assertFalse(self.exists(self.SEAT_BRANCH))
+        call = self.gh_calls()[0]
+        self.assertEqual(call[:2], ["pr", "list"])
+        self.assertEqual(call[call.index("--head") + 1], self.SEAT_BRANCH)
+
+    def test_a_squash_merged_branch_is_kept_when_the_pr_lookup_fails_or_finds_nothing(self):
+        self.squash_merged()
+        proc = self.close("--archive", WS_SEAT, env=dict(self.env, GH_FAIL="1"))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("branch: kept %s: 1 commit on no remote ref" % self.SEAT_BRANCH, self.lines(proc))
+        self.assertTrue(self.exists(self.SEAT_BRANCH))
+
+    def test_keep_branch_opts_out_and_says_so(self):
+        self.commit(self.trees[WS_SEAT], "work")
+        self.push(WS_SEAT, self.SEAT_BRANCH)
+        proc = self.close("--archive", WS_SEAT, "--keep-branch")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("branch: kept %s: --keep-branch" % self.SEAT_BRANCH, self.lines(proc))
+        self.assertTrue(self.exists(self.SEAT_BRANCH))
+
+    def test_keep_branch_without_archive_is_bad_input(self):
+        proc = self.close("--workspace", WS_SEAT, "--terminal", T_SEAT, "--keep-branch")
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1)
+
+    def test_the_branch_is_read_from_the_worktree_when_the_row_names_none(self):
+        self.commit(self.trees[WS_SEAT], "work")
+        self.push(WS_SEAT, self.SEAT_BRANCH)
+        self.core("orch-roster", "--dir", self.dir, "set", "seat-x", "branch=")
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("branch: deleted %s" % self.SEAT_BRANCH, self.lines(proc))
+
+    def test_a_branch_a_second_worktree_still_has_checked_out_is_kept(self):
+        self.commit(self.trees[WS_SEAT], "work")
+        self.push(WS_SEAT, self.SEAT_BRANCH)
+        second = os.path.join(self.tmp, "second")
+        git(self.main, "worktree", "add", "-q", "--detach", second)
+        git(second, "switch", "-q", "--ignore-other-worktrees", self.SEAT_BRANCH)
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        kept = [l for l in self.lines(proc) if l.startswith("branch: kept ")]
+        self.assertEqual(len(kept), 1, proc.stdout)
+        self.assertIn(second, kept[0])
+        self.assertTrue(self.exists(self.SEAT_BRANCH))
+
+    def test_a_failed_archive_deletes_no_branch(self):
+        self.commit(self.trees[WS_SEAT], "work")
+        self.push(WS_SEAT, self.SEAT_BRANCH)
+        proc = self.close("--archive", WS_SEAT, env=dict(self.env, STUB_ARCHIVE="failed"))
+        self.assertEqual(proc.returncode, 6, proc.stdout + proc.stderr)
+        self.assertNotIn("branch:", proc.stdout)
+        self.assertTrue(self.exists(self.SEAT_BRANCH))
+
+    def test_a_dry_run_assesses_and_deletes_nothing(self):
+        self.commit(self.trees[WS_SEAT], "work")
+        self.push(WS_SEAT, self.SEAT_BRANCH)
+        proc = self.close("--archive", WS_SEAT, "--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("branch:", proc.stdout)
+        self.assertTrue(self.exists(self.SEAT_BRANCH))
+
+    def test_own_deletes_the_branch_before_the_tags_and_the_archive_when_safe(self):
+        self.commit(self.trees[WS_OWN], "work")
+        self.push(WS_OWN, self.OWN_BRANCH)
+        self.close_address()
+        proc = self.close("--archive", WS_OWN, "--own", token=False)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        lines = self.lines(proc)
+        at = lines.index("branch: deleted %s" % self.OWN_BRANCH)
+        self.assertLess(at, lines.index("tags cleared: %s" % WS_OWN))
+        self.assertLess(at, lines.index("archived: %s" % WS_OWN))
+        self.assertFalse(self.exists(self.OWN_BRANCH))
+        self.assertEqual([c[:2] for c in self.mutating()], [["workspaces", "update"], ["workspaces", "archive"]])
+
+    def test_own_with_a_unique_commit_prints_the_kept_line_first_and_archives_anyway(self):
+        self.commit(self.trees[WS_OWN], "only-here")
+        self.close_address()
+        proc = self.close("--archive", WS_OWN, "--own", token=False)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        lines = self.lines(proc)
+        kept = [i for i, l in enumerate(lines) if l.startswith("branch: kept %s: 1 commit" % self.OWN_BRANCH)]
+        self.assertEqual(len(kept), 1, proc.stdout)
+        self.assertLess(kept[0], lines.index("archived: %s" % WS_OWN))
+        self.assertTrue(self.exists(self.OWN_BRANCH))
+
+    def test_own_keeps_the_worktree_on_its_commit_when_the_branch_is_deleted(self):
+        self.commit(self.trees[WS_OWN], "work")
+        self.push(WS_OWN, self.OWN_BRANCH)
+        self.close_address()
+        proc = self.close("--archive", WS_OWN, "--own", token=False, env=dict(self.env, STUB_REMOVE_TREE=""))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(git(self.trees[WS_OWN], "branch", "--show-current"), "")
 
 
 if __name__ == "__main__":
