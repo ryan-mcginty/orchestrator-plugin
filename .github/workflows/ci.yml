@@ -109,7 +109,7 @@ jobs:
           CI_REQUIRE_PY: "3.9"
           CI_REQUIRE_LINT: "1"
           CI_SUITES_SKIP: "lane"
-          CI_EXPECT_UNIT_SKIPS: "8"
+          CI_EXPECT_UNIT_SKIPS: "9"
         run: |
           set -eu
           sh tools/ci-suites.sh
