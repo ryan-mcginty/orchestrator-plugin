@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 2.2.0 (2026-12-09)
+
+### Features
+
+- log raw closes and archives in orchestrator sessions, ahead of refusing them ([b1a6ee1](https://github.com/ryan-mcginty/orchestrator-plugin/commit/b1a6ee1d8b23112f777d7fdb2b50aa8271f2c091))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v2.1.1...v2.2.0
+
 ## 2.1.1 (2026-12-09)
 
 ### Fixes
