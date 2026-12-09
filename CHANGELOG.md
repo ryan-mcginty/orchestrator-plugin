@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.8.0 (2026-12-09)
+
+### Features
+
+- treat Nx's read-only commands as non-users in the lane match ([8af47ee](https://github.com/ryan-mcginty/orchestrator-plugin/commit/8af47eeb5015b490b9fca18936c036e935cefad8))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.7.1...v1.8.0
+
 ## 1.7.1 (2026-12-08)
 
 ### Fixes
