@@ -96,6 +96,9 @@ Presets declare the core as a dependency, so installing one installs the core to
 - The `context-continuation` skill covers what a continuation holds, when to write it, how to validate it cold
   (`orch-continuation-lint`), and how to `/clear` and resume. After a human `/clear`, a `SessionStart` hook injects
   the continuation path, so the new session reads it without a paste.
+- The plugin's hooks start their Python only in orchestrator and seat sessions (`docs/reference.md` § Which sessions
+  the hooks run in). In any other session they cost one `sh` start per event and write nothing. `seam_all_sessions`
+  shows the context warning everywhere.
 
 **Tier 2: orchestration.** The `orchestrator` and `orchestrated-seat` skills build on tier 1.
 
@@ -157,6 +160,7 @@ The token defaults live in one place, the core manifest (`plugins/orchestrator/.
 | `seam_hard` | core | the manifest default | Context size at which the hard stop fires |
 | `seam_warn_enabled` | core | true | Turns the warning hook on or off |
 | `prose_ask_check` | core | true | Turns the prose-ask check on or off. On, a turn-end hook in an orchestrator session calls Haiku (a `claude -p` child process, about 1k tokens) on a final message that looks like it asks you for something no open question names, warns you in one line when the answer is yes (you see "running Stop hook" for the 2.5-5 s the call takes, 10 s at most), and logs the sentence (up to 200 characters) to `prose-ask/fires.jsonl` in the plugin data folder for 14 days |
+| `seam_all_sessions` | core | false | Shows the context-seam warning in every session. Off, it shows in orchestrator and seat sessions only |
 | `nx_wait_enabled` | nx | false | Turns the Nx wait hook on |
 | `nx_wait_seconds` | nx | 60 | How long the hook waits for the lane before blocking |
 | `nx_wait_extra_match` | nx | empty | A regex over the command text; a match also waits for the lane, applied before data commands are skipped |

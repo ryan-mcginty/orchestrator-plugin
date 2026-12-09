@@ -37,7 +37,8 @@ Use a clean machine or a fresh `CLAUDE_CONFIG_DIR`. Never test against a config 
 
 - [ ] Use the `context-continuation` skill to write a continuation, validate it (`orch-continuation-lint`), set the
       resume pointer (`orch-resume-pointer set --cwd <project root> --data-dir <dir> <path>`) and `/clear`.
-- [ ] The new session is told "Read <path> and continue from it" exactly once, and reads the file.
+- [ ] The new session is told "Read <path> and continue from it" exactly once, and reads the file. In a seat's session
+      the sentence also says to run `orch-mark` first.
 - [ ] A second `/clear` injects nothing (the pointer was consumed).
 
 ## 5. A repo profile
