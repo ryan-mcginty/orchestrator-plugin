@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
@@ -378,6 +379,12 @@ class CandidacyTests(DispatcherCase):
         origin = activation.watched(self.data, SID)[0]
         self.assertEqual(origin.criterion, "c4")
         self.assertIsNotNone(origin.dispatched)
+
+    def test_failed_watch_records_no_state(self):
+        self.effort("a", rows=[("s", {"terminal": "T1"})])
+        with mock.patch.object(activation, "watch", return_value="cannot write"):
+            self.start(env=self.env(SUPERSET_TERMINAL_ID="T1"))
+        self.assertEqual(self.files(), [])
 
     def test_c4_needs_backend_terminal(self):
         self.effort("a", rows=[("s", {"dispatched": FRESH})])

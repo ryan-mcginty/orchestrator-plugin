@@ -514,7 +514,9 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
                 if activation_mark is not None:
                     decision = Decision("none", activation_mark, [])
             elif decision.kind == "watch":
-                watch(data_dir, session, decision.origins)
+                watch_failure = watch(data_dir, session, decision.origins)
+                if watch_failure is not None:  # no watch means the state gate never runs: record nothing
+                    decision = Decision("none", watch_failure, [])
             elif decision.kind == "marked":
                 touch(data_dir, session)
             if decision.kind != "none":
@@ -563,6 +565,9 @@ def boot_lines(records, data_dir, session, before, env, cwd, now, ps=sessionstat
     stale = pointer.find(data_dir, cwd)  # a successor that came through the pointer consumed it; this is a stale one
     if os.path.exists(stale):
         pointer.remove(stale)
+    hooks_dir = env.get("CLAUDE_PLUGIN_DATA")
+    if hooks_dir and os.path.realpath(hooks_dir) != os.path.realpath(data_dir):
+        return lines + ["-> marked %s, but the hooks read %s: run orch-mark --data-dir \"$CLAUDE_PLUGIN_DATA\"" % (data_dir, hooks_dir)]
     lines.append("active: %s (hooks on)" % session)
     if failed:
         lines.append("-> could not record this session's state (%s): `orch-check-in` may read it as unknown" % failed)

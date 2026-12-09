@@ -1663,6 +1663,13 @@ class MarkingTests(World):
         self.assertIn("marker=no", self.line(lines, "a"))
         self.assertIn(code, (0, 1))
 
+    def test_release_failure_keeps_the_marks_made(self):
+        self.basic("a")
+        with mock.patch.object(checkin, "release_watches", side_effect=OSError("boom")):
+            lines, code = self.run_check()
+        self.assertNotIn("marker=no", self.line(lines, "a"))
+        self.assertTrue(self.marked("S-a"))
+
     def test_watched_and_chosen_becomes_marked(self):
         self.basic("a")
         activation.watch(self.data, "S-a", [self.origin()])

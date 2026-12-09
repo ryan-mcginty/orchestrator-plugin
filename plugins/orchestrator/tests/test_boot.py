@@ -595,6 +595,15 @@ class BootMarkTests(BootCase):
         self.assertIn("active: sess-1 (hooks on)", self.lines(proc))
         self.assertTrue(self.marked("sess-1"))
 
+    def test_boot_warns_when_hooks_read_another_data_dir(self):
+        other = os.path.join(self.tmp, "other-data")
+        os.makedirs(other)
+        env = dict(self.env, CLAUDE_PLUGIN_DATA=other)
+        proc = self.boot("--session", "sess-1", "--data-dir", self.data, env=env)
+        out = self.lines(proc)
+        self.assertFalse([l for l in out if l.startswith("active:")], out)
+        self.assertTrue([l for l in out if "the hooks read" in l], out)
+
     def test_boot_seeds_open_turn(self):
         self.boot("--session", "sess-1", "--data-dir", self.data)
         with open(os.path.join(self.data, "sessions", "sess-1.json")) as fh:

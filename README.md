@@ -96,8 +96,9 @@ Presets declare the core as a dependency, so installing one installs the core to
 - The `context-continuation` skill covers what a continuation holds, when to write it, how to validate it cold
   (`orch-continuation-lint`), and how to `/clear` and resume. After a human `/clear`, a `SessionStart` hook injects
   the continuation path, so the new session reads it without a paste.
-- The plugin's hooks start their Python only in orchestrator and seat sessions (`docs/reference.md` § Which sessions
-  the hooks run in). In any other session they cost one `sh` start per event and write nothing. `seam_all_sessions`
+- The plugin's hooks start their Python only in orchestrator and seat sessions, except the one `SessionStart` hook,
+  which runs everywhere and writes nothing in a plain session (`docs/reference.md` § Which sessions the hooks run
+  in). Every other event in a plain session costs one `sh` start. `seam_all_sessions`
   shows the context warning everywhere.
 
 **Tier 2: orchestration.** The `orchestrator` and `orchestrated-seat` skills build on tier 1.

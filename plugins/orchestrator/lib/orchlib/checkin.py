@@ -669,13 +669,16 @@ def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes,
     prior_detached = last.get("detached") if isinstance(last.get("detached"), dict) else {}
 
     choices = [choose(states, seat, snap) for seat in ros.seats]
-    try:  # marking a seat's session, releasing watches and pruning never change the check-in's result or exit code
+    try:  # marking, releasing and pruning never change the check-in's result or exit code
         marked = mark_seats(data_dir, states, ros.seats, choices, now)
+    except Exception:
+        marked = {seat["name"]: False for seat in ros.seats}
+    try:  # a release or prune failure leaves the marks already made as they are
         release_watches(records, data_dir, states, ros, now)
         keep, origin_state = activation.prune_context(os.environ if env is None else env)
         activation.prune(data_dir, now, keep, origin_state)
     except Exception:
-        marked = {seat["name"]: False for seat in ros.seats}
+        pass
     with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
         seat_futures = []
         for seat, choice in zip(ros.seats, choices):
