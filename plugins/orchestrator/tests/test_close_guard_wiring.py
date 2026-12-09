@@ -1,4 +1,4 @@
-"""The close guard hook is registered: `hooks/hooks.json` of the paradev plugin runs `close_guard.py` on PreToolUse / Bash,
+"""The close guard hook is registered: `hooks/hooks.json` of the paradev plugin runs `close_guard.py` through the marked-session gate on PreToolUse / Bash,
 inside the hook's own timeout, and the manifest declares the mode option with the log-only default.
 
 A hook nobody registers guards nothing, and a registration that is not the exact entry the plugin ships is the thing the
@@ -34,7 +34,7 @@ class Wiring(unittest.TestCase):
         found = registered(load("hooks", "hooks.json"))
         self.assertEqual(len(found), 1)
         self.assertEqual((found[0]["type"], found[0]["command"], found[0]["args"], found[0]["timeout"]),
-                         ("command", "python3", [SCRIPT], 10))
+                         ("command", "sh", ["${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh", "marked", SCRIPT], 10))
 
     def test_the_script_exists_and_the_question_hooks_are_still_registered(self):
         self.assertTrue(os.path.isfile(os.path.join(PARADEV, "hooks", "close_guard.py")))

@@ -21,8 +21,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
+            "command": "sh",
             "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh",
+              "marked",
               "${CLAUDE_PLUGIN_ROOT}/hooks/close_guard.py"
             ],
             "timeout": 10
