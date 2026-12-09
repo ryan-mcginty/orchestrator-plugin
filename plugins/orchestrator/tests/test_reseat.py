@@ -88,6 +88,15 @@ STUB = textwrap.dedent(r'''
             subprocess.Popen([sys.executable, os.environ["STUB_SUCCESSOR_SCRIPT"]])
         print(json.dumps({"kind": "terminal", "sessionId": "term-successor", "label": "Claude"}))
         sys.exit(0)
+    if args[:2] == ["terminals", "close"]:
+        if os.environ.get("STUB_CLOSE") == "fail":
+            sys.stderr.write("error: terminal not found\n")
+            sys.exit(1)
+        print(json.dumps({"terminalId": opt("--terminal"), "status": "disposed"}))
+        sys.exit(0)
+    if args[:2] == ["terminals", "list"]:
+        print(json.dumps({"sessions": []}))
+        sys.exit(0)
     if args[:2] == ["terminals", "wait"]:
         if os.environ.get("STUB_BANNER") == "1":
             print(json.dumps({"terminalId": opt("--terminal"), "matched": "Claude Code v2"}))
@@ -664,7 +673,8 @@ class ModelCheckTests(ReseatCase):
         self.assertEqual(proc.returncode, EXIT_BAD, proc.stderr)
         with open(self.address) as fh:
             self.assertEqual(fh.read(), snapshot)  # byte-identical: nothing was written
-        self.assertEqual(self.calls(), [])  # no launch, no wait
+        self.assertEqual([c for c in self.calls() if c[:2] != ["terminals", "close"] and c[:2] != ["terminals", "list"]],
+                         [])  # no launch, no wait (a check's own session is closed and re-listed)
         if checks is not None:
             self.assertEqual(len(self.check_calls()), checks)
 
@@ -709,14 +719,24 @@ class ModelCheckTests(ReseatCase):
         self.assertIn("cannot check", proc.stderr)
         self.assertIn("--no-model-check", proc.stderr)
 
-    def test_a_check_that_started_a_session_is_its_own_outcome_with_the_close_command(self):
+    def test_a_check_that_started_a_session_is_closed_in_code_and_is_its_own_outcome(self):
         before = self.snapshot()
         proc = self.go(STUB_CHECK="creates")
         self.refused(proc, before, checks=1)
         self.assertIn("started a session", proc.stderr)
-        self.assertIn("term-probe", proc.stderr)
-        self.assertIn("superset terminals close --workspace ws-1 --local --terminal term-probe", proc.stderr)
+        self.assertIn("closed: term-probe", proc.stderr)
+        self.assertIn(["terminals", "close", "--workspace", "ws-1", "--local", "--terminal", "term-probe", "--json"],
+                      self.calls())
+        self.assertNotIn("superset terminals close", proc.stderr)  # never a raw command for the agent to paste
         self.assertIn("Nothing was written", proc.stderr)
+
+    def test_a_check_session_that_cannot_be_closed_is_reported_to_the_partner(self):
+        before = self.snapshot()
+        proc = self.go(STUB_CHECK="creates", STUB_CLOSE="fail")
+        self.refused(proc, before, checks=1)
+        self.assertIn("could not close it", proc.stderr)
+        self.assertIn("report it to your partner", proc.stderr)
+        self.assertNotIn("superset terminals close", proc.stderr)
 
     def test_an_unreadable_list_fails_closed_and_names_the_reason_and_the_override(self):
         for mode in ("noparse", "nolist", "emptylist", "othermodel"):

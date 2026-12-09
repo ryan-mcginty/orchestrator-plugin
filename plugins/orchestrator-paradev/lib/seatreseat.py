@@ -324,7 +324,11 @@ def gate(ctx, read):
     if opts.no_model_check:
         check_line = "model check: not run (--no-model-check)"
     else:
-        state, detail = launcher.model_check(opts.agent, opts.model, launch_cmd(ctx), ctx.workspace, CALL_TIMEOUT)
+        def close_probe(tid):  # a session the check itself started: its id is `agents create`'s own output
+            return closeguard.close_terminal(ctx.call, ctx.workspace, tid, None)
+
+        state, detail = launcher.model_check(opts.agent, opts.model, launch_cmd(ctx), ctx.workspace, CALL_TIMEOUT,
+                                             close=close_probe)
         if state == "rejected":
             raise Stop(EXIT_BAD, "model check: rejected: %s" % detail)
         if state == "cannot":
