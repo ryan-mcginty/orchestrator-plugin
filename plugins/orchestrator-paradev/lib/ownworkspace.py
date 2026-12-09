@@ -234,6 +234,8 @@ class Reader:
             if screens.rules_missing(lines):
                 return self.degraded_hand_over(tid, lines)
             return "other", "the screen does not end idle at the input box (%s)" % why
+        if screens.message_after_last_turn(lines, top):
+            return "other", screens.MESSAGE_AFTER_TURN
         if self.read_gap > 0:
             time.sleep(self.read_gap)
         try:
@@ -248,6 +250,8 @@ class Reader:
             return "running", None
         if top2 is None:
             return "other", "the screen does not end idle at the input box on the second read (%s)" % why2
+        if screens.message_after_last_turn(again, top2):
+            return "other", screens.MESSAGE_AFTER_TURN
         if not screens.same_above(lines, screens.last_rule(lines), again, screens.last_rule(again)):
             return "running", None  # the text above the input box changed between two reads: something is drawing
         return "finished", None

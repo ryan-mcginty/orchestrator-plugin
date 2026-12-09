@@ -490,13 +490,30 @@ class GateTests(SeatReseatCase):
         proc = self.run_cmd()
         self.assert_refused(proc, EXIT_REFUSED, "rules missing", "focus the pane")
 
-    def test_message_echo_on_an_idle_seat_passes(self):
-        """The observed shape (a peer's report, not a capture): the harness echoes an inbound message, then the notice."""
+    def test_message_echo_above_the_done_line_passes(self):
+        """The echo, its turn, then the done line and the idle-subscription notice. The echo and notice strings are a
+        peer's observation; the order (echo above its turn's done line) is that of `finished-recap-wrapped-real.txt`."""
         plain = self.screen("finished.txt")
         done = "✻ Worked for 2m 24s · done 6:39 AM"
-        echoed = plain.replace(done, done + "\n\n› Message from @orchestrator-peer…: Re-seat gate only: go\n"
-                               "∷ A process claiming the address asked to be told when this session is next idle")
+        echoed = ("› Message from @orchestrator-peer…: Re-seat gate only: go\n\n"
+                  + plain.replace(done, done + "\n\n∷ A process claiming the address asked to be told when this session is next idle"))
         self.world(pred=[echoed, echoed])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_message_echo_below_the_done_line_refuses(self):
+        plain = self.screen("finished.txt")
+        done = "✻ Worked for 2m 24s · done 6:39 AM"
+        echoed = plain.replace(done, done + "\n\n› Message from @orchestrator-peer…: Re-seat gate only: go")
+        self.world(pred=[echoed, echoed])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, "a message arrived after the last turn")
+
+    def test_notice_below_the_done_line_passes(self):
+        plain = self.screen("finished.txt")
+        done = "✻ Worked for 2m 24s · done 6:39 AM"
+        noted = plain.replace(done, done + "\n\n∷ A process claiming the address asked to be told when this session is next idle")
+        self.world(pred=[noted, noted])
         proc = self.run_cmd()
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
@@ -987,16 +1004,50 @@ class ScreensTests(unittest.TestCase):
                      "∷ Working on it…"):
             self.assertTrue(screens.is_running_wide(self.with_line(line)), line)
 
-    def test_after_done_accepts_the_echo_and_the_notice(self):
-        for line in (self.ECHO, self.NOTICE):
-            lines = self.with_line(line)
-            self.assertIsNone(screens.after_done(lines, screens.done_tail(lines, self.top(lines))[0], self.top(lines)),
-                              line)
+    def with_echo_above(self, name="finished.txt"):
+        """The fixture with the echo drawn above the turn that answered it (the shape of `finished-recap-wrapped-real.txt`)."""
+        return screens.lines_of(self.ECHO + "\n\n" + screen_text(name, self.PATH))
 
-    def test_after_done_accepts_both_around_a_notice_line(self):
-        lines = self.with_line(self.ECHO + "\n" + self.NOTICE + "\n" + " " * 60 + "✔ Update installed · /restart to apply")
+    def test_after_done_accepts_the_notice(self):
+        lines = self.with_line(self.NOTICE)
         top = self.top(lines)
+        self.assertIsNone(screens.after_done(lines, screens.done_tail(lines, top)[0], top))
+
+    def test_notice_beside_an_update_notice_is_accepted(self):
+        lines = self.with_line(self.NOTICE + "\n" + " " * 60 + "✔ Update installed · /restart to apply")
+        self.assertIsNone(screens.done_tail(lines, self.top(lines))[1])
+
+    def test_echo_below_the_done_line_refuses_with_its_own_reason(self):
+        """A message newer than the last finished turn: its turn is pending or about to start."""
+        for tail in (self.ECHO, self.ECHO + "\n" + self.NOTICE, self.NOTICE + "\n" + self.ECHO):
+            lines = self.with_line(tail)
+            top = self.top(lines)
+            d, why = screens.done_tail(lines, top)
+            self.assertIsNone(d, tail)
+            self.assertIn("a message arrived after the last turn", why)
+            self.assertIn("a message arrived after the last turn", screens.done_line_reason(lines, [self.PATH], top))
+
+    def test_message_after_last_turn_anchors_on_the_done_line_done_tail_uses(self):
+        """A time-less `✻ ... for` line below the done line is not the anchor (as in `done_tail`), and with no done line
+        visible an echo counts as pending."""
+        base = self.with_line(self.ECHO + "\n✻ Baked for 5s")
+        top = self.top(base)
+        self.assertTrue(screens.message_after_last_turn(base, top))
+        self.assertIsNone(screens.done_tail(base, top)[0])
+        above = self.with_echo_above()
+        self.assertFalse(screens.message_after_last_turn(above, self.top(above)))
+        no_done = [l for l in self.with_line(self.ECHO) if "done 6:39" not in l]
+        self.assertTrue(screens.message_after_last_turn(no_done, self.top(no_done)))
+        plain = [l for l in self.lines("finished.txt") if "done 6:39" not in l]
+        self.assertFalse(screens.message_after_last_turn(plain, self.top(plain)))
+
+    def test_echo_above_the_done_line_is_tolerated(self):
+        """Its turn already ran and finished: the echo is above the last done line (the shape of a real capture)."""
+        lines = self.with_echo_above()
+        top = self.top(lines)
+        self.assertFalse(screens.is_running_wide(lines))
         self.assertIsNone(screens.done_tail(lines, top)[1])
+        self.assertIsNone(screens.done_line_reason(lines, [self.PATH], top))
 
     def test_after_done_still_refuses_an_unknown_line(self):
         for line in ("› Messages pending", "› Message", "∷ some other notice", "⏺ drawn after the turn",
@@ -1007,9 +1058,14 @@ class ScreensTests(unittest.TestCase):
             self.assertIsNone(d, line)
             self.assertIn("unrecognised line", why)
 
-    def test_done_line_reason_accepts_the_echo(self):
-        lines = self.with_line(self.ECHO)
-        self.assertIsNone(screens.done_line_reason(lines, [self.PATH], self.top(lines)))
+
+    def test_landed_does_not_read_an_echo_as_the_prompt_landing(self):
+        """`landed` (the successor's read-back) takes the shared reading: an echo is neither a spinner nor the path."""
+        import types
+        import seatreseat
+        ctx = types.SimpleNamespace(paths=[self.PATH])
+        self.assertIsNone(seatreseat.landed(ctx, (screens.lines_of(self.ECHO + "\n" + RULE + "\n❯ \n" + RULE))))
+        self.assertEqual(seatreseat.landed(ctx, screens.lines_of(self.ECHO + "\n✻ Crunching…\n" + RULE + "\n❯ \n" + RULE)), "running")
 
 
 if __name__ == "__main__":
