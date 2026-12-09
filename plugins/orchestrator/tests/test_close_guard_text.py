@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGINS = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(PLUGINS, "orchestrator-paradev", "lib"))
 sys.dont_write_bytecode = True
-import closeverbs  # noqa: E402  (the hook's detector: after the sys.path line above)
+import closeverbs
 
 RAW = re.compile(r"superset\s+(panes|terminals)\s+close|(?:superset\s+)?workspaces\s+archive")
 SPAN = re.compile(r"`([^`]+)`")

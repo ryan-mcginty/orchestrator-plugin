@@ -23,7 +23,7 @@ PARADEV = os.path.join(PLUGINS, "orchestrator-paradev")
 INBOX = os.path.join(CORE, "bin", "orch-inbox")
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
-from test_close_verbs import NEGATIVE, POSITIVE  # noqa: E402  (the tables are shared: the hook runs them too)
+from test_close_verbs import NEGATIVE, POSITIVE
 
 MODE = "CLAUDE_PLUGIN_OPTION_CLOSE_GUARD_MODE"
 RAW = "superset panes close --workspace w1 --pane p1"

@@ -16,9 +16,9 @@ NX_LIB = os.path.join(PLUGINS, "orchestrator-nx", "lib")
 sys.path.insert(0, PARADEV_LIB)
 sys.path.insert(0, NX_LIB)
 sys.dont_write_bytecode = True
-import closeverbs  # noqa: E402  (after the sys.path lines above)
-import nxmatch  # noqa: E402
-import shellsplit  # noqa: E402
+import closeverbs
+import nxmatch
+import shellsplit
 
 PANE = {"panes close"}
 TERM = {"terminals close"}
