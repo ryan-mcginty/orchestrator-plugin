@@ -225,7 +225,9 @@ if __name__ == "__main__":
 # ---- the dispatcher's rules --------------------------------------------------------------------------------------
 
 SID = "11111111-2222-3333-4444-555555555555"
-FRESH = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
+def fresh():
+    """A `dispatched` stamp a minute old, read when the test runs: the full suite takes longer than the launch window."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
 OLD = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3 * 3600))
 
 
@@ -374,7 +376,7 @@ class CandidacyTests(DispatcherCase):
         self.assertEqual(activation.watched(self.data, SID)[0].criterion, "c3")
 
     def test_c4_fresh_dispatched_and_backend(self):
-        self.effort("a", rows=[("s", {"dispatched": FRESH})])
+        self.effort("a", rows=[("s", {"dispatched": fresh()})])
         self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
         origin = activation.watched(self.data, SID)[0]
         self.assertEqual(origin.criterion, "c4")
@@ -387,12 +389,12 @@ class CandidacyTests(DispatcherCase):
         self.assertEqual(self.files(), [])
 
     def test_c4_needs_backend_terminal(self):
-        self.effort("a", rows=[("s", {"dispatched": FRESH})])
+        self.effort("a", rows=[("s", {"dispatched": fresh()})])
         self.start()
         self.assertEqual(self.watched_paths(), [])
 
     def test_c4_excludes_headless(self):
-        self.effort("a", rows=[("s", {"dispatched": FRESH})])
+        self.effort("a", rows=[("s", {"dispatched": fresh()})])
         self.start(env=self.env(SUPERSET_TERMINAL_ID="T9", CLAUDE_CODE_ENTRYPOINT="sdk-cli"))
         self.assertEqual(self.watched_paths(), [])
 
@@ -416,8 +418,8 @@ class CandidacyTests(DispatcherCase):
         self.assertEqual(self.watched_paths(), [])
 
     def test_c4_origin_is_not_the_launching_effort(self):
-        self.effort("a", rows=[("s", {"dispatched": FRESH})])
-        self.effort("b", rows=[("t", {"dispatched": FRESH})])
+        self.effort("a", rows=[("s", {"dispatched": fresh()})])
+        self.effort("b", rows=[("t", {"dispatched": fresh()})])
         self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
         self.assertEqual(sorted(os.path.basename(o.path) for o in activation.watched(self.data, SID)), ["a", "b"])
 
