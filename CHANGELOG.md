@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.9.0 (2026-12-09)
+
+### Features
+
+- re-seat a seat in one command that prints only verdict lines ([ec16c47](https://github.com/ryan-mcginty/orchestrator-plugin/commit/ec16c478abd2a98b01f2bb33686f815e5db7bf74))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.8.0...v1.9.0
+
 ## 1.8.0 (2026-12-09)
 
 ### Features
