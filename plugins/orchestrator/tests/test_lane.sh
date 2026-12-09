@@ -223,6 +223,43 @@ hidden "still excluded: the nx daemon under pnpm" "9001 1 /usr/local/bin/node /w
 hidden "still excluded: nx-mcp from the npx cache" "9001 1 /usr/local/bin/node /h/.npm/_npx/9c5993e98c3546e3/node_modules/.bin/nx-mcp"
 hidden "still excluded: nx-mcp with arguments" "9001 1 $N/.bin/nx-mcp /w --transport sse"
 hidden "nx mcp through nx.js" "9001 1 $N/nx/bin/nx.js mcp"
+# Nx's read-only commands build the project graph and start no task workers, so a holder that runs one is not a lane user
+# (a script that names no nx can spawn them, and other sessions' waits would count it). Only when every nx word in the
+# argv is followed by a read-only word: any other nx use in the same argv keeps the holder listed.
+hidden "read-only: nx dep-graph (an alias of graph)" "9001 1 $N/.bin/nx dep-graph"
+hidden "read-only: two read-only commands in one argv" "9001 1 /usr/local/bin/node /w/run.js nx show projects; nx graph --file=g.json"
+listed "a task after a read-only command in one argv" "9001 1 /usr/local/bin/node /w/run.js nx show projects; nx build web"
+listed "a read-only command after a task in one argv" "9001 1 /usr/local/bin/node /w/run.js nx build web; nx show projects"
+listed "a read-only command with an extra nx word" "9001 1 $N/.bin/nx show projects nx"
+listed "--version is the only argument it exempts" "9001 1 $N/.bin/nx --version --foo"
+listed "a version word that is a path ending in nx" "9001 1 $N/.bin/nx show projects --out=dist/nx"
+# a task glued to a shell boundary is not an nx word to the match, so it must not pass as a plain word of a read-only argv
+listed "a task glued after a read-only command: ;nx build" "9001 1 /usr/local/bin/node /w/run.js nx show projects;nx build web"
+listed "a task glued in a substitution: \$(nx build)" "9001 1 /usr/local/bin/node /w/run.js nx show projects \$(nx build web)"
+listed "a task glued in a quote: \"nx build" "9001 1 /usr/local/bin/node /w/run.js nx show projects; sh -c \"nx build web\""
+listed "another spelling of the program after a read-only command: nx.cmd" "9001 1 /usr/local/bin/node /w/run.js nx show projects; nx.cmd build web"
+hidden "read-only with a redirection" "9001 1 $N/.bin/nx show projects 2>&1"
+hidden "read-only: nx show projects" "9001 1 $N/.bin/nx show projects"
+hidden "read-only: nx show projects --affected" "9001 1 $N/.bin/nx show projects --affected --json"
+hidden "read-only: nx.js show project web" "9001 1 $N/nx/bin/nx.js show project web"
+hidden "read-only: pnpm exec nx graph --file" "9001 1 /usr/local/bin/node /usr/local/bin/pnpm exec nx graph --file=g.json"
+hidden "read-only: a bare nx graph serves a page" "9001 1 $N/.bin/nx graph"
+hidden "read-only: nx report" "9001 1 $N/.bin/nx report"
+hidden "read-only: nx --version" "9001 1 $N/.bin/nx --version"
+hidden "read-only: nx@<version> show" "9001 1 /usr/local/bin/node /h/.npm/_npx/9c5993e98c3546e3/node_modules/.bin/nx@20.3.0 show projects"
+listed "a task named show: nx run show:build" "9001 1 $N/.bin/nx run show:build"
+listed "a target named show: nx run web:show" "9001 1 $N/.bin/nx run web:show"
+listed "a project named graph: nx build graph" "9001 1 $N/.bin/nx build graph"
+listed "a project named show: nx build show" "9001 1 $N/.bin/nx build show"
+listed "nx run-many -t show is a task run" "9001 1 $N/.bin/nx run-many -t show"
+listed "nx affected -t graph is a task run" "9001 1 $N/.bin/nx affected -t graph"
+listed "nx build --version is a task run" "9001 1 $N/.bin/nx build --version"
+listed "a project called show-utils" "9001 1 $N/.bin/nx build show-utils"
+listed "a command called graphql" "9001 1 $N/.bin/nx graphql app"
+listed "an option before the command is not read: nx --verbose show projects" "9001 1 $N/.bin/nx --verbose show projects"
+nx "9001 1 $N/.bin/nx show projects" "9002 1 $N/.bin/nx build app"
+nxlane busy >/dev/null 2>&1
+expect "an excluded read-only command does not hide a real holder" 0 $?
 hidden "still excluded: npx nx mcp" "9001 1 /usr/local/bin/node /usr/local/bin/npx nx mcp"
 # these argvs do not name nx, so they are not lane users (before the positive match they were listed)
 hidden "not nx: serve as an option's value" "9001 1 /usr/local/bin/node /w/tool.js --mode serve"

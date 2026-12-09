@@ -19,15 +19,26 @@ machine, and a gate that can never clear teaches everyone to ignore it, which is
 processes names nx. A real Nx run does: its nx process is alive for the whole run, so the run is seen even though the
 test runner or compiler it starts is not matched on its own.
 
-Of the processes that name nx, the excludes drop dev servers and the Nx MCP server. They read the command line's
-words, not a fragment of a word, and not Nx's own parse of the command line:
+Of the processes that name nx, the excludes drop dev servers, the Nx MCP server and Nx's read-only commands. They read
+the command line's words, not a fragment of a word, and not Nx's own parse of the command line:
 
 - A dev server: `serve` or `serve-static` as the command right after `nx` (`nx serve web`, `pnpm exec nx serve web`),
   as the target after a `:` (`nx run web:serve`), or as the one target of `-t` (`nx run-many -t serve`).
 - The Nx MCP server: `nx mcp`. (The `nx-mcp` program does not name nx, so it is never matched.)
+- A read-only command: `nx show` (every subcommand, with or without `--affected`), `nx graph` and its alias
+  `nx dep-graph` (with `--file=...`, or bare, which serves a page and is long-running like a dev server), `nx report`
+  and `nx --version` as the last word. They build the project graph, which can start a daemon and its plugin workers,
+  but start no task workers, so they do not compete with a build for memory. The exclude sits in the matcher, not in
+  `nx_wait_ignore`: that setting is replaced by a user's own value, and a script that names no nx can spawn
+  `nx show projects --affected`, which other sessions' waits would otherwise count as a holder. Unlike the excludes
+  above, it holds only when **every** nx word in the text or argv is followed by one of these words, so a line whose
+  only nx use is read-only (`nx graph --file=g.json`, `pnpm test --list=$(nx show projects)`) is exempt, and any other nx
+  use beside it keeps the line a lane user.
 
 So `nx build serve`, `nx run serve:build`, `nx build serve-utils` and `nx build nx-mcp` are lane users, and the lane
-waits for them.
+waits for them. So are `nx run show:build`, `nx build graph`, `nx run-many -t show`, `nx --verbose show projects`,
+`nx show projects; nx build web` and `nx run-many -t build --projects=$(nx show projects)`: a project or target named
+`show` or `graph`, an option before the command, or a task run beside a read-only command is never hidden by it.
 
 A dev server started with other targets holds the lane: `nx run-many -t serve,lint` runs a lint as well, so it is a
 lane user, and so is the long-running serve that comes with it. `--target=serve` holds it too. Start a dev server on
@@ -84,11 +95,11 @@ variable). Set it in `settings.json`'s `env` block, which reaches Bash calls and
   and says so on stderr.
 - Only a node process whose argv names nx counts. What nx starts (a test runner, a compiler, a dev server) is not
   matched on its own, so a worker that outlives its nx process (nx was killed and the worker was not) is not seen.
-- A long-lived node process whose argv names nx and is not excluded holds the lane: `nx watch`, `nx graph`
-  serving its page, a storybook-style server (`nx storybook`), a tool given a word `nx` or a path ending in `/nx`,
-  and a dev server the excludes do not read as one (a target with another name, `nx dev web`, or an option before
-  serve, `nx --verbose serve web`). The excludes name only `serve`, `serve-static` and `mcp`, so `nx storybook` is
-  counted. Exclude it.
+- A long-lived node process whose argv names nx and is not excluded holds the lane: `nx watch`, a
+  storybook-style server (`nx storybook`), a tool given a word `nx` or a path ending in `/nx`, and a dev server the
+  excludes do not read as one (a target with another name, `nx dev web`, or an option before serve,
+  `nx --verbose serve web`). The excludes name only `serve`, `serve-static`, `mcp`, `show`, `graph`, `dep-graph`, `report`
+  and `--version`, so `nx storybook` is counted. Exclude it.
 - The excludes read words, so a few builds started outside the lane are hidden as dev servers: a word `nx` before
   `serve` or `mcp` anywhere (`nx test nx serve`), a `<x>:serve` word after a space (`--configuration a:serve`), and a
   second `-t` after the first (`nx run-many -t serve -t lint`). A build run through the lane still holds the lock.
