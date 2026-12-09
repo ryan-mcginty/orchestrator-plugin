@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PARADEV = os.path.join(os.path.dirname(os.path.dirname(HERE)), "orchestrator-paradev")
 sys.path.insert(0, os.path.join(PARADEV, "lib"))
 
-import closeguard  # noqa: E402  (the path is set above)
+import closeguard
 
 WS_OWN, WS_SEAT, WS_LAUNCH, WS_OTHER, WS_SWEPT = "ws-own", "ws-seat", "ws-launch", "ws-other", "ws-swept"
 T_OWN, T_PRED, T_SEAT, T_OTHER, T_LAUNCH, T_LAUNCH2, T_EXITED, T_RUNNING = (
@@ -72,7 +72,7 @@ def real_judge(target, owned_, live, own):
 
 JUDGE = real_judge
 if os.environ.get("ORCH_CLOSE_JUDGE_ALLOW_ALL"):
-    def JUDGE(target, owned_, live, own):  # noqa: N802 (a planted violation, named like the thing it replaces)
+    def JUDGE(target, owned_, live, own):  # a planted violation, named like the thing it replaces
         return closeguard.Verdict(True, "planted allow-all")
 
 

@@ -8,7 +8,7 @@ import subprocess
 import sys
 import unittest
 
-from test_own_workspace import (OwnCase, ME, OWN, PANE_OWN, PANE_PREV, PREV, WS, layout, session)  # noqa: F401
+from test_own_workspace import (OwnCase, ME, OWN, PANE_OWN, PANE_PREV, PREV, WS, layout, session)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PARADEV = os.path.join(os.path.dirname(os.path.dirname(HERE)), "orchestrator-paradev")
