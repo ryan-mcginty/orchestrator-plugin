@@ -5,7 +5,12 @@ nothing, after the remote is fetched. The fetch prunes, so a remote branch delet
 stale remote-tracking ref that vouches for commits the remote no longer holds. A squash merge that deleted the remote
 branch leaves the branch's commits on the forge only under the pull request's head ref, so `assess` takes the pull
 request numbers, fetches each head into a remote-tracking ref of its own for the length of the check, and counts it.
-With no number the plain check applies: a squash-merged branch is kept with the reason, never guessed safe.
+With no number the plain check applies: a squash-merged branch is kept with the reason, never guessed safe. Only the
+fetched remote's tracking refs count: another remote's ref may be stale, since nothing refreshed it. The remote's
+default branch is never deleted, whatever is on a remote.
+
+`gh` is started here on purpose: the core plugin's one-runner rule (`test_gh_runner`) covers the core plugin only, and
+this plugin installs separately.
 
 No argument parsing and no exits here: `assess` returns a `Verdict`, `delete` returns None or one line saying why git
 refused, and the caller prints.
@@ -29,7 +34,9 @@ class Verdict(object):
 def git(repo, *args):
     """`git -C <repo> <args>` as a CompletedProcess; a git that cannot start or times out is exit 127 / 124."""
     try:
-        return subprocess.run(["git", "-C", repo] + list(args), capture_output=True, text=True, timeout=GIT_TIMEOUT)
+        # no tty prompt: a remote that asks for credentials is "could not fetch", not a hung session
+        return subprocess.run(["git", "-C", repo] + list(args), capture_output=True, text=True, timeout=GIT_TIMEOUT,
+                              stdin=subprocess.DEVNULL, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
     except OSError as exc:
         return subprocess.CompletedProcess(args, 127, "", "could not run git: %s" % exc)
     except subprocess.TimeoutExpired:
@@ -86,9 +93,11 @@ def checkouts(repo, branch):
     return found
 
 
-def unique_commits(repo, branch):
-    """The count of commits on `branch` that no remote-tracking ref holds, None when git cannot say."""
-    proc = git(repo, "rev-list", "--count", "refs/heads/" + branch, "--not", "--remotes")
+def unique_commits(repo, branch, remote, with_prs=False):
+    """The count of commits on `branch` that no tracking ref of `remote` (and, with `with_prs`, no fetched pull request
+    head) holds, None when git cannot say."""
+    held = ["--remotes=" + remote] + (["--remotes=" + PR_NAMESPACE.rsplit("/", 1)[1]] if with_prs else [])
+    proc = git(repo, "rev-list", "--count", "refs/heads/" + branch, "--not", *held)
     if proc.returncode != 0:
         return None
     try:
@@ -114,6 +123,13 @@ def drop_pr_heads(repo):
         git(repo, "update-ref", "-d", ref)
 
 
+def default_branch(repo, remote):
+    """The branch `remote`'s HEAD names (`origin/HEAD`), else None."""
+    proc = git(repo, "symbolic-ref", "--short", "refs/remotes/%s/HEAD" % remote)
+    name = proc.stdout.strip() if proc.returncode == 0 else ""
+    return name[len(remote) + 1:] if name.startswith(remote + "/") else None
+
+
 def assess(repo, branch, pr_numbers=None, own_worktree=None):
     """Say whether `branch` of `repo` may be deleted.
 
@@ -131,17 +147,20 @@ def assess(repo, branch, pr_numbers=None, own_worktree=None):
                                   " then delete the branch" % path)
         return Verdict(False, "checked out in the worktree at %s" % path)
     remote = remote_of(repo, branch)
+    if branch in (default_branch(repo, remote), "main", "master"):
+        return Verdict(False, "the default branch is never deleted")
+    drop_pr_heads(repo)  # a ref a killed run left would vouch for commits no remote holds
     if git(repo, "remote", "get-url", remote).returncode == 0:
         fetched = git(repo, "fetch", "--quiet", "--prune", remote, "+refs/heads/*:refs/remotes/%s/*" % remote)
         if fetched.returncode != 0:
             return Verdict(False, "could not fetch %s: %s" % (remote, one_line(fetched.stderr, fetched.returncode)))
     try:
-        count = unique_commits(repo, branch)
+        count = unique_commits(repo, branch, remote)
         if count and pr_numbers is not None:
             numbers = pr_numbers()
             if numbers and git(repo, "remote", "get-url", remote).returncode == 0:
                 fetch_pr_heads(repo, remote, numbers)
-                count = unique_commits(repo, branch)
+                count = unique_commits(repo, branch, remote, with_prs=True)
     finally:
         drop_pr_heads(repo)
     if count is None:
@@ -160,6 +179,8 @@ def delete(repo, branch, detach_in=None):
             return "could not detach %s: %s" % (detach_in, one_line(proc.stderr, proc.returncode))
     proc = git(repo, "branch", "-D", branch)
     if proc.returncode != 0:
+        if detach_in:
+            git(detach_in, "switch", "--ignore-other-worktrees", branch)  # leave the worktree where it was
         return one_line(proc.stderr, "git branch -D exited %s" % proc.returncode)
     return None
 

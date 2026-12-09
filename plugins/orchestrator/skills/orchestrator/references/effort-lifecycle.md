@@ -50,7 +50,7 @@ Then:
     From here a seat's `orch-inbox write` is refused with "report to your partner instead".
 11. **The archives:** each remaining domain workspace by your backend's step (on a backend that ships a checked close,
     that step is its command, and it needs no token on a `closed` address), then the local delete of the branch
-    step 1 recorded for it (a backend with a checked close deletes it itself); then your own, last, by whoever step 6 named. Nothing follows your own archive: it ends
+    step 1 recorded for it (a backend's checked close deletes it itself, when run through that command); then your own, last, by whoever step 6 named. Nothing follows your own archive: it ends
     the session that runs it.
 
 **A session that boots onto a `closed` address mid-close-out** (`orch-boot` exit 3, "this effort was closed") stays

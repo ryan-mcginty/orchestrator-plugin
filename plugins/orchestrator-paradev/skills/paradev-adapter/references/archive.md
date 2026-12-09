@@ -29,7 +29,7 @@ otherwise), and clears the tags only when the address is `closed`. Then run `orc
 effort's close-out finds archived workspaces only by those ids. The archive keeps the branch on purpose, and `orch-close` deletes it for you afterwards when that is safe: every commit on it
 is on a remote ref, after it fetched the remote and the head of the branch's merged pull request (so a squash-merged
 branch counts; the pull request is found by the branch name, and with none found a squash-merged branch is kept, never
-guessed safe). The branch comes from the worktree's checked-out branch, else the roster row's `branch=`. It prints one
+guessed safe). The branch is the roster row's `branch=` (the worktree's checked-out branch when the row names none); a worktree on a different branch than the row names keeps it. The remote's default branch is never deleted. It prints one
 line, `branch: deleted <name>` or `branch: kept <name>: <why>` (commits on no remote ref, still checked out in another
 worktree, no such branch, the remote could not be fetched); a kept branch is not an error. `--keep-branch` opts out.
 A brainstorm seat's branch holds only its base commit, so the same check deletes it; it needs no exception.

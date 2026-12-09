@@ -513,7 +513,7 @@ class BranchTests(CloseCase):
         self.assertNotIn("branch:", proc.stdout)
         self.assertTrue(self.exists(self.SEAT_BRANCH))
 
-    def test_own_deletes_the_branch_before_the_tags_and_the_archive_when_safe(self):
+    def test_own_deletes_the_branch_after_the_tags_and_before_the_archive_when_safe(self):
         self.commit(self.trees[WS_OWN], "work")
         self.push(WS_OWN, self.OWN_BRANCH)
         self.close_address()
@@ -521,7 +521,7 @@ class BranchTests(CloseCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         lines = self.lines(proc)
         at = lines.index("branch: deleted %s" % self.OWN_BRANCH)
-        self.assertLess(at, lines.index("tags cleared: %s" % WS_OWN))
+        self.assertLess(lines.index("tags cleared: %s" % WS_OWN), at)
         self.assertLess(at, lines.index("archived: %s" % WS_OWN))
         self.assertFalse(self.exists(self.OWN_BRANCH))
         self.assertEqual([c[:2] for c in self.mutating()], [["workspaces", "update"], ["workspaces", "archive"]])
@@ -544,6 +544,36 @@ class BranchTests(CloseCase):
         proc = self.close("--archive", WS_OWN, "--own", token=False, env=dict(self.env, STUB_REMOVE_TREE=""))
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(git(self.trees[WS_OWN], "branch", "--show-current"), "")
+
+    def test_own_with_the_tag_clear_failing_deletes_no_branch_and_detaches_nothing(self):
+        self.commit(self.trees[WS_OWN], "work")
+        self.push(WS_OWN, self.OWN_BRANCH)
+        self.close_address()
+        proc = self.close("--archive", WS_OWN, "--own", token=False, env=dict(self.env, STUB_FAIL="workspaces update"))
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertTrue(self.exists(self.OWN_BRANCH))
+        self.assertEqual(git(self.trees[WS_OWN], "branch", "--show-current"), self.OWN_BRANCH)
+
+    def test_a_worktree_on_another_branch_than_the_row_names_keeps_the_row_s_branch(self):
+        self.commit(self.trees[WS_SEAT], "work")
+        self.push(WS_SEAT, self.SEAT_BRANCH)
+        git(self.trees[WS_SEAT], "switch", "-q", "-c", "feat/other")
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        kept = [l for l in self.lines(proc) if l.startswith("branch: kept ")]
+        self.assertEqual(len(kept), 1, proc.stdout)
+        self.assertIn("feat/other checked out", kept[0])
+        self.assertTrue(self.exists(self.SEAT_BRANCH))
+
+    def test_the_default_branch_is_never_deleted_even_with_every_commit_pushed(self):
+        git(self.trees[WS_OWN], "switch", "-q", "--detach")
+        git(self.main, "switch", "-q", "-c", "elsewhere")
+        git(self.trees[WS_OWN], "switch", "-q", "main")
+        self.close_address()
+        proc = self.close("--archive", WS_OWN, "--own", token=False)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("branch: kept main: the default branch is never deleted", self.lines(proc))
+        self.assertTrue(self.exists("main"))
 
 
 if __name__ == "__main__":

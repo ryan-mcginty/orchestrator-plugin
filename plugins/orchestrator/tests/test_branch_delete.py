@@ -189,6 +189,43 @@ class AssessTests(RepoCase):
         self.assertFalse(verdict.delete)
         self.assertIn("on no remote", verdict.reason)
 
+    def test_a_stale_ref_of_a_remote_that_was_not_fetched_does_not_vouch_for_the_branch(self):
+        other = os.path.join(self.tmp, "other.git")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", other], check=True)
+        git(self.work, "remote", "add", "fork", other)
+        self.branch_with_commit(push=False)
+        git(self.work, "push", "-q", "fork", "feat")
+        git(self.work, "fetch", "-q", "fork")
+        git(other, "update-ref", "-d", "refs/heads/feat")  # fork/feat is now stale, and `origin` is the one fetched
+        verdict = branchdelete.assess(self.work, "feat")
+        self.assertFalse(verdict.delete)
+        self.assertIn("1 commit", verdict.reason)
+
+    def test_a_pr_ref_a_killed_run_left_behind_does_not_vouch_for_the_branch(self):
+        self.branch_with_commit(push=False)
+        git(self.work, "update-ref", branchdelete.PR_NAMESPACE + "/9", git(self.work, "rev-parse", "feat"))
+        verdict = branchdelete.assess(self.work, "feat")
+        self.assertFalse(verdict.delete)
+        self.assertEqual(git(self.work, "for-each-ref", branchdelete.PR_NAMESPACE), "")
+
+    def test_a_leftover_pr_ref_does_not_vouch_when_the_recount_runs_after_a_failed_pr_fetch(self):
+        self.branch_with_commit(push=False)
+        git(self.work, "update-ref", branchdelete.PR_NAMESPACE + "/9", git(self.work, "rev-parse", "feat"))
+        verdict = branchdelete.assess(self.work, "feat", pr_numbers=lambda: [8])  # the remote has no such pull head
+        self.assertFalse(verdict.delete)
+        self.assertIn("1 commit", verdict.reason)
+
+    def test_the_default_branch_is_kept_even_when_it_is_on_a_remote_and_checked_out_nowhere(self):
+        git(self.work, "remote", "set-head", "origin", "main")
+        git(self.work, "switch", "-q", "--detach")
+        verdict = branchdelete.assess(self.work, "main")
+        self.assertFalse(verdict.delete)
+        self.assertIn("default branch", verdict.reason)
+        git(self.work, "branch", "trunk", "main")
+        git(self.work, "push", "-q", "origin", "trunk")
+        git(self.work, "remote", "set-head", "origin", "main")
+        self.assertEqual(branchdelete.default_branch(self.work, "origin"), "main")
+
 
 class DeleteTests(RepoCase):
     def test_delete_removes_the_branch_even_when_it_was_squash_merged(self):
@@ -216,6 +253,18 @@ class DeleteTests(RepoCase):
         self.assertFalse(self.exists("feat"))
         self.assertEqual(git(own, "rev-parse", "HEAD"), tip)
         self.assertEqual(git(own, "branch", "--show-current"), "")
+
+    def test_a_refused_delete_after_the_detach_puts_the_worktree_back_on_its_branch(self):
+        self.branch_with_commit(push=True)
+        own = os.path.join(self.tmp, "own")
+        git(self.work, "worktree", "add", "-q", own, "feat")
+        second = os.path.join(self.tmp, "second")
+        git(self.work, "worktree", "add", "-q", "--detach", second)
+        git(second, "switch", "-q", "--ignore-other-worktrees", "feat")  # a checkout assess never saw: git refuses
+        why = branchdelete.delete(self.work, "feat", detach_in=own)
+        self.assertTrue(why)
+        self.assertEqual(git(own, "branch", "--show-current"), "feat")
+        self.assertTrue(self.exists("feat"))
 
 
 class FactTests(RepoCase):

@@ -241,25 +241,33 @@ def act_close(call, target, live):
 
 
 def branch_facts(target, live, rows):
-    """(repo git dir, branch, worktree path) for the workspace being archived, read before the archive removes the
-    worktree: the branch the worktree has checked out, else the roster row's `branch=`. None parts when unreadable."""
+    """(repo git dir, branch, worktree path, why to keep) for the workspace being archived, read before the archive
+    removes the worktree. The branch is the roster row's `branch=`; a worktree on another branch is kept with that
+    reason (the row and the folder disagree, so neither is trusted); with no row it is the branch the worktree has
+    checked out. None parts when unreadable."""
     wid = target["id"]
     path = (live.workspaces.get(wid) or {}).get("path")
-    branch = branchdelete.current_branch(path)
-    if not branch:
-        for kind, row in rows:
-            if kind == "seat" and row.get("workspace") == wid and row.get("branch") not in (None, "", "-"):
-                branch = row["branch"]
-    return branchdelete.repo_of(path), branch, path
+    checked_out = branchdelete.current_branch(path)
+    named = None
+    for kind, row in rows:
+        if kind == "seat" and row.get("workspace") == wid and row.get("branch") not in (None, "", "-"):
+            named = row["branch"]
+    why = None
+    if named and checked_out and checked_out != named:
+        why = "the worktree has %s checked out but the roster row names this branch" % checked_out
+    return branchdelete.repo_of(path), named or checked_out, path, why
 
 
 def branch_step(facts, own):
     """Print the one `branch:` line for the workspace being archived, deleting the branch when it is safe. For `own`
     the worktree is detached first (git will not delete a checked-out branch), which is why this runs before the
     archive there."""
-    repo, branch, path = facts
+    repo, branch, path, why_keep = facts
     if not repo or not branch:
         say("branch: kept (unknown): the workspace's branch could not be read, so none was deleted")
+        return
+    if why_keep:
+        say("branch: kept %s: %s" % (branch, why_keep))
         return
     verdict = branchdelete.assess(repo, branch, pr_numbers=lambda: branchdelete.merged_pr_numbers(repo, branch),
                                   own_worktree=path if own else None)
@@ -275,25 +283,29 @@ def act_archive(call, target, owned, live, rows):
     closed = owned.state == "closed"
     clear = closeguard.clear_tags_cmd(wid)
     facts = branch_facts(target, live, rows)
-    if target.get("keep_branch"):
-        say("branch: kept %s: --keep-branch" % (facts[1] or "(unknown)"))
-        facts = None
-    if target.get("own"):  # the archive ends this session, so the branch step and the tags come first and nothing runs after it
-        if facts:
-            branch_step(facts, own=True)
+    keep = bool(target.get("keep_branch"))
+    own = bool(target.get("own"))
+    if own:  # the archive ends this session: the tags are cleared first, then the branch step, and nothing runs after
         proc = call(clear)
         if proc.returncode != 0:
             raise Stop(EXIT_FAILED, "clearing the tags failed: %s: the archive was not run" % (
                 (proc.stderr or "").strip() or proc.returncode))
         say("tags cleared: %s" % wid)
+        if keep:
+            say("branch: kept %s: --keep-branch" % (facts[1] or "(unknown)"))
+        else:
+            branch_step(facts, own=True)
     proc = call(closeguard.archive_cmd(wid), timeout=600)
     why = closeguard.archive_failure(proc, wid)
     if why:
         raise Stop(EXIT_FAILED if proc.returncode != 0 else EXIT_NOT_CLOSED, why)
     say("archived: %s" % wid)
-    if facts and not target.get("own"):
-        branch_step(facts, own=False)
-    if closed and not target.get("own"):
+    if not own:
+        if keep:
+            say("branch: kept %s: --keep-branch" % (facts[1] or "(unknown)"))
+        else:
+            branch_step(facts, own=False)
+    if closed and not own:
         proc = call(clear)
         if proc.returncode != 0:
             raise Stop(EXIT_FAILED, "archived %s, but clearing its tags failed: %s: run %s" % (
