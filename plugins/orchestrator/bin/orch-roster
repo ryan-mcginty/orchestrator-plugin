@@ -1,14 +1,27 @@
 #!/usr/bin/env python3
 """orch-roster --dir <records> <command>
+orch-roster find --terminal <id> [--root <dir>] [--except <records>]
 
 The roster file (`<records>/roster`): which seat is where. Every write runs under the records lock.
 
   check                          roster ok: <n> seats, <m> retired, <k> prs
   show                           the file as parsed and re-rendered
   me --name <n> [--terminal <id>] [--workspace <id>] [--pane <id>]
-                                 write the orchestrator row (a changed terminal leaves a retired-terminal row)
+                                 write the orchestrator row (a changed terminal leaves a retired-terminal row).
+                                 Refused (exit 3) while the address is closed and --workspace would add or change
+                                 the row's workspace=; an empty --workspace is bad input
   add <name> from=<f> [key=value ...]
-  set <name> key=value ...
+  set <name> key=value ...       (a changed terminal= leaves `retired-terminal terminal=<old> seat=<name>`)
+  launched <terminal> of=<name> [workspace=<id>]
+                                 record a terminal a session started: `retired-terminal ... launched=<now>`. The
+                                 verb stamps the time; launched=, seat=, closed= and any other key are bad input
+                                 (exit 2), and a terminal any roster row already names is refused (exit 3)
+  find --terminal <id> [--root <dir>] [--except <records>]
+                                 the records folders under the root (else the policy's records-root) that name the
+                                 terminal on a roster row or as the address's prev_terminal; needs no --dir. Prints
+                                 `match <folder>` and `skipped <folder>: <why>` lines (a skip never ends the scan),
+                                 else `none` first. --except leaves the caller's own folder out (by realpath).
+                                 Exit 0 a match; 1 none (and no root); 2 bad input
   retire <name> [archived=<iso|now>]
   purge <name>                   remove a retired row (refused while a pr row names it)
   pr add <number> repo=<r> [seat=<name>] [ready=yes|no]
@@ -25,7 +38,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, notify, roster
+from orchlib import address, cliargs, notify, roster
 
 
 class Usage(Exception):
@@ -44,7 +57,7 @@ def kv(tokens):
 
 def build_parser():
     ap = argparse.ArgumentParser(prog="orch-roster", allow_abbrev=False)
-    ap.add_argument("--dir", required=True, help="the records folder")
+    ap.add_argument("--dir", help="the records folder (every command but find)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check")
     sub.add_parser("show")
@@ -52,6 +65,13 @@ def build_parser():
     me.add_argument("--name", required=True)
     for opt in ("terminal", "workspace", "pane"):
         me.add_argument("--" + opt)
+    p = sub.add_parser("launched")
+    p.add_argument("terminal")
+    p.add_argument("fields", nargs="*")
+    p = sub.add_parser("find", allow_abbrev=False)
+    p.add_argument("--terminal", required=True)
+    p.add_argument("--root")
+    p.add_argument("--except", dest="except_records")
     for name in ("add", "set"):
         p = sub.add_parser(name)
         p.add_argument("name")
@@ -77,6 +97,9 @@ def edit(records, args):
         peer_from = ""
         cmd = args.cmd
         if cmd == "me":
+            if args.workspace == "":
+                raise Usage("--workspace must not be empty")
+            roster.refuse_workspace_on_closed(records, r, args.workspace)
             roster.me(r, args.name, args.terminal, args.workspace, args.pane)
         elif cmd == "add":
             fields = kv(args.fields)
@@ -86,6 +109,8 @@ def edit(records, args):
             fields = kv(args.fields)
             roster.set_seat(r, args.name, fields)
             peer_from = fields.get("from", "")
+        elif cmd == "launched":
+            roster.launched(r, args.terminal, kv(args.fields))
         elif cmd == "retire":
             fields = kv(args.fields)
             extra = set(fields) - {"archived"}
@@ -115,10 +140,33 @@ def edit(records, args):
     return 0
 
 
+def find(args):
+    """`find`'s output and exit code (the lines are the contract the close guard reads)."""
+    terminal = args.terminal
+    if not terminal or any(c.isspace() for c in terminal):
+        raise Usage("--terminal must be one id with no spaces, found %r" % terminal)
+    root = cliargs.scan_root(args.root)
+    if root is None:
+        print("none")
+        return 1
+    matches, skipped = roster.find_terminal(root, terminal, args.except_records)
+    if not matches:
+        print("none")
+    for folder in matches:
+        print("match %s" % folder)
+    for folder, why in skipped:
+        print("skipped %s: %s" % (folder, why))
+    return 0 if matches else 1
+
+
 def main(argv=None):
     args = build_parser().parse_args(argv)
     records = args.dir
     try:
+        if args.cmd == "find":
+            return find(args)
+        if records is None:
+            raise Usage("--dir is required")
         if args.cmd in ("check", "show"):
             r = roster.read(records)
             if r is None:
@@ -134,6 +182,9 @@ def main(argv=None):
         print("orch-roster: %s" % exc, file=sys.stderr)
         return 2
     except OSError as exc:
+        print("orch-roster: %s" % exc, file=sys.stderr)
+        return 2
+    except address.BadInput as exc:
         print("orch-roster: %s" % exc, file=sys.stderr)
         return 2
     except roster.EditRefused as exc:

@@ -12,6 +12,8 @@
     prev_terminal: <the terminal a successor closes>
     session: <the Claude Code session id the holder booted in, so a status line can tell its own pane>
     handover_since: <UTC ISO 8601, when a new token went online over a reseating: the hand-over's own time>
+    closed_session: <the session id of the holder that closed the effort, kept after `session` is dropped>
+    prev_session: <the session id of the holder a new token replaced, beside `prev_terminal`>
 
 The file holds only a hash of the fencing token, because seats read it before every send and the token must never
 reach one. `is_holder` is the one place a presented token is compared with the stored value. A stored value without
@@ -42,8 +44,18 @@ age of the hand-over for `orch-own-workspace`; an address with a `prev_terminal`
 before the field) is not a recorded hand-over.
 
 `closed` is terminal: the holder sets it from `online` when the effort is over (`inbox.close_address`, which first
-checks that nothing is left to process), it drops the session id, and nothing leaves it except a NEW token going
-`online` with `reopen` (the partner's call), which increments the epoch like any new holder.
+checks that nothing is left to process), it moves the session id to `closed_session` (so the closed effort is nobody's
+pane: no footer or claim reads that key, they read `session`), and nothing leaves it except a NEW token going
+`online` with `reopen` (the partner's call), which increments the epoch like any new holder and drops
+`closed_session`. One value, not a list.
+
+`prev_session` is the outgoing holder's session id, kept beside `prev_terminal` so the close guard still names a
+predecessor that ran nothing while it held the address. It is written by one write only: a new token going `online`
+whose outgoing `session` is set and differs from the incoming one. A second boot in the same session, a reopen (the
+outgoing holder is none on a closed address) and a first write leave it as it was. One id is kept: a successor's own
+re-boot with a new token replaces its predecessor's, and a reopen leaves the session that closed the effort named by
+nothing. An older core carries both keys as unknown keys and keeps them on every write (`extra`), so its reopen or
+hand-over leaves a stale id.
 
 Every change happens under `fcntl.flock` on `<records>/ORCHESTRATOR.lock` and lands by temp file + `os.replace`,
 so a lock-free reader sees the old file or the new one, never a mix.
@@ -62,7 +74,7 @@ FILE_NAME = "ORCHESTRATOR"
 LOCK_NAME = "ORCHESTRATOR.lock"
 STATES = ("online", "reseating", "closed")
 KNOWN_KEYS = ("state", "ref", "token", "epoch", "since", "bound_minutes", "prev_terminal", "session",
-              "handover_since")
+              "handover_since", "closed_session", "prev_session")
 
 
 class Refused(Exception):
@@ -181,6 +193,8 @@ def parse(text):
         "prev_terminal": fields.get("prev_terminal") or None,
         "session": fields.get("session") or None,
         "handover_since": fields.get("handover_since") or None,
+        "closed_session": fields.get("closed_session") or None,
+        "prev_session": fields.get("prev_session") or None,
         "extra": extra,
         "legacy": token is None,
     }
@@ -230,6 +244,11 @@ def _session(value):
     return value
 
 
+def check_session(value):
+    """`value` as a session id for a lookup: one non-empty token. BadInput otherwise."""
+    return _session(value)
+
+
 def set_state(records, token, expected_epoch, state, name=None, bound_minutes=None, prev_terminal=None, now=None,
               ref=None, session=None, reopen=False):
     """Compare-and-swap on the epoch, under the exclusive records lock. Returns the new address; raises Refused or
@@ -267,8 +286,9 @@ def set_state_locked(records, token, expected_epoch, state, name=None, bound_min
       token) is BadInput.
     - Any set whose expected epoch isn't the current one is refused (cause `stale-epoch`): the caller's view is stale.
     - `reseating` is only for the current holder (its token), and needs a bound (given, or already on file).
-    - `closed` is only for the current holder, only from `online`; it keeps the epoch and the ref and drops the
-      session id (a closed effort is nobody's pane). `before_write` runs once these pass, just before the write.
+    - `closed` is only for the current holder, only from `online`; it keeps the epoch and the ref and moves the
+      session id to `closed_session` (a closed effort is nobody's pane). `before_write` runs once these pass, just before the
+      write.
     - `online` with a new token makes that token the holder and increments the epoch. `online` with the holder's
       own token keeps the epoch, and is refused while the address is `reseating`: once reseating is written a
       successor may be booting, so neither the old session nor one that reused its token may go back online.
@@ -347,14 +367,20 @@ def set_state_locked(records, token, expected_epoch, state, name=None, bound_min
         new["ref"] = ref
     elif not is_current:
         new["ref"] = None  # a ref names one session; a new holder never inherits it
+    outgoing = current.get("session") if current else None  # read before the assignments below replace it
     if state == "closed":
         new["session"] = None  # a closed effort is nobody's pane: no footer reads it as "here"
+        new["closed_session"] = outgoing  # the one record of who closed it; only a reopen drops it
     elif session is not None:
         new["session"] = session
     elif not is_current:
         new["session"] = None  # a session id names one session too
     at = stamp(now)
+    if state == "online" and reopen:
+        new["closed_session"] = None
     if state == "online" and not is_current:
+        if outgoing is not None and outgoing != session:
+            new["prev_session"] = outgoing  # otherwise the old value stays: a re-boot or a reopen is no hand-over
         # the hand-over's own time: stamped only by a new token going online over a reseating, dropped (with
         # prev_terminal) by one going online over anything else; no other write touches it
         new["handover_since"] = at if current_state == "reseating" else None
@@ -363,6 +389,41 @@ def set_state_locked(records, token, expected_epoch, state, name=None, bound_min
     new.update({"state": state, "token": token_hash(token), "epoch": epoch, "since": at, "legacy": False})
     _write_atomic(records, new)
     return new
+
+
+def find_session(root, session_id):
+    """The records folders under `root` that name `session_id`, as `(matches, skipped)`.
+
+    Reads each `<root>/*/ORCHESTRATOR` that is a regular file with `parse`. `matches` is a list of
+    `(folder, state, key)`, `key` being the first of `session`, `closed_session`, `prev_session` that holds the id;
+    `skipped` is a list of `(folder, reason)` for an address that is not a regular file, cannot be read, is not UTF-8
+    or does not parse. A skip never ends the scan: the guard must still see the folders it can read. A folder with no
+    address file is nothing, not a skip. Folders come in name order."""
+    matches, skipped = [], []
+    for name in sorted(os.listdir(root)):
+        folder = os.path.join(root, name)
+        path = address_path(folder)
+        if not os.path.isdir(folder) or not os.path.lexists(path):
+            continue
+        if not os.path.isfile(path):
+            skipped.append((folder, "not a regular file"))
+            continue
+        try:
+            addr = read(folder)
+        except BadInput as exc:
+            skipped.append((folder, "does not parse (%s)" % exc))
+            continue
+        except UnicodeDecodeError:
+            skipped.append((folder, "not valid UTF-8"))
+            continue
+        except OSError as exc:
+            skipped.append((folder, "unreadable (%s)" % (exc.strerror or exc)))
+            continue
+        for key in ("session", "closed_session", "prev_session"):
+            if addr.get(key) == session_id:
+                matches.append((folder, addr["state"] or "unknown", key))
+                break
+    return matches, skipped
 
 
 def rename(records, token, name, ref=None, session=None):

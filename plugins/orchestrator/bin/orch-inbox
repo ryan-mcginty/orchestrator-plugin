@@ -22,6 +22,13 @@
                                             `closed` (the holder, from online) is refused while an item is pending
                                             or claimed and not done, or an answered question is not acted on.
                                             Nothing leaves `closed` except a new token going online with --reopen
+  address find --session <id> [--root <dir>]
+                                            the records folders under the root (else the policy's records-root)
+                                            whose address names the session id in `session`, `closed_session` or
+                                            `prev_session`. Needs no --dir. Prints one `match <folder> state=<s>
+                                            key=<k>` line per folder and one `skipped <folder>: <why>` line per
+                                            folder it could not read (a skip never ends the scan). Exit 0 a match;
+                                            1 none (and no root), printing `none` first; 2 bad input
   address rename --token <t> --name <n> [--ref r] [--session s]
                                             the holder, while online, changes its name and ref (no --ref drops
                                             the old one); the epoch and `since` stay
@@ -88,7 +95,7 @@ def cmd_get(args):
     print("state: %s" % (addr["state"] or "unknown"))
     # The fencing token is never printed: every seat runs `get` before a send, and only a holder needs the token.
     for key in ("ref", "epoch", "since", "bound_minutes", "prev_terminal", "session",
-                "handover_since"):
+                "handover_since", "closed_session", "prev_session"):
         if addr.get(key) is not None and not (key == "epoch" and addr["legacy"]):
             print("%s: %s" % (key, addr[key]))
     for key, value in addr["extra"]:
@@ -99,6 +106,22 @@ def cmd_get(args):
     if args.token is not None:
         print("holder: %s" % ("yes" if address.is_holder(addr, args.token) else "no"))
     return 0
+
+
+def cmd_find(args):
+    session = address.check_session(args.session)
+    root = cliargs.scan_root(args.root)
+    if root is None:
+        print("none")
+        return EXIT_MISSING
+    matches, skipped = address.find_session(root, session)
+    if not matches:
+        print("none")
+    for folder, state, key in matches:
+        print("match %s state=%s key=%s" % (folder, state, key))
+    for folder, why in skipped:
+        print("skipped %s: %s" % (folder, why))
+    return 0 if matches else EXIT_MISSING
 
 
 def cmd_set(args):
@@ -197,6 +220,9 @@ def parser():
     p.add_argument("--prev-terminal")
     p.add_argument("--reopen", action="store_true",
                    help="go online over a closed address (a new token, the epoch +1): the partner's call only")
+    p = add("find", cmd_find, parent=addr, needs_dir=False)
+    p.add_argument("--session", required=True, help="the Claude Code session id to look for")
+    p.add_argument("--root", help="the records root to scan (default: the policy's records-root)")
     p = add("rename", cmd_rename, parent=addr)
     p.add_argument("--token", required=True)
     p.add_argument("--name", required=True)

@@ -23,7 +23,7 @@ STAMP_NAME = "footer-seen"
 STAMP_REFRESH_SECONDS = 60
 # Mirrors address.KNOWN_KEYS and address.STATES (a test holds them equal).
 KNOWN_KEYS = ("state", "ref", "token", "epoch", "since", "bound_minutes", "prev_terminal", "session",
-              "handover_since")
+              "handover_since", "closed_session", "prev_session")
 STATES = ("online", "reseating", "closed")
 SEP = " · "
 MODES = ("auto", "footer", "form")

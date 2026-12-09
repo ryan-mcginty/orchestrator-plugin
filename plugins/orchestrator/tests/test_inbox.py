@@ -720,8 +720,10 @@ class ReviewFixTests(InboxCase):
     def test_new_holder_drops_old_session(self):
         self.set_with_session("t1", 0)
         self.set_with_session("t2", 1, name="orch-02", session=None)
-        self.assertNotIn("session:", self.read_address())
-        self.assertNotIn("session:", self.address_cli("get", expect=0).stdout)
+        # line-wise: the outgoing session is kept as `prev_session:`, which holds the substring
+        for text in (self.read_address(), self.address_cli("get", expect=0).stdout):
+            self.assertFalse([l for l in text.splitlines() if l.startswith("session:")])
+            self.assertIn("prev_session: abc-123", text.splitlines())
 
     def test_holder_reset_keeps_session(self):
         self.set_with_session("t1", 0)
@@ -748,7 +750,9 @@ class ReviewFixTests(InboxCase):
             fh.write("session: OLD-SESSION\n")
         self.assertIn("session: OLD-SESSION", self.address_cli("get", expect=0).stdout)
         self.go_online("t2", 1, name="orch-02")
-        self.assertNotIn("OLD-SESSION", self.read_address())
+        lines = self.read_address().splitlines()
+        self.assertNotIn("session: OLD-SESSION", lines)  # the holder's session is dropped...
+        self.assertIn("prev_session: OLD-SESSION", lines)  # ...and kept as the outgoing holder's
 
     def test_bound_passed(self):
         from orchlib import address
