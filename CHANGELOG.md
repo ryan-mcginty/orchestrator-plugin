@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 2.1.0 (2026-12-09)
+
+### Features
+
+- orch-lane --port reads a lane busy while its port is held ([8cc3d8b](https://github.com/ryan-mcginty/orchestrator-plugin/commit/8cc3d8bb90beff5bc08746c1ecdf631002e6c35a))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v2.0.0...v2.1.0
+
 ## 2.0.0 (2026-12-09)
 
 ### Breaking changes
