@@ -32,7 +32,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, bootrows, cliargs, inbox, notify, pluginupdate, questions
+from orchlib import activation, address, bootrows, cliargs, inbox, notify, pluginupdate, pointer, questions
 
 EXIT_STEP = 1
 EXIT_BAD = 2
@@ -66,6 +66,8 @@ def parser():
     p.add_argument("--session", help="the Claude Code session id (default $CLAUDE_CODE_SESSION_ID)")
     p.add_argument("--live-seats", type=cliargs.nonneg_int, required=True,
                    help="every roster seat not retired (for `orch-questions how`)")
+    p.add_argument("--data-dir", help="the plugin data dir (default $CLAUDE_PLUGIN_DATA, else the one implied by the "
+                                      "install layout)")
     p.add_argument("--reopen", action="store_true",
                    help="go online over a closed address: only on your partner's word")
     return p
@@ -141,6 +143,13 @@ def main(argv):
     update = pluginupdate.notice(ROOT, os.environ)
     if update:
         print(update)
+    sys.stdout.flush()
+    try:  # after the header: marking this session never changes the boot's output above it or its exit code
+        for line in activation.boot_lines(records, pointer.data_dir_for(args.data_dir, os.environ, __file__), session,
+                                          before, os.environ, os.getcwd(), time.time()):
+            print(line)
+    except Exception as exc:
+        print("-> could not mark this session (%s): run orch-mark --data-dir <dir>" % exc.__class__.__name__)
     sys.stdout.flush()
 
     def stopped(step, exc, byhand):

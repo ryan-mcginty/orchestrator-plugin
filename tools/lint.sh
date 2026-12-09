@@ -3,7 +3,7 @@
 # script, a scan that every suppression names a rule code and a reason, and a check that no backup file is tracked.
 # Run locally and by CI's `lint` suite.
 #
-# Shell scope: tools/*.sh, plugins/*/tests/*.sh and the bin files whose shebang is sh or dash; a bash script elsewhere
+# Shell scope: tools/*.sh, plugins/*/tests/*.sh, plugins/*/hooks/*.sh and the bin files whose shebang is sh or dash; a bash script elsewhere
 # is not linted.
 #
 # The LAST line is the verdict (tools/ci-suites.sh reads it):
@@ -41,9 +41,9 @@ want_pkg=$(sed -n 's/^shellcheck-py==\([^[:space:]\\]*\).*/\1/p' "$REQ" 2>/dev/n
 [ -n "$want_ruff" ] && [ -n "$want_pkg" ] || die "no ruff or shellcheck-py pin in $REQ"
 want_sc=${want_pkg%.*}   # the pip package adds one packaging digit to the release
 
-# The file sets. Python: the one owner, tools/pyfiles.py. Shell: tools and test scripts, plus bin files with a sh shebang.
+# The file sets. Python: the one owner, tools/pyfiles.py. Shell: tools, test and hook scripts, plus bin files with a sh shebang.
 python3 -B "$HERE/pyfiles.py" --root "$ROOT" > "$WORK/py.txt" 2> "$WORK/py.err" || die "file list: $(head -n 1 "$WORK/py.err")"
-git ls-files -- 'tools/*.sh' 'plugins/*/tests/*.sh' > "$WORK/sh.txt" 2> "$WORK/sh.err" || die "file list: $(head -n 1 "$WORK/sh.err")"
+git ls-files -- 'tools/*.sh' 'plugins/*/tests/*.sh' 'plugins/*/hooks/*.sh' > "$WORK/sh.txt" 2> "$WORK/sh.err" || die "file list: $(head -n 1 "$WORK/sh.err")"
 git ls-files -- 'plugins/*/bin/*' 2> "$WORK/bin.err" > "$WORK/bin.txt" || die "file list: $(head -n 1 "$WORK/bin.err")"
 while IFS= read -r f; do
     if head -n 1 "$f" 2>/dev/null | grep -E -q '^#![[:space:]]*([^[:space:]]*/)?(env[[:space:]]+)?(sh|dash)([[:space:]]|$)'; then

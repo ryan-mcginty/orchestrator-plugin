@@ -5,8 +5,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
+            "command": "sh",
             "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh",
+              "seam",
               "${CLAUDE_PLUGIN_ROOT}/hooks/context_seam.py"
             ]
           }
@@ -17,8 +19,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
+            "command": "sh",
             "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh",
+              "marked",
               "${CLAUDE_PLUGIN_ROOT}/hooks/question_form.py"
             ],
             "timeout": 15
@@ -28,24 +32,12 @@
     ],
     "SessionStart": [
       {
-        "matcher": "clear",
         "hooks": [
           {
             "type": "command",
             "command": "python3",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/hooks/resume_pointer.py"
-            ]
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/hooks/session_state.py"
+              "${CLAUDE_PLUGIN_ROOT}/hooks/session_start.py"
             ],
             "timeout": 15
           }
@@ -57,8 +49,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
+            "command": "sh",
             "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh",
+              "state",
               "${CLAUDE_PLUGIN_ROOT}/hooks/session_state.py"
             ],
             "timeout": 15
@@ -71,16 +65,20 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
+            "command": "sh",
             "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh",
+              "state",
               "${CLAUDE_PLUGIN_ROOT}/hooks/session_state.py"
             ],
             "timeout": 15
           },
           {
             "type": "command",
-            "command": "python3",
+            "command": "sh",
             "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh",
+              "marked",
               "${CLAUDE_PLUGIN_ROOT}/hooks/prose_ask.py"
             ],
             "timeout": 20
@@ -93,8 +91,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
+            "command": "sh",
             "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh",
+              "state",
               "${CLAUDE_PLUGIN_ROOT}/hooks/session_state.py"
             ],
             "timeout": 15
@@ -107,8 +107,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
+            "command": "sh",
             "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh",
+              "state",
               "${CLAUDE_PLUGIN_ROOT}/hooks/session_state.py"
             ],
             "timeout": 15
@@ -122,8 +124,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
+            "command": "sh",
             "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh",
+              "marked",
               "${CLAUDE_PLUGIN_ROOT}/hooks/question_form.py"
             ],
             "timeout": 15

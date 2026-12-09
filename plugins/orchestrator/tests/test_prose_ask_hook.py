@@ -345,7 +345,7 @@ class JudgeCase(HookCase):
     def test_the_hook_timeout_exceeds_the_judge_timeout(self):
         with open(os.path.join(PLUGIN, "hooks", "hooks.json")) as fh:
             hooks = json.load(fh)["hooks"]["Stop"]
-        (entry,) = [h for grp in hooks for h in grp["hooks"] if h["args"][0].endswith("prose_ask.py")]
+        (entry,) = [h for grp in hooks for h in grp["hooks"] if h["args"][-1].endswith("prose_ask.py")]
         self.assertEqual(entry["timeout"], proseask.HOOK_TIMEOUT)
         self.assertGreater(entry["timeout"], proseaskjudge.TIMEOUT_SECONDS + 5)
 

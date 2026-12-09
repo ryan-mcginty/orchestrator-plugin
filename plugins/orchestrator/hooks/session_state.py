@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Record a per-session state file on SessionStart, UserPromptSubmit, Stop, StopFailure and SessionEnd.
+"""Record a per-session state file on UserPromptSubmit, Stop, StopFailure and SessionEnd (the SessionStart record is the
+dispatcher's: `session_start.py`). `gate.sh state` starts it only in a marked or watched session.
 
 The file (<plugin data dir>/sessions/<session_id>.json) says what the session last did: whether a turn is open, when
 it last opened or closed, the Claude process, the backend terminal, the last assistant line. `orch-check-in` reads it.
@@ -25,7 +26,7 @@ MAX_STDIN = 1 << 20
 
 def main():
     # Imported here, inside the never-fail wrapper: a missing lib/ must still print nothing and exit 0.
-    from orchlib import pointer, sessionstate
+    from orchlib import activation, pointer, sessionstate
 
     try:
         raw = sys.stdin.read(MAX_STDIN + 1)
@@ -39,7 +40,9 @@ def main():
     data_dir = pointer.data_dir_for(None, os.environ, __file__)
     if not data_dir:
         return 0
-    sessionstate.record(data_dir, data, os.environ, time.time(), sessionstate.default_ps)
+    now = time.time()
+    sessionstate.record(data_dir, data, os.environ, now, sessionstate.default_ps)
+    activation.touch(data_dir, data.get("session_id"), now)
     return 0
 
 

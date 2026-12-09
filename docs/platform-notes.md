@@ -190,6 +190,31 @@ The `python:3.9-slim` image has no `git`, and the leak-check tests build tempora
 command installs `git` as well as `procps`:
 `apt-get install -y -qq procps git`. Mount the repo read-only and run Python with `-B` so no `.pyc` files are written.
 
+## Hook gating and session ids (probed on 2.1.340)
+
+What the gate relies on, each probed on Claude Code 2.1.340 (macOS) in child sessions:
+
+- `CLAUDE_CODE_SESSION_ID` is in every hook's environment and equals the `session_id` in the hook's stdin on every
+  event, `StopFailure` and `PreCompact` included. `CLAUDE_PLUGIN_DATA` is in every hook's environment too.
+- A hook in exec form (`"command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh", "<mode>",
+  "${CLAUDE_PLUGIN_ROOT}/hooks/<script>.py"]`) gets `${CLAUDE_PLUGIN_ROOT}` substituted in a non-first argument,
+  receives the stdin unchanged, and a script it `exec`s has `claude` as its parent. The gate runs under `/bin/sh`
+  (macOS `sh`, Linux `dash`); an empty `sh` costs about as much as the gate.
+- `SessionStart` fires on every source: `startup`, `resume`, `clear` and `compact`. A synchronous `SessionStart`
+  command hook finishes before the first prompt's `UserPromptSubmit` hooks run, headless and interactive. A
+  `SessionStart` hook killed by its `timeout` loses its output, even output it had flushed. An `async` entry does not
+  wait.
+- `--resume` keeps the session id. `/clear` mints a new one in the same process (the same `claude` pid), which is why a
+  seat's successor session needs marking again.
+- Exports written to `CLAUDE_ENV_FILE` do not reach later hooks.
+- The Paradev launch paths write a roster row's `dispatched=` before they start the session and `terminal=` only after
+  the banner is read back, so a seat's first hooks can run before its row names its terminal. The watch's
+  "dispatched in the last 15 minutes from a backend terminal" test covers that window.
+- A `SessionStart` `systemMessage` shows on `startup` and `clear`, not on `resume`.
+
+Recipe: run a throwaway copy of the plugin with `--plugin-dir`, log each python start from a `sitecustomize.py` on
+`PYTHONPATH`, and compare a plain session with the same session marked.
+
 ## Resume pointer and the data dir
 
 `CLAUDE_PLUGIN_DATA` is exported to hooks but not to commands the Bash tool runs, so `orch-resume-pointer` cannot rely

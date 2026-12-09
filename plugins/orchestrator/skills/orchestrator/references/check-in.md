@@ -34,6 +34,9 @@ What to do on each flag:
   (`orch-roster set <name> terminal=<new>`) once you know the move is real; the roster then matches.
 - **`ambiguous`:** two sessions both claim the terminal, or a mix of interactive and headless files. Read the seat's
   screen once, then fix the row; do not pick one by guess.
+- **`marker=no`:** the check-in could not mark that seat's session (the row is ambiguous or matches no session, or
+  the marker could not be written), so the plugin's hooks stay off there. Fix the row, or tell the seat to run
+  `orch-mark`.
 - **`no-session`:** the backend says the workspace or terminal holds no live session. Confirm with `proc=`, then
   re-seat or retire the row. `alive-unshown` is never a flag by itself.
 - **`unknown` (`activity-unknown`, `proc-unknown`, `session-unknown`, `report-unknown`, `local-unknown`,

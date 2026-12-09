@@ -754,7 +754,9 @@ exited 0, 4 or 5), you act on nothing, token or not (`orchestrator-reseat`).
   --ref <ref> --live-seats <n>` (name and ref from the first line of `ListAgents`: `This session is <name> [<ref>]`,
   the ref without its brackets; with no `ListAgents`, leave `--ref` off and seats then send to the bare name;
   `<n>` is the file's `seat` rows). It mints a token, goes online and reads the inbox and the questions in
-  one process, printing what to do beside each result. Keep its `token:` line in your context, never in a file a
+  one process, printing what to do beside each result. It also marks this session, which turns the plugin's hooks on
+  here. Seats are recognised when they start and marked by `orch-check-in`; `orch-mark` is the seat's own backup.
+  Keep its `token:` line in your context, never in a file a
   successor reads. A new session always mints a new token, even after a clear: the epoch it increments is what makes
   your predecessor's unfinished claims come back for reconciliation.
   - Act on each `->` line, and on every line that says to tell your partner.

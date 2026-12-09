@@ -132,6 +132,18 @@ expect "a planted python hit FAILs even beside a skipped tool" 1 '^lint: FAIL \(
 run_lint "$T" "$WORK/ruff" "$WORK/shellcheck" FAKE_SC_RC=1
 expect "a planted shell hit FAILs" 1 '^lint: FAIL \(.*shellcheck.*\)$'
 
+# the hooks' shell gates are in scope (the fakes never read content, so the proof is shellcheck's argv)
+T10=$(mk_tree hooks)
+plant "$T10" plugins/x/hooks/bad.sh '#!/bin/sh\n[[ -n "$1" ]]\n'
+plant "$T10" plugins/x/hooks/notes.txt 'not a script\n'
+run_lint "$T10" "$WORK/ruff" "$WORK/shellcheck"
+expect_in_log "shellcheck gets a hooks shell file" "plugins/x/hooks/bad.sh"
+if grep -F -q "plugins/x/hooks/notes.txt" "$WORK/calls.log"; then
+    FAILED=$((FAILED + 1)); echo "FAIL: a non-shell file under hooks/ was passed to shellcheck"
+else
+    PASSED=$((PASSED + 1))
+fi
+
 # the suppression scan: it needs neither tool, so every case below runs with both absent
 T2=$(mk_tree bare)
 plant "$T2" tools/b.py "x = 1  # $NQ\n"

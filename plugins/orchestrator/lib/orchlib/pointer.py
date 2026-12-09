@@ -1,7 +1,8 @@
 """The resume pointer: a one-shot note, keyed by project directory, saying which continuation to read next.
 
-`orch-resume-pointer set` writes it before a human /clear; the SessionStart(clear) hook reads it, injects
-"Read <path> and continue from it", and deletes it. Pointers live under <plugin data dir>/pointers and expire
+`orch-resume-pointer set` writes it before a human /clear; the SessionStart hook (`hooks/session_start.py`, on
+`clear`) reads it, injects "Read <path> and continue from it", and deletes it. A pointer set by a marked session
+carries `"marked": true`, which marks the cleared session. Pointers live under <plugin data dir>/pointers and expire
 after 24 hours.
 """
 from __future__ import annotations
@@ -66,10 +67,12 @@ def data_dir_for(explicit, env, script):
     return explicit or env.get("CLAUDE_PLUGIN_DATA") or derive_data_dir(script, env) or None
 
 
-def write(data_dir, cwd, target, now=None):
+def write(data_dir, cwd, target, now=None, marked=False):
     os.makedirs(pointer_dir(data_dir), exist_ok=True)
     path = pointer_path(data_dir, cwd)
     record = {"path": target, "cwd": os.path.realpath(cwd), "created": time.time() if now is None else now}
+    if marked:
+        record["marked"] = True
     tmp = path + ".tmp.%d" % os.getpid()
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(record, fh)

@@ -33,7 +33,8 @@ def question(header="Pick"):
             "options": [{"label": l, "description": "the %s way" % l} for l in ("A (Recommended)", "B")]}
 
 
-class BootCase(unittest.TestCase):
+class BootHelpers(unittest.TestCase):
+    """The fixtures every boot test class shares; it has no tests of its own."""
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
@@ -75,6 +76,8 @@ class BootCase(unittest.TestCase):
         proc = self.run_cmd(argv)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
+
+class BootCase(BootHelpers):
     def after(self, lines, prefix):
         """The line after the first line starting with `prefix`."""
         for i, line in enumerate(lines):
@@ -571,6 +574,96 @@ class BootCase(unittest.TestCase):
         with open(skill, encoding="utf-8") as fh:
             headings = [l[3:].strip() for l in fh.read().splitlines() if l.startswith("## ")]
         self.assertIn(self.NAMED.rsplit("§ ", 1)[1], headings)
+
+
+class BootMarkTests(BootHelpers):
+    """`orch-boot` marks its own session, after the header, and seeds its state."""
+
+    def setUp(self):
+        super().setUp()
+        self.data = os.path.join(self.tmp, "data")
+        shim = os.path.join(self.tmp, "shim")
+        os.makedirs(shim)
+        with open(os.path.join(shim, "ps"), "w") as fh:  # the test process stands in for `claude`
+            fh.write("#!/bin/sh\necho '%d 1 Mon Jan  1 00:00:00 2024 claude'\n" % os.getpid())
+        os.chmod(os.path.join(shim, "ps"), 0o755)
+        self.env["PATH"] = shim + os.pathsep + os.environ["PATH"]
+
+    def marked(self, sid):
+        return os.path.exists(os.path.join(self.data, "active", sid))
+
+    def test_boot_marks_session(self):
+        proc = self.boot("--session", "sess-1", "--data-dir", self.data)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("active: sess-1 (hooks on)", self.lines(proc))
+        self.assertTrue(self.marked("sess-1"))
+
+    def test_boot_warns_when_hooks_read_another_data_dir(self):
+        other = os.path.join(self.tmp, "other-data")
+        os.makedirs(other)
+        env = dict(self.env, CLAUDE_PLUGIN_DATA=other)
+        proc = self.boot("--session", "sess-1", "--data-dir", self.data, env=env)
+        out = self.lines(proc)
+        self.assertFalse([l for l in out if l.startswith("active:")], out)
+        self.assertTrue([l for l in out if "the hooks read" in l], out)
+
+    def test_boot_seeds_open_turn(self):
+        self.boot("--session", "sess-1", "--data-dir", self.data)
+        with open(os.path.join(self.data, "sessions", "sess-1.json")) as fh:
+            state = json.load(fh)
+        self.assertEqual((state["pid"], state["turn"]), (os.getpid(), "open"))
+        self.assertIn("prompt_at", state)
+
+    def test_boot_marks_after_token_line(self):
+        out = self.lines(self.boot("--session", "sess-1", "--data-dir", self.data))
+        self.assertLess([i for i, l in enumerate(out) if l.startswith("token:")][0], out.index("active: sess-1 (hooks on)"))
+
+    def test_boot_unmarks_previous_holder_only_after_reseating(self):
+        self.assertEqual(self.boot("--session", "A", "--data-dir", self.data, "--ref", "r").returncode, 0)
+        self.assertTrue(self.marked("A"))
+        self.assertEqual(self.boot("--session", "B", "--data-dir", self.data, "--ref", "r").returncode, 0)  # was online
+        self.assertTrue(self.marked("A"))
+        self.assertTrue(self.marked("B"))
+        token = self.token_of(self.boot("--session", "C", "--data-dir", self.data, "--ref", "r"))
+        self.set_state(token, 3, "reseating", "alpha-1a", ref="r", session="C", bound=10)
+        self.assertEqual(self.boot("--session", "D", "--data-dir", self.data, "--ref", "r").returncode, 0)
+        self.assertFalse(self.marked("C"))  # the reseating holder's mark went
+        self.assertTrue(self.marked("D"))
+
+    def test_boot_session_id_address_accepts_marker_refuses(self):
+        proc = self.boot("--session", "abc_1", "--data-dir", self.data)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue([l for l in self.lines(proc) if l.startswith("token:")])
+        self.assertTrue([l for l in self.lines(proc) if l.startswith("-> this session is not marked (bad session id)")])
+        self.assertNotIn("Traceback", proc.stdout + proc.stderr)
+
+    def test_boot_without_data_dir_prints_arrow_and_exits_0(self):
+        proc = self.boot("--session", "sess-1")
+        self.assertEqual(proc.returncode, 0)
+        self.assertTrue([l for l in self.lines(proc) if "this session is not marked (no plugin data dir)" in l])
+
+    def test_boot_without_session_does_not_mark(self):
+        proc = self.boot("--data-dir", self.data)
+        self.assertEqual(proc.returncode, 0)
+        self.assertFalse([l for l in self.lines(proc) if l.startswith("active:")])
+        self.assertFalse(os.path.exists(os.path.join(self.data, "active")))
+
+    def test_boot_records_outside_root_prints_arrow(self):
+        outside = os.path.join(self.tmp, "elsewhere", "records")
+        os.makedirs(outside)
+        self.dir = outside
+        out = self.lines(self.boot("--session", "sess-1", "--data-dir", self.data))
+        self.assertTrue([l for l in out if "is not under the records root" in l], out)
+
+    def test_boot_removes_a_stale_pointer_for_its_root(self):
+        from orchlib import pointer
+        cont = os.path.join(self.tmp, "C.md")
+        with open(cont, "w") as fh:
+            fh.write("x")
+        path = pointer.write(self.data, os.getcwd(), cont)
+        self.assertTrue(os.path.exists(path))
+        self.boot("--session", "sess-1", "--data-dir", self.data)
+        self.assertFalse(os.path.exists(path))
 
 
 if __name__ == "__main__":

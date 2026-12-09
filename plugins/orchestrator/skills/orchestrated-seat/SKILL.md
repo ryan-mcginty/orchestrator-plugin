@@ -31,6 +31,10 @@ default `~/.claude/orchestrator-policy.md`) if present, for the model IDs per ti
 per-repo personal file, whose path `orch-profile-detect --personal-path` prints (keyed by the remote, so a worktree
 doesn't matter); the `orchestrator` skill's section on what it reads first has the precedence.
 
+**First, mark this session:** run `orch-mark` and check it prints `marked: <id>`. It turns on the plugin's hooks for
+this session (the context-seam notice, and auto-compaction held after that notice). If it fails, put its output in
+your report. After a `/clear` or a re-seat, run it again: the new session has a new id.
+
 ## Project standards
 
 **The repo's `CLAUDE.md` and every doc it marks as required reading apply to every slice, whether or not the dispatch

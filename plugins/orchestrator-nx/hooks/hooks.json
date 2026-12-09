@@ -6,8 +6,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
+            "command": "sh",
             "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh",
               "${CLAUDE_PLUGIN_ROOT}/hooks/nx_wait.py"
             ],
             "timeout": 90

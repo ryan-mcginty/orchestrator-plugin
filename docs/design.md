@@ -149,6 +149,32 @@ skill" table becomes the profile's role map.
 - **Auto-compact:** the hook words its warning from the actual auto-compact setting. It never claims "auto-compact is
   off" unless it is.
 
+## Which sessions the hooks act in
+
+Enabling the plugin turns its hooks on in every Claude Code session, but almost every session is neither an
+orchestrator's nor a seat's. The hooks therefore start their Python only where they act, and a plain session pays one
+`sh` start per event and leaves no file.
+
+- **One rule, in one place.** Each gated hook's command is `sh hooks/gate.sh <mode> <script>`. The gate tests for a
+  file under the plugin data directory and `exec`s the script only on a hit; the scripts do not re-check it. Modes:
+  `marked` (the marker exists), `state` (marked, or watched), `seam` (marked, or the `seam_all_sessions` option is
+  true). A missing or malformed session id or data directory runs the script: a plain session then gets the behaviour
+  it had before.
+- **The marker** is `active/<session id>`. The orchestrator's own session is marked by `orch-boot`. A seat's session
+  is marked when it is recognised at its start (an `online` address names it, or the resume pointer it consumed was
+  set by a marked session), when `orch-check-in` matches it to a roster row, or by `orch-mark`, the seat's own backup.
+- **The watch** covers the gap before a seat can be marked. A seat's session starts before its roster row carries
+  its terminal, so the one SessionStart dispatcher (`hooks/session_start.py`, ungated and synchronous: Claude Code
+  waits for it before the first prompt's hooks) tests each `online` or `reseating` effort's roster for a row that
+  could be this session's: terminal equal, working directory inside the row's worktree, or dispatched in the last 15
+  minutes from a backend terminal. A hit writes `watch/<session id>/<origin>`, which opens the `state` gate so the
+  session's state is recorded; `orch-check-in` then marks it or releases the entry. Headless sessions are never
+  watched.
+- **Dispatcher limits.** The dispatcher prints before it does anything slow, skips a stage that would start more than
+  8 seconds after it began, and bounds its `ps` call, because a hook killed by its timeout loses its output.
+- **Accepted costs.** A human's plain session in a seat's worktree is watched while the row lives. A seat the check-in
+  cannot match (`marker=no`) runs without the seam warning until the seat runs `orch-mark`.
+
 ## The prose-ask check (decided behaviour)
 
 The core skill puts every ask of the partner on disk as a question. A turn-end hook (`hooks/prose_ask.py`, at `Stop`)

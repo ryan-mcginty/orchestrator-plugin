@@ -24,6 +24,60 @@ SKIP_DIRS = {".git", "docs", "__pycache__"}
 SKIP_FILES = {"CHANGELOG.md"}
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 
+GATE = "${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh"
+SEAM_SCRIPT = "${CLAUDE_PLUGIN_ROOT}/hooks/context_seam.py"
+
+
+def _gated(mode, script, timeout=None):
+    hook = {"type": "command", "command": "sh", "args": [GATE, mode, "${CLAUDE_PLUGIN_ROOT}/hooks/" + script]}
+    if timeout:
+        hook["timeout"] = timeout
+    return hook
+
+
+# (plugin, event, matcher) -> the whole hook objects, in order. Compared exact, so a timeout change or an added key
+# (`async` would let the first prompt's hook run before the SessionStart dispatcher has written its watch) fails.
+EXPECTED_ENTRIES = {
+    ("orchestrator", "PostToolUse", None): [_gated("seam", "context_seam.py")],
+    ("orchestrator", "PostToolUse", "AskUserQuestion"): [_gated("marked", "question_form.py", 15)],
+    ("orchestrator", "PreToolUse", "AskUserQuestion"): [_gated("marked", "question_form.py", 15)],
+    ("orchestrator", "SessionStart", None): [{"type": "command", "command": "python3",
+                                              "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/session_start.py"],
+                                              "timeout": 15}],
+    ("orchestrator", "UserPromptSubmit", None): [_gated("state", "session_state.py", 15)],
+    ("orchestrator", "Stop", None): [_gated("state", "session_state.py", 15), _gated("marked", "prose_ask.py", 20)],
+    ("orchestrator", "StopFailure", None): [_gated("state", "session_state.py", 15)],
+    ("orchestrator", "SessionEnd", None): [_gated("state", "session_state.py", 15)],
+    ("orchestrator-paradev", "PreToolUse", "AskUserQuestion"): [_gated("marked", "question_mark.py", 30)],
+    ("orchestrator-paradev", "PostToolUse", "AskUserQuestion"): [_gated("marked", "question_mark.py", 30)],
+    ("orchestrator-paradev", "PostToolUse", "Bash"): [_gated("marked", "question_mark.py", 30)],
+    ("orchestrator-paradev", "Stop", None): [_gated("marked", "question_mark.py", 30)],
+    ("orchestrator-paradev", "StopFailure", None): [_gated("marked", "question_mark.py", 30)],
+    ("orchestrator-nx", "PreToolUse", "Bash"): [{"type": "command", "command": "sh",
+                                                 "args": [GATE, "${CLAUDE_PLUGIN_ROOT}/hooks/nx_wait.py"],
+                                                 "timeout": 90}],
+}
+
+
+def iter_entries(root):
+    for name in ("orchestrator", "orchestrator-paradev", "orchestrator-nx"):
+        path = os.path.join(root, "plugins", name, "hooks", "hooks.json")
+        for event, groups in load(path)["hooks"].items():
+            for group in groups:
+                for hook in group["hooks"]:
+                    yield name, event, group.get("matcher"), hook
+
+
+def table_problems(root, table):
+    """Both ways: every manifest entry is in the table and every table row is in its manifest."""
+    found = {}
+    for name, event, matcher, hook in iter_entries(root):
+        found.setdefault((name, event, matcher), []).append(hook)
+    problems = ["manifest only: %s" % (k,) for k in found if k not in table]
+    problems += ["table only: %s" % (k,) for k in table if k not in found]
+    problems += ["differs: %s" % (k,) for k in table if k in found and found[k] != table[k]]
+    return problems
+
 
 def load(path):
     with open(path, encoding="utf-8") as fh:
@@ -73,7 +127,7 @@ class ManifestTests(unittest.TestCase):
 
     def test_core_user_config(self):
         cfg = load(plugin_json("orchestrator"))["userConfig"]
-        self.assertEqual(sorted(cfg), ["prose_ask_check", "seam_hard", "seam_soft", "seam_warn_enabled"])
+        self.assertEqual(sorted(cfg), ["prose_ask_check", "seam_all_sessions", "seam_hard", "seam_soft", "seam_warn_enabled"])
         self.assertEqual((cfg["prose_ask_check"]["type"], cfg["prose_ask_check"]["default"]), ("boolean", True))
         self.assertEqual((cfg["seam_soft"]["type"], cfg["seam_soft"]["default"]), ("number", int(SOFT)))
         self.assertEqual((cfg["seam_hard"]["type"], cfg["seam_hard"]["default"]), ("number", int(HARD)))
@@ -118,28 +172,67 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(manifest["name"], name)
             self.assertTrue(manifest.get("description"), name)
 
-    def test_prose_ask_hook_registered_on_stop_only(self):
-        hooks = load(os.path.join(ROOT, "plugins", "orchestrator", "hooks", "hooks.json"))["hooks"]
-        script = "${CLAUDE_PLUGIN_ROOT}/hooks/prose_ask.py"
-        for event, group in hooks.items():
-            found = [h for g in group for h in g["hooks"] if h.get("args") == [script]]
-            if event == "Stop":
-                self.assertEqual(len(found), 1, "Stop must run the prose-ask hook once")
-                self.assertEqual(found[0]["command"], "python3")
-                self.assertTrue(found[0].get("timeout"), "the hook needs a timeout")
-            else:
-                self.assertEqual(found, [], "the prose-ask hook runs only at Stop, not %s" % event)
+    def test_seam_all_sessions_option_defaults_off(self):
+        cfg = load(plugin_json("orchestrator"))["userConfig"]["seam_all_sessions"]
+        self.assertEqual((cfg["type"], cfg["default"]), ("boolean", False))
 
-    def test_session_state_hook_registered_on_five_events(self):
-        hooks = load(os.path.join(ROOT, "plugins", "orchestrator", "hooks", "hooks.json"))["hooks"]
-        script = "${CLAUDE_PLUGIN_ROOT}/hooks/session_state.py"
-        for event in ("SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "SessionEnd"):
-            entries = [h for group in hooks[event] for h in group["hooks"]
-                       if h.get("command") == "python3" and h.get("args") == [script]]
-            self.assertEqual(len(entries), 1, event)
-            self.assertEqual(entries[0].get("timeout"), 15, event)
-        groups = [g for g in hooks["SessionStart"] if g.get("matcher") == "clear"]
-        self.assertEqual(len(groups), 1)  # the resume-pointer entry stays
+    def test_manifest_entries_match_table(self):
+        problems = table_problems(ROOT, EXPECTED_ENTRIES)
+        self.assertEqual(problems, [])
+
+    def test_table_check_catches_wrong_mode(self):
+        self.assertTrue(self.mutated(lambda h: h.__setitem__("args", [GATE, "marked", SEAM_SCRIPT]),
+                                     "orchestrator", "PostToolUse", SEAM_SCRIPT))
+
+    def test_table_check_catches_ungated(self):
+        def ungate(h):
+            h["command"] = "python3"
+            h["args"] = [SEAM_SCRIPT]
+        self.assertTrue(self.mutated(ungate, "orchestrator", "PostToolUse", SEAM_SCRIPT))
+
+    def test_table_check_catches_timeout_change(self):
+        self.assertTrue(self.mutated(lambda h: h.__setitem__("timeout", 99), "orchestrator", "SessionStart",
+                                     "${CLAUDE_PLUGIN_ROOT}/hooks/session_start.py"))
+
+    def test_table_check_catches_async_dispatcher(self):
+        self.assertTrue(self.mutated(lambda h: h.__setitem__("async", True), "orchestrator", "SessionStart",
+                                     "${CLAUDE_PLUGIN_ROOT}/hooks/session_start.py"))
+
+    def test_table_check_catches_an_unlisted_entry(self):
+        def extra(hooks):
+            hooks["Stop"][0]["hooks"].append({"type": "command", "command": "python3", "args": ["x.py"]})
+        self.assertTrue(self.mutated_hooks(extra, "orchestrator"))
+
+    def test_every_registered_script_exists(self):
+        for name, event, _matcher, hook in iter_entries(ROOT):
+            script = hook["args"][-1].replace("${CLAUDE_PLUGIN_ROOT}", os.path.join(ROOT, "plugins", name))
+            self.assertTrue(os.path.isfile(script), "%s %s: %s" % (name, event, script))
+            if hook["command"] == "sh":
+                self.assertTrue(os.path.isfile(hook["args"][0].replace(
+                    "${CLAUDE_PLUGIN_ROOT}", os.path.join(ROOT, "plugins", name))))
+
+    def mutated_hooks(self, change, plugin):
+        """Table problems after `change(hooks)` ran over a copy of one plugin's manifest."""
+        tmp = tempfile.mkdtemp()
+        try:
+            shutil.copytree(os.path.join(ROOT, "plugins"), os.path.join(tmp, "plugins"),
+                            ignore=shutil.ignore_patterns("tests", "skills", "docs", "bin", "lib"))
+            path = os.path.join(tmp, "plugins", plugin, "hooks", "hooks.json")
+            data = load(path)
+            change(data["hooks"])
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+            return table_problems(tmp, EXPECTED_ENTRIES)
+        finally:
+            shutil.rmtree(tmp)
+
+    def mutated(self, change, plugin, event, script):
+        def apply(hooks):
+            for group in hooks[event]:
+                for hook in group["hooks"]:
+                    if hook["args"][-1] == script:
+                        change(hook)
+        return self.mutated_hooks(apply, plugin)
 
     def test_thresholds_single_place(self):
         hits = literal_hits(ROOT)

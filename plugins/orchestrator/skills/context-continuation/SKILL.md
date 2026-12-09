@@ -149,7 +149,8 @@ costs less to finish than to re-derive, so finish it. Then:
 **On the hard notice:** the same, with one more duty. Stop at the next boundary, and print the continuation's absolute
 path as the **last line** of your reply, so your human can `/clear` and paste it without scrolling back.
 
-**After a `/clear`:** if the session starts with "Read <path> and continue from it", read that file in full and
+**After a `/clear`:** if the session starts with "Read <path> and continue from it" (in a seat's session it adds "run
+orch-mark first": do that before anything else), read that file in full and
 continue from its *Next step*. Re-check anything its *State* says moves on its own, and any claim about access or
 permission in any section, before acting on it or asking about it. Re-check any other stamped fact that can change
 (a quota, a version) only when you are about to act on it or put it in a question. Re-run the stamped command only when
