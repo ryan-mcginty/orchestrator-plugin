@@ -15,7 +15,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 PARADEV_LIB = os.path.join(os.path.dirname(os.path.dirname(HERE)), "orchestrator-paradev", "lib")
 sys.path.insert(0, PARADEV_LIB)
-import branchdelete  # noqa: E402  (the lib path is inserted just above)
+import branchdelete  # the lib path is inserted just above
 
 
 def git(cwd, *args, check=True):
