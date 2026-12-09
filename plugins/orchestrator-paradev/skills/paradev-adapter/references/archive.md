@@ -26,9 +26,13 @@ holds large dependency trees: it deletes the folder, and a large delete blocks y
 judges the workspace first (the effort's tag, a roster row or a closed address, a clean worktree), runs `superset
 workspaces archive <id> --local --json`, checks that the id is in `deleted` and that `failed` is empty (exit 6
 otherwise), and clears the tags only when the address is `closed`. Then run `orch-roster --dir <records> retire <name> archived=<iso>`, which keeps the workspace id in the file's `retired` row; copy it to the history file under its own `##` heading when the record is trimmed (`orchestrator` § *Writing the record*): an
-effort's close-out finds archived workspaces only by those ids. The branch survives an archive; delete it only if your
-partner's policy says so. One stated exception: a brainstorm seat's branch is deleted after the archive when `git
-rev-parse <branch>` equals the row's `base=`, because it then holds nothing.
+effort's close-out finds archived workspaces only by those ids. The archive keeps the branch on purpose, and `orch-close` deletes it for you afterwards when that is safe: every commit on it
+is on a remote ref, after it fetched the remote and the head of the branch's merged pull request (so a squash-merged
+branch counts; the pull request is found by the branch name, and with none found a squash-merged branch is kept, never
+guessed safe). The branch is the roster row's `branch=` (the worktree's checked-out branch when the row names none); a worktree on a different branch than the row names keeps it. The remote's default branch is never deleted. It prints one
+line, `branch: deleted <name>` or `branch: kept <name>: <why>` (commits on no remote ref, still checked out in another
+worktree, no such branch, the remote could not be fetched); a kept branch is not an error. `--keep-branch` opts out.
+A brainstorm seat's branch holds only its base commit, so the same check deletes it; it needs no exception.
 
 ## Closing out the effort
 
@@ -50,12 +54,19 @@ removes.
   ```
   superset workspaces archive <your workspace id> --local --json
   superset workspaces update <your workspace id> --local --clear-tags
-  git -C <another checkout of the repo> branch -D <your branch, only if the close-out's step 1 recorded it>
   rmdir <the branch-prefix parent the archive left empty>
   ```
 
   "After they run, look at the sidebar: if the `<domain>` folder is still there, delete it there (delete, not
   hide)." `rmdir` only a parent the archive left empty, never `rm -r`. If your partner named you to run it: one
   call as your literal last call, from outside the worktree: `cd <outside the worktree> && orch-close --dir <records>
-  --archive <id> --own` (it clears the tags before the archive; on a closed address it needs no token). The archive ends the session that runs it, so nothing chained after it runs; the branch
-  delete, the `rmdir` and the look stay your partner's.
+  --archive <id> --own` (it checks the branch first, deletes it when every commit is on a remote ref, and prints the one
+  `branch:` line; then it clears the tags and archives; on a closed address it needs no token). The archive ends the session that runs it, so nothing chained after it runs; the `rmdir` and the look stay your partner's.
+
+  **The branch.** Run through `orch-close --own`, it is deleted for you or the line says why not. The commands above
+  are the partner-run form, which does not delete it, so the final report adds the branch delete only then, or when a
+  `branch: kept <name>` line said the branch was kept. Run the check first: `git worktree list | grep -F <worktree path>`
+  prints nothing (run `git worktree prune` first when the folder is gone), because git refuses to delete a branch a
+  worktree still has checked out, and the folder is gone only once the archive has finished. Then `git -C <another
+  checkout of the repo> branch -D <your branch>`; for a branch kept for unique commits, push or merge them first, or
+  say they are to be discarded.

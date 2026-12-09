@@ -14,9 +14,9 @@ While `online`, in this order:
 
 1. **Branches.** Delete, on the remote and locally, every effort branch whose head equals a merged PR's head: compare
    the heads, because a squash merge makes `git branch -d` refuse a merged branch. Git refuses to delete a branch a
-   worktree has checked out (`git worktree list`), and an archive keeps the branch: record each such branch with its
-   workspace and delete it locally after that workspace's archive (step 11). Report any other effort branch; never
-   delete it.
+   worktree has checked out (`git worktree list`), so a branch with a workspace is deleted by that workspace's archive
+   (step 11): on a backend with a checked close, the close deletes it when every commit on it is on a remote ref and
+   says why when it keeps it. Report any other effort branch; never delete it.
 2. **The roster is empty,** every seat closed out by the slice rules (`orchestrator` § One workspace per slice),
    except seats your partner names to keep. Name each kept seat in the final report and say its watcher is now your
    partner's to read: no orchestrator will.
@@ -39,7 +39,7 @@ While `online`, in this order:
 9. **Final report,** written to the records folder and sent to your partner: what each step found, the kept seats, and
    that a session on an older plugin reads a closed address as unreadable until it restarts (every other orchestrator on
    this machine restarts, or expects that). It ends with the exact commands for your own workspace (your own branch's
-   local delete among them, when step 1 recorded it) and the end-state check your backend gives (`paradev-adapter`'s
+   local delete among them only when the archive will not make it, or a `branch: kept` line said it was kept) and the end-state check your backend gives (`paradev-adapter`'s
    `references/archive.md` (§ Closing out the effort)). No session records the end-state result: your partner's own
    look, after the commands, is the check.
 
@@ -50,7 +50,7 @@ Then:
     From here a seat's `orch-inbox write` is refused with "report to your partner instead".
 11. **The archives:** each remaining domain workspace by your backend's step (on a backend that ships a checked close,
     that step is its command, and it needs no token on a `closed` address), then the local delete of the branch
-    step 1 recorded for it; then your own, last, by whoever step 6 named. Nothing follows your own archive: it ends
+    step 1 recorded for it (a backend's checked close deletes it itself, when run through that command); then your own, last, by whoever step 6 named. Nothing follows your own archive: it ends
     the session that runs it.
 
 **A session that boots onto a `closed` address mid-close-out** (`orch-boot` exit 3, "this effort was closed") stays

@@ -124,5 +124,6 @@ Read its screen once for a draft in the prompt row: text there is a draft only w
 its stop report or something was typed since; a draft means hold and tell your partner. Conditions are § One workspace
 per slice's for a seat with no PR, plus `git status --porcelain --ignored` equal to the baseline file. On a difference in the `--ignored` listing alone (a `!!` entry),
 read each new entry, copy out any only copy, then archive; an untracked or modified entry fails the empty-status
-condition: stop and tell your partner. After the archive delete the branch when it holds no commit
-of its own: `git rev-parse <branch>` equals the row's `base=`. Without a backend, `orch-roster retire` only.
+condition: stop and tell your partner. The archive's branch step (the `paradev-adapter` skill's `references/archive.md` (§ Archive a workspace)) deletes
+the branch, which holds no commit of its own. Without it, delete the branch only when `git rev-parse <branch>` equals the
+row's `base=`. Without a backend, `orch-roster retire` only.
