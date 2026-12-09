@@ -292,6 +292,47 @@ runs are not kept in this repo.
   finds the core's `bin/` through `$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`, else the sibling directory of
   its own plugin root.
 
+## Close guard hook (probed and read)
+
+What the close guard hook (`orchestrator-paradev/hooks/close_guard.py`) rests on. The Task 0 probe ran a throwaway plugin
+(PreToolUse and PostToolUse on every tool, `UserPromptSubmit`, `SubagentStart`, `Stop`) in an isolated config, Claude Code
+2.1.339, Paradev CLI 2.0.16, 2026-12-08; the raw runs are not kept in this repo.
+
+- **A `!` command typed at the prompt does not reach PreToolUse** (it ran, wrote its marker, and no `PreToolUse`,
+  `PostToolUse` or `UserPromptSubmit` fired for it; the transcript records it as a `<bash-input>` user turn). So the
+  partner's way past a refusal is typing `! <the printed command>` in the orchestrator's own pane, or using the app. The
+  hook never reads the transcript for an approval.
+- **An ordinary Bash call, a subagent's and a `run_in_background` call all reach PreToolUse**, each with the parent's
+  `session_id` (a subagent's payload adds `agent_id` and `agent_type`). A subagent of a guarded session is guarded with
+  no rule of its own.
+- The payload keys are those of § Nx wait hook; a plugin's `bin/` is not on the hook's PATH, so the hook finds the core's
+  `bin/` as that hook does and runs `orch-inbox address find --session <id>` by its full path (5 s timeout inside the hook's
+  10 s). A finder that cannot answer (an older core, a crash, a timeout) is a `systemMessage` note and the call runs.
+- **Mode.** The `close_guard_mode` option is `log` (the default) or `refuse`; anything else reads as `log`. In `log` the hook
+  exits 0 and appends one line to `${CLAUDE_PLUGIN_DATA}/close-guard/would-refuse.log` per destructive call in a guarded
+  session (`$TMPDIR/orchestrator-paradev-close-guard/` when the data variable is unset). The line holds the time, the
+  session id, the verb pair, its `orch-close` form (literal ids only) and the raw-read reason, and no other command text.
+  The default flips to `refuse` in a later release, once the logged raw closes fall below about 10 a day. A line count over the
+  week is `wc -l`; the pairs are `cut -f3 | sort | uniq -c`.
+- **What it matches** (`lib/closeverbs.py`): the program words `superset` and `paradev` (or a path to either), after the
+  global options (`--json`, `--quiet`, `--api-key <v>`) and the aliases (`term`, `ws`, `delete` for `archive`):
+  `panes close`, `terminals close`, `workspaces archive`, `workspaces restart`, `workspaces sleep`, `sessions close`,
+  `hosts remove`, `environments replace`, `environments save`, and `stop` as the first non-option word. A pair with `-h` or
+  `--help` among its words is not destructive. The call is read in three passes: a word test (no program word, allowed at
+  once), a parse (the Nx wait hook's splitter, copied into `lib/shellsplit.py`), and a raw read of the whole text when the
+  call holds something that can run text the parse did not read (a shell it cannot unwrap, a pipe into one, `xargs`,
+  `find -exec`, `eval`, `sudo`, `timeout`, `watch`, `script`, `trap`, an inline interpreter, a heredoc fed to a program
+  that is not data, a substitution or variable in program position) and that text names a destructive pair. A heredoc body
+  owned by `cat`, `tee`, `echo` and the like is data.
+- **What it cannot see:** a close inside a program the call runs that is not a shell and whose text does not name the verb
+  (a script file, `make`, a binary, an interpreter that builds the verb at run time); the host service's HTTP endpoint; a
+  `!` command; a program word the word test cannot see (`super''set`, a glob); tools other than Bash that run a shell
+  command (not probed); keystroke closes (`terminals send --keys ctrl+c`); sessions no records folder names (the finder
+  matches `session:`, `closed_session:` and `prev_session:` of an address file under the records root).
+- **Probes before the first release of the hook** (`$PRIVATE` evidence, 2026-12-09, Claude Code and CLI versions in the
+  file): the help exemption with a complete argv on a terminal the tester made, the tools other than Bash that carry a
+  `command`, and the share of calls the word test sends on to the parser.
+
 ## GitHub reads (probed)
 
 What `orch-pr-watch` rests on. Probed read-only against GitHub (`gh` 2.105) on 2026-11-20 to 2026-11-23, plus one

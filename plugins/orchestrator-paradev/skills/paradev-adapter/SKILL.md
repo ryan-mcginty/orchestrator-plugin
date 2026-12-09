@@ -85,6 +85,12 @@ terminal, a `retired-terminal` row with `seat=`, or one `orch-roster launched` r
 row); the one other case is your own predecessor's, once positively identified (`references/reconcile.md` § *Your own
 workspace*). A session you don't own is hands off, even when it looks idle.
 
+A Bash hook of this plugin watches for the raw destructive verbs (closing a pane, a terminal or a chat session,
+archiving a workspace, stopping the host) in a session an orchestrator records folder names. For now it only logs them (one line in the plugin's data folder, which the partner reads); once it refuses, its message names
+the `orch-close` form and a `partner: ! <command>` line, which is the partner's to type, never yours. A call that only
+mentions the text of a verb (a note, a commit message) is not a close: write that text with the Write tool, not on a
+command line the hook reads.
+
 ## Quick reference
 
 | Step | Command (all `--json`) | Read first |
