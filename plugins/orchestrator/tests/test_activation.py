@@ -224,7 +224,7 @@ class WatchTests(ActivationCase):
                          ["/r/live", "/r/none", "/r/unread"])
         self.assertTrue(os.path.exists(os.path.join(self.data, "sessions", SID + ".json")))
 
-    def test_prune_emptied_directory_removed_and_acts_as_last_releaser(self):
+    def test_prune_last_entry_removal_acts_as_last_releaser(self):
         path = self.state()
         activation.watch(self.data, SID, [origin("/r/closed")])
         activation.prune(self.data, NOW, set(), lambda o: "closed")

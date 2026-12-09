@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 
-from orchlib import address, ghrun, inbox, procs, prwatchstate, roster, sessionstate
+from orchlib import activation, address, ghrun, inbox, procs, prwatchstate, roster, sessionstate
 
 PROC_ROOT = "/proc"
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -67,8 +67,9 @@ def _terminals_before(state):
     return [t for t in before if isinstance(t, dict) and isinstance(t.get("id"), str)] if isinstance(before, list) else []
 
 
-def choose(states, row, snap):
-    """(state or None, "ok" | "none" | "ambiguous", n): the seat's session file."""
+def candidates(states, row):
+    """The state files that could be this seat's session: matched by the row's terminal (or, with none, its worktree),
+    seen since it was dispatched, and not headless. `choose` picks among them and the marking marks them."""
     terminal = row.get("terminal")
     worktree = row.get("worktree")
     dispatched = _epoch(row["dispatched"]) if row.get("dispatched") else None
@@ -86,6 +87,13 @@ def choose(states, row, snap):
         if sessionstate.interactive(st) is False:
             continue
         cands.append(st)
+    return cands
+
+
+def choose(states, row, snap):
+    """(state or None, "ok" | "none" | "ambiguous", n): the seat's session file."""
+    terminal = row.get("terminal")
+    cands = candidates(states, row)
     if not cands:
         return None, "none", 0
     if len(cands) == 1:
@@ -323,7 +331,50 @@ def seat_io(row, terminal, runner):
     return liveness(row, terminal, runner), local_of(row.get("worktree"), runner)
 
 
-def build_seat(row, records, states_choice, snap, reports, io, prior_identities, now, limits):
+def mark_seats(data_dir, states, seats, choices, now):
+    """Mark the session each seat row chose, and in the worktree-ambiguous case (no terminal on the row) every
+    live candidate. `{seat name: True}` when its session was marked: `ok` rows only; a `none` or `ambiguous` row, or
+    a failed mark, reads False (the row prints `marker=no`)."""
+    marked = {}
+    for seat, (st, status, _n) in zip(seats, choices):
+        if st is not None:
+            targets = [st]
+        elif status == "ambiguous" and not seat.get("terminal"):
+            targets = [c for c in candidates(states, seat) if c.get("event") != "end"]
+        else:
+            targets = []
+        failed = False
+        for target in targets:
+            failed = activation.mark(data_dir, target.get("session"), now) is not None or failed
+        marked[seat["name"]] = status == "ok" and not failed
+    return marked
+
+
+def _entry_alive(origin, state, ros, now):
+    """Whether this effort's watch entry still holds. C1 or C3 re-evaluated from the state file keeps it; a `c4` entry
+    (a launch window, which identifies nothing) holds until `LAUNCH_WINDOW` after the dispatch the entry recorded, and a
+    later fresh row never extends it."""
+    row = ros.seat(origin.row)
+    if row is not None and activation.matches_now(activation.identity({}, {}, state), row, now):
+        return True
+    return (origin.criterion == "c4" and origin.dispatched is not None
+            and now - origin.dispatched <= activation.LAUNCH_WINDOW)
+
+
+def release_watches(records, data_dir, states, ros, now):
+    """Release this effort's entry from the watch of each unmarked session it no longer claims. Only states that
+    exist are visited: a watch with no state file yet goes by age. The last entry's release removes the state."""
+    me = os.path.realpath(records)
+    for st in states:
+        sid = st.get("session")
+        if not isinstance(sid, str) or activation.is_marked(data_dir, sid):
+            continue
+        for origin in activation.watched(data_dir, sid):
+            if origin.path == me and not _entry_alive(origin, st, ros, now):
+                activation.release(data_dir, sid, origin.path)
+
+
+def build_seat(row, records, states_choice, snap, reports, io, prior_identities, now, limits, marker_ok=True):
     long_s, idle_s, quiet_s = limits
     name = _clean(row["name"], 64)
     st, status, n = states_choice
@@ -422,6 +473,8 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
     if run["other"]:
         parts.append("other=%d" % run["other"])
     parts.append(local_text)
+    if not marker_ok:
+        parts.append("marker=no")
     if moved:
         parts.append("moved %s -> %s" % (moved[0][:8], moved[1][:8]))
     if st and st.get("last"):
@@ -435,7 +488,7 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
         lines.append("  -> orch-roster --dir %s set %s terminal=%s" % (
             shlex.quote(records), shlex.quote(row["name"]), shlex.quote(moved[1])))
     key = {"a": act["kind"], "e": act.get("error"), "bg": bg or 0, "cr": crons or 0, "s": session_kind,
-           "p": proc_enum, "r": report_name, "m": list(moved) if moved else None, "run": run["kind"] + ":" +
+           "p": proc_enum, "r": report_name, "m": list(moved) if moved else None, "mk": marker_ok, "run": run["kind"] + ":" +
            ",".join(run["key"]) if run["kind"] == "ok" else run["kind"], "l": local_kind, "f": flags}
     return {"id": row["name"], "kind": "seat", "name": row["name"], "lines": lines, "flags": flags,
             "key": json.dumps(key, sort_keys=True), "identities": run["identities"],
@@ -596,7 +649,7 @@ def _save(records, now, rows, detached, log_lines):
     return None
 
 
-def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes, runner=subprocess.run):
+def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes, runner=subprocess.run, env=None):
     """(lines, exit code): 0 nothing flagged, 1 something flagged, 2 a roster or read error."""
     try:
         ros = roster.read(records)
@@ -616,6 +669,13 @@ def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes,
     prior_detached = last.get("detached") if isinstance(last.get("detached"), dict) else {}
 
     choices = [choose(states, seat, snap) for seat in ros.seats]
+    try:  # marking a seat's session, releasing watches and pruning never change the check-in's result or exit code
+        marked = mark_seats(data_dir, states, ros.seats, choices, now)
+        release_watches(records, data_dir, states, ros, now)
+        keep, origin_state = activation.prune_context(os.environ if env is None else env)
+        activation.prune(data_dir, now, keep, origin_state)
+    except Exception:
+        marked = {seat["name"]: False for seat in ros.seats}
     with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
         seat_futures = []
         for seat, choice in zip(ros.seats, choices):
@@ -632,7 +692,7 @@ def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes,
     for seat, choice, io in zip(ros.seats, choices, ios):
         prior = prior_detached.get(seat["name"])
         prior = [i for i in prior if isinstance(i, list) and len(i) == 2] if isinstance(prior, list) else []
-        row = build_seat(seat, records, choice, snap, reports, io, prior, now, limits)
+        row = build_seat(seat, records, choice, snap, reports, io, prior, now, limits, marked.get(seat["name"], False))
         seat_rows[seat["name"]] = row
         detached[seat["name"]] = row["identities"]
 

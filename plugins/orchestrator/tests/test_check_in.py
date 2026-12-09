@@ -29,7 +29,7 @@ HOOK_FIX = os.path.join(HERE, "fixtures", "hook", "2.1.335")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
-from orchlib import address, checkin, inbox, prwatchstate
+from orchlib import activation, address, checkin, inbox, prwatchstate
 import prwatchfix as fx
 from prwatchfix import core, check_run
 
@@ -1603,6 +1603,162 @@ class ErrorAndTextTests(World):
         argv = re.search(r'running=\S+ "([^"]*)"', line).group(1)
         self.assertLessEqual(len(argv), 60)
         self.assertTrue(argv.startswith("echo red"))
+
+
+# ----------------------------------------------------------------------------------------------------------------
+class MarkingTests(World):
+    """`orch-check-in` marks the seat sessions it matches, flags the ones it cannot, and releases the watches of
+    sessions its rows no longer claim."""
+
+    def marked(self, sid):
+        return activation.is_marked(self.data, sid)
+
+    def origin(self, path=None, row="a", criterion="c4", ago=3600):
+        return activation.Origin(path or os.path.realpath(self.records), row, criterion, self.now - ago)
+
+    def state_path(self, sid):
+        return os.path.join(self.data, "sessions", sid + ".json")
+
+    def test_check_in_marks_each_matched_seat_session(self):
+        self.basic("a")
+        self.basic("b")
+        lines, _ = self.run_check()
+        self.assertTrue(self.marked("S-a") and self.marked("S-b"))
+        self.assertNotIn("marker=no", "\n".join(lines))
+
+    def test_check_in_does_not_mark_headless(self):
+        info = self.seat("a")
+        self.state("S-a", terminal=info["terminal"], scratchpad=False)
+        lines, _ = self.run_check()
+        self.assertFalse(self.marked("S-a"))
+        self.assertIn("marker=no", self.line(lines, "a"))
+
+    def two_worktree_states(self, second_event):
+        info = self.seat("a", terminal="")
+        self.state("S-live", terminal=None, cwd=info["worktree"], scratchpad=None)
+        self.state("S-other", terminal=None, cwd=info["worktree"], scratchpad=None, event=second_event, at=500)
+
+    def test_ambiguous_worktree_marks_every_live_candidate(self):
+        self.two_worktree_states("end")
+        lines, _ = self.run_check()
+        self.assertTrue(self.marked("S-live"))
+        self.assertFalse(self.marked("S-other"))  # the ended one after a clear is not marked
+        self.assertIn("ambiguous(2)", self.line(lines, "a"))
+
+    def test_ambiguous_row_prints_marker_no(self):
+        self.two_worktree_states("stop")
+        lines, _ = self.run_check()
+        self.assertIn("marker=no", self.line(lines, "a"))
+        self.assertTrue(self.marked("S-live") and self.marked("S-other"))
+
+    def test_none_row_prints_marker_no(self):
+        self.seat("a")
+        lines, _ = self.run_check()
+        self.assertIn("marker=no", self.line(lines, "a"))
+
+    def test_mark_failure_prints_marker_no(self):
+        self.basic("a")
+        open(os.path.join(self.data, "active"), "w").close()  # a file where the directory must be
+        lines, code = self.run_check()
+        self.assertIn("marker=no", self.line(lines, "a"))
+        self.assertIn(code, (0, 1))
+
+    def test_watched_and_chosen_becomes_marked(self):
+        self.basic("a")
+        activation.watch(self.data, "S-a", [self.origin()])
+        self.run_check()
+        self.assertTrue(self.marked("S-a"))
+        self.assertFalse(os.path.exists(os.path.join(self.data, "watch", "S-a")))
+
+    def test_watch_with_other_origin_but_this_efforts_seat(self):
+        self.basic("a")
+        activation.watch(self.data, "S-a", [self.origin("/elsewhere/records")])
+        self.run_check()
+        self.assertTrue(self.marked("S-a"))
+        self.assertFalse(os.path.exists(os.path.join(self.data, "watch", "S-a")))
+
+    def stranger(self, sid="S-x"):
+        self.seat("a")
+        self.state(sid, terminal="T-other", at=50)
+
+    def test_watched_unmatched_sole_origin_released_with_state(self):
+        self.stranger()
+        activation.watch(self.data, "S-x", [self.origin()])
+        self.run_check()
+        self.assertFalse(os.path.exists(os.path.join(self.data, "watch", "S-x")))
+        self.assertFalse(os.path.exists(self.state_path("S-x")))
+        self.assertFalse(self.marked("S-x"))
+
+    def test_release_leaves_other_origin_and_state(self):
+        self.stranger()
+        activation.watch(self.data, "S-x", [self.origin(), self.origin("/elsewhere/records", "b")])
+        self.run_check()
+        left = [o.path for o in activation.watched(self.data, "S-x")]
+        self.assertEqual(left, ["/elsewhere/records"])
+        self.assertTrue(os.path.exists(self.state_path("S-x")))
+
+    def test_drop_never_removes_state_of_marked_session(self):
+        self.stranger()
+        activation.watch(self.data, "S-x", [self.origin()])
+        activation.mark(self.data, "S-x", self.now)  # `orch-mark` ran meanwhile
+        self.run_check()
+        self.assertTrue(os.path.exists(self.state_path("S-x")))
+
+    def test_watched_still_launching_is_kept(self):
+        info = self.seat("a", terminal="", dispatched=60)
+        self.state("S-x", terminal="T-other", at=30)
+        activation.watch(self.data, "S-x", [self.origin(ago=60)])
+        self.run_check()
+        self.assertEqual(len(activation.watched(self.data, "S-x")), 1)
+        self.assertTrue(os.path.exists(self.state_path("S-x")))
+
+    def test_c4_release_ignores_a_later_fresh_row(self):
+        self.seat("a", terminal="", dispatched=30)  # a fresh row, but the entry was recorded 20 minutes ago
+        self.state("S-x", terminal="T-other", at=50)
+        activation.watch(self.data, "S-x", [self.origin(ago=1200)])
+        self.run_check()
+        self.assertFalse(os.path.exists(os.path.join(self.data, "watch", "S-x")))
+
+    def test_other_efforts_watch_untouched(self):
+        self.stranger()
+        activation.watch(self.data, "S-x", [self.origin("/elsewhere/records", "z")])
+        self.run_check()
+        self.assertEqual([o.path for o in activation.watched(self.data, "S-x")], ["/elsewhere/records"])
+        self.assertTrue(os.path.exists(self.state_path("S-x")))
+
+    def test_seeded_seat_reads_working(self):
+        info = self.seat("a")
+        transcript = os.path.join(self.tmp, "tr", "S-a.jsonl")
+        os.makedirs(os.path.dirname(transcript))
+        with open(transcript, "w") as fh:
+            fh.write("{}\n")
+        os.utime(transcript, (self.now - 10, self.now - 10))
+        me = os.getpid()
+        ps = lambda env: "%d 1 %s claude\n%d %d %s python3 x\n" % (me, START, me + 1, me, START)
+        self.assertIsNone(activation.seed(self.data, "S-a", self.tmp, {"SUPERSET_TERMINAL_ID": info["terminal"]},
+                                          self.now, ps=ps, ppid=me + 1, transcript=transcript))
+        self.pids["S-a"] = me
+        self.proc_kind = {"S-a": "alive"}
+        lines, _ = self.run_check()
+        row = self.line(lines, "a")
+        self.assertIn("activity=working", row)
+        self.assertFalse({"idle-no-report", "activity-unknown", "proc-gone"} & flags_of(row), row)
+
+    def test_check_in_prunes_markers_keeping_named(self):
+        self.basic("a")
+        cfg = os.path.join(self.tmp, "cfg")
+        os.makedirs(cfg)
+        with open(os.path.join(cfg, "orchestrator-policy.md"), "w") as fh:
+            fh.write("- records-root: %s\n" % self.tmp)
+        with open(os.path.join(self.records, "ORCHESTRATOR"), "w") as fh:
+            fh.write("orch\nstate: online\nepoch: 1\nsession: S-keep\nsince: 2026-12-03T00:00:00Z\n")
+        old = self.now - activation.sessionstate.PRUNE_AFTER - 100
+        for sid in ("S-keep", "S-old"):
+            activation.mark(self.data, sid, old)
+        with mock.patch.dict(os.environ, {"HOME": self.tmp, "CLAUDE_CONFIG_DIR": cfg}):
+            self.run_check()
+        self.assertTrue(self.marked("S-keep"))
+        self.assertFalse(self.marked("S-old"))
 
 
 if __name__ == "__main__":
