@@ -326,12 +326,22 @@ What the close guard hook (`orchestrator-paradev/hooks/close_guard.py`) rests on
   owned by `cat`, `tee`, `echo` and the like is data.
 - **What it cannot see:** a close inside a program the call runs that is not a shell and whose text does not name the verb
   (a script file, `make`, a binary, an interpreter that builds the verb at run time); the host service's HTTP endpoint; a
-  `!` command; a program word the word test cannot see (`super''set`, a glob); tools other than Bash that run a shell
-  command (not probed); keystroke closes (`terminals send --keys ctrl+c`); sessions no records folder names (the finder
+  `!` command; a program word the word test cannot see (`super''set`, a glob); tools other than Bash and Monitor that run a
+  shell command (not probed); keystroke closes (`terminals send --keys ctrl+c`); sessions no records folder names (the finder
   matches `session:`, `closed_session:` and `prev_session:` of an address file under the records root).
-- **Probes before the first release of the hook** (`$PRIVATE` evidence, 2026-12-09, Claude Code and CLI versions in the
-  file): the help exemption with a complete argv on a terminal the tester made, the tools other than Bash that carry a
-  `command`, and the share of calls the word test sends on to the parser.
+- **Probed before the first release** (`$PRIVATE` evidence, 2026-12-09, Claude Code 2.1.340, `claude -p --model
+  claude-haiku-4-5` in an isolated config, the plugin loaded with `--plugin-dir` beside its core, which it declares as a
+  dependency: loaded alone it is not enabled and no hook runs). A fake `superset` first on `PATH` logged its argv; no real
+  Paradev call was made.
+  - Default mode, a guarded session: the raw close ran and one line reached the log; an unguarded session's identical call
+    logged nothing.
+  - `refuse` mode: the same call was blocked and the model was shown the `orch-close` form. With `-h` after a complete argv
+    (`panes close --workspace W --pane P -h`) the call ran; without it, it was blocked.
+  - **`Monitor` is covered.** A hook registered on the `Bash` matcher also runs for a `Monitor` call and receives
+    `tool_name: "Bash"` with the Monitor's `command`, so a close inside a Monitor is refused in `refuse` mode. No other tool
+    in these runs carried a `command`; other command-carrying tools were not probed.
+  - The word test sent 18.7 % of 87,424 Bash calls in one machine's transcripts (16,320) to the parser, 1,060 of them with a
+    destructive pair and 62 read raw; the detector raised on none. A count only: no transcript text is kept.
 
 ## GitHub reads (probed)
 

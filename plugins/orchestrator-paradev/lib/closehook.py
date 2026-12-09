@@ -15,8 +15,9 @@ approved by the partner typing `! <the printed command>` (a `!` command never re
 Not covered (the partner is the only way round, and nothing here claims more): a close inside a program the call runs that
 is not a shell and whose text does not name the verb (a script file, `make`, a binary, an interpreter that builds the verb
 at run time); the host service's HTTP endpoint and any future Paradev tool that closes; a `!` command typed at the prompt; a
-program word the word test cannot see (`super''set`, a glob); tools other than Bash that run a shell command; keystroke
-closes (`terminals send --keys ctrl+c`); sessions no records folder names. Not guarded: a session between its start or `/clear`
+program word the word test cannot see (`super''set`, a glob); tools other than Bash and Monitor that run a shell command
+(a `Bash`-matcher hook runs for Monitor too); keystroke closes (`terminals send --keys ctrl+c`); sessions no records folder
+names. Not guarded: a session between its start or `/clear`
 and its first `orch-boot`; an address written with no `session:`; a predecessor whose successor has since booted with a new token;
 the session that closed an effort once it is reopened; a records folder outside the policy's `records-root`; a session that
 boots onto a `closed` address and finishes the archives off it; **a predecessor session unmarked at `reseating`**, which the
