@@ -6,6 +6,7 @@ fields mean and docs/platform-notes.md for the hook inputs they come from.
 """
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
@@ -56,13 +57,14 @@ def _iso(ts):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
 
 
-def default_ps(env):
-    """The one `ps` call: every process's pid, ppid, start and argv. None when it fails."""
+def default_ps(env, timeout=10):
+    """The one `ps` call: every process's pid, ppid, start and argv. None when it fails. `timeout` bounds it in seconds
+    (the SessionStart dispatcher passes a smaller one so its whole run stays inside the hook's own timeout)."""
     full = dict(os.environ)
     full.update(env)
     try:
         proc = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,ppid=,lstart=,args="], stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, env=full, universal_newlines=True, timeout=10)
+                              stderr=subprocess.DEVNULL, env=full, universal_newlines=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return None
     return proc.stdout if proc.returncode == 0 else None
@@ -280,35 +282,48 @@ def record(data_dir, payload, env, now, ps=default_ps, ppid=None):
     found = _claude_process(ps, os.getppid() if ppid is None else ppid) if starts else None  # before the lock
     if starts:
         _prune(directory, now)
-    lock_fd = os.open(os.path.join(directory, sid + ".lock"), os.O_CREAT | os.O_RDWR | NOFOLLOW, 0o600)
     tmp = None
+    with locked(directory, sid) as held:
+        if not held:
+            return
+        path = os.path.join(directory, sid + ".json")
+        try:
+            state = _build(_read(path) or {}, payload, env, _iso(now), event, found)
+            tmp = "%s.tmp.%d" % (path, os.getpid())
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(state, fh)
+            os.replace(tmp, path)
+            tmp = None
+        finally:
+            if tmp:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+
+
+@contextlib.contextmanager
+def locked(directory, sid, tries=LOCK_TRIES):
+    """Hold the session's own lock file (`<sid>.lock`, beside its state file) for the block; yields True when held,
+    False when it stayed held by someone else for `tries` attempts of `LOCK_WAIT` seconds."""
+    lock_fd = os.open(os.path.join(directory, sid + ".lock"), os.O_CREAT | os.O_RDWR | NOFOLLOW, 0o600)
     try:
-        for _ in range(LOCK_TRIES):
+        for _ in range(tries):
             try:
                 fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except OSError:
                 time.sleep(LOCK_WAIT)
         else:
+            yield False
             return
-        path = os.path.join(directory, sid + ".json")
-        state = _build(_read(path) or {}, payload, env, _iso(now), event, found)
-        tmp = "%s.tmp.%d" % (path, os.getpid())
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(state, fh)
-        os.replace(tmp, path)
-        tmp = None
+        yield True
     finally:
-        if tmp:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
         os.close(lock_fd)
 
 
@@ -323,6 +338,34 @@ def safe_dir(directory):
     except OSError:
         return False
     return True
+
+
+def load(data_dir, session):
+    """The session's state file as a dict, or None: no file, an unsafe session id, or a file that does not parse."""
+    if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
+        return None
+    return _read(os.path.join(sessions_dir(data_dir), session + ".json"))
+
+
+def drop_process(data_dir, session, tries=20):
+    """Remove `pid` and `pid_start` from the session's state (a restart or resume is a new process, and a `ps` that
+    was skipped cannot say which). Waits at most `tries` x `LOCK_WAIT` for the lock; a state that does not exist or
+    a lock that stays held is left alone."""
+    directory = sessions_dir(data_dir)
+    path = os.path.join(directory, session + ".json")
+    if not os.path.exists(path):
+        return
+    with locked(directory, session, tries=tries) as held:
+        state = _read(path) if held else None
+        if state is None or ("pid" not in state and "pid_start" not in state):
+            return
+        state.pop("pid", None)
+        state.pop("pid_start", None)
+        tmp = "%s.tmp.%d" % (path, os.getpid())
+        fd = os.open(tmp, os.O_CREAT | os.O_TRUNC | os.O_WRONLY | NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(state, fh)
+        os.replace(tmp, path)
 
 
 def prompt_at(data_dir, session):

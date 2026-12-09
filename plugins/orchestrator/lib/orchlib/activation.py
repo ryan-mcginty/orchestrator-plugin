@@ -1,0 +1,537 @@
+"""Which sessions the plugin's hooks act in: the session marker, the watch, seat candidacy and the SessionStart flow.
+
+A session is *marked* when `<data dir>/active/<session id>` exists: the orchestrator's own session (`orch-boot`), a
+seat's session (recognised at its start, or marked by `orch-check-in` or `orch-mark`). A session that may be a seat
+but is not yet known to be one is *watched*: `<data dir>/watch/<session id>/` holds one entry per records folder
+(origin) whose roster row could be its own. `hooks/gate.sh` tests only for these paths, so a plain session starts no
+python per hook event. See docs/design.md § Which sessions the hooks act in.
+
+Nothing here parses arguments or exits: the bins and hooks do that.
+"""
+from __future__ import annotations
+
+import collections
+import errno
+import glob
+import hashlib
+import json
+import os
+import shutil
+import time
+
+from orchlib import pointer, prwatchstate, questioncount, roster, sessionstate
+from orchlib import procs
+
+ACTIVE = "active"
+WATCH = "watch"
+SEAM = "seam"
+WATCH_MAX_AGE = 86400
+LAUNCH_WINDOW = 900
+ENTRY_DEADLINE = 8  # a SessionStart stage that would begin later than this many seconds after the hook started is skipped
+PS_BUDGET = 10  # `ps` plus the lock stay inside the hook's own 15 s timeout
+EMPTY_WATCH_AGE = 60
+_ENTRY_NAME_LEN = 16
+
+Origin = collections.namedtuple("Origin", "path row criterion dispatched")
+Decision = collections.namedtuple("Decision", "kind reason origins")
+
+
+# ---- the marker ------------------------------------------------------------------------------------------------
+
+def _valid(session):
+    return isinstance(session, str) and sessionstate.SESSION_ID.fullmatch(session) is not None
+
+
+def marker_path(data_dir, session):
+    return os.path.join(data_dir, ACTIVE, session) if _valid(session) else None
+
+
+def is_marked(data_dir, session):
+    path = marker_path(data_dir, session)
+    return bool(path) and os.path.exists(path)
+
+
+def mark(data_dir, session, now=None):
+    """Mark `session`: None when marked, else a one-line reason. Never raises. The marker is created before anything
+    else (a concurrent last release re-tests it), then the session's watch is removed: marked wins."""
+    if not _valid(session):
+        return "bad session id"
+    directory = os.path.join(data_dir, ACTIVE)
+    try:
+        if not sessionstate.safe_dir(directory):
+            return "cannot use %s" % directory
+        fd = os.open(os.path.join(directory, session), os.O_CREAT | os.O_WRONLY | sessionstate.NOFOLLOW, 0o600)
+        os.close(fd)
+        stamp = time.time() if now is None else now
+        os.utime(os.path.join(directory, session), (stamp, stamp))
+    except OSError as exc:
+        return exc.strerror or exc.__class__.__name__
+    unwatch(data_dir, session)
+    return None
+
+
+def unmark(data_dir, session):
+    path = marker_path(data_dir, session)
+    if not path:
+        return False
+    try:
+        os.remove(path)
+    except OSError:
+        return False
+    return True
+
+
+def touch(data_dir, session, now=None):
+    """Refresh a marked session's marker so a session in use is never pruned. A watch is not refreshed: it ages from
+    its creation, so its 24 h bound holds."""
+    path = marker_path(data_dir, session)
+    if not path:
+        return
+    stamp = time.time() if now is None else now
+    try:
+        os.utime(path, (stamp, stamp))
+    except OSError:
+        pass
+
+
+# ---- the watch -------------------------------------------------------------------------------------------------
+
+def _watch_dir(data_dir, session):
+    return os.path.join(data_dir, WATCH, session)
+
+
+def _entry_name(origin_path):
+    return hashlib.sha256(origin_path.encode("utf-8")).hexdigest()[:_ENTRY_NAME_LEN]
+
+
+def _is_entry(name):
+    return len(name) == _ENTRY_NAME_LEN and all(c in "0123456789abcdef" for c in name)
+
+
+def _write_entry(directory, origin):
+    body = json.dumps({"origin": origin.path, "row": origin.row, "criterion": origin.criterion,
+                       "dispatched": origin.dispatched})
+    try:
+        fd = os.open(os.path.join(directory, _entry_name(origin.path)),
+                     os.O_CREAT | os.O_EXCL | os.O_WRONLY | sessionstate.NOFOLLOW, 0o600)
+    except FileExistsError:
+        return
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(body)
+
+
+def watch(data_dir, session, origins):
+    """Watch `session` for `origins` (Origin tuples). None when done, else a one-line reason. The directory appears
+    under its name complete: built beside it and renamed. When it exists, entries are added one by one and the
+    directory is re-created if a releaser removed it meanwhile."""
+    if not _valid(session):
+        return "bad session id"
+    root = os.path.join(data_dir, WATCH)
+    final = _watch_dir(data_dir, session)
+    try:
+        if not sessionstate.safe_dir(root):
+            return "cannot use %s" % root
+        for _ in range(3):
+            if not os.path.isdir(final):
+                tmp = os.path.join(root, ".%s.tmp.%d" % (session, os.getpid()))
+                shutil.rmtree(tmp, True)
+                os.mkdir(tmp, 0o700)
+                try:
+                    for origin in origins:
+                        _write_entry(tmp, origin)
+                    os.rename(tmp, final)
+                    return None
+                except OSError:
+                    shutil.rmtree(tmp, True)  # lost the race to another writer: add to its directory instead
+            try:
+                for origin in origins:
+                    _write_entry(final, origin)
+                return None
+            except OSError as exc:
+                if exc.errno != errno.ENOENT:
+                    return exc.strerror or exc.__class__.__name__
+        return "the watch directory kept disappearing"
+    except OSError as exc:
+        return exc.strerror or exc.__class__.__name__
+
+
+def _read_entry(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            body = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(body, dict) or not isinstance(body.get("origin"), str):
+        return None
+    dispatched = body.get("dispatched")
+    return Origin(body["origin"], body.get("row") if isinstance(body.get("row"), str) else "",
+                  body.get("criterion") if isinstance(body.get("criterion"), str) else "",
+                  dispatched if isinstance(dispatched, (int, float)) else None)
+
+
+def watched(data_dir, session):
+    """The origins `session` is watched for (empty when it is not watched)."""
+    if not _valid(session):
+        return []
+    directory = _watch_dir(data_dir, session)
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError:
+        return []
+    found = [_read_entry(os.path.join(directory, n)) for n in names if _is_entry(n)]
+    return [o for o in found if o is not None]
+
+
+def is_watched(data_dir, session):
+    return _valid(session) and os.path.isdir(_watch_dir(data_dir, session))
+
+
+def unwatch(data_dir, session):
+    """Remove the whole watch (the marking path). True when there was one."""
+    if not _valid(session) or not os.path.isdir(_watch_dir(data_dir, session)):
+        return False
+    shutil.rmtree(_watch_dir(data_dir, session), True)
+    return True
+
+
+def drop_state(data_dir, session):
+    """Remove the session's state file under its own lock, unless it is marked: the marker is re-tested inside the
+    lock, so a mark that lands between a last release and this removal keeps the record. True when removed."""
+    directory = sessionstate.sessions_dir(data_dir)
+    try:
+        with sessionstate.locked(directory, session, tries=50) as held:
+            if not held or is_marked(data_dir, session):
+                return False
+            os.remove(os.path.join(directory, session + ".json"))
+            return True
+    except OSError:
+        return False
+
+
+def release(data_dir, session, origin_path):
+    """Drop `origin_path`'s entry from `session`'s watch. True only when this call removed the directory, so exactly
+    one releaser sees "all origins released" (an `rmdir` is atomic and succeeds only on an empty directory); that
+    releaser removes the session's state unless the session is marked. A session with no state file yet is never
+    released: its watch goes only by age (the state is what a check-in reads)."""
+    if not _valid(session):
+        return False
+    if not os.path.exists(os.path.join(sessionstate.sessions_dir(data_dir), session + ".json")):
+        return False
+    directory = _watch_dir(data_dir, session)
+    try:
+        os.unlink(os.path.join(directory, _entry_name(origin_path)))
+    except OSError:
+        pass
+    try:
+        os.rmdir(directory)
+    except OSError:
+        return False
+    drop_state(data_dir, session)
+    return True
+
+
+# ---- prune -----------------------------------------------------------------------------------------------------
+
+def _age_files(directory, now, limit, keep=()):
+    removed = 0
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return 0
+    for name in names:
+        if name in keep:
+            continue
+        path = os.path.join(directory, name)
+        try:
+            if now - os.path.getmtime(path) > limit:
+                os.remove(path)
+                removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def _prune_watch_dir(data_dir, name, now, origin_state):
+    root = os.path.join(data_dir, WATCH)
+    directory = os.path.join(root, name)
+    try:
+        dir_mtime = os.path.getmtime(directory)
+        entries = [n for n in os.listdir(directory) if _is_entry(n)]
+    except OSError:
+        return 0
+    if name.startswith("."):  # a directory left by a build killed before its rename
+        if now - dir_mtime > EMPTY_WATCH_AGE:
+            shutil.rmtree(directory, True)
+            return 1
+        return 0
+    if not entries:  # stray files do not keep a directory alive
+        if now - dir_mtime > EMPTY_WATCH_AGE:
+            shutil.rmtree(directory, True)
+            return 1
+        return 0
+    try:
+        born = min(os.path.getmtime(os.path.join(directory, n)) for n in entries)
+    except OSError:
+        return 0
+    if now - born > WATCH_MAX_AGE:
+        shutil.rmtree(directory, True)
+        return 1
+    removed = 0
+    for entry in entries:
+        origin = _read_entry(os.path.join(directory, entry))
+        if origin is not None and origin_state(origin.path) in ("closed", "gone"):
+            try:
+                os.unlink(os.path.join(directory, entry))
+                removed += 1
+            except OSError:
+                pass
+    if removed and not [n for n in os.listdir(directory) if _is_entry(n)]:
+        shutil.rmtree(directory, True)  # the last entry went: act as the last releaser
+        drop_state(data_dir, name)
+    return removed
+
+
+def prune(data_dir, now, keep, origin_state):
+    """Remove what has outlived its use; the count removed. Markers and `seam/` files older than
+    `sessionstate.PRUNE_AFTER` (except markers named in `keep`: the sessions online addresses name), watch
+    directories past `WATCH_MAX_AGE` from their creation, watch entries whose `origin_state(origin)` is `closed` or
+    `gone` (`unreadable` and anything else keeps the entry), and an emptied or entry-less directory. A session
+    state file is removed only when the prune removes the last entry of an unmarked session's watch."""
+    removed = _age_files(os.path.join(data_dir, ACTIVE), now, sessionstate.PRUNE_AFTER, keep=set(keep))
+    removed += _age_files(os.path.join(data_dir, SEAM), now, sessionstate.PRUNE_AFTER)
+    root = os.path.join(data_dir, WATCH)
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return removed
+    for name in names:
+        removed += _prune_watch_dir(data_dir, name, now, origin_state)
+    return removed
+
+
+def prune_context(env):
+    """`(keep, origin_state)` for `prune`, from one scan of the records root: `keep` the session ids addresses name,
+    `origin_state(path)` one of `closed`, `gone`, `unreadable` or the address state. Positive evidence only: a root
+    that is missing or unreadable gives `unreadable`."""
+    root = questioncount.records_root(env)
+    domains = questioncount.scan(root) if root else []
+    keep = {d.session for d in domains if d.session and not d.unreadable}
+    by_path = {os.path.realpath(d.path): d for d in domains}
+
+    def origin_state(path):
+        if root is None:
+            return "unreadable"
+        domain = by_path.get(os.path.realpath(path))
+        if domain is None:
+            return "gone" if os.path.isdir(root) and not os.path.exists(path) else "unreadable"
+        return "unreadable" if domain.unreadable else domain.state
+
+    return keep, origin_state
+
+
+# ---- seeding ---------------------------------------------------------------------------------------------------
+
+def _transcript_for(env, session):
+    base = env.get("CLAUDE_CONFIG_DIR") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".claude")
+    found = glob.glob(os.path.join(glob.escape(base), "projects", "*", glob.escape(session) + ".jsonl"))
+    return found[0] if len(found) == 1 else None
+
+
+def seed(data_dir, session, cwd, env, now, ps=sessionstate.default_ps, ppid=None, transcript=None):
+    """Make a state file the check-in can read for a session that runs a command inside its own turn (`orch-boot`,
+    `orch-mark`). Seeds when the file is absent or has no `pid` (a state recreated by a Stop after a removal has
+    none): a SessionStart record (sets `pid`), then, unless the turn is already open, a UserPromptSubmit stamped
+    `now` (both commands run inside a turn, so an open turn is true). None when seeded or not needed, else a
+    one-line reason."""
+    if not _valid(session):
+        return "bad session id"
+    prior = sessionstate.load(data_dir, session)
+    if prior is not None and "pid" in prior:
+        return None
+    path = transcript or _transcript_for(env, session)
+    start = {"hook_event_name": "SessionStart", "source": "startup", "session_id": session, "cwd": cwd}
+    if path:
+        start["transcript_path"] = path
+    try:
+        sessionstate.record(data_dir, start, env, now, ps=ps, ppid=ppid)
+        after = sessionstate.load(data_dir, session)
+        if after is None:
+            return "could not write the session state"
+        if after.get("turn") != "open":
+            sessionstate.record(data_dir, {"hook_event_name": "UserPromptSubmit", "session_id": session,
+                                           "cwd": cwd}, env, now)
+    except OSError as exc:
+        return exc.strerror or exc.__class__.__name__
+    return None
+
+
+# ---- candidacy -------------------------------------------------------------------------------------------------
+
+def efforts(env):
+    """`[(records realpath, address state)]` for the records folders whose address is readable and `online` or
+    `reseating` (a re-seating effort still launches seats), sorted by folder name."""
+    root = questioncount.records_root(env)
+    if root is None:
+        return []
+    return [(os.path.realpath(d.path), d.state) for d in questioncount.scan(root)
+            if not d.unreadable and d.state in ("online", "reseating")]
+
+
+def identity(env, payload, prior_state):
+    """What a session says about itself: terminal ids (its own, and a prior state's, for a seat resumed across an
+    update or restarted in a new terminal), working directories, whether it runs in a backend terminal and whether
+    it is headless (`sdk-*` entrypoint)."""
+    own = env.get("SUPERSET_TERMINAL_ID") or env.get("PARADEV_TERMINAL_ID") or ""
+    terminals = {own} if own else set()
+    cwds = [payload.get("cwd")] if isinstance(payload.get("cwd"), str) else []
+    if isinstance(prior_state, dict):
+        if isinstance(prior_state.get("terminal"), str):
+            terminals.add(prior_state["terminal"])
+        for entry in prior_state.get("terminals_before") or []:
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+                terminals.add(entry["id"])
+        if isinstance(prior_state.get("cwd"), str):
+            cwds.append(prior_state["cwd"])
+    entry = env.get("CLAUDE_CODE_ENTRYPOINT") or ""
+    return {"terminals": terminals, "cwds": cwds, "backend": bool(own),
+            "headless": entry.startswith(sessionstate.PRINT_ENTRYPOINT_PREFIX)}
+
+
+def _epoch(text):
+    try:
+        return prwatchstate.epoch(text)
+    except (ValueError, TypeError):
+        return None
+
+
+def _match(ident, row, now):
+    """The criterion by which `row` could be this session's seat, or None. C1: a terminal equals the row's. C3: a
+    cwd is inside the row's worktree. C4: the row was dispatched within the launch window and the session runs in
+    a backend terminal (C4 identifies nothing; it only opens a watch)."""
+    if row.get("terminal") and row["terminal"] in ident["terminals"]:
+        return "c1", None
+    if row.get("worktree") and any(procs.in_tree(cwd, row["worktree"]) for cwd in ident["cwds"]):
+        return "c3", None
+    dispatched = _epoch(row["dispatched"]) if row.get("dispatched") else None
+    if dispatched is not None and ident["backend"] and now - dispatched <= LAUNCH_WINDOW:
+        return "c4", dispatched
+    return None
+
+
+def candidate(ident, efforts_list, now):
+    """Every `Origin` whose effort has a seat row that could be this session's: at most one row per effort (its first
+    match). Empty for a headless session (a seat is interactive; a `claude -p` child of a backend terminal inherits
+    its terminal id) and when nothing matches. An effort whose roster is absent is an effort with no rows; one whose
+    read or match raises is skipped alone."""
+    if ident["headless"]:
+        return []
+    found = []
+    for path, _state in efforts_list:
+        try:
+            ros = roster.read(path)
+            if ros is None:
+                continue
+            for row in ros.seats:
+                hit = _match(ident, row, now)
+                if hit:
+                    found.append(Origin(path, row["name"], hit[0], hit[1]))
+                    break
+        except Exception:  # one effort's broken roster never hides the others
+            continue
+    return found
+
+
+def matches_now(ident, row, now):
+    """Whether `row` still matches the identity by C1 or C3 (a check-in's re-evaluation of a watch entry)."""
+    hit = _match(ident, row, now)
+    return bool(hit and hit[0] in ("c1", "c3"))
+
+
+def decide(env, payload, data_dir, now, pointer_record=None):
+    """First match wins: marked; an online address names the session; the pointer this `/clear` consumed was set by a
+    marked session; seat candidacy (a watch); else nothing."""
+    session = payload.get("session_id")
+    if not _valid(session):
+        return Decision("none", "bad session id", [])
+    if is_marked(data_dir, session):
+        return Decision("marked", "marker exists", [])
+    if questioncount.here_records(env, session) is not None:
+        return Decision("named", "an online address names the session", [])
+    if payload.get("source") == "clear" and isinstance(pointer_record, dict) and pointer_record.get("marked") is True:
+        return Decision("pointer", "the consumed pointer was set by a marked session", [])
+    ident = identity(env, payload, sessionstate.load(data_dir, session))
+    origins = candidate(ident, efforts(env), now)
+    if origins:
+        return Decision("watch", "a roster row could be this session's seat", origins)
+    return Decision("none", "plain session", [])
+
+
+# ---- the SessionStart flow -------------------------------------------------------------------------------------
+
+def pointer_text(record):
+    target = record["path"]
+    if os.path.isfile(target):
+        return "Read %s and continue from it. If this session is an orchestrator's seat, run orch-mark first." % target
+    return ("The continuation recorded for this project (%s) no longer exists. Ask your human for the current "
+            "continuation path." % target)
+
+
+def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.default_ps, emit=None):
+    """The one SessionStart hook flow, in stages that each fail alone: (b) on `clear` the resume pointer, (d) print one
+    JSON object (flushed by `emit`) before anything that can be slow, (e) decide, (f) mark or watch and record, (g)
+    prune in a marked or watched session. A stage that would begin more than `ENTRY_DEADLINE` seconds after the hook
+    started is skipped: a hook killed by its timeout loses even output it already printed."""
+    t0 = clock()
+    record = None
+    text = None
+    if payload.get("source") == "clear" and isinstance(payload.get("cwd"), str) and data_dir:
+        try:
+            pointer.sweep_stale(data_dir)
+            path = pointer.find(data_dir, payload["cwd"])
+            record = pointer.read(path)
+            pointer.remove(path)  # an unreadable leftover is dropped too
+            if record is not None:
+                text = pointer_text(record)
+        except Exception:
+            record = None
+    if text and emit:
+        emit({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}})
+    if not data_dir or not isinstance(payload.get("session_id"), str):
+        return
+    session = payload["session_id"]
+    start = payload.get("source") in sessionstate.START_EVENTS or payload.get("source") is None
+    decision = None
+    if clock() - t0 <= ENTRY_DEADLINE:
+        try:
+            decision = decide(env, payload, data_dir, clock(), record)
+        except Exception:
+            decision = None
+    recorded = False
+    if decision is not None and clock() - t0 <= ENTRY_DEADLINE:
+        try:
+            if decision.kind in ("named", "pointer"):
+                activation_mark = mark(data_dir, session)
+                if activation_mark is not None:
+                    decision = Decision("none", activation_mark, [])
+            elif decision.kind == "watch":
+                watch(data_dir, session, decision.origins)
+            elif decision.kind == "marked":
+                touch(data_dir, session)
+            if decision.kind != "none":
+                budget = max(1, min(5, PS_BUDGET - (clock() - t0)))
+                sessionstate.record(data_dir, payload, env, clock(),
+                                    ps=lambda e: ps(e, timeout=budget) if ps is sessionstate.default_ps else ps(e))
+                recorded = True
+        except Exception:
+            pass
+    if not recorded and start and (is_marked(data_dir, session) or is_watched(data_dir, session)):
+        try:  # a wrong `gone` is worse than `unknown`: drop the old process identity without a `ps`
+            sessionstate.drop_process(data_dir, session)
+        except Exception:
+            pass
+    if clock() - t0 <= ENTRY_DEADLINE and (is_marked(data_dir, session) or is_watched(data_dir, session)):
+        try:
+            keep, origin_state = prune_context(env)
+            prune(data_dir, clock(), keep, origin_state)
+        except Exception:
+            pass
