@@ -15,7 +15,9 @@ RAW = re.compile(r"superset\s+(panes|terminals)\s+close|(?:superset\s+)?workspac
 # (path under plugins/, text the line must hold to be allowed)
 ALLOWED = (
     ("orchestrator-paradev/skills/paradev-adapter/SKILL.md", "| Closing with a raw"),
-    ("orchestrator-paradev/skills/paradev-adapter/references/archive.md", "workspaces archive"),
+    ("orchestrator-paradev/skills/paradev-adapter/references/archive.md", "workspaces archive <id> --local --json"),
+    ("orchestrator-paradev/skills/paradev-adapter/references/archive.md",
+     "superset workspaces archive <your workspace id> --local --json"),
 )
 
 
@@ -69,8 +71,9 @@ class RawCloseTextTests(unittest.TestCase):
         arch = "orchestrator-paradev/skills/paradev-adapter/references/archive.md"
         shutil.copy(os.path.join(PLUGINS, arch), os.path.join(tmp, arch))
         with open(os.path.join(tmp, arch), "a", encoding="utf-8") as fh:
-            fh.write("\nsuperset terminals close --terminal x\n")
-        self.assertIn((arch, "superset terminals close --terminal x"), [(r, l) for r, _n, l in raw_lines(tmp)])
+            fh.write("\nsuperset terminals close --terminal x\nsuperset workspaces archive deadbeef --local\n")
+        self.assertEqual([l for r, _n, l in raw_lines(tmp) if r == arch],
+                         ["superset terminals close --terminal x", "superset workspaces archive deadbeef --local"])
 
 
 if __name__ == "__main__":

@@ -178,6 +178,14 @@ class TerminalCloseTests(CloseCase):
         self.assertNotIn(T_SEAT, self.load_state()["terminals"])
         self.assertIn(["terminals", "list", "--workspace", WS_SEAT, "--local", "--json"], self.calls())
 
+    def test_a_terminal_shown_only_by_a_chat_pane_is_closed_by_terminals_close_never_the_chat_pane(self):
+        self.state["panes"] = [{"id": "pane-chat", "terminalId": T_SEAT, "kind": "chat"}]
+        self.save_state()
+        proc = self.close("--workspace", WS_SEAT, "--terminal", T_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        # the terminal is ended first; only the pane its close left dead is cleaned up after
+        self.assertEqual([c[:2] for c in self.mutating()][0], ["terminals", "close"])
+
     def test_the_pane_form_closes_the_pane_and_its_terminal(self):
         proc = self.close("--workspace", WS_SEAT, "--pane", "pane-seat")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

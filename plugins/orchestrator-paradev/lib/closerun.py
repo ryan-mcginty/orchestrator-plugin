@@ -111,8 +111,6 @@ def elsewhere(call, records, tid):
             say("note: " + line)
     if proc.returncode not in (0, 1):
         say("note: could not look for other records folders naming %s (orch-roster find exited %s)" % (tid, proc.returncode))
-    elif proc.returncode == 1 and not (proc.stdout or "").strip():
-        say("note: no records root to look for other folders naming %s" % tid)
     return found
 
 
@@ -140,8 +138,8 @@ def live_workspaces():
 
 def pane_showing(live, tid):
     for pid, pane in live.panes.items():
-        if pane.get("terminalId") == tid:
-            return pid
+        if pane.get("terminalId") == tid and pane.get("kind") != closeguard.CHAT_PANE_KIND:
+            return pid  # a chat pane is never closed: its close may end the chat session
     return None
 
 
