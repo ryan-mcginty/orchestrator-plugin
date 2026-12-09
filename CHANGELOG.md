@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 1.11.0 (2026-12-09)
+
+### Features
+
+- orch-close, the one checked way to close a seat's terminal or archive its workspace ([5a09471](https://github.com/ryan-mcginty/orchestrator-plugin/commit/5a09471247ad493c21973662c32700d7785e5433))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v1.10.0...v1.11.0
+
 ## 1.10.0 (2026-12-09)
 
 ### Features
