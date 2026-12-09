@@ -358,6 +358,47 @@ class RuleTests(DispatcherCase):
         self.assertIn(cont, self.out[0]["hookSpecificOutput"]["additionalContext"])
 
 
+class RearmTests(DispatcherCase):
+    """A compaction ends the hold: the soft record and the notice tiers of a marked session are removed, so the hold
+    is off until the next notice and the notices fire again on the way back up."""
+
+    def seam_files(self, names=("%s.soft", "%s.12", "%s.hard.20", "%s.config.manifest")):
+        directory = os.path.join(self.data, "seam")
+        os.makedirs(directory, exist_ok=True)
+        for name in names:
+            open(os.path.join(directory, name % SID), "w").close()
+        open(os.path.join(directory, "other-session.soft"), "w").close()
+        open(os.path.join(directory, "other-session.12"), "w").close()
+
+    def left(self):
+        return sorted(os.listdir(os.path.join(self.data, "seam")))
+
+    def test_compact_start_clears_soft_record_and_tiers(self):
+        activation.mark(self.data, SID)
+        self.seam_files()
+        self.start(source="compact")
+        self.assertEqual(self.left(), ["%s.config.manifest" % SID, "other-session.12", "other-session.soft"])
+
+    def test_compact_start_leaves_unmarked_tiers(self):
+        self.seam_files()
+        self.start(source="compact")
+        self.assertEqual(len(self.left()), 6)
+
+    def test_other_sources_leave_the_record(self):
+        activation.mark(self.data, SID)
+        self.seam_files()
+        for source in ("startup", "resume", "clear"):
+            self.start(source=source)
+        self.assertEqual(len(self.left()), 6)
+
+    def test_compact_start_clears_the_record_when_the_deadline_skips_the_rest(self):
+        activation.mark(self.data, SID)
+        self.seam_files()
+        ticks = iter([0] + [activation.ENTRY_DEADLINE + 1] * 50)
+        self.start(source="compact", clock=lambda: next(ticks))
+        self.assertNotIn("%s.soft" % SID, self.left())
+
+
 class CandidacyTests(DispatcherCase):
     def watched_paths(self, sid=SID):
         return sorted(os.path.basename(o.path) for o in activation.watched(self.data, sid))
@@ -598,7 +639,7 @@ class SubprocessTests(DispatcherCase):
         sys.path.insert(0, HERE)
         import test_manifests
         return [(k, h) for k, hooks in test_manifests.EXPECTED_ENTRIES.items() if k[0] == "orchestrator"
-                for h in hooks if h["command"] == "sh"]
+                for h in hooks if h["command"] == "sh" and h["args"][-1] != "block"]  # block runs no script
 
     def entry_runs(self, hook, sid, extra_env=None):
         """True when the entry's gate starts python: a planted script stands in for the real one."""

@@ -37,6 +37,12 @@
       "title": "Context-seam warning in every session",
       "description": "Off: the warning shows only in orchestrator and seat sessions.",
       "default": false
+    },
+    "autocompact_hold": {
+      "type": "boolean",
+      "title": "Hold auto-compaction in orchestrator and seat sessions",
+      "description": "On: an orchestrator or seat session is not auto-compacted once its soft context-seam notice has fired; at its window it stops with \"Prompt is too long\" instead. Off: Claude Code's auto-compact applies everywhere. Manual /compact is never held.",
+      "default": true
     }
   }
 }

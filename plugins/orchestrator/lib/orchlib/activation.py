@@ -94,6 +94,31 @@ def touch(data_dir, session, now=None):
         pass
 
 
+# ---- the auto-compact hold's record ------------------------------------------------------------------------------
+
+def rearm_seam(data_dir, session):
+    """After a compaction, forget that the seam notices fired: remove the session's soft record (`hooks/gate.sh block`
+    holds only while it exists) and its soft and hard tier markers, so the notices speak again on the way back up.
+    The session's `config` markers stay. Only the marked session's files go; another session's are never matched."""
+    directory = os.path.join(data_dir, SEAM)
+    if not _valid(session):
+        return
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return
+    for name in names:
+        rest = name[len(session) + 1:] if name.startswith(session + ".") else None
+        if rest is None:
+            continue
+        tier = rest[len("hard."):] if rest.startswith("hard.") else rest
+        if rest == "soft" or tier.isdigit():
+            try:
+                os.remove(os.path.join(directory, name))
+            except OSError:
+                pass
+
+
 # ---- the watch -------------------------------------------------------------------------------------------------
 
 def _watch_dir(data_dir, session):
@@ -499,6 +524,12 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
     if not data_dir or not isinstance(payload.get("session_id"), str):
         return
     session = payload["session_id"]
+    if payload.get("source") == "compact":
+        try:
+            if is_marked(data_dir, session):
+                rearm_seam(data_dir, session)
+        except Exception:
+            pass
     start = payload.get("source") in sessionstate.START_EVENTS or payload.get("source") is None
     decision = None
     if clock() - t0 <= ENTRY_DEADLINE:

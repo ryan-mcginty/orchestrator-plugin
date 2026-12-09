@@ -127,6 +127,11 @@ def emit(event, message, system_message=None):
 
 
 def compaction_sentence(state):
+    if state == "held":
+        return (
+            "Auto-compact is now held off in this session by the orchestrator plugin: at the window this session will "
+            "stop with \"Prompt is too long\" instead of being summarised, so write your continuation now."
+        )
     if state is False:
         return (
             "Auto-compact is off, so there is no safety net: reaching the window ends the session's usable "
@@ -138,6 +143,21 @@ def compaction_sentence(state):
             "validated continuation keeps what a summary would drop."
         )
     return "Whether auto-compact is on could not be determined here, so treat the window as a hard limit."
+
+
+HELD_SUFFIX = "; auto-compaction is now held off in this session (it will end at the window instead of summarising)"
+
+
+def hold_applies(env, data_dir, session, manifest, state):
+    """The hold is on for this session: it is marked (an unmarked `seam_all_sessions` session is never held), the
+    option is not off, and the setting itself is not already off."""
+    if not data_dir or state is False or not config.autocompact_hold(env, manifest):
+        return False
+    try:
+        from orchlib import activation  # only a notice that is about to be printed pays for this import
+        return activation.is_marked(data_dir, session)
+    except Exception:
+        return False
 
 
 def main():
@@ -203,6 +223,12 @@ def main():
     if not claim_marker(state_dir, "%s.%s%d" % (session_id, "hard." if is_hard else "", tier)):
         return 0
 
+    state = config.autocompact_enabled(env, cwd=cwd)
+    held = hold_applies(env, data_dir, payload.get("session_id"), manifest, state)
+    # The first soft or hard notice of a held session claims the soft record `gate.sh block` waits for, so the hold
+    # engages only after the session has been told. A compaction removes the record again (activation.session_start).
+    claimed = held and claim_marker(state_dir, "%s.soft" % session_id)
+
     if is_hard:
         message = (
             "[context-seam:hard] HARD STOP. This session is at ~{t:,} input tokens (hard threshold {h:,}).\n"
@@ -218,7 +244,6 @@ def main():
             "re-seats itself; then let it."
         ).format(t=tokens, h=hard)
     else:
-        state = config.autocompact_enabled(env, cwd=cwd)
         message = (
             "[context-seam] This session is at ~{t:,} input tokens (warn threshold {s:,}). {c}\n"
             "At the next natural boundary (a commit landed, a gate result on disk, a subagent report in hand), and "
@@ -231,7 +256,7 @@ def main():
             "when the continuation is validated. A continuation is due even if the work is finished. Do not start a new "
             "workstream at this size. At {h:,} this becomes a hard stop. The context-continuation skill holds the "
             "procedure: invoke it now."
-        ).format(t=tokens, s=soft, c=compaction_sentence(state), h=hard)
+        ).format(t=tokens, s=soft, c=compaction_sentence("held" if held else state), h=hard)
         try:  # imported here so an older lib/ beside a newer hook still prints the notice
             from orchlib import seamhint
             hint = seamhint.reseat_self_hint(env)
@@ -244,6 +269,10 @@ def main():
             "continuation file, then /clear once you have validated it, unless this is an orchestrator that re-seats itself; "
             "then let it."
         ).format(t=tokens, s=soft, h=hard)
+    if claimed:
+        system_message += HELD_SUFFIX
+        if is_hard:
+            message += "\n" + compaction_sentence("held")
     emit(event, message, system_message)
     return 0
 
