@@ -104,6 +104,13 @@ chmod +x "$TMP/psbin/ps"
 mkdir -p "$TMP/proc"
 cat > "$TMP/psbin/lsof" <<LSOFEOF
 #!/bin/sh
+case "\$*" in
+    *-iTCP:*) [ -e "$TMP/lsof-fail" ] && exit 2
+        p=\$(printf '%s' "\$*" | sed -n 's/.*-iTCP:\([0-9]*\).*/\1/p')
+        out=\$(awk -v p="\$p" '\$1 == p { print "p" \$2 }' "$TMP/lsof-ports" 2>/dev/null)
+        [ -n "\$out" ] && { echo "\$out"; exit 0; }
+        exit 1 ;;
+esac
 [ -s "$TMP/lsof-out" ] && exec cat "$TMP/lsof-out"
 exit 1
 LSOFEOF
@@ -509,6 +516,157 @@ else
     skip "a live holder's cwd: neither /proc nor lsof on this machine"
 fi
 stop_fake "$LAST"
+
+# --- --port: a lane is busy while a process listens on one of its TCP ports ---------------------------------------
+# The probe is `lsof` (absent on the Linux CI image), so these cases use the fake lsof in $TMP/psbin: it reads
+# $TMP/lsof-ports ("<port> <pid>" lines), fails when $TMP/lsof-fail exists, and reads the fake ps table for the argv.
+portlane() { ORCH_LANE_TEST_PROC="$TMP/proc" PATH="$TMP/psbin:$PATH" sh "$LANE" "$@"; }
+listen() { : > "$TMP/lsof-ports"; for l in "$@"; do echo "$l" >> "$TMP/lsof-ports"; done; }
+rm -f "$TMP/lsof-out" "$TMP/lsof-fail"
+mkdir -p "$TMP/proc/9101"
+ln -s /w/port-tree "$TMP/proc/9101/cwd"
+nx "9001 1 /bin/zsh -l" "9101 1 /usr/bin/devsrv --listen 5555"
+listen
+portlane busy --port 5555 >/dev/null 2>&1
+expect "--port: no listener reads free" 1 $?
+listen "5555 9101"
+OUT=$(portlane busy --port 5555 2>&1); RC=$?
+expect "--port: a listener on the port reads busy (positive control)" 0 "$RC"
+contains "--port: busy names the listener's pid and argv" "$OUT" "9101 /usr/bin/devsrv --listen 5555"
+contains "--port: busy names the port on the holder line" "$OUT" "listening on port 5555"
+contains "--port: busy names the listener's cwd" "$OUT" "cwd /w/port-tree"
+portlane busy --port 5554 --port 5555 >/dev/null 2>&1
+expect "--port is repeatable: the second port is probed" 0 $?
+portlane busy --port 5554 >/dev/null 2>&1
+expect "--port: a listener on another port does not hold this lane" 1 $?
+portlane busy --port 5554 --match nothingnamedthis >/dev/null 2>&1
+expect "--port with --match: neither holds, free" 1 $?
+nx "9001 1 /bin/zsh -l" "9101 1 /usr/bin/devsrv --listen 5555" "9102 1 /usr/bin/lanefake -x"
+listen
+portlane busy --port 5555 --match lanefake >/dev/null 2>&1
+expect "--port with --match: the matched process alone holds the lane" 0 $?
+listen "5555 9101"
+portlane busy --port 5555 --match nothingnamedthis >/dev/null 2>&1
+expect "--port with --match: the listener alone holds the lane" 0 $?
+nx "9001 1 /bin/zsh -l" "9101 1 /usr/bin/devsrv --listen 5555"
+# excludes read a listener's argv too
+for ex in "--exclude devsrv" "--exclude-word 5555" "--exclude-regex dev.rv"; do
+    # shellcheck disable=SC2086 # the option and its value are two words on purpose
+    portlane busy --port 5555 $ex >/dev/null 2>&1
+    expect "--port: $ex hides the listener" 1 $?
+done
+OUT=$(portlane busy --port 5555 --exclude other 2>&1)
+contains "--port: an exclude that does not match leaves the listener" "$OUT" "9101 "
+# a listener that is the caller or an ancestor of it is never a holder (real ps: the fake lsof names the fake shell)
+ln -s "$(command -v sh)" "$FAKES/laneanc"
+mkdir -p "$TMP/ancbin"
+cat > "$TMP/ancbin/lsof" <<ANCEOF
+#!/bin/sh
+case "\$*" in *-iTCP:*) echo "p\$LISTENER_PID"; exit 0 ;; esac
+exit 1
+ANCEOF
+chmod +x "$TMP/ancbin/lsof"
+LISTENER_PID=$$ PATH="$TMP/ancbin:$PATH" sh "$LANE" busy --port 5555 >/dev/null 2>&1
+expect "--port: a listener that is the caller's own shell chain (this suite) is skipped" 1 $?
+"$FAKES/laneanc" -c 'LISTENER_PID=$$ PATH="'"$TMP"'/ancbin:$PATH" sh "'"$LANE"'" busy --port 5555' >/dev/null 2>&1
+expect "--port: a listener that is the parent shell is skipped" 1 $?
+start_fake lanefake 30
+LISTENER_PID=$LAST PATH="$TMP/ancbin:$PATH" sh "$LANE" busy --port 5555 >/dev/null 2>&1
+expect "control: a listener that is not an ancestor is busy" 0 $?
+stop_fake "$LAST"
+# fail closed: a probe that fails reads busy, with one note
+listen "5555 9101"
+: > "$TMP/lsof-fail"
+OUT=$(portlane busy --port 5556 2>&1); RC=$?
+expect "--port: a failing lsof reads busy" 0 "$RC"
+contains "--port: a failing lsof says so" "$OUT" "port check failed"
+OUT=$(portlane wait --port 5556 --timeout 1 2>&1); RC=$?
+expect "--port: a failing lsof: wait does not read free" 124 "$RC"
+expect "--port: a failing lsof: wait says so once" 1 "$(printf '%s\n' "$OUT" | grep -c 'port check failed')"
+OUT=$(portlane run lane-port-f --port 5556 --timeout 1 -- echo STARTED 2>&1); RC=$?
+expect "--port: a failing lsof: run does not start" 124 "$RC"
+lacks "--port: a failing lsof: the command did not run" "$OUT" "STARTED"
+rm -f "$TMP/lsof-fail"
+mkdir -p "$TMP/nolsof"
+for t in sh ps awk sed od tr date sleep ls mkdir mv rm rmdir kill cat id head readlink true grep chmod; do
+    p=$(command -v "$t") && [ -x "$p" ] && ln -sf "$p" "$TMP/nolsof/$t"
+done
+cp "$TMP/psbin/ps" "$TMP/nolsof/ps"
+OUT=$(PATH="$TMP/nolsof" "$TMP/nolsof/sh" "$LANE" busy --port 5556 2>&1); RC=$?
+expect "--port: no lsof reads busy" 0 "$RC"
+contains "--port: no lsof says so" "$OUT" "port check failed"
+OUT=$(PATH="$TMP/nolsof" "$TMP/nolsof/sh" "$LANE" busy --match lanefake 2>&1); RC=$?
+expect "control: without --port a missing lsof changes nothing" 1 "$RC"
+# wait and run on a held port
+listen "5555 9101"
+portlane wait --port 5555 --timeout 1 >/dev/null 2>&1
+expect "--port: wait times out on a held port" 124 $?
+OUT=$(portlane wait --port 5555 --timeout 1 2>&1)
+contains "--port: wait names the listener" "$OUT" "9101 /usr/bin/devsrv"
+( sleep 1; : > "$TMP/lsof-ports" ) &
+T0=$(date +%s)
+portlane wait --port 5555 --timeout 20 >/dev/null 2>&1
+RC=$?
+T1=$(date +%s)
+expect "--port: wait returns once the listener goes" 0 "$RC"
+CASES=$((CASES + 1)); [ $((T1 - T0)) -ge 1 ] || fail "--port: wait returned while the port was held"
+listen "5555 9101"
+OUT=$(portlane run lane-port --port 5555 --timeout 1 -- echo STARTED 2>&1); RC=$?
+expect "--port: run does not start while the port is held" 124 "$RC"
+lacks "--port: run's command did not run" "$OUT" "STARTED"
+( sleep 1; : > "$TMP/lsof-ports" ) &
+OUT=$(portlane run lane-port --port 5555 --timeout 20 -- echo STARTED 2>&1); RC=$?
+expect "--port: run starts once the listener goes" 0 "$RC"
+contains "--port: run ran its command" "$OUT" "STARTED"
+# --slots: a listener is one job, unless it is also a matched process
+nx "9001 1 /bin/zsh -l" "9101 1 /usr/bin/devsrv --listen 5555" "9102 1 /usr/bin/lanefake -x"
+listen "5555 9101"
+OUT=$(portlane busy --port 5555 --match lanefake --slots 2 2>&1); RC=$?
+expect "--port --slots 2: a matched process and a listener are two jobs" 0 "$RC"
+contains "--port --slots 2: the count" "$OUT" "slots: 2 of 2 in use"
+listen "5555 9102"
+OUT=$(portlane busy --port 5555 --match lanefake --slots 2 2>&1); RC=$?
+expect "--port --slots 2: a listener that is the matched process is one job" 1 "$RC"
+contains "--port --slots 2: no double count" "$OUT" "slots: 1 of 2 in use"
+listen "5555 9101"
+portlane busy --port 5555 --slots 2 >/dev/null 2>&1
+expect "--port --slots 2: a port-only lane with one listener has a free slot" 1 $?
+# usage errors
+for bad in 0 70000 65536 x -1 "" 5555x; do
+    portlane busy --port "$bad" >/dev/null 2>&1
+    expect "--port '$bad' is a usage error" 2 $?
+done
+portlane busy --port >/dev/null 2>&1
+expect "--port needs a value" 2 $?
+portlane busy --port 65535 >/dev/null 2>&1
+expect "--port 65535 is accepted" 1 $?
+portlane busy --port 1 >/dev/null 2>&1
+expect "--port 1 is accepted" 1 $?
+portlane busy --port 00080 >/dev/null 2>&1
+expect "--port 00080 reads as 80" 1 $?
+HELP=$(sh "$LANE" --help 2>&1 | tr '\n' ' ' | tr -s ' ')
+contains "orch-lane help: --port" "$HELP" "--port <n>"
+contains "orch-lane help: --port needs lsof" "$HELP" "needs lsof"
+rm -f "$TMP/lsof-ports"
+# a live listener (macOS, or Linux with lsof and python3): started and stopped by its own pid
+if command -v lsof >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+    LP=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    mkdir -p "$TMP/livecwd"
+    ( cd "$TMP/livecwd" && exec python3 -m http.server "$LP" --bind 127.0.0.1 ) >/dev/null 2>&1 &
+    LIVE=$!
+    PIDS="$PIDS $LIVE"
+    n=0; while [ "$n" -lt 50 ] && ! lsof -nP -iTCP:"$LP" -sTCP:LISTEN >/dev/null 2>&1; do sleep 0.1; n=$((n + 1)); done
+    OUT=$(sh "$LANE" busy --port "$LP" 2>&1); RC=$?
+    expect "--port live: a real listener reads busy" 0 "$RC"
+    contains "--port live: names the listener's pid" "$OUT" "$LIVE "
+    contains "--port live: names the port" "$OUT" "port $LP"
+    kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
+    sleep 0.3
+    sh "$LANE" busy --port "$LP" >/dev/null 2>&1
+    expect "--port live: free once the listener is gone" 1 $?
+else
+    skip "--port live listener: needs lsof and python3"
+fi
 
 # --- the nx lane on a real node process (skipped without node) ---------------------------------------------------
 if command -v node >/dev/null 2>&1; then

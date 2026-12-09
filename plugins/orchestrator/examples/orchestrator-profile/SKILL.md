@@ -141,6 +141,8 @@ These resources are machine-wide, so every worktree shares them. Each is a lane:
 `orch-lane run` of the same lane, but not behind a process started outside it. To hold the lane against any process
 of a tool, add `--match <executable name>` (and `--match-regex` to narrow it). Give each row above its matcher if
 the resource is shared with processes that don't go through `orch-lane`.
+For a lane that is a port, add `--port <n>` (repeatable; needs `lsof`): the lane then reads busy while any process listens
+on that port, even one started outside `orch-lane`, and `busy` names it with its cwd.
 
 The workspace backend's project config (`.workspace/config.json`) copies `.env.local` files and runs `npm install` on
 every create; its run command is empty.
