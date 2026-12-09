@@ -639,6 +639,23 @@ listen "5555 9102"
 OUT=$(portlane busy --port 5555 --match lanefake --slots 2 2>&1); RC=$?
 expect "--port --slots 2: a listener that is the matched process is one job" 1 "$RC"
 contains "--port --slots 2: no double count" "$OUT" "slots: 1 of 2 in use"
+# a listener whose ancestor is a matched process is that job, not a new one (a launcher and the child it starts)
+nx "9001 1 /bin/zsh -l" "9102 1 /usr/bin/lanefake serve" "9103 9102 /usr/bin/devsrv --listen 5555" "9104 1 /usr/bin/devsrv --listen 5556"
+listen "5555 9103"
+OUT=$(portlane busy --port 5555 --match lanefake --slots 2 2>&1); RC=$?
+expect "--port --slots 2: a listener child of a matched launcher is one job with it" 1 "$RC"
+contains "--port --slots 2: the child is one job with its launcher" "$OUT" "slots: 1 of 2 in use"
+listen "5555 9103" "5556 9104"
+OUT=$(portlane busy --port 5555 --port 5556 --match lanefake --slots 2 2>&1); RC=$?
+expect "--port --slots 2: an unrelated listener is a second job" 0 "$RC"
+contains "--port --slots 2: the count with an unrelated listener" "$OUT" "slots: 2 of 2 in use"
+# a listener whose ancestor is another listener is the same job
+nx "9001 1 /bin/zsh -l" "9105 1 /usr/bin/devsrv --master" "9106 9105 /usr/bin/devsrv --worker"
+listen "5555 9105" "5555 9106"
+OUT=$(portlane busy --port 5555 --slots 2 2>&1); RC=$?
+expect "--port --slots 2: a worker listening beside its listening master is one job" 1 "$RC"
+contains "--port --slots 2: master and worker are one job" "$OUT" "slots: 1 of 2 in use"
+nx "9001 1 /bin/zsh -l" "9101 1 /usr/bin/devsrv --listen 5555"
 listen "5555 9101"
 portlane busy --port 5555 --slots 2 >/dev/null 2>&1
 expect "--port --slots 2: a port-only lane with one listener has a free slot" 1 $?

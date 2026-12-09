@@ -39,8 +39,8 @@
 # --slots <n>         how many jobs the lane holds at once: a whole number from 1 to 64, default 1 (anything else is a
 #                     usage error). The lane reads busy at <n> JOBS, and a job is a matched process with no matched
 #                     ancestor, so a launcher and the child it starts are one job. A listener on a --port is one more
-#                     job, unless it is a matched process already. If the ancestry can't be read the
-#                     lane reads busier, never freer. `run` takes any free one of <n> slot locks (see below). With
+#                     job, unless it, or an ancestor of it, is a matched process or another listener. If the ancestry
+#                     can't be read the lane reads busier, never freer. `run` takes any free one of <n> slot locks (see below). With
 #                     <n> above 1, `busy` also prints `slots: <jobs> of <n> in use` after the holders, busy or free.
 # It never matches itself, any of its ancestors (the parent shell, and so on), or grep, ugrep and rg. When `busy`
 # names a holder that is not really the lane's user, add an --exclude for it rather than waiting on it.
@@ -49,10 +49,9 @@
 #  - The lane's own lock is the guarantee between lane runs: while one run holds it, the next run waits.
 #  - Seeing processes started outside the lane (--match) is best-effort, read from `ps`; --port reads lsof.
 #  - A node process that renames its title (process.title) is not seen.
-#  - --port: lsof has no time bound here, so a hung mount can stall it past --timeout. Every listener pid is a job of
-#    its own under --slots, even one a matched launcher started, so such a lane reads fuller, never freer. A server
-#    started by an outer `run` of the same lane holds it against a nested `run` that has a --port. A listener of
-#    another user is not seen without root.
+#  - --port: lsof has no time bound here, so a hung mount can stall it past --timeout. A server started by an outer
+#    `run` of the same lane holds it against a nested `run` that has a --port. A listener of another user is not seen
+#    without root.
 #  - A lock directory shared across users (uids) is not supported: keep ORCH_LANE_DIR per user, as the default is.
 #  - The lane tracks the command's pid, not its process tree. A grandchild of a killed command can outlive the lock,
 #    so a second run can overlap it.
@@ -209,7 +208,7 @@ scan() {
     { ps -ww -A -o pid=,comm= || echo "--orch-lane-ps-failed--"; echo "--orch-lane-argv--"
         ps -ww -A -o pid=,ppid=,args= || echo "--orch-lane-ps-failed--"; } |
         LC_ALL=C LANE_MATCH=$MATCH LANE_EXCLUDES=$EXCLUDES LANE_WORDS=$WORDS LANE_REGEXES=$REGEXES \
-        LANE_POSITIVES=$POSITIVES LANE_HAVE_POSITIVE=${HAVE_POSITIVE:-} LANE_SELF=$$ LANE_SLOTS=$SLOTS LANE_LISTENERS=$1 awk '
+        LANE_POSITIVES=$POSITIVES LANE_HAVE_POSITIVE=${HAVE_POSITIVE:-} LANE_SELF=$$ LANE_SLOTS=$SLOTS LANE_LISTENERS=$1 LANE_MATCHED=${MATCHED_PIDS:-} awk '
         function base(s) { sub(/.*\//, "", s); return s }
         # a word edge: the end of the argv, a space, a tab or a `:`. Compared as strings, never by regex: substr can cut
         # a multibyte character, and a regex match on the piece aborts the macOS awk.
@@ -275,7 +274,25 @@ scan() {
                 else print id, argv[id]
                 found = 1; hit_ids[++nh] = id; is_hit[id] = 1
             }
-            if (listening) exit found ? 0 : 1
+            if (listening) {
+                # a listener is a job of its own unless it, or an ancestor of it, is a matched process or another
+                # listener: a launcher and the child it starts are one job. A last line `#listenjobs <n>` says how many.
+                nm = split(ENVIRON["LANE_MATCHED"], mp, "\n")
+                for (k = 1; k <= nm; k++) if (mp[k] != "") is_m[mp[k]] = 1
+                lj = 0
+                for (i = 1; i <= nh; i++) {
+                    job = !(hit_ids[i] in is_m)
+                    p = par[hit_ids[i]]
+                    for (steps = 0; job && p != "" && p + 0 > 1 && steps <= n; steps++) {
+                        if ((p in is_m) || (p in is_hit)) job = 0
+                        if (!(p in par)) break
+                        p = par[p]
+                    }
+                    lj += job
+                }
+                print "#listenjobs " lj
+                exit found ? 0 : 1
+            }
             slots = ENVIRON["LANE_SLOTS"] + 0
             if (slots == 1) exit found ? 0 : 1
             jobs = 0
@@ -330,10 +347,12 @@ probe() {
     pm=$(matches)
     prc=$?
     [ "$prc" -le 1 ] || return "$prc"
-    pl=$(listeners)
+    seen=$(printf '%s\n' "$pm" | awk '$1 ~ /^[0-9]+$/ { print $1 }')
+    pl=$(MATCHED_PIDS=$seen listeners)
     plrc=$?
     [ "$plrc" -le 1 ] || return "$plrc"
-    seen=$(printf '%s\n' "$pm" | awk '$1 ~ /^[0-9]+$/ { print $1 }')
+    lj=$(printf '%s\n' "$pl" | sed -n 's/^#listenjobs //p')
+    pl=$(printf '%s\n' "$pl" | sed '/^#listenjobs /d')
     pl=$(printf '%s\n' "$pl" | LANE_SEEN=$seen awk 'BEGIN { n = split(ENVIRON["LANE_SEEN"], a, "\n"); for (i = 1; i <= n; i++) s[a[i]] = 1 } NF && !($1 in s)')
     if [ "$SLOTS" -gt 1 ]; then
         mj=$(printf '%s\n' "$pm" | sed -n 's/^#jobs //p')
@@ -341,7 +360,9 @@ probe() {
     else
         mj=0; [ "$prc" = 0 ] && mj=1
     fi
-    nl=0; [ -z "$pl" ] || nl=$(printf '%s\n' "$pl" | grep -c .)
+    # at --slots 1 any listener holds the lane; above, only the listeners that start a job count
+    nl=0; [ -z "$pl" ] || nl=${lj:-1}
+    [ -n "$pl" ] || nl=0
     jobs=$((${mj:-0} + nl))
     { [ -z "$pm" ] || printf '%s\n' "$pm"; [ -z "$pl" ] || printf '%s\n' "$pl"; }
     [ "$SLOTS" -le 1 ] || echo "#jobs $jobs"
