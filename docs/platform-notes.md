@@ -234,6 +234,20 @@ Probed with scratch workspaces and sessions (Claude Code 2.1.327, superset CLI 2
   model list. Unprobed: whether the launcher's match is case-sensitive, other agent presets (`orch-reseat` checks
   `claude` only; any other agent is "cannot check"), and the message under a CLI version that words it differently
   (the check then fails closed). A provider-prefixed id (`<prefix>.<vendor>.<name>`) is refused locally, with no call.
+- Probed on CLI 2.0.15 and Claude Code 2.1.339 (two scratch sessions in one workspace, 103 `terminals read`s over
+  about 7 minutes each, 2026-12-08):
+  - A message sent while a turn runs is drawn above the input box as `❯ <message>` with `⎿  Queued · ctrl+x ctrl+s to
+    send now` under it, the prompt row reads `Press up to edit queued messages`, and the footer says `esc to interrupt`
+    (`tests/fixtures/screens/queued-message-real.txt`). It is drawn only while a turn runs: when the turn ended, the
+    message was submitted and its answer drawn.
+  - Every read kept the input box's two rules: 57 of a terminal no pane showed and 46 of one shown in a background tab.
+  - `panes new-tab` gave the pane an `agent` of `{"id": "claude", "state": "starting"}` at once, before the banner; it
+    then read `working` and `idle` with the turn. `agents create` opened no tab by itself in either run.
+  - No recap block and no suggested prompt were drawn in 5 to 6 idle minutes after a turn (the prompt row stayed one
+    no-break space). A 2-second turn still drew its `✻ <word> for 2s · done <time>` line.
+  - A submitted prompt is drawn above the input box with the same `❯ ` its row had.
+  - The harness refused a foreground `sleep 60` and the session ran it as a background shell instead: its turn ended at
+    once with `· 1 shell still running` on the done line and `1 shell · ↓ to manage` in the footer.
 - Not probed: whether `CLAUDE_PLUGIN_OPTION_*` reaches a plugin's `bin/` command run by the Bash tool (the docs say the
   `CLAUDE_PLUGIN_*` variables don't), so `orch-reseat` falls back to its manifest default and takes `--bound-minutes`.
 

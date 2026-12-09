@@ -42,7 +42,7 @@ it. Read every file the row names.
 | Operation | Read before any command of it | When |
 | --- | --- | --- |
 | Create a seat's workspace, make its session visible | `references/create.md` and `references/reseat.md` (a create's read-back step runs on every create) | A new slice needs a workspace; a session launched from the CLI shows in no pane |
-| Re-seat a seat | `references/reseat.md`, plus `references/create.md` for the new workspace | The replacement protocol in `orchestrator` says a seat is replaced |
+| Re-seat a seat | `references/seat-reseat.md` (the `orch-seat-reseat` command); `references/reseat.md` only when the command is not on PATH or exited 4 to 7, plus `references/create.md` for a new workspace | The replacement protocol in `orchestrator` says a seat is replaced |
 | Reconcile after a restart | `references/reconcile.md`, plus `references/reseat.md` | The app or Paradev restarted or updated; a re-seat left a second tab |
 | Archive a workspace | `references/archive.md` | The close-out conditions in `orchestrator` § *One workspace per slice* hold |
 | Close out the effort | `references/archive.md` (§ Closing out the effort) | The core's effort close-out reaches its archive steps |
@@ -75,6 +75,7 @@ even when it looks idle.
 | Mark your row while questions are open | `orch-workspace-mark --dir <records> --token <yours>` (by hand at boot, after a name or tag fix, or when a hook printed that it failed; the hooks run it otherwise) | `references/mark.md` |
 | Find an existing workspace | `superset workspaces list --local --tag <domain>` | `references/create.md` |
 | Create | `superset workspaces create --local --project <p> --name <domain>-<slice> --branch <b> --skip-branch-prefix --tag <domain> --agent <preset> --model <id> --prompt "Read <path> and follow it."` | `references/create.md`, `references/reseat.md` |
+| Re-seat a seat | `orch-seat-reseat --dir <records> --seat <name> --model <id> --continuation <path> --token <yours> --no-seat-work` | `references/seat-reseat.md` |
 | New session in a workspace | `superset agents create --workspace <id> --local --agent <preset> --model <id> --prompt "Read <path> and follow it."` | `references/reseat.md` |
 | Read a screen | `superset terminals read --workspace <id> --local --terminal <tid>` (the `text` field) | `references/reseat.md` (step 1 says what a screen is evidence for) |
 | Wait for the banner | `superset terminals wait --workspace <id> --local --terminal <tid> --match 'Claude Code v[0-9]' --timeout 120` | `references/reseat.md` |
@@ -91,6 +92,7 @@ even when it looks idle.
 | Re-seating on the agent-state field alone | Read the screen for an empty prompt or a queued line, and decide prompt text from the turn |
 | Clearing the prompt box so the read passes | Hold and tell your partner; the clear destroys their draft |
 | Closing the predecessor before the read-back | Close it after a good read-back; until then it is your fallback |
+| Running the five steps by hand when `orch-seat-reseat` is on PATH | Run the command: it holds the gate, the read-back, the close and the row in one process. The by-hand steps are for an install without it, or to finish after exit 4 to 7 |
 | Messaging a seat by terminal id | Once a seat's name and ref are on the roster, message it by `<name> [<ref>]`: a terminal id names a pane a re-seat or restart reuses, so the message lands in the wrong session or none. The one send by terminal id is the create's prompt-landing step (`references/create.md`), before any name exists |
 | Predicting a successor's name (`-02`) | Names carry a random suffix; take it from the session's own `ListAgents` line |
 | Switching a seat's model with `/model` | A fresh session with `--model` |

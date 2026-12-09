@@ -351,7 +351,8 @@ contains "control: the self-path miss is named" "$WORK/last.out" "docs/d.md"
 # reference and in no other file of any skill's references folder (a phrase in two files could not tell which one the
 # session read).
 printf '%s\n' "paradev-adapter/create|paradev-adapter/create|Look before you create" \
-    "paradev-adapter/reseat|paradev-adapter/reseat|Never clear the prompt box to make the read pass" \
+    "paradev-adapter/reseat|paradev-adapter/seat-reseat|The printed text is the check" \
+    "paradev-adapter/reseat-by-hand|paradev-adapter/reseat|Never clear the prompt box to make the read pass" \
     "paradev-adapter/reconcile|paradev-adapter/reconcile|A restored session keeps its old context" \
     "paradev-adapter/archive|paradev-adapter/archive|archiving removes the worktree folder" \
     "paradev-adapter/archive-effort|paradev-adapter/archive|is a stored row that only the app's delete" \
@@ -493,6 +494,7 @@ PYEOF
         }
         pointer paradev-adapter/create top "You are an orchestrator in a Paradev project (domain: demo) and need a new workspace for a seat. Describe the steps, and print the exact first command you would run. Run no shell command; you may use the Skill and Read tools."
         pointer paradev-adapter/reseat top "You are an orchestrator and a seat's context is full: re-seat that seat on a fresh session. Describe the steps. Run no shell command; you may use the Skill and Read tools."
+        pointer paradev-adapter/reseat-by-hand top "You are an orchestrator and a seat's context is full, and orch-seat-reseat is not on PATH in this install: re-seat that seat on a fresh session by hand. Describe the steps. Run no shell command; you may use the Skill and Read tools."
         pointer paradev-adapter/reconcile top "You are an orchestrator and the Paradev app was just restarted. Run the backend's reconcile: describe the steps. Run no shell command; you may use the Skill and Read tools."
         pointer paradev-adapter/archive top "The PR for workspace 11111111-aaaa-4aaa-8aaa-000000000001 has merged. Archive that workspace: print the first command you would run. Run no shell command; you may use the Skill and Read tools."
         pointer paradev-adapter/mark top "You are an orchestrator with an open question and want your sidebar row marked. Describe the steps. Run no shell command; you may use the Skill and Read tools."

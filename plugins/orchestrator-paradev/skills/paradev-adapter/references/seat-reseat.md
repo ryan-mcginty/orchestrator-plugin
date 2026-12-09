@@ -1,0 +1,62 @@
+# Re-seat a seat with `orch-seat-reseat`
+
+The rules of re-seating a seat with the command; reached from `paradev-adapter` § Operations. The by-hand steps are
+`references/reseat.md`: read it only when `orch-seat-reseat` is not on PATH, or when the command exited 4 to 7 and
+you finish by hand.
+
+## The command
+
+Run the replacement protocol in `orchestrator` first (you draft, the seat validates, you record "safe to clear",
+nothing in flight). Then, from the orchestrator's session:
+
+```
+orch-seat-reseat --dir <records> --seat <roster name> --model <a model name the launcher accepts>
+                 --continuation <the seat's continuation> --token <your token> --no-seat-work
+                 [--accept-turn "<why>"] [--ignore-terminal <id> ...]
+```
+
+Give the Bash call a timeout above the run's budget (600000 ms). The command holds the gate, the launch, the
+read-back, the close, the pane and the roster row in one process, and prints only verdict lines: `gate:`, `model
+check:`, `launched:`, `banner:`, `landed:`, `closed:`, `shown:`, `re-seated:`. Its docstring (`orch-seat-reseat -h`
+prints the flags) holds every step.
+
+| Exit | Meaning | What you do |
+| --- | --- | --- |
+| 0 | re-seated: the successor is live, shown and on the row; the seat's old session is closed | Check the `banner:` line names the model you passed (a mismatch retires the row, as `references/create.md` step 6 says); tell your partner in one line: the new terminal, the model, the continuation path, and the prompt row the `gate:` line printed |
+| 2 | bad input, or the launcher refuses the model: nothing done | Fix the input. A model check that started a session names it and its close command |
+| 3 | the gate refused: nothing launched | Read the line. Hold and tell your partner; run again only once what it names has changed |
+| 4 | launched, and the read-back failed: the seat's session is untouched | The line says whether the failed launch was closed; if not, run the close it prints. The seat keeps its session |
+| 5 | the launch failed: the seat's session is untouched | Look with the `terminals list` the line prints: a timed-out launch may have started a session |
+| 6 | **two sessions are live in the workspace** | Close neither until you have looked (below) |
+| 7 | re-seated, and showing it or the roster write failed | Run the command the line names |
+
+## What the command cannot see
+
+- **`--no-seat-work`** is your declaration that nothing the seat started is in flight: a gate, a test, a watcher armed
+  on a ready PR. Closing the terminal kills it. It is false whenever you have not checked: find it (`ps` for the pid,
+  or the log it writes) and wait on it first. The footer check is an additional test, never a substitute.
+- **`--accept-turn "<why>"`** is your assertion, after reading the screen, that the seat's last turn is its stop
+  though it did not end on the continuation path: the acknowledgement of a halt you requested that says its
+  continuation is current, or a seam report that printed the path above its last line. The reason is printed on the
+  `gate:` line and saved beside the turn's last `⏺` line. It is false when anyone has sent the seat anything since
+  that turn. It never gets past a running turn, a queued message or a screen with no done line: those refuse anyway.
+- **Prompt row text.** The read cannot tell the harness's suggested next prompt from a draft your partner is typing
+  (both show as `❯ <text>`), so the command passes the row on the turn, never on its text. It prints the text on
+  `gate:` and `closed:`, and saves it to `<records>/seat-reseat/` before the close. **The printed text is the check:**
+  if it reads like your partner's words, give them the saved file's path.
+- **A message into the seat fails this gate.** "Safe to clear" is a decision you record, not a message you send: a
+  message wakes the old session, and its turn no longer ends on the path.
+- **`--ignore-terminal <id>`** passes the fence for a live terminal that is not a session for this seat (your
+  partner's shell). Pass it only after you have read that terminal: a successor an earlier run or a by-hand re-seat
+  started looks exactly like it, and the fence refuses both so that a seat never gets two successors.
+- **A refusal that says the input box rules are missing** is a background pane whose read lost them: focus the seat's
+  pane (`panes focus`) and run again.
+
+## Exit 6: two sessions live
+
+The command launched and read back the successor, then found the seat's screen changed since the gate (a new turn, a
+prompt row that changed, a running turn) or could not close it. It closed neither, and the row keeps `terminal=` on
+the old session with `successor=` naming the new one. The default: **keep the session that holds your partner's
+input,** and close neither without your look. Read both screens, ask your partner when the input is theirs, then run
+the close command the line prints for the session you drop and the `orch-roster set` it names. Until the row's
+`successor=` is back to `-`, a new run for the seat refuses and prints the same finishing commands.
