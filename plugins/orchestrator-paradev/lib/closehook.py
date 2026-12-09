@@ -7,8 +7,7 @@ guarded session (`guardsession.is_guarded`: a records folder names the session),
   close_guard_mode `refuse`             exit 2 with one stderr paragraph: what was refused, the `orch-close` form when the
                                         words parse, `partner: ! <raw command>`, the text-only advice, the resumed-session line
 
-A later release flips only the default, once the logged raw closes fall below about 10 a day (the owner's ruling D1 = "log a
-week"). The log line holds the time, the session id, the verb pair and its `orch-close` form (literal ids only), and the
+A later release flips only the default, once the logged raw closes fall below about 10 a day (a week of log-only data first). The log line holds the time, the session id, the verb pair and its `orch-close` form (literal ids only), and the
 reason a raw read was used; never any other part of the command. The hook never reads the transcript: a refused close is
 approved by the partner typing `! <the printed command>` (a `!` command never reaches PreToolUse) or by using the app.
 
@@ -21,7 +20,7 @@ names. Not guarded: a session between its start or `/clear`
 and its first `orch-boot`; an address written with no `session:`; a predecessor whose successor has since booted with a new token;
 the session that closed an effort once it is reopened; a records folder outside the policy's `records-root`; a session that
 boots onto a `closed` address and finishes the archives off it; **a predecessor session unmarked at `reseating`**, which the
-hook-scope gate (`hooks/gate.sh`) no longer runs the hook for (it is being closed, and the hook only logs by default).
+hook-scope gate (`hooks/gate.sh`, once that change is in) no longer runs the hook for (it is being closed, and the hook only logs by default).
 Docs: docs/platform-notes.md § Close guard hook.
 
 Every failure of the hook's own (a missing core, a finder that cannot answer, a detector exception, an unwritable log) is
@@ -68,9 +67,10 @@ def mode(env, plugin_root):
 
 
 def data_dir(env):
-    """The plugin data dir, else (the variable unset) a folder under `$TMPDIR`, as the seam hook does."""
+    """The plugin data dir, else (the variable unset) a per-user folder under `$TMPDIR`, so another local user's planted
+    folder or link at a fixed path is never written through."""
     base = env.get("CLAUDE_PLUGIN_DATA")
-    return base if base else os.path.join(env.get("TMPDIR") or "/tmp", "orchestrator-paradev-close-guard")
+    return base if base else os.path.join(env.get("TMPDIR") or "/tmp", "orchestrator-paradev-close-guard-%d" % os.getuid())
 
 
 def log_path(env):
@@ -94,7 +94,7 @@ def append_log(env, line):
     """Append `line` (a single `O_APPEND` write, so concurrent calls never interleave). The dir is 0700, the file 0600."""
     folder = os.path.join(data_dir(env), LOG_DIR)
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    fd = os.open(os.path.join(folder, LOG_NAME), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    fd = os.open(os.path.join(folder, LOG_NAME), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         os.write(fd, (line + "\n").encode("utf-8"))
     finally:
@@ -156,7 +156,7 @@ def run(stdin_text, env, plugin_root, now=None):
     if mode(env, plugin_root) == "refuse":
         return Outcome(2, refusal(command, pairs, reason))
     try:
-        append_log(env, log_line(now or datetime.datetime.utcnow(), session, pairs, reason))
+        append_log(env, log_line(now or datetime.datetime.now(datetime.timezone.utc), session, pairs, reason))
     except OSError as exc:
         return Outcome(message="close guard: could not write the would-refuse log (%s); the call was allowed" % exc)
     return Outcome()

@@ -310,7 +310,7 @@ What the close guard hook (`orchestrator-paradev/hooks/close_guard.py`) rests on
   10 s). A finder that cannot answer (an older core, a crash, a timeout) is a `systemMessage` note and the call runs.
 - **Mode.** The `close_guard_mode` option is `log` (the default) or `refuse`; anything else reads as `log`. In `log` the hook
   exits 0 and appends one line to `${CLAUDE_PLUGIN_DATA}/close-guard/would-refuse.log` per destructive call in a guarded
-  session (`$TMPDIR/orchestrator-paradev-close-guard/` when the data variable is unset). The line holds the time, the
+  session (`$TMPDIR/orchestrator-paradev-close-guard-<uid>/` when the data variable is unset). The line holds the time, the
   session id, the verb pair, its `orch-close` form (literal ids only) and the raw-read reason, and no other command text.
   The default flips to `refuse` in a later release, once the logged raw closes fall below about 10 a day. A line count over the
   week is `wc -l`; the pairs are `cut -f3 | sort | uniq -c`.

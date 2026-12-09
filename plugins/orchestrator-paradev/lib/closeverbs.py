@@ -55,7 +55,7 @@ FUNCTION_DEF = re.compile(r"^[A-Za-z_][\w.-]*\(\)\{?$")
 TRANSPARENT = frozenset(("nohup", "command", "exec", "builtin", "time", "noglob", "nice"))
 # Programs that can run text the parse did not read, whatever their arguments.
 ALWAYS_RAW = frozenset(("eval", "xargs", "parallel", "watch", "script", "trap", "sudo", "timeout", "source", ".", "dash",
-                        "ksh", "fish"))
+                        "ksh", "fish", "npx", "bunx", "pnpm", "yarn", "uv", "setsid", "stdbuf", "caffeinate"))
 INTERPRETERS = frozenset(("node", "ruby", "perl", "php"))
 INLINE_FLAGS = frozenset(("-c", "-e", "-E", "-", "-p", "-pe", "-ne", "--eval"))
 FIND_EXEC = frozenset(("-exec", "-execdir", "-ok", "-okdir"))
@@ -114,7 +114,8 @@ def form_for(group, verb, rest):
         return "%s --workspace %s --terminal %s" % (base, literal(values.get("--workspace"), "<id>"),
                                                     literal(values.get("--terminal"), "<id>"))
     if (group, verb) == ("workspaces", "archive"):
-        return "%s --archive %s" % (base, literal(words[0] if words else None, "<id>"))
+        # `archive` takes several ids: one command each, so none is dropped from the form.
+        return "; ".join("%s --archive %s" % (base, literal(w, "<id>")) for w in (words or [None]))
     return None
 
 
@@ -140,8 +141,10 @@ def parse_pair(args):
 # --- the raw text read ---------------------------------------------------------------------------------------------
 
 GLOBAL = r"(?:\s+(?:--json|--quiet|--api-key(?:=|\s+)\S+))*"
-PAIR_TEXT = re.compile(r"(?<![\w.-])(" + "|".join(GROUPS) + r")" + GLOBAL + r"\s+(" + "|".join(VERBS) + r")(?![\w-])")
-STOP_TEXT = re.compile(r"(?<![.\w])(?:superset|paradev)['\"]?" + GLOBAL + r"\s+stop(?![\w-])")
+# Words may be split by quotes and commas too (`["superset", "panes", "close"]` in an interpreter's argument list).
+SEP = r"[\s\"',\[\]]+"
+PAIR_TEXT = re.compile(r"(?<![\w.-])(" + "|".join(GROUPS) + r")" + GLOBAL + SEP + "(" + "|".join(VERBS) + r")(?![\w-])")
+STOP_TEXT = re.compile(r"(?<![.\w])(?:superset|paradev)['\"]?" + GLOBAL + SEP + r"stop(?![\w-])")
 HELP_TEXT = re.compile(r"(?<![\w-])(?:-h|--help)(?![\w-])")
 CLAUSE_END = re.compile(r"[;|&\n\"'`)]")
 
@@ -252,6 +255,23 @@ def strip_head(cmd):
     return cmd, None
 
 
+REDIRECT = re.compile(r"^\d*[<>]+&?(?!\()(.*)$")
+
+
+def drop_redirects(words):
+    """`words` without redirections (`2>/dev/null`, `>&2`, `> file`): they sit anywhere in a command and are not its program,
+    group or verb."""
+    out, skip = [], False
+    for w in words:
+        if skip:
+            skip = False
+        elif REDIRECT.match(w):
+            skip = not REDIRECT.match(w).group(1)  # a bare operator takes the next word as its target
+        else:
+            out.append(w)
+    return out
+
+
 def owns_text(piece, toks):
     """The piece feeds text to what it runs: a heredoc or a here-string."""
     return "<<" in piece
@@ -304,7 +324,7 @@ class Walk(object):
         if toks is None:
             self.raw("a piece the tokeniser cannot read")
             return
-        cmd, why = strip_head(shellsplit.command_of(toks))
+        cmd, why = strip_head(drop_redirects(shellsplit.command_of(toks)))
         if why:
             self.raw(why)
         if not cmd:

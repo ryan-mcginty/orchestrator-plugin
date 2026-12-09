@@ -1,6 +1,6 @@
 """Tests for the close guard hook (`orchestrator-paradev/hooks/close_guard.py`) as a subprocess.
 
-The records are written by the real `orch-inbox` (a fixture that cannot disagree with the writer: plan F14). The hook runs
+The records are written by the real `orch-inbox` (a fixture that cannot disagree with the writer). The hook runs
 against the real paradev plugin and its sibling core plugin, or against a temporary copy of the paradev plugin whose
 sibling core is a stub `orch-inbox` (the finder's failure shapes) or whose `closeverbs.py` raises.
 

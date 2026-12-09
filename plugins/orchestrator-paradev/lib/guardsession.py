@@ -2,7 +2,7 @@
 
 `is_guarded(session_id, core, env)` runs `orch-inbox address find --session <id>` by its full path (a hook's PATH holds no
 plugin `bin/`) and reads its answer; the scan itself, the one address parser and the policy's records root are the core's
-(plan § 3.1). A session is guarded when a folder names it in `session:` (any state), `closed_session:` or `prev_session:`.
+(one scanner, one parser). A session is guarded when a folder names it in `session:` (any state), `closed_session:` or `prev_session:`.
 
 Finder exits: 0 at least one `match` line; 1 no match, printing a `none` line first (and a `skipped <folder>: <reason>` line
 for each folder it could not read); 2 bad input, which is also what an older core without `find` answers. Exit 1 without the

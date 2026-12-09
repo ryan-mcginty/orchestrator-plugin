@@ -1,7 +1,7 @@
 """Tests for the close guard's detector: `orchestrator-paradev/lib/closeverbs.py` and its copy of the Nx plugin's shell
 splitter (`shellsplit.py`).
 
-The positive table holds every form of a raw destructive call the plan lists (plan § 1, § 6 PR 2); the negative table every
+The positive table holds every form of a raw destructive call the design lists; the negative table every
 data shape that must stay allowed. `table_misses` is the one checker both tables run through, and the planted violations
 at the bottom feed it a detector that allows everything and one that refuses everything: each must fail it.
 """
@@ -70,6 +70,13 @@ POSITIVE = [
     ("find . -exec superset panes close --pane {} \\;", PANE),
     ("timeout -k 5 30 superset panes close --pane p", PANE),
     ("sudo -u x superset panes close --pane p", PANE),
+    ("npx paradev panes close --pane p", PANE),
+    ('python3 -c \'import subprocess; subprocess.run(["superset", "panes", "close", "--pane", "p"])\'', PANE),
+    ('python3 -c \'import subprocess; subprocess.run(["paradev", "stop"])\'', {"stop"}),
+    ("2>/dev/null superset panes close --pane p", PANE),
+    ("superset panes close --pane p 2>&1", PANE),
+    ("superset 2>/dev/null panes close --pane p", PANE),
+    ("superset panes close --pane p 2> /dev/null", PANE),
     ("watch -n 1 superset panes close --pane p", PANE),
     ("script -q /dev/null superset panes close --pane p", PANE),
     ("trap 'superset panes close --pane p' EXIT", PANE),
@@ -128,7 +135,7 @@ FORMS = [
     ("superset terminals close --workspace w1 --terminal t1 --local",
      "orch-close --dir <records> --token <yours> --workspace w1 --terminal t1"),
     ("superset workspaces archive w1 --local --json", "orch-close --dir <records> --token <yours> --archive w1"),
-    ("superset ws delete w1 w2", "orch-close --dir <records> --token <yours> --archive w1"),
+    ("superset ws delete w1 w2", "orch-close --dir <records> --token <yours> --archive w1; orch-close --dir <records> --token <yours> --archive w2"),
     ("superset panes close --workspace $W --pane $(cat p)", "orch-close --dir <records> --token <yours> --workspace <id> --pane <id>"),
     ("superset panes close --workspace 'a b;rm -x' --pane p",
      "orch-close --dir <records> --token <yours> --workspace <id> --pane p"),
@@ -280,7 +287,7 @@ SPLIT_CASES = [
 
 
 class SplitterIsTheNxCopy(unittest.TestCase):
-    """The copied functions give the original's answers on shared cases (plan § 6 PR 2; the two plugins install separately)."""
+    """The copied functions give the original's answers on shared cases (the two plugins install separately, so the splitter is a copy)."""
 
     def outcome(self, fn, *args):
         try:
