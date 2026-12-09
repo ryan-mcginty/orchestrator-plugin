@@ -1462,5 +1462,58 @@ class RefusalText(HookCase):
         self.assertLess(err.index(sentence), err.index("orch-nx-lane run --"))
 
 
+class ManifestGate(HookCase):
+    """The manifest's own command and args, run as Claude Code runs them: the gate starts python only when the
+    option is true."""
+
+    def manifest_argv(self, nx_dir=None):
+        with open(os.path.join(nx_dir or NX, "hooks", "hooks.json"), encoding="utf-8") as fh:
+            hook = json.load(fh)["hooks"]["PreToolUse"][0]["hooks"][0]
+        return [a.replace("${CLAUDE_PLUGIN_ROOT}", self.root) for a in [hook["command"]] + hook["args"]]
+
+    def run_manifest(self, option):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_PLUGIN_OPTION_")}
+        env.update({"CLAUDE_PLUGIN_ROOT": self.root, "STUB_LOG": self.log, "REAL_LANE": REAL_LANE,
+                    "CLAUDE_CONFIG_DIR": os.path.join(self.tmp, "cfg"), "STUB_WAIT": "held"})
+        if option is not None:
+            env["CLAUDE_PLUGIN_OPTION_NX_WAIT_ENABLED"] = option
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                   "tool_input": {"command": RUN, "run_in_background": False}}
+        return subprocess.run(self.manifest_argv(), input=json.dumps(payload), capture_output=True, text=True,
+                              env=env, timeout=60)
+
+    def test_manifest_command_skips_python_when_option_unset(self):
+        res = self.run_manifest(None)
+        self.assertEqual((res.returncode, res.stderr), (0, ""))
+        self.assertEqual(self.calls(), [])
+
+    def test_manifest_command_runs_when_true(self):
+        for value in ("true", "True", "TRUE", " true ", "\ttrue\n"):
+            self.log_reset()
+            res = self.run_manifest(value)
+            self.assertEqual(res.returncode, 2, repr(value))
+            self.assertTrue(self.waited(), repr(value))
+
+    def test_manifest_command_skips_python_for_other_values(self):
+        for value in ("false", "", "yes", "1", "untrue"):
+            self.log_reset()
+            self.assertEqual(self.run_manifest(value).returncode, 0, repr(value))
+            self.assertEqual(self.calls(), [], repr(value))
+
+    def default_problem(self, cfg):
+        """The pre-check is correct only while the option's default is false (an unset option exports nothing)."""
+        if cfg["nx_wait_enabled"]["default"] is not False:
+            return "the gate treats an unset nx_wait_enabled as off, so its manifest default must stay false"
+        return None
+
+    def test_manifest_default_is_false(self):
+        self.assertIsNone(self.default_problem(CFG))
+
+    def test_default_guard_catches_true_default(self):
+        planted = json.loads(json.dumps(CFG))
+        planted["nx_wait_enabled"]["default"] = True
+        self.assertIn("default must stay false", self.default_problem(planted))
+
+
 if __name__ == "__main__":
     unittest.main()
