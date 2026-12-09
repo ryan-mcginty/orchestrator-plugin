@@ -6,9 +6,11 @@ import calendar
 import math
 import os
 import re
+import shlex
 import sys
 import time
 
+import closeguard
 import paradevws
 import screens
 from paradevws import Stop, agent_states, json_of, panes_of
@@ -117,11 +119,9 @@ def me_terminal(path):
     return (found.group(1) if found else None), None
 
 
-def roster_terminals(records):
-    """The predecessor candidates the roster file gives: ([(terminal, label)], note). The `orchestrator` row's terminal,
-    then the newest `retired-terminal` row's, which counts with or without an orchestrator terminal. ([], None) when
-    the file is absent or has neither row with a terminal; ([], note) when it does not parse (never an exit 1). The
-    caller adds the Me line when no orchestrator terminal came back."""
+def roster_rows(records):
+    """The roster file's rows, parsed: ([(kind, fields)], note). ([], None) when the file is absent; ([], note) when it
+    does not parse or cannot be read (never an exit 1)."""
     if not os.path.exists(os.path.join(records, "roster")):
         return [], None
     try:
@@ -131,20 +131,49 @@ def roster_terminals(records):
     if proc.returncode != 0:
         why = (proc.stderr or proc.stdout or "").strip().splitlines()
         return [], "note: the roster file is not readable (%s): falling back to the Me line" % (why[-1] if why else proc.returncode)
-    orch, retired = None, None
-    for line in proc.stdout.splitlines():
-        kind, _, rest = line.partition(" ")
-        fields = dict(tok.partition("=")[::2] for tok in rest.split() if "=" in tok)
-        if kind == "orchestrator" and fields.get("terminal"):
-            orch = fields["terminal"]
-        elif kind == "retired-terminal" and fields.get("terminal"):
-            retired = fields["terminal"]  # the newest one is written last
-    out = []
-    if orch:
-        out.append((orch, "roster orchestrator row"))
-    if retired:
-        out.append((retired, "roster retired-terminal row"))
-    return out, None
+    return closeguard.parse_roster(proc.stdout), None
+
+
+def candidate_list(records, address, continuation):
+    """The predecessor candidates, [[terminal, [sources]]], and the notes to print: `closeguard.predecessors` over the
+    roster, with the continuation's Me line read only when it can matter (a continuation given, no `orchestrator`
+    row terminal)."""
+    rows, note = roster_rows(records)
+    notes = [note] if note else []
+    me = None
+    if continuation is not None and not any(kind == "orchestrator" and row.get("terminal") for kind, row in rows):
+        me, me_note = me_terminal(continuation)
+        if me_note:
+            notes.append(me_note)
+    return closeguard.predecessors(rows, address, me), notes
+
+
+def predecessor_classes(records, wid, own, continuation, session_id, read_gap=3.0, only=None):
+    """{terminal: class} for each predecessor candidate (or just `only`'s), read the way `run` reads them once: the same
+    address, listing, sessions and classifier. `orch-close` judges an own-workspace close on this."""
+    address = address_fields(records)
+    listing = json_of(["superset", "panes", "list", "--workspace", wid, "--json"], "superset panes list")
+    reader = Reader(wid, own, continuation, None, None, clock_override(), session_id, read_gap)
+    reader.use_address(address)
+    reader.pane_agents = agent_states(listing)
+    sessions = reader.sessions()
+    candidates, _ = candidate_list(records, address, continuation)
+    return dict((tid, reader.classify(tid, sessions)[0]) for tid, _ in candidates if only is None or tid in only)
+
+
+def close_line(records, token, continuation, session_id, wid, own_terminal_arg, pane=None, terminal=None):
+    """The `orch-close` command that closes a predecessor `run` classed closable: the arguments `run` itself was given
+    (continuation, session, an explicit own terminal), the token left as the placeholder the orchestrator fills."""
+    parts = ["orch-close", "--dir", shlex.quote(records), "--token", token]
+    if continuation is not None:
+        parts += ["--continuation", shlex.quote(os.path.abspath(continuation))]
+    if session_id:
+        parts += ["--session", shlex.quote(session_id)]
+    if own_terminal_arg:
+        parts += ["--own-terminal", shlex.quote(own_terminal_arg)]
+    parts += ["--workspace", shlex.quote(wid)]
+    parts += ["--pane", shlex.quote(pane)] if pane else ["--terminal", shlex.quote(terminal)]
+    return " ".join(parts)
 
 
 def background_panes(listing):
@@ -357,27 +386,7 @@ def run(args):
     reader.pane_agents = agent_states(listing)
     sessions = reader.sessions()
 
-    candidates = []  # [id, [sources]]
-    prev = address.get("prev_terminal")
-    if prev:
-        candidates.append([prev, ["address prev_terminal"]])
-    from_roster, roster_note = roster_terminals(records)
-    notes = [roster_note] if roster_note else []
-    extra = list(from_roster)
-    has_orch_row = any(label == "roster orchestrator row" for _, label in from_roster)
-    if not has_orch_row and args.continuation is not None:  # the Me line is the fallback, and needs a continuation
-        me, me_note = me_terminal(args.continuation)
-        if me_note:
-            notes.append(me_note)
-        if me:
-            extra = from_roster + [(me, "continuation Me line")]
-    for tid, label in extra:
-        for cand in candidates:
-            if cand[0] == tid:
-                cand[1].append(label)
-                break
-        else:
-            candidates.append([tid, [label]])
+    candidates, notes = candidate_list(records, address, args.continuation)
 
     if args.continuation is None and (candidates or address.get("handover_since")):
         notes.append("note: no --continuation: the screen path is off; pass it if this session was started from one")
@@ -458,12 +467,14 @@ def run(args):
                 print("  prompt row: %s" % ("empty" if prompt == "empty" else
                                             "has text (a suggestion or a draft; the read cannot tell)"))
             if shown:
-                print("  close: superset panes close --workspace %s --pane %s --json" % (wid, shown[0]))
+                print("  close: %s" % close_line(records, "<yours>", args.continuation, session_id, wid, args.terminal,
+                                                 pane=shown[0]))
                 if len(shown) > 1:
                     print("  note: two panes show it; the close ends the terminal, re-run this command for the "
                           "dead pane")
             else:
-                print("  close: superset terminals close --workspace %s --local --terminal %s --json" % (wid, tid))
+                print("  close: %s" % close_line(records, "<yours>", args.continuation, session_id, wid, args.terminal,
+                                                 terminal=tid))
             print("  -> run the close line yourself, then run this command again; the close is done when a run "
                   "prints no close: and no running line")
         else:

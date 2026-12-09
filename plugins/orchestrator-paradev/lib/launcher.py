@@ -86,9 +86,11 @@ def check_command(launch):
     return cmd
 
 
-def model_check(agent, model, launch, workspace, call_timeout):
+def model_check(agent, model, launch, workspace, call_timeout, close=None):
     """Ask the launcher which models it accepts. Returns ("accepted", None), ("rejected", message) or
-    ("cannot", reason); raises Stop when the check itself started a session."""
+    ("cannot", reason); raises Stop when the check itself started a session. `close(terminal id)` ends such a session
+    (None: closed, else why not): the id comes from this run's own `agents create` output, so it is closed here, never
+    printed as a raw command; with no `close` it is reported to the partner."""
     if agent != CHECKED_AGENT:
         return "cannot", "only --agent %s can be checked (got %r)" % (CHECKED_AGENT, agent)
     cmd = check_command(launch)
@@ -105,13 +107,16 @@ def model_check(agent, model, launch, workspace, call_timeout):
     if isinstance(data, dict):
         started = data.get("sessionId") or data.get("terminalId")
     if proc.returncode == 0 or started:
-        raise Stop(EXIT_BAD, "the model check started a session%s (the launcher took the invalid sentinel model); "
-                             "close it with `superset terminals close --workspace %s --local --terminal %s`, or list "
-                             "it with `superset terminals list --workspace %s --local`. Nothing was written"
-                   % (" %s" % started if started else "", workspace, started or "<id>", workspace))
+        if started and close is not None:
+            why = close(started)
+            outcome = "closed: %s" % started if why is None else "could not close it (%s): report it to your partner" % why
+        else:
+            outcome = "report it to your partner%s" % (" (session %s)" % started if started else "")
+        raise Stop(EXIT_BAD, "the model check started a session%s (the launcher took the invalid sentinel model); %s. "
+                             "Nothing was written" % (" %s" % started if started else "", outcome))
     if proc.returncode == 124:
         return "cannot", ("the check call %s, so a session may have started: look with `superset terminals list "
-                          "--workspace %s --local` and close any you did not start" % (
+                          "--workspace %s --local` and report any you did not start to your partner" % (
                               proc.stderr.strip() or "timed out", workspace))
     found = REJECTION.search(out)
     if not found or found.group("model") != SENTINEL_MODEL:

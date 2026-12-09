@@ -23,9 +23,9 @@ prints the flags) holds every step.
 | Exit | Meaning | What you do |
 | --- | --- | --- |
 | 0 | re-seated: the successor is live, shown and on the row; the seat's old session is closed | Check the `banner:` line names the model you passed (a mismatch retires the row, as `references/create.md` step 6 says); tell your partner in one line: the new terminal, the model, the continuation path, and the prompt row the `gate:` line printed |
-| 2 | bad input, or the launcher refuses the model: nothing done | Fix the input. A model check that started a session names it and its close command |
+| 2 | bad input, or the launcher refuses the model: nothing done | Fix the input. A model check that started a session closes it (`closed: <id>`), or names it for your partner when it could not |
 | 3 | the gate refused: nothing launched | Read the line. Hold and tell your partner; run again only once what it names has changed |
-| 4 | launched, and the read-back failed: the seat's session is untouched | The line says whether the failed launch was closed; if not, run the close it prints. The seat keeps its session |
+| 4 | launched, and the read-back failed: the seat's session is untouched | The line says whether the failed launch was closed; if not, run the `orch-close` line it prints (with your token). The seat keeps its session |
 | 5 | the launch failed: the seat's session is untouched | Look with the `terminals list` the line prints: a timed-out launch may have started a session |
 | 6 | **two sessions are live in the workspace** | Close neither until you have looked (below) |
 | 7 | re-seated, and showing it or the roster write failed | Run the command the line names |
@@ -58,5 +58,5 @@ The command launched and read back the successor, then found the seat's screen c
 prompt row that changed, a running turn) or could not close it. It closed neither, and the row keeps `terminal=` on
 the old session with `successor=` naming the new one. The default: **keep the session that holds your partner's
 input,** and close neither without your look. Read both screens, ask your partner when the input is theirs, then run
-the close command the line prints for the session you drop and the `orch-roster set` it names. Until the row's
+the `orch-close` command the line prints (with your `--token`) for the session you drop and the `orch-roster set` it names. Until the row's
 `successor=` is back to `-`, a new run for the seat refuses and prints the same finishing commands.

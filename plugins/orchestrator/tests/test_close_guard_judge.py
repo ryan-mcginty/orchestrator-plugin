@@ -1,0 +1,351 @@
+"""Unit tests of `closeguard.judge` (the orchestrator-paradev plugin's close guard): one case per row of the plan's
+table and per refusal condition. The judge is pure, so every case builds the records (`closeguard.owned` over roster
+text), the live listings and the caller's own facts by hand. `ALLOW_ALL` (env ORCH_CLOSE_JUDGE_ALLOW_ALL) is the
+planted violation: a judge that allows everything fails the refusal cases here (see `test_planted_allow_all`).
+"""
+import os
+import sys
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PARADEV = os.path.join(os.path.dirname(os.path.dirname(HERE)), "orchestrator-paradev")
+sys.path.insert(0, os.path.join(PARADEV, "lib"))
+
+import closeguard
+
+WS_OWN, WS_SEAT, WS_LAUNCH, WS_OTHER, WS_SWEPT = "ws-own", "ws-seat", "ws-launch", "ws-other", "ws-swept"
+T_OWN, T_PRED, T_SEAT, T_OTHER, T_LAUNCH, T_LAUNCH2, T_EXITED, T_RUNNING = (
+    "t-own", "t-pred", "t-seat", "t-other", "t-launch", "t-launch2", "t-exited", "t-running")
+NOW = 1_800_000_000.0
+
+
+def iso(epoch):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
+def roster(*lines):
+    return closeguard.parse_roster("\n".join(lines))
+
+
+BASE_ROSTER = (
+    "orchestrator name=orch workspace=%s terminal=%s" % (WS_OWN, T_OWN),
+    "seat name=s1 workspace=%s terminal=%s" % (WS_SEAT, T_SEAT),
+)
+
+
+def make_owned(*extra, state="online"):
+    return closeguard.owned(roster(*(BASE_ROSTER + extra)), {"state": state})
+
+
+def make_live(terminals=(), panes=None, workspaces=None, dirty=None, elsewhere=None, now=NOW):
+    return closeguard.Live(terminals, panes, workspaces, dirty, elsewhere, now)
+
+
+def make_own(terminal=T_OWN, workspace=WS_OWN, classes=None):
+    return closeguard.Own(terminal, workspace, classes)
+
+
+def terminal_target(tid, wid):
+    return {"kind": "terminal", "id": tid, "workspace": wid}
+
+
+def pane_target(pid, wid, keep=False):
+    return {"kind": "pane", "id": pid, "workspace": wid, "keep_terminal": keep}
+
+
+def archive_target(wid, own=False):
+    return {"kind": "archive", "id": wid, "workspace": wid, "own": own}
+
+
+def workspaces(**tags):
+    """Live workspace listing: the own workspace is named `dom-orchestrator` and tagged `dom`; others by keyword."""
+    out = {WS_OWN: {"name": "dom-orchestrator", "tags": ["dom", "extra"], "path": "/p/own"}}
+    for wid, tag in tags.items():
+        out[wid.replace("_", "-")] = {"name": "x", "tags": [tag] if tag else [], "path": "/p/" + wid}
+    return out
+
+
+def real_judge(target, owned_, live, own):
+    return closeguard.judge(target, owned_, live, own)
+
+
+JUDGE = real_judge
+if os.environ.get("ORCH_CLOSE_JUDGE_ALLOW_ALL"):
+    def JUDGE(target, owned_, live, own):  # a planted violation, named like the thing it replaces
+        return closeguard.Verdict(True, "planted allow-all")
+
+
+class TerminalTests(unittest.TestCase):
+    def check(self, tid, wid, owned_, live, own, allowed):
+        verdict = JUDGE(terminal_target(tid, wid), owned_, live, own)
+        self.assertEqual(verdict.allowed, allowed, verdict.reason)
+        return verdict
+
+    def test_seat_side_terminal_in_a_roster_workspace_is_allowed(self):
+        self.check(T_SEAT, WS_SEAT, make_owned(), make_live([T_SEAT]), make_own(), True)
+
+    def test_a_terminal_on_another_efforts_roster_is_refused(self):
+        # The shipped planted violation: a valid-looking id that this roster does not name.
+        v = self.check(T_OTHER, WS_OTHER, make_owned(), make_live([T_OTHER]), make_own(), False)
+        self.assertIn("workspace", v.reason)
+
+    def test_a_terminal_on_this_roster_but_absent_from_the_live_listing_is_refused(self):
+        v = self.check(T_SEAT, WS_SEAT, make_owned(), make_live([]), make_own(), False)
+        self.assertIn("not live", v.reason)
+
+    def test_an_unowned_terminal_in_a_roster_workspace_is_refused(self):
+        self.check(T_OTHER, WS_SEAT, make_owned(), make_live([T_SEAT, T_OTHER]), make_own(), False)
+
+    def test_the_own_terminal_is_refused_everywhere(self):
+        self.check(T_OWN, WS_OWN, make_owned(), make_live([T_OWN]), make_own(classes={T_OWN: "yours"}), False)
+
+    def test_no_own_terminal_means_no_close_in_the_own_workspace(self):
+        v = self.check(T_PRED, WS_OWN, make_owned(), make_live([T_PRED]),
+                       make_own(terminal=None, classes={T_PRED: "finished"}), False)
+        self.assertIn("SUPERSET_TERMINAL_ID", v.reason)
+
+    def test_a_predecessor_with_a_closable_class_is_allowed_in_the_own_workspace(self):
+        for cls in ("exited", "finished", "gone"):
+            self.check(T_PRED, WS_OWN, make_owned(), make_live([T_PRED] if cls != "gone" else [],
+                                                                panes={"p": {"terminalId": T_PRED, "kind": "terminal"}}),
+                       make_own(classes={T_PRED: cls}), True)
+
+    def test_a_predecessor_classed_running_is_refused(self):
+        self.check(T_PRED, WS_OWN, make_owned(), make_live([T_PRED]), make_own(classes={T_PRED: "running"}), False)
+
+    def test_an_exited_terminal_no_source_names_is_refused(self):
+        self.check(T_EXITED, WS_OWN, make_owned(), make_live([T_EXITED]), make_own(), False)
+
+    def test_a_dead_pane_is_allowed_in_the_own_workspace_and_refused_when_unowned_in_a_seat_workspace(self):
+        panes = {"pane-dead": {"terminalId": T_PRED, "kind": "terminal"}}
+        v = JUDGE(pane_target("pane-dead", WS_OWN), make_owned(), make_live([], panes), make_own(classes={T_PRED: "gone"}))
+        self.assertTrue(v.allowed, v.reason)
+        v = JUDGE(pane_target("pane-dead", WS_SEAT), make_owned(), make_live([], panes), make_own())
+        self.assertFalse(v.allowed)
+
+    def test_a_launch_row_terminal_is_allowed_in_the_workspace_it_names_and_a_second_terminal_there_is_refused(self):
+        row = "retired-terminal terminal=%s of=orch workspace=%s launched=%s" % (T_LAUNCH, WS_LAUNCH, iso(NOW - 60))
+        o = make_owned(row)
+        live = make_live([T_LAUNCH, T_LAUNCH2])
+        self.check(T_LAUNCH, WS_LAUNCH, o, live, make_own(), True)
+        self.check(T_LAUNCH2, WS_LAUNCH, o, live, make_own(), False)
+
+    def test_a_launch_row_is_judged_by_the_launch_rule_in_a_roster_workspace_too(self):
+        old = "retired-terminal terminal=%s of=s1 workspace=%s launched=%s" % (T_LAUNCH, WS_SEAT, iso(NOW - 3600))
+        v = self.check(T_LAUNCH, WS_SEAT, make_owned(old), make_live([T_LAUNCH]), make_own(), False)
+        self.assertIn("older than", v.reason)
+        fresh = "retired-terminal terminal=%s of=s1 workspace=%s launched=%s" % (T_LAUNCH, WS_SEAT, iso(NOW - 60))
+        self.check(T_LAUNCH, WS_SEAT, make_owned(fresh), make_live([T_LAUNCH]), make_own(), True)
+
+    def test_launch_row_bounds_each_refuse(self):
+        cases = {
+            "after 30 minutes": ("retired-terminal terminal=%s of=o workspace=%s launched=%s" % (
+                T_LAUNCH, WS_LAUNCH, iso(NOW - 1801)), {}, WS_LAUNCH, [T_LAUNCH]),
+            "unparsable launched=": ("retired-terminal terminal=%s of=o workspace=%s launched=yesterday" % (
+                T_LAUNCH, WS_LAUNCH), {}, WS_LAUNCH, [T_LAUNCH]),
+            "future launched=": ("retired-terminal terminal=%s of=o workspace=%s launched=%s" % (
+                T_LAUNCH, WS_LAUNCH, iso(NOW + 600)), {}, WS_LAUNCH, [T_LAUNCH]),
+            "another folder names it": ("retired-terminal terminal=%s of=o workspace=%s launched=%s" % (
+                T_LAUNCH, WS_LAUNCH, iso(NOW - 60)), {T_LAUNCH: True}, WS_LAUNCH, [T_LAUNCH]),
+            "W differs from the row's workspace": ("retired-terminal terminal=%s of=o workspace=%s launched=%s" % (
+                T_LAUNCH, WS_LAUNCH, iso(NOW - 60)), {}, WS_SEAT, [T_LAUNCH]),
+            "no longer live": ("retired-terminal terminal=%s of=o workspace=%s launched=%s" % (
+                T_LAUNCH, WS_LAUNCH, iso(NOW - 60)), {}, WS_LAUNCH, []),
+        }
+        for label, (row, elsewhere, wid, terminals) in cases.items():
+            with self.subTest(label):
+                self.check(T_LAUNCH, wid, make_owned(row), make_live(terminals, elsewhere=elsewhere), make_own(), False)
+
+    def test_a_launch_row_with_no_workspace_closes_only_in_a_roster_or_the_own_workspace(self):
+        row = "retired-terminal terminal=%s of=o launched=%s" % (T_LAUNCH, iso(NOW - 60))
+        o = make_owned(row)
+        self.check(T_LAUNCH, WS_SEAT, o, make_live([T_LAUNCH]), make_own(), True)
+        self.check(T_LAUNCH, WS_OWN, o, make_live([T_LAUNCH]), make_own(), True)
+        self.check(T_LAUNCH, WS_OTHER, o, make_live([T_LAUNCH]), make_own(), False)
+
+    def test_seat_trail_row_is_seat_side_and_an_of_only_row_is_not(self):
+        trail = "retired-terminal terminal=%s seat=s1" % T_SEAT
+        o = closeguard.owned(roster("orchestrator name=o workspace=%s terminal=%s" % (WS_OWN, T_OWN),
+                                    "seat name=s1 workspace=%s terminal=t-new" % WS_SEAT, trail), {"state": "online"})
+        self.check(T_SEAT, WS_SEAT, o, make_live([T_SEAT]), make_own(), True)
+        of_only = closeguard.owned(roster("orchestrator name=o workspace=%s terminal=%s" % (WS_OWN, T_OWN),
+                                          "seat name=s1 workspace=%s terminal=t-new" % WS_SEAT,
+                                          "retired-terminal terminal=%s of=o" % T_SEAT), {"state": "online"})
+        self.check(T_SEAT, WS_SEAT, of_only, make_live([T_SEAT]), make_own(), False)
+
+    def test_a_listing_that_fails_is_the_callers_to_stop_on_not_the_judges(self):
+        # The judge takes the listing it is given: an empty one refuses (not live), never allows.
+        self.check(T_SEAT, WS_SEAT, make_owned(), make_live([]), make_own(), False)
+
+
+class PaneTests(unittest.TestCase):
+    def pane(self, pane, wid, keep=False, own=None, live_terminals=(), owned_=None):
+        live = make_live(live_terminals, {"p1": pane})
+        return JUDGE(pane_target("p1", wid, keep), owned_ or make_owned(), live, own or make_own())
+
+    def test_a_terminal_less_pane_is_allowed_in_the_own_workspace_by_kind(self):
+        for kind in ("diff", "file", "browser"):
+            v = self.pane({"terminalId": None, "kind": kind}, WS_OWN)
+            self.assertTrue(v.allowed, kind + ": " + v.reason)
+
+    def test_a_terminal_less_pane_in_a_seat_workspace_is_refused(self):
+        self.assertFalse(self.pane({"terminalId": None, "kind": "diff"}, WS_SEAT).allowed)
+
+    def test_a_chat_pane_is_refused_and_wins_over_keep_terminal(self):
+        self.assertFalse(self.pane({"terminalId": None, "kind": "chat"}, WS_OWN).allowed)
+        self.assertFalse(self.pane({"terminalId": None, "kind": "chat"}, WS_OWN, keep=True).allowed)
+
+    def test_an_unknown_kind_with_no_terminal_is_refused(self):
+        self.assertFalse(self.pane({"terminalId": None, "kind": "mystery"}, WS_OWN).allowed)
+        self.assertFalse(self.pane({"terminalId": None, "kind": None}, WS_OWN).allowed)
+
+    def test_keep_terminal_closes_a_terminal_pane_in_the_own_workspace_only(self):
+        pane = {"terminalId": T_OTHER, "kind": "terminal"}
+        self.assertTrue(self.pane(pane, WS_OWN, keep=True, live_terminals=[T_OTHER]).allowed)
+        self.assertFalse(self.pane(pane, WS_OWN, keep=False, live_terminals=[T_OTHER]).allowed)
+        self.assertFalse(self.pane(pane, WS_SEAT, keep=True, live_terminals=[T_OTHER]).allowed)
+
+    def test_a_pane_that_is_not_listed_is_refused(self):
+        v = JUDGE(pane_target("missing", WS_SEAT), make_owned(), make_live([T_SEAT], {}), make_own())
+        self.assertFalse(v.allowed)
+
+    def test_a_pane_of_a_seat_terminal_follows_the_terminal_rule(self):
+        pane = {"terminalId": T_SEAT, "kind": "terminal"}
+        self.assertTrue(self.pane(pane, WS_SEAT, live_terminals=[T_SEAT]).allowed)
+
+    def test_listed_panes_keeps_panes_with_no_terminal_and_their_kind(self):
+        out = closeguard.listed_panes({"tabs": [{"panes": [{"id": "a", "kind": "diff"},
+                                                         {"id": "b", "kind": "terminal", "terminalId": "t"}]}],
+                                       "sidebar": {"tabs": [{"panes": [{"id": "c", "kind": "browser"}]}]}})
+        self.assertEqual(out["a"], {"terminalId": None, "kind": "diff"})
+        self.assertEqual(out["b"]["terminalId"], "t")
+        self.assertEqual(out["c"]["kind"], "browser")
+
+
+class ArchiveTests(unittest.TestCase):
+    def arch(self, wid, state="online", own_flag=False, listing=None, dirty=None, owned_=None, own=None):
+        listing = workspaces(**{WS_SEAT: "dom", WS_SWEPT: "dom", WS_OTHER: "else"}) if listing is None else listing
+        dirty = {WS_SEAT: False, WS_SWEPT: False, WS_OTHER: False} if dirty is None else dirty
+        return JUDGE(archive_target(wid, own_flag), owned_ or make_owned(state=state), make_live(workspaces=listing,
+                                                                                               dirty=dirty),
+                     own or make_own())
+
+    def test_a_clean_tagged_roster_workspace_is_allowed(self):
+        v = self.arch(WS_SEAT)
+        self.assertTrue(v.allowed, v.reason)
+
+    def test_a_dirty_worktree_is_refused(self):
+        self.assertFalse(self.arch(WS_SEAT, dirty={WS_SEAT: True}).allowed)
+
+    def test_an_unreadable_worktree_is_refused(self):
+        self.assertFalse(self.arch(WS_SEAT, dirty={}).allowed)
+
+    def test_another_efforts_tag_is_refused(self):
+        self.assertFalse(self.arch(WS_OTHER, state="closed", owned_=make_owned(state="closed")).allowed)
+
+    def test_an_untagged_workspace_on_the_roster_is_refused(self):
+        listing = workspaces(**{WS_SEAT: None})
+        self.assertFalse(self.arch(WS_SEAT, listing=listing).allowed)
+
+    def test_a_swept_workspace_on_no_row_is_allowed_only_on_a_closed_address_and_still_checked_for_dirt(self):
+        self.assertFalse(self.arch(WS_SWEPT).allowed)
+        v = self.arch(WS_SWEPT, state="closed")
+        self.assertTrue(v.allowed, v.reason)
+        self.assertFalse(self.arch(WS_SWEPT, state="closed", dirty={WS_SWEPT: True}).allowed)
+
+    def test_the_domain_is_the_own_workspaces_live_tag_so_a_renamed_domain_works(self):
+        listing = workspaces(**{WS_SEAT: "renamed"})
+        listing[WS_OWN] = {"name": "renamed-orchestrator", "tags": ["renamed"], "path": "/p/own"}
+        self.assertTrue(self.arch(WS_SEAT, listing=listing).allowed)
+
+    def test_a_question_mark_prefix_is_dropped_from_the_own_workspaces_name(self):
+        listing = workspaces(**{WS_SEAT: "dom"})
+        listing[WS_OWN] = {"name": "? dom-orchestrator", "tags": ["dom"], "path": "/p/own"}
+        self.assertTrue(self.arch(WS_SEAT, listing=listing).allowed)
+
+    def test_no_tag_the_workspace_is_named_for_refuses(self):
+        listing = workspaces(**{WS_SEAT: "dom"})
+        listing[WS_OWN] = {"name": "dom-orchestrator", "tags": ["unrelated"], "path": "/p/own"}
+        self.assertFalse(self.arch(WS_SEAT, listing=listing).allowed)
+
+    def test_an_extra_unrelated_tag_on_the_own_workspace_is_ignored(self):
+        self.assertIn("extra", workspaces()[WS_OWN]["tags"])
+        self.assertTrue(self.arch(WS_SEAT).allowed)
+
+    def test_an_unset_workspace_env_refuses(self):
+        self.assertFalse(self.arch(WS_SEAT, own=make_own(workspace=None)).allowed)
+
+    def test_the_own_workspace_needs_own(self):
+        v = self.arch(WS_OWN)
+        self.assertFalse(v.allowed)
+
+    def test_own_is_allowed_on_a_closed_address_bound_to_the_caller_with_no_tag_check(self):
+        listing = {WS_OWN: {"name": "dom-orchestrator", "tags": [], "path": "/p/own"}}  # tags already cleared
+        v = self.arch(WS_OWN, state="closed", own_flag=True, listing=listing, owned_=make_owned(state="closed"))
+        self.assertTrue(v.allowed, v.reason)
+
+    def test_own_on_an_online_address_is_refused(self):
+        self.assertFalse(self.arch(WS_OWN, own_flag=True).allowed)
+
+    def test_own_naming_another_workspace_is_refused(self):
+        self.assertFalse(self.arch(WS_SEAT, state="closed", own_flag=True, owned_=make_owned(state="closed")).allowed)
+
+    def test_a_closed_folder_whose_orchestrator_row_names_another_workspace_or_none_refuses_archive_and_own(self):
+        for rows in (("orchestrator name=o workspace=ws-elsewhere terminal=x",), ("orchestrator name=o terminal=x",), ()):
+            o = closeguard.owned(roster(*rows), {"state": "closed"})
+            self.assertFalse(self.arch(WS_SWEPT, state="closed", owned_=o).allowed, rows)
+            listing = workspaces()
+            v = JUDGE(archive_target(WS_OWN, True), o, make_live(workspaces=listing), make_own())
+            self.assertFalse(v.allowed, rows)
+
+    def test_an_own_workspace_env_unset_never_falls_back_to_the_row_on_a_tokenless_path(self):
+        o = make_owned(state="closed")
+        v = JUDGE(archive_target(WS_SWEPT), o, make_live(workspaces=workspaces(**{WS_SWEPT: "dom"}),
+                                                          dirty={WS_SWEPT: False}), make_own(workspace=None))
+        self.assertFalse(v.allowed)
+
+
+class RecordsTests(unittest.TestCase):
+    def test_predecessors_take_the_newest_retired_terminal_with_neither_seat_nor_launched(self):
+        rows = roster("orchestrator name=o terminal=t1",
+                      "retired-terminal terminal=t-launch of=o workspace=w launched=2026-12-09T00:00:00Z",
+                      "retired-terminal terminal=t-trail seat=s1",
+                      "retired-terminal terminal=t-old of=o",
+                      "retired-terminal terminal=t-new of=o")
+        got = closeguard.predecessors(rows, {"prev_terminal": "t-prev"}, None)
+        self.assertEqual([c[0] for c in got], ["t-prev", "t1", "t-new"])
+
+    def test_the_me_line_is_a_candidate_only_without_an_orchestrator_terminal(self):
+        self.assertEqual([c[0] for c in closeguard.predecessors(roster("orchestrator name=o"), {}, "t-me")], ["t-me"])
+        self.assertEqual([c[0] for c in closeguard.predecessors(roster("orchestrator name=o terminal=t1"), {}, "t-me")],
+                         ["t1"])
+
+    def test_an_address_and_a_row_naming_one_terminal_are_one_candidate_with_two_sources(self):
+        got = closeguard.predecessors(roster("orchestrator name=o terminal=t1"), {"prev_terminal": "t1"}, None)
+        self.assertEqual(got, [["t1", ["address prev_terminal", "roster orchestrator row"]]])
+
+    def test_launched_rows_are_not_seat_side(self):
+        o = make_owned("retired-terminal terminal=t-l of=o workspace=w launched=2026-12-09T00:00:00Z")
+        self.assertNotIn("t-l", o.seat_terminals)
+        self.assertIn("t-l", o.launches)
+
+    def test_parse_launched(self):
+        self.assertIsNotNone(closeguard.parse_launched("2026-12-09T00:00:00Z"))
+        self.assertIsNone(closeguard.parse_launched("2026-12-09"))
+        self.assertIsNone(closeguard.parse_launched(None))
+
+
+class PlantedViolationTests(unittest.TestCase):
+    def test_planted_allow_all(self):
+        """With ORCH_CLOSE_JUDGE_ALLOW_ALL set the judge allows everything, and the refusal cases above fail: run the
+        suite that way and expect failures (the shipped planted violation for the guard, plan F14)."""
+        if not os.environ.get("ORCH_CLOSE_JUDGE_ALLOW_ALL"):
+            v = closeguard.judge(terminal_target(T_OTHER, WS_OTHER), make_owned(), make_live([T_OTHER]), make_own())
+            self.assertFalse(v.allowed)
+        else:
+            self.fail("the allow-all judge is planted: the refusal cases must fail")
+
+
+if __name__ == "__main__":
+    unittest.main()

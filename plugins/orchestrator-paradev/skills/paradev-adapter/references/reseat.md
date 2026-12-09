@@ -45,9 +45,10 @@ nothing in flight). Re-check each of those right before acting, then:
    Code screen drew, not that the successor read its prompt; its first report proves that. If its screen shows no running
    turn a few minutes later, the prompt didn't land: send it once, with the full command of `references/create.md` § Create a seat's workspace
    step 6, then read back again. A seat that is merely slow and is sent the prompt twice runs it twice.
-4. **Only after a good read-back, close the predecessor** through § Close through the pane in `SKILL.md`. Until then both sessions are in the worktree, and
+4. **Only after a good read-back, close the predecessor** with `orch-close` (§ Close through the pane in `SKILL.md`; a
+   failed launch you started by hand gets `orch-roster launched <id> of=<name> workspace=<id>` first). Until then both sessions are in the worktree, and
    only the predecessor's idle state (step 1) keeps them from colliding, so close it at once. If the
    read-back failed, the predecessor is your fallback: keep it, close the failed launch, and tell your partner.
    Then, as the last action, `panes list`, find the pane showing the successor's terminal and make it the active one (`panes focus --pane <id>`, as in `references/create.md` § Make a session visible): closing the predecessor can activate another tab, and nobody should type into the old one.
-5. Update the row: `orch-roster set <name> terminal=<id> session=<name> dispatched=<now>`, with `dispatched` set before the launch and `terminal` after the read-back, and tell your partner in one line:
+5. Update the row: `orch-roster set <name> terminal=<id> session=<name> dispatched=<now>`, with `dispatched` set before the launch and `terminal` after the read-back (the old terminal id stays on a `retired-terminal ... seat=<name>` row), and tell your partner in one line:
    the new terminal id, the model and the continuation path.

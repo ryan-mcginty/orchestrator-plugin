@@ -63,7 +63,21 @@ class LauncherTests(unittest.TestCase):
             launcher.model_check("claude", "claude-test-1", self.launch("claude-test-1"), "ws-1", 10)
         self.assertEqual(caught.exception.code, 2)
         self.assertIn("term-probe", str(caught.exception))
-        self.assertIn("terminals close --workspace ws-1 --local --terminal term-probe", str(caught.exception))
+        self.assertIn("report it to your partner", str(caught.exception))
+        self.assertNotIn("terminals close", str(caught.exception))  # no raw command is ever printed
+
+    def test_probe_session_is_closed_through_the_callback(self):
+        os.environ["LAUNCHER_STUB"] = "creates"
+        closed = []
+        with self.assertRaises(Stop) as caught:
+            launcher.model_check("claude", "claude-test-1", self.launch("claude-test-1"), "ws-1", 10,
+                                 close=lambda tid: closed.append(tid))
+        self.assertEqual(closed, ["term-probe"])
+        self.assertIn("closed: term-probe", str(caught.exception))
+        with self.assertRaises(Stop) as caught:
+            launcher.model_check("claude", "claude-test-1", self.launch("claude-test-1"), "ws-1", 10,
+                                 close=lambda tid: "no such terminal")
+        self.assertIn("could not close it (no such terminal)", str(caught.exception))
 
     def test_check_command_replaces_only_model_and_prompt(self):
         cmd = launcher.check_command(self.launch("claude-test-1"))

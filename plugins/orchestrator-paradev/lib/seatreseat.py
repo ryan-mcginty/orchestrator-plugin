@@ -18,6 +18,7 @@ import sys
 import time
 import urllib.parse
 
+import closeguard
 import launcher
 import paradevws
 import screens
@@ -67,7 +68,7 @@ def trimmed(text, limit):
 
 
 def quoted(cmd):
-    return " ".join(shlex.quote(part) for part in cmd)
+    return " ".join(part if part == "<yours>" else shlex.quote(part) for part in cmd)
 
 
 class Ctx(object):
@@ -100,15 +101,17 @@ class Ctx(object):
         except Stop:
             return False
 
+    def close_cmd(self, tid, pane=None):
+        """The `orch-close` line that closes `tid` (through `pane` when one shows it), the token left for the
+        orchestrator to fill: both ids are on the seat's row (`terminal=`, `successor=`), which is what it judges by."""
+        cmd = ["orch-close", "--dir", self.records, "--token", "<yours>", "--workspace", self.workspace]
+        return cmd + (["--pane", pane] if pane else ["--terminal", tid])
+
     def close_pred_cmd(self):
-        if self.pane:
-            return ["superset", "panes", "close", "--workspace", self.workspace, "--pane", self.pane, "--json"]
-        return ["superset", "terminals", "close", "--workspace", self.workspace, "--local", "--terminal",
-                self.predecessor, "--json"]
+        return self.close_cmd(self.predecessor, self.pane)
 
     def close_succ_cmd(self):
-        return ["superset", "terminals", "close", "--workspace", self.workspace, "--local", "--terminal",
-                self.successor, "--json"]
+        return self.close_cmd(self.successor)
 
 
 # ---------------------------------------------------------------- input and preflight (exit 2)
@@ -208,15 +211,7 @@ def check_unfinished(ctx):
 
 
 def check_token(ctx):
-    proc = ctx.call(["orch-inbox", "address", "get", "--dir", ctx.records, "--token", ctx.opts.token])
-    if proc.returncode != 0:
-        raise Stop(EXIT_REFUSED, "cannot read the address: %s" % (proc.stderr.strip() or proc.returncode))
-    addr = paradevws.address_fields(proc.stdout)
-    if addr.get("legacy") == "true" or addr.get("holder") != "yes":
-        raise Stop(EXIT_REFUSED, "the gate: --token does not hold the address (epoch %s): only the orchestrator "
-                                 "re-seats a seat" % addr.get("epoch", "?"))
-    if addr.get("state") != "online":
-        raise Stop(EXIT_REFUSED, "the gate: the address is %s, not online" % addr.get("state"))
+    closeguard.check_token(ctx.call, ctx.records, ctx.opts.token, what="re-seats a seat")
 
 
 def check_lint(ctx):
@@ -329,7 +324,11 @@ def gate(ctx, read):
     if opts.no_model_check:
         check_line = "model check: not run (--no-model-check)"
     else:
-        state, detail = launcher.model_check(opts.agent, opts.model, launch_cmd(ctx), ctx.workspace, CALL_TIMEOUT)
+        def close_probe(tid):  # a session the check itself started: its id is `agents create`'s own output
+            return closeguard.close_terminal(ctx.call, ctx.workspace, tid, None)
+
+        state, detail = launcher.model_check(opts.agent, opts.model, launch_cmd(ctx), ctx.workspace, CALL_TIMEOUT,
+                                             close=close_probe)
         if state == "rejected":
             raise Stop(EXIT_BAD, "model check: rejected: %s" % detail)
         if state == "cannot":
@@ -374,7 +373,7 @@ def close_failed_launch(ctx, why):
         pane = pane_of(ctx, ctx.successor)
     except Stop:
         pane = None  # no pane listing: `terminals close` still ends it
-    closed = close_terminal(ctx, ctx.successor, pane)
+    closed = close_terminal(ctx, ctx.successor, pane, launched_here=True)
     restore_dispatched(ctx)
     if closed is None:
         ctx.roster_set("successor=-")
@@ -451,31 +450,39 @@ def pane_of(ctx, tid):
     return (paradevws.panes_of(listing).get(tid) or [None])[0]
 
 
-def close_terminal(ctx, tid, pane):
+def close_terminal(ctx, tid, pane, launched_here=False):
     """Close `tid` through `pane` (the caller resolved it; None: no pane shows it), else `terminals close`; then
-    re-list. Returns None when the terminal is gone, else why not. Dead panes are `cleanup_panes`'s."""
+    re-list. Returns None when the terminal is gone, else why not. The seat's own terminal passes the shared judge
+    (one extra `orch-roster show`); a launch this run started (`launched_here`: its id is `agents create`'s own
+    output) keeps only the live-listing check, and a listing that fails does not stop its close."""
     try:
-        if pane:
-            cmd = ["superset", "panes", "close", "--workspace", ctx.workspace, "--pane", pane, "--json"]
-        else:
-            cmd = ["superset", "terminals", "close", "--workspace", ctx.workspace, "--local", "--terminal", tid,
-                   "--json"]
-        proc = ctx.call(cmd)
-        if proc.returncode != 0:
-            return "%s failed: %s" % (" ".join(cmd[1:3]), (proc.stderr or "").strip() or proc.returncode)
-        if not pane:
+        if launched_here:
             try:
-                status = json.loads(proc.stdout).get("status")
-            except (ValueError, AttributeError):
-                status = None
-            if status != "disposed":
-                return "terminals close said status %s, not disposed" % status
-        left = paradevws.sessions(ctx.workspace).get(tid)
-        if left is not None and not left.get("exited"):
-            return "%s is still listed after the close" % tid
-        return None
+                if tid not in paradevws.sessions(ctx.workspace) and pane is None:
+                    return None  # not listed: nothing to close
+            except Stop:
+                pass  # no listing: `terminals close` still ends it
+        else:
+            refused = judged(ctx, tid)
+            if refused:
+                return refused
+        return closeguard.close_terminal(ctx.call, ctx.workspace, tid, pane)
     except Stop as stop:
         return str(stop)
+
+
+def judged(ctx, tid):
+    """None when the shared judge allows closing `tid` in the seat's workspace, else the refusal."""
+    proc = ctx.call(["orch-roster", "--dir", ctx.records, "show"])
+    if proc.returncode != 0:
+        return "the roster could not be read for the close guard: %s" % ((proc.stderr or "").strip() or proc.returncode)
+    owned = closeguard.owned(closeguard.parse_roster(proc.stdout), {})
+    listing = paradevws.json_of(["superset", "panes", "list", "--workspace", ctx.workspace, "--json"],
+                                "superset panes list")
+    live = closeguard.Live(paradevws.sessions(ctx.workspace).keys(), closeguard.listed_panes(listing))
+    own = closeguard.Own(os.environ.get("SUPERSET_TERMINAL_ID") or None, os.environ.get("SUPERSET_WORKSPACE_ID") or None)
+    verdict = closeguard.judge({"kind": "terminal", "id": tid, "workspace": ctx.workspace}, owned, live, own)
+    return None if verdict.allowed else "the close guard refused: %s" % verdict.reason
 
 
 def not_closed(ctx, what):
@@ -529,25 +536,8 @@ def save_row(ctx, judged):
 
 
 def cleanup_panes(ctx, closed_pane):
-    """After the close: a second pane that showed the predecessor is now dead and is closed too; any other dead pane is
-    reported, never closed (it may be the owner's)."""
-    listing = paradevws.json_of(["superset", "panes", "list", "--workspace", ctx.workspace, "--json"],
-                                "superset panes list")
-    sessions = paradevws.sessions(ctx.workspace)
-    for tid, panes in sorted(paradevws.panes_of(listing).items()):
-        live = sessions.get(tid)
-        if live is not None and not live.get("exited"):
-            continue
-        for pane in panes:
-            if pane == closed_pane:
-                continue
-            if tid == ctx.predecessor:
-                proc = ctx.call(["superset", "panes", "close", "--workspace", ctx.workspace, "--pane", pane, "--json"])
-                verdict("closed: dead pane %s -> %s%s" % (pane, tid, "" if proc.returncode == 0 else
-                                                          " FAILED (%s): report it" % (proc.stderr or "").strip()))
-            else:
-                verdict("dead pane %s -> %s: report it" % (pane, tid))
-    return listing
+    """After the close: `closeguard.cleanup_panes` with this run's predecessor."""
+    return closeguard.cleanup_panes(ctx.call, ctx.workspace, ctx.predecessor, closed_pane, verdict)
 
 
 # ---------------------------------------------------------------- show and roster (exit 7)

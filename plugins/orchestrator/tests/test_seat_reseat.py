@@ -392,7 +392,8 @@ class InputTests(SeatReseatCase):
 
     def test_probe_that_starts_a_session_is_its_own_stop(self):
         proc = self.run_cmd(env={"STUB_CHECK": "creates"})
-        self.assert_refused(proc, EXIT_BAD, "term-probe", "terminals close")
+        self.assert_refused(proc, EXIT_BAD, "term-probe", "closed: term-probe")
+        self.assertNotIn("superset terminals close", proc.stderr)
 
 
 class GateTests(SeatReseatCase):
@@ -593,7 +594,8 @@ class RunTests(SeatReseatCase):
         self.assertEqual(self.ops(), [
             "terminals list", "terminals read pred", "terminals read pred", "roster dispatched", "agents create",
             "roster successor reseat_started", "terminals wait succ", "terminals read succ", "panes list",
-            "terminals read pred", "panes close", "terminals list", "panes list", "terminals list",
+            "terminals read pred", "panes list", "terminals list", "panes close", "terminals list", "panes list",
+            "terminals list",
             "roster terminal model successor session", "panes new-tab succ", "panes focus"])
         out = proc.stdout.splitlines()
         self.assertEqual(out[0], "gate: ok (prompt row empty; the last turn ended on the continuation path; two reads "
@@ -654,7 +656,9 @@ class RunTests(SeatReseatCase):
         proc = self.run_cmd(env={"STUB_FAIL": "terminals wait,terminals close"})
         self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
         self.assertIn("could not be closed", proc.stderr)
-        self.assertIn("terminals close --workspace %s --local --terminal %s" % (WS, SUCC), proc.stderr)
+        self.assertIn("orch-close --dir %s --token <yours> --workspace %s --terminal %s" % (self.records, WS, SUCC),
+                      proc.stderr)
+        self.assertNotIn("superset terminals close", proc.stderr)
         row = self.row()
         self.assertEqual((row["successor"], row["prev_terminal"]), (SUCC, PRED))
 
@@ -672,8 +676,8 @@ class RunTests(SeatReseatCase):
         self.assertNotIn("panes close", self.ops())
         self.assertNotIn("terminals close", self.ops())
         line = proc.stderr.strip()
-        for word in (PRED, SUCC, '"/orch-questions"', "panes close --workspace %s --pane %s" % (WS, PANE_PRED),
-                     "terminals close --workspace %s --local --terminal %s" % (WS, SUCC)):
+        for word in (PRED, SUCC, '"/orch-questions"', "orch-close --dir %s --token <yours> --workspace %s --pane %s" % (self.records, WS, PANE_PRED),
+                     "orch-close --dir %s --token <yours> --workspace %s --terminal %s" % (self.records, WS, SUCC)):
             self.assertIn(word, line)
         row = self.row()
         self.assertEqual((row["terminal"], row["successor"], row["prev_terminal"]), (PRED, SUCC, PRED))
@@ -694,7 +698,8 @@ class RunTests(SeatReseatCase):
         self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stderr)
         self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
         self.assertIn("could not be saved", proc.stderr)
-        self.assertIn("terminals close --workspace %s --local --terminal %s" % (WS, SUCC), proc.stderr)
+        self.assertIn("orch-close --dir %s --token <yours> --workspace %s --terminal %s" % (self.records, WS, SUCC),
+                      proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
         self.assertNotIn("panes close", self.ops())
 

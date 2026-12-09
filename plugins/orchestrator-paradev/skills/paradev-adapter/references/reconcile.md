@@ -20,8 +20,8 @@ For each `seat` row of the roster file, re-run it until a pass changes nothing:
 2. Sort every terminal into one of three:
    - **The roster terminal** of that workspace's live seat: keep it. Check `exited: false`.
    - **A terminal whose id you recorded as a retired seat's** (a `retired` / `retired-terminal` row, not a guess from its title):
-     read its screen (`terminals read`). If it runs a retired session, or is that seat's idle shell, close it through
-     its pane (§ *Close through the pane* in `SKILL.md`). Never send to it first.
+     read its screen (`terminals read`). If it runs a retired session, or is that seat's idle shell, close it with
+     `orch-close` (§ *Close through the pane* in `SKILL.md`). Never send to it first.
    - **Any other terminal:** presumed the owner's. Leave it, and report its id, title and what its screen shows. A
      bare shell, an idle prompt and "not the roster terminal" are not reasons to close it. **A restart can resume a
      retired seat's session in a new terminal whose id you never recorded.** If its screen shows a retired seat's
@@ -42,11 +42,12 @@ For each `seat` row of the roster file, re-run it until a pass changes nothing:
 ### Your own workspace
 
 The reconcile covers the workspace you run in as well as your seats'. A restart or a re-seat started by a human can
-leave your predecessor's terminal beside yours. The roster file's `orchestrator` row is your own terminal and workspace, written by `orch-roster me`
+leave your predecessor's terminal beside yours. The roster file's `orchestrator` row is your own terminal and workspace, written by `orch-roster me --workspace "$SUPERSET_WORKSPACE_ID"`
 (`orchestrator` § *Seat ownership*) at every boot, after the own-workspace step, so you can tell yours from the rest.
 
 `orch-own-workspace` (`paradev-adapter` § Boot: your own workspace) does the reads and the classification of steps 1-3
-for you: it prints the close command where these rules allow one and never runs it, and every rule below still holds.
+for you: it prints the `orch-close` command where these rules allow one and never runs it, and every rule below still
+holds. A terminal named only by its screen (no record, no continuation path) is your partner's: `orch-close` refuses it.
 Where its class and step 3's list differ, its class decides: it reads a session that exited to a bare shell as `other`
 (reported, not closed) until a real capture of one exists.
 
@@ -58,7 +59,7 @@ Where its class and step 3's list differ, its class decides: it reads a session 
    against `terminals list` first; a row whose `terminal` is absent identifies nothing. The address's
    `prev_terminal` is the stronger record: it is written by the predecessor's own re-seat and cleared on a later boot
    over a non-reseating address, so it names a hand-over to the session that read it, not an old one.
-3. **Close it through its pane, with no question,** only when it is positively identified AND its screen (`terminals
+3. **Close it with `orch-close`, with no question,** only when it is positively identified AND its screen (`terminals
    read`) shows one of: an exited session, a bare shell, that predecessor's finished turn ending with the
    continuation path you were started from (a feedback survey after the turn's `✻` line is accepted), **or, when
    the address's `prev_terminal` names it, the address is `online` for your own session id with a `handover_since` under an hour old and the

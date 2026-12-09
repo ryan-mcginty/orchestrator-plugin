@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""orch-close: the one checked way to close a terminal or a pane, or to archive a workspace, from an orchestrator
+session. It judges the target against the records (the roster and the address) AND live facts the agent does not write
+(the target listed live, the own workspace's tag, $SUPERSET_TERMINAL_ID, $SUPERSET_WORKSPACE_ID), then closes through
+the pane (else `terminals close`), checks `disposed`, and re-lists; an archive checks `deleted` and `failed`.
+
+  orch-close --dir <records> --token <yours> [--continuation <path>] [--session <id>] [--own-terminal <id>]
+             --workspace <id> (--pane <paneId> [--keep-terminal] | --terminal <id>) [--dry-run]
+  orch-close --dir <records> [--token <yours>] [--continuation <path>] [--session <id>]
+             --archive <workspace id> [--own] [--dry-run]
+
+A close needs --token holding the address at `online`; an archive needs it too while `online`, and none on a `closed`
+address. `--continuation`, `--session` and `--own-terminal` are the arguments `orch-own-workspace` takes: the printed
+`close:` lines carry them, so the same classification holds. A refusal prints `refused: <the failed condition>` and
+`partner: ! <the raw command>` (the partner types it in this pane; a `!` command is the override), exit 3. `--dry-run`
+prints the verdict and acts on nothing. A hand-written roster row is trusted: the guard stops a mistaken id, not a
+hostile agent.
+
+Allowed targets: a terminal live in a roster workspace and named by a seat-side row; your own workspace's predecessor
+(`orch-own-workspace`'s classes exited, finished, gone) or a pane of a diff, file or browser kind; the one terminal a
+`orch-roster launched` row names, within 30 minutes of the row and in its workspace; a workspace on a roster row (or,
+on a closed address, any workspace carrying the effort's tag, found by the sweep) whose worktree is clean; `--own`: your
+own workspace on a closed address (its tags are cleared first, since the archive ends this session).
+
+Exits: 0 done and re-listed; 1 a CLI call failed; 2 bad input; 3 refused; 6 the close ran and the re-list disagrees.
+"""
+import argparse
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+
+import closerun
+from paradevws import Stop
+
+
+def nonneg_float(text):
+    value = float(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be zero or more")
+    return value
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="orch-close", description=__doc__.split("\n")[0])
+    p.add_argument("--dir", required=True, help="the records dir")
+    p.add_argument("--token", help="your token (required while the address is online, except for --own)")
+    p.add_argument("--continuation", help="the continuation path this session was started from")
+    p.add_argument("--session", help="this session's id (default: $CLAUDE_CODE_SESSION_ID)")
+    p.add_argument("--own-terminal", help="this session's own terminal id (default: $SUPERSET_TERMINAL_ID)")
+    p.add_argument("--workspace", help="the workspace of the pane or terminal")
+    group = p.add_mutually_exclusive_group(required=True)
+    group.add_argument("--pane", help="close this pane (and its terminal, unless --keep-terminal)")
+    group.add_argument("--terminal", help="close this terminal (through its pane when one shows it)")
+    group.add_argument("--archive", help="archive this workspace")
+    p.add_argument("--keep-terminal", action="store_true", default=None, help="with --pane: keep the terminal")
+    p.add_argument("--own", action="store_true", help="with --archive: your own workspace, on a closed address")
+    p.add_argument("--dry-run", action="store_true", help="print the verdict and act on nothing")
+    p.add_argument("--read-gap", type=nonneg_float, default=3.0, help=argparse.SUPPRESS)
+    args = p.parse_args(argv)
+    try:
+        return closerun.run(args)
+    except Stop as stop:
+        sys.stderr.write("orch-close: %s\n" % " ".join(str(stop).splitlines()))
+        return stop.code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

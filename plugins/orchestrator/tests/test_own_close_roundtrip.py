@@ -1,0 +1,83 @@
+"""The `close:` line `orch-own-workspace` prints is a command `orch-close` accepts. Each case builds the world with the
+`OwnCase` fixtures of test_own_workspace, takes the printed line, fills the token placeholder and runs it with
+`--dry-run` under the same environment: the verdict must be `allowed:`. A line the printer emits that the guard
+refuses (a flag it does not take, a classification it does not share) would strand the orchestrator at close time."""
+import os
+import shlex
+import subprocess
+import sys
+import unittest
+
+from test_own_workspace import (OwnCase, ME, OWN, PANE_OWN, PANE_PREV, PREV, WS, layout, session)
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PARADEV = os.path.join(os.path.dirname(os.path.dirname(HERE)), "orchestrator-paradev")
+ORCH_CLOSE = os.environ.get("ORCH_CLOSE_UNDER_TEST") or os.path.join(PARADEV, "bin", "orch-close")
+TOKEN = "t" * 32
+
+
+class RoundTrip(OwnCase):
+    def close_lines(self, lines):
+        found = [l.strip()[len("close: "):] for l in lines if l.strip().startswith("close: ")]
+        self.assertTrue(found, lines)
+        return found
+
+    def dry_run(self, line):
+        self.assertTrue(line.startswith("orch-close "), line)
+        self.assertIn(" --token <yours> ", line)
+        argv = shlex.split(line.replace("<yours>", TOKEN))[1:]
+        proc = subprocess.run([sys.executable, ORCH_CLOSE] + argv + ["--dry-run"], capture_output=True, text=True,
+                              env=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(proc.stdout.startswith("allowed:"), proc.stdout)
+        return proc
+
+    def acted_on(self):
+        return [c for c in self.calls() if c[:2] in (["panes", "close"], ["terminals", "close"])]
+
+    def test_finished_by_screen_with_a_pane(self):
+        self.world(reads={PREV: [self.screen("finished.txt")]})
+        for line in self.close_lines(self.out(self.run_own())):
+            self.assertIn("--pane %s" % PANE_PREV, line)
+            self.dry_run(line)
+        self.assertEqual(self.acted_on(), [])  # a dry run acts on nothing
+
+    def test_a_terminal_no_pane_shows(self):
+        self.world(reads={PREV: [self.screen("finished.txt")]}, panes=layout([[(PANE_OWN, OWN)]]))
+        for line in self.close_lines(self.out(self.run_own())):
+            self.assertIn("--terminal %s" % PREV, line)
+            self.dry_run(line)
+        self.assertEqual(self.acted_on(), [])
+
+    def test_an_exited_predecessor(self):
+        self.world(sessions=[session(OWN), session(PREV, exited=True)])
+        for line in self.close_lines(self.out(self.run_own())):
+            self.dry_run(line)
+
+    def test_a_me_line_candidate(self):
+        self.world(prev=None, me=ME, sessions=[session(OWN), session(ME)], reads={ME: [self.screen("finished.txt")]},
+                   panes=layout([[(PANE_OWN, OWN)], [("pane-me", ME)]]))
+        lines = self.close_lines(self.out(self.run_own()))
+        self.assertTrue(any("pane-me" in l for l in lines), lines)
+        for line in lines:
+            self.dry_run(line)
+
+    def test_a_line_naming_another_workspace_is_refused(self):
+        """The control: the dry run is not a rubber stamp. The same line with the workspace changed is refused."""
+        self.world(reads={PREV: [self.screen("finished.txt")]})
+        line = self.close_lines(self.out(self.run_own()))[0].replace("--workspace %s" % WS, "--workspace ws-elsewhere")
+        argv = shlex.split(line.replace("<yours>", TOKEN))[1:]
+        proc = subprocess.run([sys.executable, ORCH_CLOSE] + argv + ["--dry-run"], capture_output=True, text=True,
+                              env=self.env)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertTrue(proc.stdout.startswith("refused:"), proc.stdout)
+
+
+# The base's own tests are test_own_workspace's: only the round-trip cases run here.
+for _name in dir(OwnCase):
+    if _name.startswith("test") and _name not in RoundTrip.__dict__:
+        setattr(RoundTrip, _name, None)
+del OwnCase  # the imported base is not collected again in this module
+
+if __name__ == "__main__":
+    unittest.main()

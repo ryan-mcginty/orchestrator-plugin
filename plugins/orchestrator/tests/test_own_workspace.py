@@ -291,8 +291,12 @@ class OwnCase(unittest.TestCase):
         self.world(reads={PREV: [self.screen("finished.txt")]}, **kw)
 
     def assert_has_close(self, block, pane_id=PANE_PREV):
-        self.assertTrue(any(l.startswith("  close: superset panes close --workspace %s --pane %s --json" % (WS, pane_id))
-                            for l in block), block)
+        self.assertTrue(any(l.startswith("  close: orch-close --dir ") and " --token <yours> " in l
+                            and l.endswith(" --workspace %s --pane %s" % (WS, pane_id)) for l in block), block)
+
+    def assert_has_terminal_close(self, block, terminal=PREV):
+        self.assertTrue(any(l.startswith("  close: orch-close --dir ") and " --token <yours> " in l
+                            and l.endswith(" --workspace %s --terminal %s" % (WS, terminal)) for l in block), block)
 
     def assert_other(self, name, control="finished.txt"):
         """A screen that reads `other` prints no close and a report line; its control, `finished.txt` in the same
@@ -477,13 +481,13 @@ class OwnCase(unittest.TestCase):
     def test_no_pane_finished_prints_terminals_close(self):
         self.world(reads={PREV: [self.screen("finished.txt")]}, panes=layout([[(PANE_OWN, OWN)]]))
         block = self.pred_lines(self.out(self.run_own()))
-        self.assertIn("  close: superset terminals close --workspace %s --local --terminal %s --json" % (WS, PREV), block)
-        self.assertFalse([l for l in block if "panes close" in l], block)
+        self.assert_has_terminal_close(block)
+        self.assertFalse([l for l in block if "--pane " in l], block)
 
     def test_no_pane_exited_prints_terminals_close(self):
         self.world(sessions=[session(OWN), session(PREV, exited=True)], panes=layout([[(PANE_OWN, OWN)]]))
         block = self.pred_lines(self.out(self.run_own()))
-        self.assertIn("  close: superset terminals close --workspace %s --local --terminal %s --json" % (WS, PREV), block)
+        self.assert_has_terminal_close(block)
 
     def test_two_panes_note(self):
         self.world(reads={PREV: [self.screen("finished.txt")]},
@@ -828,8 +832,7 @@ class OwnCase(unittest.TestCase):
         lines = self.out(self.run_own(env={"SUPERSET_TERMINAL_ID": own}))
         self.assertIn("own terminal: %s ($SUPERSET_TERMINAL_ID) shown in 1 pane(s)" % own, lines)
         block = self.pred_lines(lines, split_terminal)
-        self.assertIn("  close: superset panes close --workspace %s --pane pane-aa000005-1111-4222-8333-bb0000000005 "
-                      "--json" % WS, block)
+        self.assert_has_close(block, "pane-aa000005-1111-4222-8333-bb0000000005")
         # the sidebar terminal is another terminal in the workspace: reported, never closed
         self.assertTrue([l for l in lines if l.startswith("other terminal %s " % sidebar_terminal)], lines)
 
