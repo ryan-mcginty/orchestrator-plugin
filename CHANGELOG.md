@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 2.2.1 (2026-12-09)
+
+### Fixes
+
+- delete an archived workspace's branch when every commit is on a remote ([0e19b2f](https://github.com/ryan-mcginty/orchestrator-plugin/commit/0e19b2f39f5f8b669d626aea35e28f76116c3fd1))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v2.2.0...v2.2.1
+
 ## 2.2.0 (2026-12-09)
 
 ### Features
