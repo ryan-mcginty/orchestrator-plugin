@@ -129,7 +129,7 @@ class CoreGateTests(GateCase):
 
     def test_malformed_session_id_fails_open(self):
         for bad in ("a/b", "a b", "a" * 65):
-            def go(shell):
+            def go(shell, bad=bad):
                 self.run_gate(shell, CORE_GATE, "marked", self.script,
                               env=self.env(CLAUDE_CODE_SESSION_ID=bad))
                 self.assertTrue(self.ran(), bad)

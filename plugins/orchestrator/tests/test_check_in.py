@@ -1705,7 +1705,7 @@ class MarkingTests(World):
         self.assertTrue(os.path.exists(self.state_path("S-x")))
 
     def test_watched_still_launching_is_kept(self):
-        info = self.seat("a", terminal="", dispatched=60)
+        self.seat("a", terminal="", dispatched=60)
         self.state("S-x", terminal="T-other", at=30)
         activation.watch(self.data, "S-x", [self.origin(ago=60)])
         self.run_check()

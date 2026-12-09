@@ -655,7 +655,7 @@ class RecordedEventTests(DispatcherCase):
 class MarkedPointerTests(PointerCase):
     def test_resume_pointer_set_records_marked_only_for_a_marked_session(self):
         sid = "11111111-2222-3333-4444-555555555555"
-        for env, want in (({"CLAUDE_CODE_SESSION_ID": sid}, None), ({}, None), ({"CLAUDE_CODE_SESSION_ID": "a/b"}, None)):
+        for env in ({"CLAUDE_CODE_SESSION_ID": sid}, {}, {"CLAUDE_CODE_SESSION_ID": "a/b"}):
             self.set_pointer(**env)
             record = pointer.read(os.path.join(self.data, "pointers", self.pointer_files()[0]))
             self.assertNotIn("marked", record)
