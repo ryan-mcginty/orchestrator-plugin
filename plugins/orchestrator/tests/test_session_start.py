@@ -395,7 +395,8 @@ class NoticeTests(DispatcherCase):
         self.assertEqual(len(self.messages()), 1)
 
     def test_notice_skipped_for_headless_sessions(self):
-        self.start(env=self.env(CLAUDE_CODE_ENTRYPOINT="sdk-cli"))
+        for entry in ("sdk-cli", "sdk-ts", "sdk-py"):  # the whole `sdk-` prefix, not print mode alone
+            self.start(env=self.env(CLAUDE_CODE_ENTRYPOINT=entry))
         self.assertEqual(self.messages(), [])
         self.start()  # control: the same env with the interactive entrypoint is told
         self.assertEqual(len(self.messages()), 1)
