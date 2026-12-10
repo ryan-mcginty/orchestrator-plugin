@@ -362,9 +362,9 @@ moment it starts. It contains:
 1. **Every step, enumerated, and "complete all of these in one turn, report once at the end",** plus "build a todo
    list from these steps". Seats stop between steps by default, and lose steps across a long turn without a list.
 2. **Where to send the report:** your session name and ref (`<name> [<ref>]`), or the records folder whose address
-   file the seat reads before every send (§ The inbox and the address file). A seat is a separate session and can't guess it. Name the seat's exact `--from`, the roster row's `from`. Tell it that its
-   message starts with the report's absolute path on disk: the message is a doorbell, and the file is the source of
-   truth.
+   file the seat reads before every send (§ The inbox and the address file); a separate session can't guess it. Name
+   the seat's exact `--from`, the roster row's `from`. Tell it that its message starts with the report's absolute
+   path on disk: the message is a doorbell, and the file is the source of truth.
 3. **"Run `orchestrated-seat` in full",** instead of retyping the reporting contract. Per-dispatch boilerplate is one
    of your largest avoidable costs.
 4. **The skills to run, by name, in full, each in the step it serves.** Naming a skill authorises its whole step
@@ -377,12 +377,12 @@ moment it starts. It contains:
    --max-minutes <n>`: the plain `--watch` never ends on green.
 6. **The seat model** and the models for its subagents (§ The seat's model), and **where the slice ends**.
 7. **Evidence, not conclusions:** paths, `file:line`, settled rulings and derived identifiers, each marked verified or
-   assumed. A conclusion can't be checked, and an assumption passed as fact gets built on. Give one absolute path, not
-   a description of where something is: a description gets resolved to the wrong file. **A set derived from the tree**
-   (importers, touched files, a cycle check) goes in as the command that derives it, plus your count as a control; the
-   seat re-runs it on its own tree and reports any difference. The tree moves, and a listed set is stale by the time
-   it is read.
-8. **Pointers, not paraphrase:** "read `<skill or doc>` yourself". A summary is lossy in ways neither side can see.
+   assumed: a conclusion can't be checked, and an assumption passed as fact gets built on. Give one absolute path,
+   not a description of where something is, which gets resolved to the wrong file. **A set derived from the tree**
+   (importers, touched files, a cycle check) goes in as the command that derives it, plus your count as a control;
+   the seat re-runs it on its own tree and reports any difference, because a listed set is stale by the time it is
+   read.
+8. **Pointers, not paraphrase:** "read `<skill or doc>` yourself"; a summary is lossy in ways neither side can see.
    Point seats at the plan sections they need, not the whole plan: a long plan read in full costs more than startup.
 9. **The traps you already know.** Every withheld trap is a cycle the seat spends rediscovering it.
 10. **Bulk output to disk;** the seat returns paths and counts. Inlined bulk spends your window.
@@ -390,26 +390,26 @@ moment it starts. It contains:
     corrects you saves more than it costs.
 12. **The review gate, by name.** For runtime code the seat reviews its local branch before the PR, by the rule in
     `orchestrated-seat` § Project standards (the profile's review skill, run the way the profile says), and the
-    dispatch names it. The gate line you write has four required slots,
-    copied from the profile's review row: the skill, where it runs, where findings go, and the row's `Also runs the
-    built-in review:` value, written out as "the built-in review also runs" or "the built-in review does not also
-    run". Then the seat opens and carries the PR with the profile's PR skill, or `carrying-a-pr` when the profile
-    names none (name that skill in the step that makes the first commit, not in the gate line: § Dispatching item 4).
-    With no profile, derive each of the four slots from the project's own review skill and `CLAUDE.md`, and mark each "derived from <file:line>, not copied"; a slot you can't source gets "ask your partner", never a
-    guess or a memory. The readiness bar has the same gap: take it from your partner once (§ Merging and readiness)
-    and record the answer in your continuation, so a successor neither re-asks nor guesses. The slots, the bar
-    and the plan contracts are the seat's repo's, never your own repo's. Docs-only work skips the review. An unnamed
-    gate gets skipped, and a review after the PR opens costs extra rounds.
+    dispatch names it. The gate line has four required slots, copied from the profile's review row: the skill, where
+    it runs, where findings go, and the row's `Also runs the built-in review:` value, written out as "the built-in
+    review also runs" or "the built-in review does not also run". Then the seat opens and carries the PR with the
+    profile's PR skill, or `carrying-a-pr` when the profile names none (name that skill in the step that makes the
+    first commit, not in the gate line: § Dispatching item 4). With no profile, derive each of the four slots from the
+    project's own review skill and `CLAUDE.md`, and mark each "derived from <file:line>, not copied"; a slot you can't
+    source gets "ask your partner", never a guess or a memory. The readiness bar has the same gap: take it from your
+    partner once (§ Merging and readiness) and record the answer in your continuation, so a successor neither re-asks
+    nor guesses. The slots, the bar and the plan contracts are the seat's repo's, never your own repo's. Docs-only work
+    skips the review. An unnamed gate gets skipped, and a review after the PR opens costs extra rounds.
 13. **Conditional readiness rows, classified.** For each row of the readiness bar that says when it applies, state
     *applies* (and what the row requires of this slice) or *does not apply: <why this change cannot trigger it>*,
     judged from what the slice will change, not what it is called: a refactor that ends up changing what users see
     skips a row nobody decided to skip. A row you can't classify from the plan is *applies*. Rows that always apply
     are not listed. The seat re-checks each against its diff (`orchestrated-seat` § Ready to merge).
 14. **The project's standards, cited and scoped.** A dispatch that touches runtime code is a plan and carries the
-    profile's plan contracts. Name only the practices that apply to this slice's file classes and risk; dumping every
-    practice into every dispatch is boilerplate. Say the seat may run heavy practices (a workspace-wide reuse search,
-    the review fan-out, a shift-left analysis) in subagents with a cheaper model; run inline, they fill the seat's
-    context.
+    profile's plan contracts. Name only the practices that apply to this slice's file classes and risk: every
+    practice in every dispatch is boilerplate. Say the seat may run heavy practices (a workspace-wide reuse search, the
+    review
+    fan-out, a shift-left analysis) in subagents with a cheaper model; run inline, they fill the seat's context.
 15. **The seat's execution method, with its reason.** Default to native: the seat implements every task itself,
     because its value is the context it builds. Choose subagent-driven only for many independent tasks with narrow
     interfaces, for mechanical tasks against a settled spec, or when a shipped mistake is costly enough to pay for a
@@ -419,21 +419,22 @@ moment it starts. It contains:
     standing rules and `CLAUDE.md` before you send it: a seat that must pick between the two either obeys the wrong
     one or stops.
 17. **For research, where the evidence goes and how it is gathered.** Name one absolute evidence directory outside
-    the worktree and the records folder, somewhere that survives a reboot (a worktree copy dies at archive). The seat
-    writes evidence to it as it is gathered, not at the end: each command's output is redirected to a file, and each
-    inventory is written by the subagent that made it, so the seat's window holds paths and counts. Each evidence file
-    carries its deriving command, the tree and SHA (or the account and principal) and when it ran. Before it reports
-    paths and counts, the seat re-greps each quoted line and line number against the tree at the recorded SHA, the
-    seat's own copy of the rule that a subagent's data is verified before it is used (`orchestrated-seat` § Subagent
-    selection). Item 10 is about your window; this one is about the seat's, and it is what lets a successor write the
-    deliverable from files without re-reading the trees (§ Planning the clear).
+    the worktree and the records folder, somewhere that survives a reboot (a worktree copy dies at
+    archive). The seat writes
+    evidence to it as it is gathered, not at the end: each command's output redirected to a file, each inventory
+    written by the subagent that made it, so the seat's window holds paths and counts. Each evidence file carries its
+    deriving command, the tree and SHA (or the account and principal) and when it ran. Before it reports paths and
+    counts, the seat re-greps each quoted line and line number against the tree at the recorded SHA, its own copy of
+    the rule that a subagent's data is verified before it is used (`orchestrated-seat` § Subagent selection). Item 10
+    is about your window; this one is about the seat's, and it is what lets a successor write the deliverable from
+    files without re-reading the trees (§ Planning the clear).
 
 When your partner settles a ruling that a live dispatch calls pending, correct the dispatch file (one home per fact)
 and tell each running seat in one line naming the file and the changed part (a brainstorm seat excepted: your partner
-tells it; `references/brainstorm-seat.md` § While it is live). Use an override file only when the
-dispatch must stay as sent, and then give the dispatch a pointer to it.
+tells it; `references/brainstorm-seat.md` § While it is live). Use an override file only when the dispatch must stay
+as sent, and then give the dispatch a pointer to it.
 
-**Before commissioning work, check worktrees and branches, not only open PRs.** A concurrent session's unpushed work
+**Before commissioning work, check worktrees and branches, not only open PRs:** a concurrent session's unpushed work
 is invisible to the PR list, so the same work gets started twice.
 
 **Route a standards question to a subagent or a seat** rather than reading the docs into your own window.
