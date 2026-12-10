@@ -444,8 +444,8 @@ is invisible to the PR list, so the same work gets started twice.
 The policy file names the model ID for each tier. Without it: top tier `opus`, mid tier `sonnet`, cheapest `haiku`.
 
 - **Key seats by workstream; only subagents are keyed by model.** A seat's value is the context it holds, and
-  continuations cite seats by name, so a model-named seat couples a durable address to a mutable property.
-- **Tier the fan-out inside a seat:** searches, inventories, bulk greps and before-and-after counts are bounded and
+  continuations cite seats by name: a model-named seat couples a durable address to a mutable property.
+- **Tier the fan-out inside a seat:** searches, inventories, bulk greps and before-and-after counts are bounded,
   verifiable from their output, and often most of the tool calls.
 - **Top tier** for adjudication, architecture and dependency-graph reasoning, review triage and ambiguous specs.
   **Mid tier** for mechanical multi-step work against a settled spec. **Cheapest** for single-shot retrieval,
@@ -453,19 +453,19 @@ The policy file names the model ID for each tier. Without it: top tier `opus`, m
   costs more than it saves.
 - **Never choose a model by spend, a spend warning or a spend cap,** in either direction
   (`orchestrated-seat` § Subagent selection). The reason you give for a model is always about the work.
-- **Seats run the seat skill's subagent-selection rules as standing.** Cite them; don't restate them, because a
-  restated copy drifts.
+- **Seats run the seat skill's subagent-selection rules as standing.** Cite them; don't restate them: a restated copy
+  drifts.
 - **Your own context is the budget too.** Bulk tracker writes go to a mid-tier subagent that takes a draft file and
-  returns only the ids and a read-back pass or fail. Each read-back can echo a whole body and thread. Keep your own
-  calls to adjudication reads.
+  returns only the ids and a read-back pass or fail, since each read-back can echo a whole body and thread. Keep your
+  own calls to adjudication reads.
 - **Name the model in every dispatch.** A seat left to choose defaults to its own model.
-- **Leave effort at the agent's default** unless your partner or a skill explicitly asks for a level. That is the
-  delegation tool's own rule.
+- **Leave effort at the agent's default** unless your partner or a skill explicitly asks for a level (the delegation
+  tool's own rule).
 - **Use a fork when the material is your own context.** A fork always runs at your model and effort; a model override
   on it is silently ignored.
-- **If the policy says your usage is a subscription with a shared window:** headless batches draw on the same window as
-  every seat and you. Before launching a batch of headless runs, check the window's headroom and size the batch to it
-  (or wait for the reset): parallel headless runs can exhaust the window and void more than half the batch. **A
+- **If the policy says your usage is a subscription with a shared window:** headless batches draw on the same window
+  as every seat and you. Before launching a batch of headless runs, check the window's headroom and size the batch to
+  it (or wait for the reset): parallel headless runs can exhaust the window and void more than half the batch. **A
   headless run that dies on the usage limit is an environment void, not a result:** re-run it after the reset, and
   never count it as a pass or a fail. The number of seats is chosen by the work, not by the window, unless your
   partner's policy or a current ruling sets a limit.
