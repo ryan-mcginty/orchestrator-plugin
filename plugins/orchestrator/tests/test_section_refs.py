@@ -98,6 +98,12 @@ class SectionRefTests(unittest.TestCase):
         self.assertEqual(len(bad), 1, bad)
         self.assertIn("Nowhere", bad[0])
 
+    def test_control_a_resolving_reference_in_contributing_md_passes(self):
+        self.put("CLAUDE.md", "# C\n\n## Code standards\n")
+        self.put("CONTRIBUTING.md", "# Contributing\n\nSee `CLAUDE.md` § Code standards.\n")
+        bad, _ = self.mod.check(self.root)
+        self.assertEqual([b for b in bad if b.startswith("CONTRIBUTING.md:")], [])
+
     def test_control_a_resolving_reference_in_review_md_passes(self):
         self.put("REVIEW.md", "# Review\n\n## Classes\n\nSee § Classes.\n")
         bad, _ = self.mod.check(self.root)

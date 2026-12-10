@@ -13,16 +13,16 @@ as `CLAUDE.md` § Before you edit.
 | `code` | `plugins/*/lib/**`, `plugins/*/bin/*`, `plugins/*/hooks/**` | § Code lens |
 | `skill` | `plugins/*/skills/**`, `plugins/*/examples/**` | § Skill lens. **Runtime, not docs:** never skipped as docs-only |
 | `test` | `plugins/*/tests/**`, `tools/test_*.sh` | § Test lens |
-| `tooling` | `tools/**`, `.github/**`, `ruff.toml`, `plugins/*/.claude-plugin/**`, `.claude-plugin/**` | § Tooling lens |
-| `doc` | `*.md` at the root, `docs/**` | § Doc lens |
+| `tooling` | `tools/**`, `.github/**`, `ruff.toml`, `.gitignore`, `plugins/*/.claude-plugin/**`, `.claude-plugin/**` | § Tooling lens |
+| `doc` | `*.md` and `LICENSE` at the root, `docs/**` | § Doc lens |
 | every path, and the PR title and body | `**` | § Private-material lens |
 
 `tools/test_leak_check.sh` is `test` and `tooling`; a skill's `references/*.md` is `skill`, not `doc`.
 
 ## Severity
 
-A broken `CLAUDE.md` rule or a private-material finding is **Important**. A rule that names no severity is reported
-as Nit, so this file names it.
+A broken `CLAUDE.md` rule or a private-material finding is **Important**, whatever severity the review command gives a
+broken rule by default. A rule that names no severity is reported as Nit, so this file names it.
 
 ## Code lens
 
@@ -96,24 +96,30 @@ stale.
 ```sh
 git clone --quiet https://github.com/ryan-mcginty/orchestrator-plugin.git <tmp>     # <tmp> outside every checkout
 cd <tmp>
-git fetch --quiet origin +refs/pull/<n>/head:refs/remotes/origin/pr/<n>         # a branch: +refs/heads/<b>:refs/remotes/origin/<b>
+git fetch --quiet origin +refs/pull/<n>/head:refs/remotes/origin/pr/<n>         # <head ref> is origin/pr/<n>
+# a branch instead: git fetch --quiet origin +refs/heads/<b>:refs/remotes/origin/<b>, and <head ref> is origin/<b>
 git checkout --quiet --detach origin/main
 git remote set-url --push origin no-push://
 mkdir <tmp>-gh                                                                  # an empty gh config
 env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u SSH_AUTH_SOCK GH_CONFIG_DIR=<tmp>-gh \
     GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-  claude -p '/code-review high origin/pr/<n>' --model <TIER> --no-session-persistence \
-    --setting-sources project --strict-mcp-config --tools 'Bash,Read,Grep,Glob' \
+  claude -p '/code-review high <head ref>' --model <TIER> --no-session-persistence \
+    --output-format stream-json --verbose --setting-sources project --strict-mcp-config --tools 'Bash,Read,Grep,Glob' \
     --disallowedTools 'Bash(gh:*)' Write Edit \
-    < /dev/null > <findings file> 2> <findings file>.err
+    < /dev/null > <findings file>.jsonl 2> <findings file>.err
+python3 -c 'import json, sys; [print(o.get("result") or "") for o in map(json.loads, sys.stdin) if o.get("type") == "result"]' \
+  < <findings file>.jsonl > <findings file>
 ```
+
+Use the stream form: in the text and json forms the built-in replies with bare JSON findings and drops the
+`Followed REVIEW.md` line. The `.jsonl` also keeps the run's tool calls and `permission_denials`.
 
 Then check, in bash, that the reply reviewed exactly the PR's paths:
 
 ```sh
 diff <(sed -n '/^#* *`\{0,1\}Coverage`\{0,1\} *:\{0,1\} *$/,$p' <findings file> \
-       | sed -n 's/^[-*] *`\{0,1\}\([^`: ]*\)`\{0,1\}:.*/\1/p' | sort) \
-     <(git diff --name-only origin/main...origin/pr/<n> | sort)
+       | sed -nE 's/^[-*] *`?(.*[^`])`?: *(reviewed|skipped).*/\1/p' | sort) \
+     <(git diff --name-only origin/main...<head ref> | sort)
 ```
 
 A difference means the review used another base or skipped paths: run it again. A reply whose first line is not

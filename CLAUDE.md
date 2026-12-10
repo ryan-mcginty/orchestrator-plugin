@@ -62,15 +62,16 @@ Rules for working in this repo. This file is public: it holds rules only, never 
 
 ## Before you edit
 
-Read these before editing a path of the class; a path takes every class it matches (`REVIEW.md` § Classes).
+Read these before editing a path of the class. A path takes every class it matches; the paths of each class are in
+`REVIEW.md` § Classes.
 
-| Class | Paths | Read first |
-| --- | --- | --- |
-| `code` | `plugins/*/lib/**`, `plugins/*/bin/*`, `plugins/*/hooks/**` | § Code standards, § Testing, § Workflow; `REVIEW.md` § Code lens |
-| `skill` | `plugins/*/skills/**`, `plugins/*/examples/**` | § Workflow; `REVIEW.md` § Skill lens; `docs/rule-placement.md` |
-| `test` | `plugins/*/tests/**`, `tools/test_*.sh` | § Testing; `REVIEW.md` § Test lens |
-| `tooling` | `tools/**`, `.github/**`, `ruff.toml`, `plugins/*/.claude-plugin/**`, `.claude-plugin/**` | § Leak check, § Code standards; `REVIEW.md` § Tooling lens |
-| `doc` | `*.md` at the root, `docs/**` | § Specs, plans and local files; `REVIEW.md` § Doc lens |
+| Class | Read first |
+| --- | --- |
+| `code` | § Code standards, § Testing, § Workflow; `REVIEW.md` § Code lens |
+| `skill` | § Workflow; `REVIEW.md` § Skill lens; `docs/rule-placement.md` |
+| `test` | § Testing; `REVIEW.md` § Test lens |
+| `tooling` | § Leak check, § Code standards; `REVIEW.md` § Tooling lens |
+| `doc` | § Specs, plans and local files; `REVIEW.md` § Doc lens |
 
 ## Testing
 
