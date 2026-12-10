@@ -506,11 +506,12 @@ def pointer_text(record):
 
 def _migration_notice(payload, env, data_dir):
     """The migration notice for a session that renders it: `startup` and `clear` (a `resume` shows no SessionStart
-    message) in an interactive session (not an SDK or child one, which nobody reads). A read only, so a plain session
-    still writes nothing. Any failure is no notice."""
+    message) in an interactive session (not a headless `claude -p` or SDK one, which nobody reads). The entrypoint is the
+    test: `CLAUDE_CODE_CHILD_SESSION` cannot be, because Claude Code sets it for every hook it runs, interactive
+    sessions included. A read only, so a plain session still writes nothing. Any failure is no notice."""
     if payload.get("source") not in ("startup", "clear") or not data_dir:
         return None
-    if str(env.get("CLAUDE_CODE_ENTRYPOINT") or "").startswith("sdk-") or env.get("CLAUDE_CODE_CHILD_SESSION"):
+    if str(env.get("CLAUDE_CODE_ENTRYPOINT") or "").startswith(sessionstate.PRINT_ENTRYPOINT_PREFIX):
         return None
     try:
         return migrations.notice(env, data_dir)
