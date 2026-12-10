@@ -70,7 +70,7 @@ or a dev-server port, which are lanes (`orchestrator` § Seat ownership).
 
 ## What you see and answer
 
-- **One footer for every effort.** **[plugin]** The questions footer counts open questions across efforts, and
+- **One footer for every effort.** **[plugin]** The questions footer, in each orchestrator's own pane, counts open questions across efforts, and
   `orch-questions list --all` lists every domain with questions waiting: its name, its orchestrator's state and the
   oldest age (`orch-questions`, step 5 "Other orchestrators").
 - **Withdrawing another effort's question.** **[plugin]** Only on your explicit word does an orchestrator run
@@ -83,7 +83,7 @@ or a dev-server port, which are lanes (`orchestrator` § Seat ownership).
 ## How it ends
 
 Each effort closes on its own (the `orchestrator` skill's `references/effort-lifecycle.md` (§ Closing out the effort)). An effort
-that ends withdraws its open questions, because the footer counts them in every pane until someone does
+that ends withdraws its open questions, because the footer counts them in every orchestrator's pane until someone does
 (`orchestrator` § The inbox and the address file). Its folder and scope file stay; a closed address stops
 deliveries.
 
@@ -110,4 +110,4 @@ deliveries.
 - **Directing another effort's seat** because it is idle. It is another pool's spare.
 - **Copying a peer's text into a PR or a dispatch.** Restate what your effort needs.
 - **Chaining `orch-notify` with `&&`.** A skipped receiver is exit 1.
-- **Leaving an effort's questions open** when it ends: they stay in every footer.
+- **Leaving an effort's questions open** when it ends: they stay in every orchestrator's footer.

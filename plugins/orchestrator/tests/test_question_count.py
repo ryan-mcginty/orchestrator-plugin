@@ -73,13 +73,16 @@ class CountCase(unittest.TestCase):
 class TableTests(CountCase):
     def test_root_missing_prints_questions_unknown(self):
         self.policy(os.path.join(self.tmp, "nowhere"))
-        self.assertEqual(self.seg("s1"), "questions:?")
+        self.assertEqual(self.seg("s1"), "")
 
     def test_no_policy_line_and_no_default_folder(self):
         os.unlink(os.path.join(self.cfg, "orchestrator-policy.md"))
-        self.assertEqual(self.seg("s1"), "questions:?")
-        os.makedirs(os.path.join(self.home, "orch-records"))  # control: the default folder makes it readable
         self.assertEqual(self.seg("s1"), "")
+        d = os.path.join(self.home, "orch-records", "a")  # control: the default folder holds an orchestrator's pane
+        os.makedirs(os.path.join(d, "questions", "open"))
+        with open(os.path.join(d, "ORCHESTRATOR"), "w") as fh:
+            fh.write("orch\nstate: online\nsession: s1\n")
+        self.assertEqual(self.seg("s1"), ROW)
 
     def test_nothing_open_prints_nothing(self):
         self.domain("a", 0, session="s1")
@@ -107,8 +110,8 @@ class TableTests(CountCase):
 
     def test_not_here_in_any_other_pane(self):
         self.domain("a", 2, session="s1")
-        self.assertEqual(self.seg("other"), "questions: 2 across 1")
-        self.assertEqual(self.seg(None), "questions: 2 across 1")
+        self.assertEqual(self.seg("other"), "")
+        self.assertEqual(self.seg(None), "")
         self.assertEqual(self.seg("s1"), ROW + SEP + "questions: 2 here (/orch-questions)" + SEP + "2 across 1")  # control
 
     def test_unreadable_domain_is_counted_unreadable(self):
@@ -118,7 +121,9 @@ class TableTests(CountCase):
 
     def test_only_unreadable(self):
         self.domain("bad", 0, address="\n")
-        self.assertEqual(self.seg("s1"), "questions: 1 unreadable")
+        self.assertEqual(self.seg("s1"), "")  # no pane is an orchestrator's
+        self.domain("a", 0, session="s1")  # control: the orchestrator's own pane sees it
+        self.assertEqual(self.seg("s1"), ROW + SEP + "questions: 1 unreadable")
 
     @unittest.skipIf(os.geteuid() == 0, "chmod 000 does not stop root")
     def test_unlistable_open_is_unreadable_not_zero(self):
@@ -130,7 +135,7 @@ class TableTests(CountCase):
 
     def test_domain_with_questions_and_no_address_file(self):
         self.domain("a", 2, with_address=False)
-        self.assertEqual(self.seg("s1"), "questions: 2 across 1")
+        self.assertEqual(self.seg("s1"), "")
 
     def test_domain_with_no_questions_folder_counts_zero(self):
         os.makedirs(os.path.join(self.root, "a"))
@@ -142,7 +147,7 @@ class TableTests(CountCase):
         self.domain("a", 1, session="s1")
         for payload in ({}, {"session_id": ""}, {"session_id": 7}, {"session_id": None}, [], "x"):
             with self.subTest(payload=payload):
-                self.assertEqual(self.seg(payload=payload), "questions: 1 across 1")
+                self.assertEqual(self.seg(payload=payload), "")
 
     def test_many_domains_all_counted(self):
         for i in range(70):
@@ -150,17 +155,39 @@ class TableTests(CountCase):
         self.assertEqual(self.seg("s69"), ROW + SEP + "questions: 1 here (/orch-questions)" + SEP + "1 across 1")
 
 
+class ScopeTests(CountCase):
+    """The count belongs to an orchestrator's own pane: a pane no address names (a plain session, a seat) shows nothing."""
+
+    def test_plain_session_shows_nothing_whatever_is_open(self):
+        self.domain("a", 2, session="orch")
+        self.domain("b", 3, session="orch2")
+        self.assertEqual(self.seg("plain"), "")
+        self.assertEqual(self.seg(None), "")
+        self.assertEqual(self.seg("orch"), ROW + SEP + "questions: 2 here (/orch-questions)" + SEP + "5 across 2")  # control
+
+    def test_seat_session_shows_nothing(self):
+        self.domain("a", 2, session="orch")  # a seat's session id is never an address's `session:` line
+        self.assertEqual(self.seg("seat1"), "")
+        self.assertEqual(self.seg("orch"), ROW + SEP + "questions: 2 here (/orch-questions)" + SEP + "2 across 1")  # control
+
+    def test_plain_session_sees_neither_unreadable_nor_unknown_root(self):
+        self.domain("bad", 0, address="\n")
+        self.assertEqual(self.seg("plain"), "")
+        self.policy(os.path.join(self.tmp, "nowhere"))
+        self.assertEqual(self.seg("plain"), "")
+
+
 class HereTests(CountCase):
     def test_second_session_in_same_folder_is_not_here_and_does_not_stamp(self):
         d = self.domain("a", 2, session="s1")
-        self.assertEqual(self.seg("s2"), "questions: 2 across 1")  # a second pane in the orchestrator's folder
+        self.assertEqual(self.seg("s2"), "")  # a second pane in the orchestrator's folder
         self.assertFalse(os.path.exists(self.stamp(d)))
         self.assertTrue(self.seg("s1").startswith(ROW + SEP + "questions: 2 here"))  # control: the matching id is here...
         self.assertTrue(os.path.exists(self.stamp(d)))  # ...and stamps
 
     def test_domain_without_session_line_never_here(self):
         d = self.domain("a", 2)
-        self.assertEqual(self.seg("s1"), "questions: 2 across 1")
+        self.assertEqual(self.seg("s1"), "")
         self.assertFalse(os.path.exists(self.stamp(d)))
 
     def test_stamp_beside_address_file(self):
@@ -269,13 +296,13 @@ class FooterRowTests(CountCase):
         self.assertEqual(self.seg(None), "")
         self.assertEqual(self.seg("s1"), ROW)
 
-    def test_not_here_with_questions_unchanged(self):
+    def test_not_here_with_questions_shows_nothing(self):
         self.domain("a", 2, session="s1")
-        self.assertEqual(self.seg("other"), "questions: 2 across 1")
+        self.assertEqual(self.seg("other"), "")
 
     def test_no_row_when_the_root_is_missing(self):
         self.policy(os.path.join(self.tmp, "nowhere"))
-        self.assertEqual(self.seg("s1"), "questions:?")
+        self.assertEqual(self.seg("s1"), "")
 
     def test_mode_read_only_for_here(self):
         self.domain("a", 1, session="s1")
@@ -614,7 +641,7 @@ class CliTests(CountCase):
             with self.subTest(bad=bad):
                 proc = self.run_count(bad)
                 self.assertEqual(proc.returncode, 0)
-                self.assertEqual(proc.stdout, "questions: 2 across 1\n")
+                self.assertEqual(proc.stdout, "")  # no session id: not an orchestrator's pane
 
     def test_exit_zero_on_a_traceback(self):
         with mock.patch.object(questioncount, "segment", side_effect=RuntimeError("boom")), \
@@ -647,7 +674,7 @@ class CliTests(CountCase):
         proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
                               env=dict(os.environ, **self.env))
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(proc.stdout.strip(), "0 " + repr("questions: 1 across 1\n"))
+        self.assertEqual(proc.stdout.strip(), "0 " + repr(""))  # a terminal sends no payload: no session, no output
 
     def test_imports(self):
         self.domain("a", 1, session="s1")

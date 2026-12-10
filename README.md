@@ -32,7 +32,7 @@ Platforms: macOS and Linux. Windows is not supported yet.
    slice each". It picks a short name for the effort, creates a records folder for it, writes a dispatch file per slice
    and hands each to a seat.
 4. **Answer its first question.** When the orchestrator needs a decision it asks it, as a form in its own pane or as a
-   question on disk, and records it on disk either way; with a status-line footer set up, the footer shows `questions: N here (/orch-questions)`. Answer
+   question on disk, and records it on disk either way; with a status-line footer set up, the orchestrator's pane shows `questions: N here (/orch-questions)`. Answer
    with `/orch-questions`.
 5. **See a seat report.** A seat writes its report into the records folder's inbox and sends a short message pointing at
    it. The orchestrator reads the report, checks the one claim a decision rests on, and either rules or asks you.
@@ -250,8 +250,9 @@ An orchestrator booted before the update shows no mode row until it re-sets its 
 ### The questions footer
 
 An orchestrator can leave questions for you on disk instead of interrupting you. A status-line segment shows them:
-`questions: N here (/orch-questions)` in the orchestrator's own pane, the count across every orchestrator, and
-`ask:<mode>` (`/orch-ask` switches how it asks). It reads the policy's `records-root` (default `$HOME/orch-records`)
+`questions: N here (/orch-questions)`, the count across every orchestrator, and
+`ask:<mode>` (`/orch-ask` switches how it asks), in an orchestrator's own pane only: a plain session and a seat's
+session show nothing. It reads the policy's `records-root` (default `$HOME/orch-records`)
 and counts only folders that hold an `ORCHESTRATOR` file or a `questions/` folder.
 
 The plugin never edits your status line, so an existing install adds the segment by hand. Print the lines to paste:

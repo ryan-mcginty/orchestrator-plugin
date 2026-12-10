@@ -85,6 +85,14 @@ class ClosedCase(unittest.TestCase):
     def online(self, token="t1", epoch=0, name="orch-01", *extra):
         return self.ok(self.set_(token, epoch, "online", "--name", name, *extra))
 
+    def orchestrator_pane(self):
+        """The session id of another effort's online orchestrator: the footer shows counts only in such a pane."""
+        other = os.path.join(self.root, "effort-pane")
+        os.makedirs(other)
+        with open(os.path.join(other, "ORCHESTRATOR"), "w") as fh:
+            fh.write("orch-pane\nstate: online\nsession: pane-session\n")
+        return "pane-session"
+
     def closed(self, token="t1", epoch=1):
         """Online at `epoch` with `token`, then closed."""
         self.online(token, epoch - 1)
@@ -532,7 +540,7 @@ class ClosedConsumerTests(ClosedCase):
         (dom,) = questioncount.scan(self.root)
         self.assertFalse(dom.unreadable)
         self.assertEqual(dom.state, "closed")
-        seg = questioncount.segment(self.env, {"session_id": "any"})
+        seg = questioncount.segment(self.env, {"session_id": self.orchestrator_pane()})
         self.assertIn("1 across 1", seg)
         self.assertNotIn("unreadable", seg)
         out = self.call([QUESTIONS, "list", "--all", "--root", self.root]).stdout
@@ -548,7 +556,7 @@ class ClosedConsumerTests(ClosedCase):
             fh.write("orch\nstate: paused\n")
         (dom,) = questioncount.scan(self.root)
         self.assertTrue(dom.unreadable)
-        self.assertIn("1 unreadable", questioncount.segment(self.env, {"session_id": "any"}))
+        self.assertIn("1 unreadable", questioncount.segment(self.env, {"session_id": self.orchestrator_pane()}))
         proc = self.refused(self.inbox("address", "get"), EXIT_BAD)
         self.assertNotIn("Traceback", proc.stderr)
         self.assertIn("paused", proc.stderr)

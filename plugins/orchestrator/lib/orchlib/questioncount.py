@@ -324,18 +324,22 @@ def _stamp(domain, now):
 
 
 def segment(env, payload, now=None):
-    """The footer text for the pane that sent `payload` (the status-line JSON): `""` when there is nothing to show."""
+    """The footer text for the pane that sent `payload` (the status-line JSON): `""` when there is nothing to show.
+    Only an orchestrator's own pane (a session some address names) shows anything: a plain session and a seat's
+    session are in no address, so they get `""` whatever is open, unreadable or unfindable."""
     now = time.time() if now is None else now
     policy = read_policy(env)
     root = records_root(env, policy)
     if root is None:
-        return "questions:?"
+        return ""
     session = payload.get("session_id") if isinstance(payload, dict) else None
     session = session if isinstance(session, str) and session else None
     domains = scan(root)
     readable = [d for d in domains if not d.unreadable]
     unreadable = len(domains) - len(readable)
     here, unknown_here = _pick_here(readable, session)
+    if here is None and not unknown_here:
+        return ""
     if here is not None:
         _stamp(here, now)
     total = sum(len(d.open_names) for d in readable)
@@ -348,12 +352,7 @@ def segment(env, payload, now=None):
         text = "questions: %d across %d" % (total, with_questions)
     if unreadable:
         text = text + SEP + "%d unreadable" % unreadable if text else "questions: %d unreadable" % unreadable
-    if here is not None:
-        row = "ask:%s (/orch-ask)" % ask_mode(env, here.path, policy)[0]
-    elif unknown_here:
-        row = "ask:?"
-    else:
-        return text
+    row = "ask:%s (/orch-ask)" % ask_mode(env, here.path, policy)[0] if here is not None else "ask:?"
     return row + SEP + text if text else row
 
 
