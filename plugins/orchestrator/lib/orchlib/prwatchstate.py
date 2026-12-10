@@ -25,6 +25,14 @@ def epoch(text):
     return datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()
 
 
+def epoch_or_none(text):
+    """`epoch(text)`, or None when `text` is not a timestamp of that form."""
+    try:
+        return epoch(text)
+    except (ValueError, TypeError):
+        return None
+
+
 def age(seconds):
     s = max(0, int(seconds))
     for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):

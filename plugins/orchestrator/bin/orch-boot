@@ -22,7 +22,6 @@ Exit codes: 0 done; 1 a step after `online` failed (the line `stopped at <step>:
 2 bad input, nothing written; 3 the epoch moved: someone else went online, so stop and never retry with a guessed epoch;
 or the effort is closed, so stop and tell your partner (not the moved-epoch case).
 """
-import binascii
 import os
 import re
 import sys
@@ -115,7 +114,7 @@ def main(argv):
         sys.stderr.write("orch-boot: cannot read the address: %s\n" % exc)
         return EXIT_BAD
     was = 0 if before is None or before["legacy"] else before["epoch"]
-    token = binascii.hexlify(os.urandom(16)).decode("ascii")
+    token = address.new_token()
     try:
         new = address.set_state(records, token=token, expected_epoch=was, state="online", name=args.name,
                                 ref=args.ref, session=session, reopen=args.reopen)

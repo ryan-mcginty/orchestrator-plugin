@@ -296,7 +296,7 @@ def autocompact_where(env, value):
     key: Claude Code reads that legacy file only while no settings file sets the key (read from 2.1.330, see
     docs/platform-notes.md), so there is nothing to write. None otherwise."""
     path = user_settings_path(env)
-    user = config._load_json(path)
+    user = config.load_json_object(path)
     if user is not None and isinstance(user.get("autoCompactEnabled"), bool):
         return None
     legacy_path, legacy = config.global_autocompact(env)

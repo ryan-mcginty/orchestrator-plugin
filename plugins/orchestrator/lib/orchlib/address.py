@@ -62,6 +62,7 @@ so a lock-free reader sees the old file or the new one, never a mix.
 """
 from __future__ import annotations
 
+import binascii
 import datetime
 import fcntl
 import hashlib
@@ -134,6 +135,11 @@ def _single_line(label, value):
 
 
 HASH_PREFIX = "sha256:"
+
+
+def new_token():
+    """A fresh fencing token: 32 hex characters from the OS's random source."""
+    return binascii.hexlify(os.urandom(16)).decode("ascii")
 
 
 def token_hash(token):

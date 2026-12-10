@@ -58,7 +58,12 @@ if len(sys.argv) > 1 and sys.argv[1] in ("count", "hook-sync"):
     from orchlib import questioncount
 
     if sys.argv[1] == "count":
-        sys.exit(questioncount.main(sys.argv[2:]))
+        _rest = sys.argv[2:]
+        try:
+            _payload_file = _rest[_rest.index("--payload-file") + 1] if "--payload-file" in _rest else None
+        except IndexError:  # a status line must never see a non-zero exit or a byte on stderr
+            sys.exit(0)
+        sys.exit(questioncount.print_segment(_payload_file))
     _code, _out, _err = questioncount.hook_sync_main(sys.stdin.read(1 << 20), os.environ)
     sys.stdout.write(_out)
     sys.stderr.write(_err)

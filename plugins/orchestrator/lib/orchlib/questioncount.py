@@ -356,13 +356,11 @@ def segment(env, payload, now=None):
     return row + SEP + text if text else row
 
 
-def main(argv):
-    """`orch-questions count`: print the segment for the payload on stdin. Exit 0 on every path, with no bytes
-    when there is nothing to show or anything goes wrong."""
+def print_segment(payload_file):
+    """`orch-questions count`: print the segment for the payload in `payload_file`, or on stdin when that is empty or
+    None. Returns 0 on every path, with no bytes when there is nothing to show or anything goes wrong; the command
+    parses its own arguments."""
     try:
-        payload_file = None
-        if "--payload-file" in argv:
-            payload_file = argv[argv.index("--payload-file") + 1]
         payload = {}
         try:
             if payload_file:

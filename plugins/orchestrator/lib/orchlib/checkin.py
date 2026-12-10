@@ -44,13 +44,6 @@ def _age(seconds):
     return prwatchstate.age(seconds)
 
 
-def _epoch(text):
-    try:
-        return prwatchstate.epoch(text)
-    except (ValueError, TypeError):
-        return None
-
-
 def _clean(text, limit):
     return sessionstate.sanitise(text if isinstance(text, str) else "", limit)
 
@@ -72,7 +65,7 @@ def candidates(states, row):
     seen since it was dispatched, and not headless. `choose` picks among them and the marking marks them."""
     terminal = row.get("terminal")
     worktree = row.get("worktree")
-    dispatched = _epoch(row["dispatched"]) if row.get("dispatched") else None
+    dispatched = prwatchstate.epoch_or_none(row["dispatched"]) if row.get("dispatched") else None
     cands = []
     for st in states:
         if terminal:
@@ -81,7 +74,7 @@ def candidates(states, row):
                 continue
         elif not (worktree and isinstance(st.get("cwd"), str) and procs.in_tree(st["cwd"], worktree)):
             continue
-        at = _epoch(st.get("at"))
+        at = prwatchstate.epoch_or_none(st.get("at"))
         if at is None or (dispatched is not None and at < dispatched):
             continue
         if sessionstate.interactive(st) is False:
@@ -104,7 +97,7 @@ def choose(states, row, snap):
         return None, "ambiguous", len(cands)
     ranked = []
     for st in cands:
-        at = _epoch(st.get("at"))
+        at = prwatchstate.epoch_or_none(st.get("at"))
         holds = (st.get("terminal") == terminal and st.get("event") != "end"
                  and procs.proc_state(snap, st.get("pid"), st.get("pid_start")) != "gone")
         if holds:
@@ -114,7 +107,7 @@ def choose(states, row, snap):
             if st.get("terminal") != terminal:
                 for entry in _terminals_before(st):
                     if entry["id"] == terminal:
-                        left = _epoch(entry.get("until")) or at
+                        left = prwatchstate.epoch_or_none(entry.get("until")) or at
             rank = (0, left)
         ranked.append((rank, st))
     best = max(rank for rank, _ in ranked)
@@ -153,8 +146,8 @@ def _count(value):
 
 def activity_of(st, now):
     """{"kind", "text", "quiet_s", "quiet_unknown", "idle_since", "turn_s"} from the chosen state file."""
-    at = _epoch(st.get("at"))
-    turn_at = _epoch(st.get("turn_at")) or at
+    at = prwatchstate.epoch_or_none(st.get("at"))
+    turn_at = prwatchstate.epoch_or_none(st.get("turn_at")) or at
     out = {"kind": None, "text": "", "quiet_s": None, "quiet_unknown": False, "idle_since": None, "turn_s": None}
     if st.get("event") == "end":
         out["kind"] = "ended"
@@ -379,7 +372,7 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
     name = _clean(row["name"], 64)
     st, status, n = states_choice
     terminal = row.get("terminal")
-    dispatched = _epoch(row["dispatched"]) if row.get("dispatched") else None
+    dispatched = prwatchstate.epoch_or_none(row["dispatched"]) if row.get("dispatched") else None
     moved = None
     if st is not None and terminal and isinstance(st.get("terminal"), str) and st["terminal"] != terminal:
         moved = (terminal, _clean(st["terminal"], 128))
@@ -438,7 +431,7 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
         idle_since = now - act["quiet_s"]
     if idle_since is not None and not (st.get("background_tasks") or 0) and not (st.get("session_crons") or 0):
         if now - idle_since > idle_s:
-            ref = _epoch(st.get("prompt_at")) or dispatched
+            ref = prwatchstate.epoch_or_none(st.get("prompt_at")) or dispatched
             if report_epoch is None or (ref is not None and report_epoch < ref):
                 flags.append("idle-no-report")
 
