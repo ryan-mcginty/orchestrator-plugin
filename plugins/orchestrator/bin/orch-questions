@@ -64,7 +64,6 @@ if len(sys.argv) > 1 and sys.argv[1] in ("count", "hook-sync"):
     sys.stderr.write(_err)
     sys.exit(_code)
 
-import argparse
 import os
 import time
 
@@ -187,7 +186,7 @@ def cmd_snippet(args):
 
 
 def parser():
-    top = argparse.ArgumentParser(prog="orch-questions", description="Questions for the partner, on disk.")
+    top = cliargs.Parser(prog="orch-questions", description="Questions for the partner, on disk.")
     sub = top.add_subparsers(dest="cmd", required=True)
 
     def add(name, func, needs_dir=True):

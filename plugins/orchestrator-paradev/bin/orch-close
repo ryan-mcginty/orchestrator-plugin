@@ -36,19 +36,13 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
+import paradev_cliargs
 import closerun
 from paradevws import Stop
 
 
-def nonneg_float(text):
-    value = float(text)
-    if value < 0:
-        raise argparse.ArgumentTypeError("must be zero or more")
-    return value
-
-
 def main(argv):
-    p = argparse.ArgumentParser(prog="orch-close", description=(__doc__ or "").split("\n")[0])
+    p = paradev_cliargs.Parser(prog="orch-close", description=(__doc__ or "").split("\n")[0])
     p.add_argument("--dir", required=True, help="the records dir")
     p.add_argument("--token", help="your token (required while the address is online, except for --own)")
     p.add_argument("--continuation", help="the continuation path this session was started from")
@@ -63,7 +57,7 @@ def main(argv):
     p.add_argument("--own", action="store_true", help="with --archive: your own workspace, on a closed address")
     p.add_argument("--keep-branch", action="store_true", help="with --archive: do not delete the workspace's branch")
     p.add_argument("--dry-run", action="store_true", help="print the verdict and act on nothing")
-    p.add_argument("--read-gap", type=nonneg_float, default=3.0, help=argparse.SUPPRESS)
+    p.add_argument("--read-gap", type=paradev_cliargs.nonneg_float, default=3.0, help=argparse.SUPPRESS)
     args = p.parse_args(argv)
     try:
         return closerun.run(args)

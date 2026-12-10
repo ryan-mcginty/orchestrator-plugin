@@ -19,14 +19,13 @@ To read text:
 Exit 0 on a completed comparison (differences are not an error), 1 when a folder is missing or has no skills/, the new
 folder cannot be resolved, both are the same folder, or a selector matches nothing, 2 on usage.
 """
-import argparse
 import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import skilldiff
+from orchlib import cliargs, skilldiff
 
 
 def version_folder(path):
@@ -59,7 +58,7 @@ def name_line(section):
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(prog="orch-skill-diff")
+    parser = cliargs.Parser(prog="orch-skill-diff")
     parser.add_argument("folders", nargs="*")
     parser.add_argument("--from", dest="from_old", metavar="OLD")
     parser.add_argument("--section", action="append", default=[], metavar="SKILL:HEADING")

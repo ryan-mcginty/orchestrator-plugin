@@ -59,37 +59,30 @@ re-seat the predecessor is usually still inside its `orch-reseat` call.
 
 Exit codes: 0 printed; 1 a `superset` or `orch-inbox` read failed; 2 bad input.
 """
-import argparse
 import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
+import paradev_cliargs
 import ownworkspace
 from paradevws import Stop
 
 
-def nonneg_float(text):
-    value = float(text)
-    if value < 0:
-        raise argparse.ArgumentTypeError("must be zero or more")
-    return value
-
-
 def main(argv):
-    p = argparse.ArgumentParser(prog="orch-own-workspace", description=(__doc__ or "").split("\n")[0])
+    p = paradev_cliargs.Parser(prog="orch-own-workspace", description=(__doc__ or "").split("\n")[0])
     p.add_argument("--dir", required=True, help="the records dir")
     p.add_argument("--continuation", help="the continuation path this session was started from; omit it on a first boot, "
                                            "when no continuation exists yet")
     p.add_argument("--workspace", help="default: $SUPERSET_WORKSPACE_ID, else the workspace whose worktree is the cwd")
     p.add_argument("--terminal", help="this session's own terminal id (default: $SUPERSET_TERMINAL_ID)")
     p.add_argument("--domain", help="the repo's domain, to check the workspace's name and tag")
-    p.add_argument("--wait", type=nonneg_float, default=0.0,
+    p.add_argument("--wait", type=paradev_cliargs.nonneg_float, default=0.0,
                    help="seconds to wait for a running predecessor to finish (default 0)")
-    p.add_argument("--wait-interval", type=nonneg_float, default=10.0, help="seconds between re-reads (default 10)")
+    p.add_argument("--wait-interval", type=paradev_cliargs.nonneg_float, default=10.0, help="seconds between re-reads (default 10)")
     p.add_argument("--session", help="this session's id, for the hand-over path (default: $CLAUDE_CODE_SESSION_ID)")
-    p.add_argument("--read-gap", type=nonneg_float, default=3.0,
+    p.add_argument("--read-gap", type=paradev_cliargs.nonneg_float, default=3.0,
                    help="seconds between the hand-over path's two reads of the screen (default 3)")
     args = p.parse_args(argv)
     try:

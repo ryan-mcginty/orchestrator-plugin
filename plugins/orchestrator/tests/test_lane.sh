@@ -1624,11 +1624,42 @@ contains "orch-lane help: an empty lock directory is taken" "$(sh "$LANE" --help
 
 # The help names the pid-not-process-tree limit.
 OUT=$(sh "$LANE" --help 2>&1); RC=$?
-expect "orch-lane --help exits 2" 2 "$RC"
+expect "orch-lane --help exits 0" 0 "$RC"
 contains "orch-lane help names the limit" "$OUT" "tracks the command's pid, not its process tree"
 contains "orch-lane help says a second run can overlap" "$OUT" "a second run can overlap it"
-OUT=$(sh "$NXLANE" --help 2>&1)
+OUT=$(sh "$NXLANE" --help 2>&1); RC=$?
+expect "orch-nx-lane --help exits 0" 0 "$RC"
 contains "orch-nx-lane help names the limit" "$OUT" "tracks the command's pid, not its process tree"
+# Bad input is one stderr line `<script>: <why>` and exit 2, never the header block: each case is exit 2, nothing on
+# stdout, and exactly one stderr line starting with the script's name. `-h` and `--help` print the block on stdout.
+one_line_usage() { # one_line_usage <label> <script path> <args...>
+    label=$1; script=$2; shift 2
+    sh "$script" "$@" </dev/null >"$TMP/uo" 2>"$TMP/ue"; RC=$?
+    expect "$label: exit" 2 "$RC"
+    CASES=$((CASES + 1)); [ ! -s "$TMP/uo" ] || fail "$label: wrote to stdout"
+    CASES=$((CASES + 1)); [ "$(wc -l < "$TMP/ue" | tr -d ' ')" = 1 ] || fail "$label: stderr is not one line: $(cat "$TMP/ue")"
+    contains "$label: names the script" "$(cat "$TMP/ue")" "$(basename "$script"): "
+}
+one_line_usage "orch-lane no subcommand" "$LANE"
+one_line_usage "orch-lane unknown subcommand" "$LANE" bogus
+one_line_usage "orch-lane unknown option" "$LANE" busy --no-such-flag
+one_line_usage "orch-lane unexpected argument" "$LANE" busy one two
+for flag in --match --exclude --exclude-word --exclude-regex --match-regex --timeout --port --slots; do
+    one_line_usage "orch-lane $flag with no value" "$LANE" busy "$flag"
+done
+one_line_usage "orch-lane run with no lane name" "$LANE" run
+one_line_usage "orch-lane run with no command" "$LANE" run somelane
+one_line_usage "orch-nx-lane no subcommand" "$NXLANE"
+one_line_usage "orch-nx-lane unknown subcommand" "$NXLANE" bogus
+contains "orch-nx-lane unknown subcommand lists names-nx" "$(sh "$NXLANE" bogus 2>&1)" "names-nx"
+for script in "$LANE" "$NXLANE"; do
+    for flag in -h --help; do
+        OUT=$(sh "$script" "$flag" 2>"$TMP/ue"); RC=$?
+        expect "$(basename "$script") $flag exits 0" 0 "$RC"
+        contains "$(basename "$script") $flag prints the block on stdout" "$OUT" "tracks the command's pid"
+        CASES=$((CASES + 1)); [ ! -s "$TMP/ue" ] || fail "$(basename "$script") $flag wrote to stderr"
+    done
+done
 # ... and the other known limits of the process heuristic, in both helps and the skill
 SKILL="$HERE/../../orchestrator-nx/skills/nx-lane/SKILL.md"
 for doc in "$(sh "$LANE" --help 2>&1)" "$(sh "$NXLANE" --help 2>&1)" "$(tr '\n' ' ' < "$SKILL" | tr -s ' ')"; do

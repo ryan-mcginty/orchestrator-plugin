@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """orch-prereqs [--profile <path>]
 
-Print one line per prerequisite: `ok|missing|n/a <name> <hint>`. It installs nothing and always exits 0, so a missing
-tool is a line of output, never an error. Checked: superset/paradev (on PATH, then logged in per its `auth whoami`;
+Print one line per prerequisite: `ok|missing|n/a <name> <hint>`. It installs nothing and exits 0 whatever is missing, so a
+missing tool is a line of output, never an error; only a bad flag exits 2 (one line on stderr). Checked: superset/paradev (on PATH, then logged in per its `auth whoami`;
 version shown), gh auth, the superpowers plugin, and, with --profile, each name in the profile's `## Required MCP servers` fenced ```text block (against `claude mcp list`) and each
 `<plugin>:<skill>` the profile's `## Role map` names (as `skill:<plugin>:<skill>`, against the installed plugins).
 A tool only a preset needs is `n/a` until that preset is installed, then `missing` if it is absent. A CLI that is
@@ -10,19 +10,18 @@ present is always checked, so a logged-out one is `missing` whether or not its p
 """
 from __future__ import annotations
 
-import argparse
 import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import prereqs
+from orchlib import cliargs, prereqs
 from orchlib.prereqs import TIMEOUT  # noqa: F401 -- tests/test_prereqs.sh reads TIMEOUT off this script
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(prog="orch-prereqs")
+    parser = cliargs.Parser(prog="orch-prereqs")
     parser.add_argument("--profile")
     args = parser.parse_args(argv)
     env = dict(os.environ)

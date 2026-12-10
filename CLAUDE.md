@@ -88,8 +88,8 @@ Each rule names what enforces it; "review" means judgement only. The table in `C
   plugin moves to that plugin's `lib/` in the same PR. A copy across two plugins is allowed: plugins install
   separately. (review)
 - **Layering.** New logic goes in `lib/`. A bin script or hook that already holds logic is moved when it is next
-  changed for another reason. `lib/` has no argument parsing and no `sys.exit`, except `orchlib/cliargs.py`, which holds
-  the argument helpers the bin scripts share. (review)
+  changed for another reason. `lib/` has no argument parsing and no `sys.exit`, except each plugin's own args module,
+  which holds the parser and the argument helpers that plugin's bin scripts share. (review)
 - **One `gh` runner.** In the core plugin only `lib/orchlib/ghrun.py` looks up or starts `gh`; everything else calls it.
   (`test_gh_runner`)
 - **Tests.** A claim is tested in the cheapest layer that can fail: a unit test of a `lib/` function, then a bin
@@ -99,9 +99,14 @@ Each rule names what enforces it; "review" means judgement only. The table in `C
   passes on day one and is widened, not deleted. (the `lint` suite)
 - **Suppressions** (`# noqa`, `# shellcheck disable`) name a rule code and a reason. (`tools/lint.sh`)
 - **CLI errors.** Bad input is one line on stderr and exit 2; every other failure is one line and the script's
-  documented exit code; never a traceback. (review)
+  documented exit code; never a traceback. Every argparse script builds its parser from its plugin's args module
+  `Parser`. Two exceptions, each a contract: `orch-session-alive` prints its usage line on stdout (the liveness contract
+  every backend's command keeps), and `orch-questions count`, which a status line runs, exits 0 on every path and never
+  writes to stderr; an unknown flag is ignored. (`test_cli_bad_input` for an unknown flag, the no-arguments run, a
+  subcommand's own error and a parser built another way; review for the rest)
 - **Hooks.** A hook's own failure never blocks or breaks the session (exit 0); a hook blocks only as its documented
-  function (`nx_wait` exit 2, the `PreCompact` hold's `gate.sh block` exit 2). (review)
+  function (`nx_wait` exit 2, `close_guard` exit 2 in its `refuse` mode, the `PreCompact` hold's `gate.sh block` exit 2).
+  (review)
 
 ## Specs, plans and local files
 

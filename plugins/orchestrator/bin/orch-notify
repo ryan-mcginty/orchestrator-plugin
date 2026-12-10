@@ -32,14 +32,13 @@ or closed; 4 some receiver failed (`failed <domain>: <why>`; the last row is the
 The records root is --root, else the policy's records-root, else $HOME/orch-records. Efforts outside it are not
 reached.
 """
-import argparse
 import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, notify, scope
+from orchlib import address, cliargs, notify, scope
 
 
 def emit(line):
@@ -48,7 +47,7 @@ def emit(line):
 
 
 def parser():
-    ap = argparse.ArgumentParser(prog="orch-notify")
+    ap = cliargs.Parser(prog="orch-notify")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("send")
     p.add_argument("--dir", required=True)

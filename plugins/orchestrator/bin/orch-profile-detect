@@ -18,7 +18,6 @@ source positively stated is `unknown`, with the reason in its source. It always 
 """
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import sys
@@ -26,14 +25,14 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import profiledetect, repoid
+from orchlib import cliargs, profiledetect, repoid
 
 SETTLE = ("settle it once for every later run and seat: `gh repo set-default` (choose the remote the team's PRs go to), or, "
           "for a forge that is not GitHub or a machine without `gh`, `git config remote.<name>.gh-resolved base`")
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(prog="orch-profile-detect", description="Detect a repo's profile facts.")
+    parser = cliargs.Parser(prog="orch-profile-detect", description="Detect a repo's profile facts.")
     parser.add_argument("--cwd", default=None)
     parser.add_argument("--remote", default=None)
     modes = parser.add_mutually_exclusive_group()

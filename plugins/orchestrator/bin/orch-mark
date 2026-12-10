@@ -10,7 +10,6 @@ so `orch-check-in` reads the seat as working, not unknown. The session defaults 
 
 Exit 0; 2 for bad input (one line on stderr), including a data dir that cannot be found.
 """
-import argparse
 import os
 import sys
 import time
@@ -18,11 +17,11 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import activation, pointer, sessionstate
+from orchlib import activation, cliargs, pointer, sessionstate
 
 
 def main(argv):
-    p = argparse.ArgumentParser(prog="orch-mark", description=(__doc__ or "").split("\n\n")[0])
+    p = cliargs.Parser(prog="orch-mark", description=(__doc__ or "").split("\n\n")[0])
     what = p.add_mutually_exclusive_group()
     what.add_argument("--remove", action="store_true", help="remove the mark")
     what.add_argument("--status", action="store_true", help="say whether the session is marked or watched")
