@@ -16,15 +16,16 @@ class Parser(argparse.ArgumentParser):
 
     def add_subparsers(self, **kwargs):
         action = super().add_subparsers(**kwargs)
-        self._subcommand_actions.append(action)
+        if action.metavar is None:
+            self._subcommand_actions.append(action)
         return action
 
     def parse_known_args(self, args=None, namespace=None):
         # A missing subcommand is reported by the action's name, so a name that lists the choices tells the caller what
-        # to type. It is built here, once every add_parser call is done, so it cannot go stale.
+        # to type. It is rebuilt on every parse, after the add_parser calls, from the choices as they stand; a metavar
+        # the caller passed is never touched.
         for action in self._subcommand_actions:
-            if action.metavar is None:
-                action.metavar = "{%s}" % ",".join(action.choices)
+            action.metavar = "{%s}" % ",".join(action.choices)
         return super().parse_known_args(args, namespace)
 
     def error(self, message):

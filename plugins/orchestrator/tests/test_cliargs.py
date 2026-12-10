@@ -129,10 +129,8 @@ class ParserCases:
                       "tool: the following arguments are required: {alpha,beta-two}")
 
     def test_a_subcommand_added_later_is_listed_with_no_edit(self):
-        def build(parser_class):
-            p = tool_with_subcommands(parser_class)
-            return p
-        status, _, err = run_parser(self.module, build, [])
+        status, _, err = run_parser(self.module, tool_with_subcommands, [])
+        self.assertEqual(status, 2)
         self.assertIn("{alpha,beta-two}", err)
 
         def three(parser_class):
@@ -142,6 +140,22 @@ class ParserCases:
                 sub.add_parser(name)
             return p
         self.one_line(three, [], "tool: the following arguments are required: {x,y,z}")
+
+    def test_a_parser_reused_after_a_parse_lists_a_subcommand_added_since(self):
+        p = self.module.Parser(prog="tool")
+        sub = p.add_subparsers(dest="cmd", required=True)
+        sub.add_parser("x")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            p.parse_args([])
+        sub.add_parser("y")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+            p.parse_args([])
+        self.assertEqual(err.getvalue(), "tool: the following arguments are required: {x,y}\n")
+
+    def test_an_unknown_subcommand_is_one_line_naming_the_choices(self):
+        self.one_line(tool_with_subcommands, ["zz"],
+                      "tool: argument {alpha,beta-two}: invalid choice: 'zz' (choose from 'alpha', 'beta-two')")
 
     def test_a_given_metavar_is_kept(self):
         def build(parser_class):

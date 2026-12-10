@@ -6,9 +6,10 @@ Two checks, both over `git ls-files plugins/*/bin/`, so a new bin is covered wit
           subcommand's own parser raises (a missing required option or a bad `type=` value: a subparser that is not the
           plugin's `Parser` prints argparse's block for those, and the root reports an unknown flag itself, so only such
           an error can tell). The run is isolated (empty cwd, minimal PATH, no `gh`, `HOME` and the config dir in a
-          temp dir), so no bin reaches a real CLI.
+          temp dir), so no bin reaches a real CLI. The PATH holds the running python's directory, where `env python3`
+          resolves on every platform.
   static  an AST walk over the python bins that fails on an `ArgumentParser(` call, a `parser_class=` keyword, a class
-          that subclasses `ArgumentParser`, a `from argparse import`, and any `print_usage`, `print_help`,
+          that subclasses `ArgumentParser` or `Parser`, a `from argparse import`, and any `print_usage`, `print_help`,
           `format_usage` or `format_help` call: every path to argparse's own block, whichever input reaches it.
 
 An exception is a bin named in a dict with its reason; a name that matches no bin fails.
@@ -67,6 +68,11 @@ def names_without_a_bin(table, bins):
     return sorted(set(table) - set(os.path.basename(rel) for rel in bins))
 
 
+def subcommand_bins_without_a_row(texts, rows):
+    """The bins (name -> source bytes) that build subcommands and have no entry in `rows`."""
+    return sorted(name for name, text in texts.items() if b"add_subparsers" in text and name not in rows)
+
+
 def argparse_problems(source, name):
     """The reasons a python bin builds a parser or prints a usage block another way than the plugin's `Parser`."""
     tree = ast.parse(source)
@@ -75,8 +81,8 @@ def argparse_problems(source, name):
         if isinstance(node, ast.ClassDef):
             for base in node.bases:
                 label = base.attr if isinstance(base, ast.Attribute) else base.id if isinstance(base, ast.Name) else ""
-                if label == "ArgumentParser":
-                    found.append("%s:%d: class %s subclasses ArgumentParser" % (name, node.lineno, node.name))
+                if label in ("ArgumentParser", "Parser"):
+                    found.append("%s:%d: class %s subclasses %s" % (name, node.lineno, node.name, label))
         elif isinstance(node, ast.ImportFrom) and node.module == "argparse":
             found.append("%s:%d: from argparse import" % (name, node.lineno))
         elif isinstance(node, ast.Call):
@@ -94,9 +100,11 @@ def argparse_problems(source, name):
 def shell_usage_problems(source, name):
     """A shell bin's `usage` function that prints more than one line (a header block on bad input)."""
     found = []
-    m = re.search(r"^usage\(\) \{\n(.*?)^\}", source, re.S | re.M)
-    if m and (len(re.findall(r"^\s*(?:sed|cat|echo|printf)\b", m.group(1), re.M)) > 1 or "sed -n" in m.group(1)):
-        found.append("%s: usage() prints more than one line" % name)
+    m = re.search(r"^usage\s*\(\)\s*\{\n(.*?)^\}", source, re.S | re.M)
+    if m:
+        printers = re.findall(r"^\s*(?:sed|cat|echo|printf|awk|head|tail)\b", m.group(1), re.M)
+        if len(printers) > 1 or "sed -n" in m.group(1) or "<<" in m.group(1):
+            found.append("%s: usage() prints more than one line" % name)
     return found
 
 
@@ -105,7 +113,7 @@ def run_bin(rel, args):
     with tempfile.TemporaryDirectory() as tmp:
         cwd = os.path.join(tmp, "cwd")
         os.mkdir(cwd)
-        env = {"PATH": "/usr/bin:/bin", "HOME": tmp, "CLAUDE_CONFIG_DIR": os.path.join(tmp, "claude"),
+        env = {"PATH": os.path.dirname(sys.executable) + ":/usr/bin:/bin", "HOME": tmp, "CLAUDE_CONFIG_DIR": os.path.join(tmp, "claude"),
                "ORCH_PREREQ_TIMEOUT": "1"}
         proc = subprocess.run([os.path.join(REPO, rel)] + args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, universal_newlines=True, env=env, cwd=cwd, timeout=10)
@@ -176,11 +184,11 @@ class RealBinsTests(unittest.TestCase):
         self.assertEqual(bad, [])
 
     def test_every_bin_with_subcommands_has_a_row(self):
+        texts = {}
         for name, rel in self.named().items():
             with open(os.path.join(REPO, rel), "rb") as fh:
-                text = fh.read()
-            if b"add_subparsers" in text:
-                self.assertIn(name, SUBCOMMAND_ROWS, "%s has subcommands and no row in SUBCOMMAND_ROWS" % name)
+                texts[name] = fh.read()
+        self.assertEqual(subcommand_bins_without_a_row(texts, SUBCOMMAND_ROWS), [])
 
     def test_the_static_check_finds_nothing_outside_the_exceptions(self):
         bad = []
@@ -241,6 +249,20 @@ class PlantedViolationTests(unittest.TestCase):
         self.assertEqual(len(shell_usage_problems(src, "x")), 1)
         src = "usage() {\n    echo a >&2\n    echo b >&2\n    exit 2\n}\n"
         self.assertEqual(len(shell_usage_problems(src, "x")), 1)
+
+    def test_a_shell_usage_that_prints_a_heredoc_or_is_spaced_oddly(self):
+        self.assertEqual(len(shell_usage_problems("usage() {\n    cat <<EOF >&2\na\nb\nEOF\n    exit 2\n}\n", "x")), 1)
+        self.assertEqual(len(shell_usage_problems("usage () {\n    echo a >&2\n    echo b >&2\n}\n", "x")), 1)
+
+    def test_a_subclass_of_the_plugin_parser(self):
+        src = "class P(cliargs.Parser):\n    pass\n"
+        self.assertEqual(len(argparse_problems(src, "x")), 1)
+        src = "class P(Parser):\n    pass\n"
+        self.assertEqual(len(argparse_problems(src, "x")), 1)
+
+    def test_a_bin_with_subcommands_and_no_row_is_reported(self):
+        self.assertEqual(subcommand_bins_without_a_row({"orch-new": b"top.add_subparsers(dest='c')", "orch-old": b"x"},
+                                                       {"orch-old": ()}), ["orch-new"])
 
     def test_a_one_line_shell_usage_is_clean(self):
         src = "usage() {\n    echo \"x: $1\" >&2\n    exit 2\n}\n"
