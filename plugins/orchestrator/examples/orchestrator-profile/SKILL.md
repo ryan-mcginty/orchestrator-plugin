@@ -162,7 +162,7 @@ every create; its run command is empty.
     dt=$(printf %s "$t" | git hash-object --stdin) && d=$(printf %s "$b" | git hash-object --stdin) &&
     if [ "$dt" = <title digest> ] && [ "$d" = <body digest> ]; then
       gh pr merge <N> --squash --match-head-commit <sha> --subject "$t (#<N>)" --body "$b"
-    else echo "the PR title or body changed since the question: re-ask"; fi
+    else echo "the PR title or body changed since the question: re-ask" >&2; false; fi
   ```
   Never add `--delete-branch`: `main` is checked out in the primary worktree, so the local step fails after the merge succeeds.
   The repo deletes the remote branch on merge; confirm with `git ls-remote --heads origin <branch>` (empty), and delete

@@ -269,6 +269,7 @@ class SoftHardTests(HookCase):
         self.assertIn("feat/foo", msg)
         self.assertIn("repo-feat-foo.md", msg)
         self.assertIn("mkdir -p -m 700", msg)
+        self.assertIn("chmod 700", msg)
 
     def test_hard_default_without_data_dir_names_no_path(self):
         self.configure(soft=100000, hard=300000)

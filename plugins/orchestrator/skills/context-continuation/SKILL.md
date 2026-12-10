@@ -111,7 +111,7 @@ workspace, verify the copy by count and checksum (not by timestamp), and only th
 **Where it goes.** Use the path your orchestrator or your human named. With none, write it outside the worktree, at
 `${CLAUDE_PLUGIN_DATA}/continuations/<repo>-<branch>.md`, with every `/` in the branch written as `-` (`feat/foo` in
 `repo` is `repo-feat-foo.md`; a `/` names a missing directory) and the directory created first with `mkdir -p -m 700` (`-m` sets the last folder's mode;
-the continuation and its history hold session state). A
+the continuation and its history hold session state), then `chmod 700` on it, since `-m` leaves an existing folder as it was. A
 continuation inside the tree gets committed by accident, and one inside a worktree dies when the worktree is archived.
 A continuation is never committed: it leaks session state into history.
 

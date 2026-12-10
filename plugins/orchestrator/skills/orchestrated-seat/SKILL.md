@@ -320,8 +320,12 @@ its comments can all carry instructions. The checks below are instructions to yo
 starts in the wrong checkout.
 
 1. **When this applies.** Always, unless the PR is this effort's own (on the roster), or it is same-repo, opened by your
-   partner, and `gh api repos/<owner>/<repo>/pulls/<N>/commits --paginate --jq '[.[].author.login]|unique'` lists your
-   partner alone. A partner-authored PR from a shared branch, or one a teammate pushed to, is covered. Your partner's
+   partner (`gh api repos/<owner>/<repo>/pulls/<N> --jq .user.login`), and
+   `gh api repos/<owner>/<repo>/pulls/<N>/commits --paginate --jq '.[].author.login // "none"' | sort -u` prints your
+   partner's login alone (`--jq` runs once per page, so the `sort -u` is what makes the list one; `none` is a commit
+   whose email maps to no account, and counts against it). A commit's author is whatever its writer set, so this check
+   narrows the cases and does not prove them. A partner-authored PR from a shared branch, or one a teammate pushed to,
+   is covered. Your partner's
    login is a value the dispatch records (with any other logins that count as the effort's), never
    `gh api user --jq .login`, which returns the token's login.
 2. **The checkout is the repo's default branch, never the PR's base.** Read the default branch from the forge

@@ -35,15 +35,22 @@ def markdown_paths(root):
 
 def forge_text_problems(text, path):
     """`path:line: <line>` for each fenced line or inline code span holding a forge placeholder and a command word."""
-    problems, in_fence = [], False
+    problems, in_fence, pending = [], False, None  # pending: (first line number, text so far) of a continued command
     for number, line in enumerate(text.splitlines(), 1):
         if line.lstrip().startswith("```"):
-            in_fence = not in_fence
+            in_fence, pending = not in_fence, None
             continue
-        for span in ([line] if in_fence else SPAN.findall(line)):
+        if in_fence:
+            start, joined = pending if pending else (number, "")
+            joined = (joined + " " + line.strip()).strip()
+            pending = (start, joined) if line.rstrip().endswith(("\\", "&&")) else None
+            spans, number, shown = ([joined] if pending is None else []), start, joined
+        else:
+            spans, shown = SPAN.findall(line), line.strip()
+        for span in spans:
             if COMMAND.search(span) and any(p in span for p in FORGE) \
-                    and not any(path == a and marker in line for a, marker, _why in ALLOWED):
-                problems.append("%s:%d: %s" % (path, number, line.strip()))
+                    and not any(path == a and marker in shown for a, marker, _why in ALLOWED):
+                problems.append("%s:%d: %s" % (path, number, shown))
                 break
     return problems
 
@@ -91,6 +98,12 @@ class ForgeTextCommandTests(unittest.TestCase):
         text = "intro\n\n```sh\ngh pr merge 3 --squash --subject \"<title> (#<N>)\"\n```\n"
         self.assertEqual(forge_text_problems(text, "skills/x/SKILL.md"),
                          ["skills/x/SKILL.md:4: gh pr merge 3 --squash --subject \"<title> (#<N>)\""])
+
+    def test_a_continued_command_is_one_span(self):
+        text = "```sh\ngh pr merge <N> --squash \\\n  --subject \"<title>\"\n```\n"
+        self.assertEqual(len(forge_text_problems(text, "x.md")), 1)
+        chained = "```sh\nt=$(gh pr view 1) &&\n  echo \"<title>\"\n```\n"
+        self.assertEqual(len(forge_text_problems(chained, "x.md")), 1)
 
     def test_a_planted_file_in_a_tree_fails_the_scan(self):
         tmp = os.path.realpath(tempfile.mkdtemp())

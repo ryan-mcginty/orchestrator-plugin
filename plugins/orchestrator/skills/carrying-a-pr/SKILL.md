@@ -361,14 +361,16 @@ gh api repos/<owner>/<repo>/pulls/<N>/reviews --paginate \
 # Squash merge pinned to the full head SHA, with its message given rather than left to the repo setting. The title and
 # body are read at merge time and pinned by digest: `--match-head-commit` pins the code, not the message, so a retitle
 # or a body edit after the question is caught here and nowhere else. <title digest> and <body digest> are the 40-hex
-# values computed at hand-off from the title and body read for the question. A mismatch merges nothing: re-ask.
+# values computed at hand-off from the title and body read for the question: run the first two reads of the command
+# below, then print the digest of "$t" and of "$b" exactly as the command's two digest lines do. A mismatch merges nothing and exits
+# non-zero: re-ask.
 t=$(gh pr view <N> --repo <owner>/<repo> --json title --jq .title) &&
   b=$(gh pr view <N> --repo <owner>/<repo> --json body --jq '.body // ""') &&
   dt=$(printf %s "$t" | git hash-object --stdin) &&
   d=$(printf %s "$b" | git hash-object --stdin) &&
   if [ "$dt" = <title digest> ] && [ "$d" = <body digest> ]; then
     gh pr merge <N> --repo <owner>/<repo> --squash --match-head-commit <sha> --subject "$t (#<N>)" --body "$b"
-  else echo "the PR title or body changed since the question: re-ask"; fi
+  else echo "the PR title or body changed since the question: re-ask" >&2; false; fi
 
 # Checks: an empty list is "nothing ran", not green
 gh pr view <N> --json statusCheckRollup --jq '[.statusCheckRollup[]? | {name: (.name // .context), status, conclusion, state}]'

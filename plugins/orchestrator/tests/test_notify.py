@@ -398,6 +398,21 @@ class Send(NotifyCase):
         self.assertEqual(self.send("--to", "a", "--all").returncode, 2)
 
 
+class OriginLine(unittest.TestCase):
+    STAMP = "20261210T000000.000000Z-1-ab.md"
+
+    def test_a_peer_item_names_its_label(self):
+        line = notify.origin_line("/r/inbox/peer-some-domain-" + self.STAMP)
+        self.assertTrue(line.startswith("origin: peer item named as from some-domain "), line)
+
+    def test_other_items_and_unparsed_names_get_no_domain(self):
+        self.assertIsNone(notify.origin_line("/r/inbox/seat-a-" + self.STAMP))
+        self.assertIsNone(notify.origin_line("/r/inbox/peer-x.md"))
+        for name in ("peer--" + self.STAMP, "peer-bad name-" + self.STAMP):
+            self.assertTrue(notify.origin_line("/r/inbox/" + name).startswith("origin: peer item (the name did not parse"),
+                            name)
+
+
 class Match(NotifyCase):
     GOOD = "repo: acme/widgets\nnow: %s\nwants: findings\nkeywords: widgets\nupdated: 2026-12-03\n"
 

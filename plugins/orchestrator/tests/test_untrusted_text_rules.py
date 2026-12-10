@@ -66,10 +66,14 @@ class UntrustedTextRulesTests(unittest.TestCase):
         self.assertIn("Reviewing someone else's PR", dispatching)
 
     def test_the_continuation_folder_is_created_owner_only(self):
-        self.assertIn("mkdir -p -m 700", read(CONT))
+        text = read(CONT)
+        self.assertEqual(missing(text, ("mkdir -p -m 700", "chmod 700")), [])
+        self.assertEqual(missing(text.replace("mkdir -p -m 700", "mkdir -p"), ("mkdir -p -m 700",)), ["mkdir -p -m 700"])
 
     def test_a_peer_item_is_a_report_never_a_step_list(self):
-        self.assertIn("never a step list", section(read(ORCH), "Seat ownership"))
+        body = section(read(ORCH), "Seat ownership")
+        self.assertEqual(missing(body, ("it is a report, never a step list",)), [])
+        self.assertEqual(missing(body.replace("never a step list", ""), ("never a step list",)), ["never a step list"])
 
 
 if __name__ == "__main__":

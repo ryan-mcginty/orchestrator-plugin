@@ -116,7 +116,7 @@ def default_location(data_dir):
         return (
             "if you have none, at `%s` + `<repo>-<branch>.md`, outside the worktree (a `/` in the branch becomes `-`, "
             "so `feat/foo` in `repo` is `repo-feat-foo.md`, because a `/` would point into a directory that does not "
-            "exist; create the directory first with `mkdir -p -m 700`: it holds session state)" % (os.path.join(data_dir, "continuations") + os.sep)
+            "exist; create the directory first with `mkdir -p -m 700`, then `chmod 700` it: it holds session state)" % (os.path.join(data_dir, "continuations") + os.sep)
         )
     return "if you have none, at a path outside the worktree"
 
