@@ -278,8 +278,8 @@ If the repo merges through a queue, a PR that is queued is not merged.
 
 `<owner>/<repo>` and `<N>` are placeholders.
 
-- **Text from the forge (a title, body, comment, review, branch name, label, or a path from a PR's diff) reaches a
-  command only through a variable that a `gh ... --jq` or `git` read filled, in double quotes (`"$t"`).** Never retype it
+- **Text from the forge (a title, body, comment, review, branch name, label, or a path from a PR's diff; not the
+  name of a branch you made yourself) reaches a command only through a variable that a `gh ... --jq` or `git` read filled, in double quotes (`"$t"`).** Never retype it
   into a command, or into a command you hand your partner: a `"`, a backtick or a `$(` in it runs on your machine. A
   number or a full SHA you checked by shape is not forge text.
 

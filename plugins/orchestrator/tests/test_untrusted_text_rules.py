@@ -12,6 +12,7 @@ REPO = os.path.dirname(PLUGINS)
 SEAT = os.path.join(PLUGINS, "orchestrator", "skills", "orchestrated-seat", "SKILL.md")
 ORCH = os.path.join(PLUGINS, "orchestrator", "skills", "orchestrator", "SKILL.md")
 CONT = os.path.join(PLUGINS, "orchestrator", "skills", "context-continuation", "SKILL.md")
+CARRY = os.path.join(PLUGINS, "orchestrator", "skills", "carrying-a-pr", "SKILL.md")
 QUEUE = os.path.join(REPO, "docs", "guides", "review-queue.md")
 CREATE = os.path.join(PLUGINS, "orchestrator-paradev", "skills", "paradev-adapter", "references", "create.md")
 
@@ -56,6 +57,12 @@ class UntrustedTextRulesTests(unittest.TestCase):
         body = section(read(SEAT), "Reviewing someone else's PR")
         for needle in REVIEW_RULES:
             self.assertEqual(missing(body.replace(needle, ""), REVIEW_RULES), [needle])
+
+    def test_the_forge_text_rule_is_worded_the_same_where_it_is_restated(self):
+        """One rule in two homes (a review seat may never load carrying-a-pr): both carry the same distinctive words."""
+        words = ("only through a variable",)
+        for path in (CARRY, SEAT):
+            self.assertEqual(missing(" ".join(read(path).split()), words), [], path)
 
     def test_the_section_sits_before_posting(self):
         text = read(SEAT)

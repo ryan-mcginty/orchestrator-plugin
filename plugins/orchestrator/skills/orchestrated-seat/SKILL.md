@@ -323,7 +323,8 @@ starts in the wrong checkout.
    partner (`gh api repos/<owner>/<repo>/pulls/<N> --jq .user.login`), and
    `gh api repos/<owner>/<repo>/pulls/<N>/commits --paginate --jq '.[].author.login // "none"' | sort -u` prints your
    partner's login alone (`--jq` runs once per page, so the `sort -u` is what makes the list one; `none` is a commit
-   whose email maps to no account, and counts against it). A commit's author is whatever its writer set, so this check
+   whose email maps to no account, and counts against it). That endpoint lists at most 250 commits, so a PR whose
+   `gh api repos/<owner>/<repo>/pulls/<N> --jq .commits` is 250 or more is not covered. A commit's author is whatever its writer set, so this check
    narrows the cases and does not prove them. A partner-authored PR from a shared branch, or one a teammate pushed to,
    is covered. Your partner's
    login is a value the dispatch records (with any other logins that count as the effort's), never
@@ -331,7 +332,7 @@ starts in the wrong checkout.
 2. **The checkout is the repo's default branch, never the PR's base.** Read the default branch from the forge
    (`gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`), not from the PR's `baseRefName`: when the base
    is another unmerged branch (a stacked PR), it is data too. Fetch the head with no named ref:
-   `git fetch origin refs/pull/<N>/head`, then `test "$(git rev-parse FETCH_HEAD)" = <full head sha from the dispatch>`.
+   `git fetch origin <default>` and `git fetch origin refs/pull/<N>/head`, then `test "$(git rev-parse FETCH_HEAD)" = <full head sha from the dispatch>`.
    A mismatch stops the review: the dispatch's head moved, so report it. Every read is by that full SHA
    (`git show <sha>:<path>`, `git diff origin/<default>...<sha>`). A named ref is avoided because a worktree shares
    its ref store with the others, and a pruning fetch or a history scan treats a `refs/remotes/origin/pr/<N>` head as

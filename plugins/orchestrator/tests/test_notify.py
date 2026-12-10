@@ -407,8 +407,7 @@ class OriginLine(unittest.TestCase):
 
     def test_other_items_and_unparsed_names_get_no_domain(self):
         self.assertIsNone(notify.origin_line("/r/inbox/seat-a-" + self.STAMP))
-        self.assertIsNone(notify.origin_line("/r/inbox/peer-x.md"))
-        for name in ("peer--" + self.STAMP, "peer-bad name-" + self.STAMP):
+        for name in ("peer-x.md", "peer--" + self.STAMP, "peer-bad name-" + self.STAMP):
             self.assertTrue(notify.origin_line("/r/inbox/" + name).startswith("origin: peer item (the name did not parse"),
                             name)
 

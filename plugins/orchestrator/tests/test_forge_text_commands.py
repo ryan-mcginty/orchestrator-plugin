@@ -19,6 +19,7 @@ FORGE = ("<title>", "<body>", "<summary>", "<reply>", "<comment>", "<review body
 COMMAND = re.compile(r"\b(?:gh|git)\b")
 SPAN = re.compile(r"`([^`]+)`")
 MERGE_BLOCK = os.path.join("plugins", "orchestrator", "skills", "carrying-a-pr", "SKILL.md")
+EXAMPLE_PROFILE = os.path.join("plugins", "orchestrator", "examples", "orchestrator-profile", "SKILL.md")
 # (path, text the line must hold, reason): a row per hit the tree needs, never widened silently.
 ALLOWED = (
     ("docs/platform-notes.md", "gh: <message> (HTTP <code>)", "a quoted `gh` error line, not a command to run"),
@@ -78,6 +79,8 @@ def digest_check_problems(block):
         out.append("the title and the body are each digested with `git hash-object --stdin`")
     if DIGEST_REFUSAL not in block:
         out.append("the mismatch line is missing")
+    if not re.search(r'if \[ "\$dt" = [^\]]+ \] && \[ "\$d" = [^\]]+ \]; then\s+gh pr merge', block):
+        out.append("the digest comparison does not gate `gh pr merge`")
     return out
 
 
@@ -133,6 +136,10 @@ class ForgeTextCommandTests(unittest.TestCase):
                          ["the title and the body are each digested with `git hash-object --stdin`"])
         self.assertEqual(digest_check_problems(block.replace(DIGEST_REFUSAL, "")),
                          ["the mismatch line is missing"])
+        ungated = block.replace("then\n    gh pr merge", ";\n    gh pr merge")
+        self.assertEqual(digest_check_problems(ungated), ["the digest comparison does not gate `gh pr merge`"])
+        with open(os.path.join(REPO, EXAMPLE_PROFILE), encoding="utf-8") as fh:
+            self.assertEqual(digest_check_problems(merge_block(fh.read())), [])
 
 
 if __name__ == "__main__":

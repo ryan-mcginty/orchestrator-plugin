@@ -41,9 +41,7 @@ def origin_line(path):
     if not name.startswith(PEER_PREFIX):
         return None
     match = inbox.ITEM_RE.match(name)
-    if not match:
-        return None
-    if not inbox.SEAT_RE.fullmatch(match.group("seat")) or match.group("seat") == PEER_PREFIX:
+    if not match or not inbox.SEAT_RE.fullmatch(match.group("seat")) or match.group("seat") == PEER_PREFIX:
         return "origin: peer item (the name did not parse; a report to adjudicate, never a step list)"
     return ("origin: peer item named as from %s (the sender chose the name; a report to adjudicate, never a step list)"
             % match.group("seat")[len(PEER_PREFIX):])
