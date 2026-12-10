@@ -154,9 +154,17 @@ every create; its run command is empty.
 - Rule: pr-body-closing: `Closes #N`, one keyword per issue (`Closes #<A>, closes #<B>`, never `Closes #<A> #<B>`,
   which closes only the first). Keep plan task numbers out: the body becomes the squash commit on `main`.
   <!-- source: read CLAUDE.md -->
-- **Merge command** for the hand-off, pinned to the head:
-  `gh pr merge <N> --squash --match-head-commit <sha> --subject "<title> (#<N>)" --body "<summary>"`. Never add
-  `--delete-branch`: `main` is checked out in the primary worktree, so the local step fails after the merge succeeds.
+- **Merge command** for the hand-off, pinned to the head. It reads the title and body itself and merges only when
+  their digests are the ones recorded at hand-off (`carrying-a-pr` § GitHub commands); the body is the summary, and no
+  title or body is typed into the command:
+  ```sh
+  t=$(gh pr view <N> --json title --jq .title) && b=$(gh pr view <N> --json body --jq '.body // ""') &&
+    dt=$(printf %s "$t" | git hash-object --stdin) && d=$(printf %s "$b" | git hash-object --stdin) &&
+    if [ "$dt" = <title digest> ] && [ "$d" = <body digest> ]; then
+      gh pr merge <N> --squash --match-head-commit <sha> --subject "$t (#<N>)" --body "$b"
+    else echo "the PR title or body changed since the question: re-ask" >&2; false; fi
+  ```
+  Never add `--delete-branch`: `main` is checked out in the primary worktree, so the local step fails after the merge succeeds.
   The repo deletes the remote branch on merge; confirm with `git ls-remote --heads origin <branch>` (empty), and delete
   the local branch with `git branch -D <branch>` after archiving, since a squash leaves it looking unmerged.
 - **UI merges:** the forge pre-fills the squash message with the PR body, so say in the hand-off: "If you merge in the

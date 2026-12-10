@@ -278,6 +278,11 @@ If the repo merges through a queue, a PR that is queued is not merged.
 
 `<owner>/<repo>` and `<N>` are placeholders.
 
+- **Text from the forge (a title, body, comment, review, branch name, label, or a path from a PR's diff; not the
+  name of a branch you made yourself) reaches a command only through a variable that a `gh ... --jq` or `git` read filled, in double quotes (`"$t"`).** Never retype it
+  into a command, or into a command you hand your partner: a `"`, a backtick or a `$(` in it runs on your machine. A
+  number or a full SHA you checked by shape is not forge text.
+
 ```bash
 # Unresolved threads, with the ids you need to reply and resolve
 gh api graphql -F owner=<owner> -F repo=<repo> -F n=<N> -f query='
@@ -297,8 +302,9 @@ gh api graphql -F owner=<owner> -F repo=<repo> -F n=<N> -f query='
         | (if .pageInfo.hasNextPage then "more threads past this page: page with after:\(.pageInfo.endCursor)"
            else empty end), (.nodes[] | select(.isResolved==true))'
 
-# Reply in a thread (REST, the first comment's databaseId), then resolve it (GraphQL, the thread id)
-gh api repos/<owner>/<repo>/pulls/<N>/comments/<databaseId>/replies -f body='<reply>'
+# Reply in a thread (REST, the first comment's databaseId; write the reply to a file first, so no reply text is ever
+# typed into the command), then resolve it (GraphQL, the thread id)
+gh api repos/<owner>/<repo>/pulls/<N>/comments/<databaseId>/replies -F body=@<reply file>
 gh api graphql -f query='mutation{ resolveReviewThread(input:{threadId:"<thread id>"}){ thread{ isResolved } } }'
 
 # The count that is the assertion: must print 0 (re-run it after the requested review lands).
@@ -352,10 +358,19 @@ orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewe
 gh api repos/<owner>/<repo>/pulls/<N>/reviews --paginate \
   --jq '.[] | "\(.state)\t\(.user.login)\t\(.commit_id[0:7])\t\(.submitted_at)"'
 
-# Squash merge pinned to the full head SHA, with its message given rather than left to the repo setting: the PR title
-# and the PR body as it reads at merge time (a failed read stops the merge)
-b=$(gh pr view <N> --repo <owner>/<repo> --json body --jq '.body // ""') &&
-  gh pr merge <N> --repo <owner>/<repo> --squash --match-head-commit <sha> --subject "<title> (#<N>)" --body "$b"
+# Squash merge pinned to the full head SHA, with its message given rather than left to the repo setting. The title and
+# body are read at merge time and pinned by digest: `--match-head-commit` pins the code, not the message, so a retitle
+# or a body edit after the question is caught here and nowhere else. <title digest> and <body digest> are the 40-hex
+# values computed at hand-off from the title and body read for the question: run the first two reads of the command
+# below, then print the digest of "$t" and of "$b" exactly as the command's two digest lines do. A mismatch merges nothing and exits
+# non-zero: re-ask.
+t=$(gh pr view <N> --repo <owner>/<repo> --json title --jq .title) &&
+  b=$(gh pr view <N> --repo <owner>/<repo> --json body --jq '.body // ""') &&
+  dt=$(printf %s "$t" | git hash-object --stdin) &&
+  d=$(printf %s "$b" | git hash-object --stdin) &&
+  if [ "$dt" = <title digest> ] && [ "$d" = <body digest> ]; then
+    gh pr merge <N> --repo <owner>/<repo> --squash --match-head-commit <sha> --subject "$t (#<N>)" --body "$b"
+  else echo "the PR title or body changed since the question: re-ask" >&2; false; fi
 
 # Checks: an empty list is "nothing ran", not green
 gh pr view <N> --json statusCheckRollup --jq '[.statusCheckRollup[]? | {name: (.name // .context), status, conclusion, state}]'

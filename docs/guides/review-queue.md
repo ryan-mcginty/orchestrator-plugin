@@ -34,8 +34,9 @@ For each PR it takes:
 
 1. **One seat, in a fresh workspace.** **[plugin]** A seat is a workspace created for one slice and closed out when the
    slice is done, not a pool member kept for the next review (`orchestrator` § One workspace per slice). **[practice]** A PR in another
-   repo gets its seat in a worktree of that repo, so that repo's own review skills load ([multi-repo](multi-repo.md)).
-2. **A dispatch** (**[plugin]** `orchestrator` § Dispatching says what one holds) naming the PR, the head commit, the repo's review skill (from its profile), where the findings file
+   repo gets its seat in a worktree of that repo **on its default branch**, so that repo's own review skills load from
+   the default branch, not from the PR ([multi-repo](multi-repo.md)).
+2. **A dispatch** (**[plugin]** `orchestrator` § Dispatching says what one holds) naming the PR, the head commit (the full SHA, as data), the repo's review skill (from its profile), where the findings file
    goes, and where the seat stops: after the findings, before anything is posted.
 3. **The seat reviews and writes a findings file:** path, line and quoted evidence for each finding. **[practice]** Line
    numbers in a dispatch are hints; the seat re-derives them at the head commit and re-checks each finding before it
@@ -72,8 +73,9 @@ workspace as in [Habits](habits.md#close-out).
   current head. **[practice]**
 - **A claim about another component is checked at its source of truth,** not a copy. **[practice]**
 - **A dispatch must not contradict the standing rules.** **[practice]**
-- **After the checkout moves, reinstall before any read that depends on installed packages.** **[practice]** The
+- **After your own checkout moves, reinstall before any read that depends on installed packages.** **[practice]** The
   plugin's rule for a seat is the same (`orchestrated-seat` § Evidence rules: after a rebase or any ref move, re-install
-  dependencies before trusting a red, a green or a complete).
+  dependencies before trusting a red, a green or a complete), on a branch you or your partner wrote. A reviewed head is
+  never installed (`orchestrated-seat` § Reviewing someone else's PR).
 - **A review bot's review on the head is not a review until you have read its body.** The bot is **[your tools]**; the
   rule is **[plugin]** (`carrying-a-pr` § The review channel).
