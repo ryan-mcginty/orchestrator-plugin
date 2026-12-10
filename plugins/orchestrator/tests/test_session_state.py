@@ -86,6 +86,12 @@ class RecordTests(StateCase):
         self.rec("SessionStart", 0, source=["x"])
         self.assertEqual(self.state()["event"], "start")
 
+    def test_an_unhashable_event_name_is_ignored(self):
+        for name in (["Stop"], {"a": 1}):
+            data = {"session_id": SID, "hook_event_name": name}
+            sessionstate.record(self.dir, data, self.env, T0, self.ps, ppid=500)
+        self.assertFalse(os.path.exists(os.path.join(sessionstate.sessions_dir(self.dir), SID + ".json")))
+
     def test_counts_accept_ints(self):
         self.rec("Stop", background_tasks=3, session_crons=2)
         self.assertEqual((self.state()["background_tasks"], self.state()["session_crons"]), (3, 2))
