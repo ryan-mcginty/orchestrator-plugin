@@ -3,6 +3,9 @@ in this plugin's `lib/` that may use argparse. The plugins install separately, s
 `Parser` (`orchlib/cliargs.py`) rather than importing it; the name is plugin-unique because the unit suite puts every
 plugin's flat `lib/` on one `sys.path`."""
 import argparse
+import math
+
+MAX_SECONDS = 86400  # a day, the cap the core's `poll_seconds` has: a larger or non-finite value makes time.sleep raise
 
 
 class Parser(argparse.ArgumentParser):
@@ -33,7 +36,11 @@ class Parser(argparse.ArgumentParser):
 
 
 def nonneg_float(text):
+    """A number of seconds, zero to a day. nan, inf and anything above the cap are refused here, since time.sleep would
+    raise on them later."""
     value = float(text)
     if value < 0:
         raise argparse.ArgumentTypeError("must be zero or more")
+    if not math.isfinite(value) or value > MAX_SECONDS:
+        raise argparse.ArgumentTypeError("must be a number of seconds at most %d" % MAX_SECONDS)
     return value

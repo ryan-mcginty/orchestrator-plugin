@@ -49,6 +49,11 @@ SUBCOMMAND_ROWS = {
     "orch-resume-pointer": (["set"],),
     "orch-roster": (["me"], ["pr"]),
 }
+# The bins whose `--...` options take `paradev_cliargs.nonneg_float`, with those options.
+SECONDS_FLAGS = {
+    "orch-own-workspace": ("--wait", "--wait-interval", "--read-gap"),
+    "orch-close": ("--read-gap",),
+}
 ARGPARSE_USAGE_CALLS = ("print_usage", "print_help", "format_usage", "format_help")
 
 
@@ -188,6 +193,21 @@ class RealBinsTests(unittest.TestCase):
             rel = self.named()[name]
             for args in rows:
                 bad += line_problems(name, args, *run_bin(rel, args))
+        self.assertEqual(bad, [])
+
+    def test_a_non_finite_or_oversized_seconds_value_is_one_line_exit_2(self):
+        # `--wait inf` once passed parsing and then made time.sleep raise: a traceback on bad input
+        bad = []
+        for name, flags in SECONDS_FLAGS.items():
+            rel = self.named()[name]
+            for flag in flags:
+                for value in ("inf", "nan", "1e300"):
+                    args = ["--dir", "x", "--archive", "w"] + [flag, value] if name == "orch-close" else ["--dir", "x", flag, value]
+                    status, out, err = run_bin(rel, args)
+                    bad += line_problems(name, args, status, out, err)
+                    # a bin that parses the value fails later, possibly also in one line: the parser must be what refused it
+                    if "argument %s: " % flag not in err:
+                        bad.append("%s %s: not refused at parse time: %r" % (name, " ".join(args), err[:120]))
         self.assertEqual(bad, [])
 
     def test_every_bin_with_subcommands_has_a_row(self):

@@ -208,6 +208,16 @@ class NonnegFloatTests(unittest.TestCase):
             paradev_cliargs.nonneg_float("x")
 
 
+class NonnegFloatBoundTests(unittest.TestCase):
+    def test_a_value_time_sleep_cannot_take_is_refused(self):
+        for text in ("nan", "inf", "-inf", "1e300", "86401"):
+            with self.subTest(text=text), self.assertRaises(argparse.ArgumentTypeError):
+                paradev_cliargs.nonneg_float(text)
+
+    def test_the_cap_itself_passes(self):
+        self.assertEqual(paradev_cliargs.nonneg_float("86400"), 86400.0)
+
+
 class SharedHelperTests(unittest.TestCase):
     def test_positive_int(self):
         self.assertEqual(cliargs.positive_int("3"), 3)
