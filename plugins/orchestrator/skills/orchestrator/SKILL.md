@@ -733,79 +733,77 @@ seat on your draft alone:** it lacks what only the seat knows.
 **Every effort keeps a records folder, created at `<records root>/<domain>` and kept at that path for good.**
 The root is a `records-root` line in the personal policy (`orchestrator-setup` asks for it); with no line, use
 `$HOME/orch-records`. Resolve the root to an absolute path once, record that path in your continuation, and pass it as
-`--dir` everywhere: a literal `~` in a
-quoted argument is not expanded and makes a relative directory in the repo. **Create the folder at the effort's first dispatch** (or on adoption mid-effort),
-so seats and successors find it at one stated location. Seats report
-through its disk inbox, and you publish where they reach you in its `ORCHESTRATOR` address file. `orch-inbox` (a core
-command, on your `PATH`) does every step.
-Pass `--dir <records>` to each command except `orch-inbox token`.
-**A message from a seat is a doorbell; the inbox item is the report.** A message can be lost (sent to a closed session, held for a human who lets it expire, refused) while its item waits on
-disk.
+`--dir` everywhere: a literal `~` in a quoted argument is not expanded and makes a relative directory in the repo.
+**Create the folder at the effort's first dispatch** (or on adoption mid-effort), so seats and successors find it at
+one stated location. Seats report through its disk inbox, and you publish where they reach you in its `ORCHESTRATOR`
+address file. `orch-inbox` (a core command, on your `PATH`) does every step. Pass `--dir <records>` to each command
+except `orch-inbox token`. **A message from a seat is a doorbell; the inbox item is the report.** A message can be lost
+(sent to a closed session, held for a human who lets it expire, refused) while its item waits on disk.
 
 The token is your fencing token: keep it in your own context, never in the continuation or any file a successor
 reads, and never hand it to a seat.
 
 **Carrying the token between Bash calls.** Each call is a fresh shell. Print the token once (`orch-inbox token`) and
-copy it from your context into each later command, or keep it in a mode-600 file inside a directory you made with `mktemp -d` under `umask 077` and remove when you re-seat
-or close, which no continuation, dispatch or file a successor reads names. Never put it in the
-continuation, the records folder or a dispatch. The file lasts only while the token stays in your context: if the
-token leaves your context, mint a new one (below) rather than looking for the file.
+copy it from your context into each later command, or keep it in a mode-600 file inside a directory you made with
+`mktemp -d` under `umask 077` and remove when you re-seat or close, which no continuation, dispatch or file a
+successor reads names. Never put it in the continuation, the records folder or a dispatch. The file lasts only while
+the token stays in your context: if the token leaves your context, mint a new one (below) rather than looking for the
+file.
 
 **If the token is gone from your context** (a compaction or a `/clear`), don't search a file for it. Mint a new one
-and go online from `address get`'s epoch, as `orch-boot` does. The items you claimed under the old epoch come
-back as `reconcile`. The one exception: once your `orch-reseat` has written `reseating` (it
-exited 0, 4 or 5), you act on nothing, token or not (`orchestrator-reseat`).
+and go online from `address get`'s epoch, as `orch-boot` does. The items you claimed under the old epoch come back as
+`reconcile`. The one exception: once your `orch-reseat` has written `reseating` (it exited 0, 4 or 5), you act on
+nothing, token or not (`orchestrator-reseat`).
 
 - **On boot, and on resume after a clear,** before acting on anything, run `orch-boot --dir <records> --name <name>
   --ref <ref> --live-seats <n>` (name and ref from the first line of `ListAgents`: `This session is <name> [<ref>]`,
-  the ref without its brackets; with no `ListAgents`, leave `--ref` off and seats then send to the bare name;
-  `<n>` is the file's `seat` rows). It mints a token, goes online and reads the inbox and the questions in
-  one process, printing what to do beside each result. It also marks this session, which turns the plugin's hooks on
-  here. Seats are recognised when they start and marked by `orch-check-in`; `orch-mark` is the seat's own backup.
-  Keep its `token:` line in your context, never in a file a
-  successor reads. A new session always mints a new token, even after a clear: the epoch it increments is what makes
-  your predecessor's unfinished claims come back for reconciliation.
+  the ref without its brackets; with no `ListAgents`, leave `--ref` off and seats then send to the bare name; `<n>` is
+  the file's `seat` rows). In one process it mints a token, goes online and reads the inbox and the questions,
+  printing what to do beside each result. It also marks this session, which turns the plugin's hooks on here. Seats
+  are recognised when they start and marked by `orch-check-in`; `orch-mark` is the seat's own backup. Keep its
+  `token:` line in your context, never in a file a successor reads. A new session always mints a new token, even
+  after a clear: the epoch it increments is what makes your predecessor's unfinished claims come back for
+  reconciliation.
   - Act on each `->` line, and on every line that says to tell your partner.
   - A check that needs a count or a yes prints only that (a number, or yes or no), not the listing it was taken from.
   - **Exit 3** means the epoch moved under you: someone else went online. Re-read and stop; never retry with a guessed
-    epoch, because the refusal is what keeps two orchestrators from both acting. Exit 3 with "this effort was closed"
-    is not that case: stop and tell your partner; `--reopen` is theirs. **Exit 1:** you are online; finish
-    the step it names by hand, with the command it prints.
+    epoch: the refusal is what keeps two orchestrators from both acting. Exit 3 with "this effort was closed" is not
+    that case: stop and tell your partner; `--reopen` is theirs. **Exit 1:** you are online; finish the step it names
+    by hand, with the command it prints.
   - When `orch-boot` is not on `PATH` (an install that predates it), boot by hand:
     `references/inbox-by-hand.md` (§ Booting by hand), which also holds the address file's own lines.
   - **With a backend preset present,** run its own-workspace step next (`paradev-adapter` § Boot: your own workspace).
     `orch-boot` prints it as one standalone `->` line after the `previous:` lines when it sees the preset installed at
-    user scope; a missing line does not cancel the step. On exit 1 the line is already printed: finish the by-hand step
-    the `stopped` line names, then run it.
+    user scope; a missing line does not cancel the step. On exit 1 the line is already printed: finish the by-hand
+    step the `stopped` line names, then run it.
 - **When an effort ends, withdraw its open questions** (`orch-questions withdraw <id> --dir <records> --token
   <yours> --reason "effort closed"`): the footer counts them in every orchestrator pane until someone does.
 - **Adopting the inbox mid-effort** (seats already run on message-only reports): create the folder, run `orch-boot`
-  (with no address file the epoch is 0), and rewrite the report-to of each live dispatch to the records folder before the next send. Seats
-  that are mid-stretch learn it from the rewritten dispatch; until then their messages are the only report.
+  (with no address file the epoch is 0), and rewrite the report-to of each live dispatch to the records folder before
+  the next send. Seats mid-stretch learn it from the rewritten dispatch; until then their messages are the only report.
 - **After a restart or update of the app or the workspace backend, run the backend's reconcile** before you dispatch
   or message anything (`paradev-adapter`'s `references/reconcile.md` (§ Reconcile after a restart)). A restart can
   resume a retired seat's session beside the live one, or leave a roster terminal dead. It can resume yours under a
   new name and ref, and so can a `/clear` (`ListAgents` can show the pre-clear name for a while): re-read its first
   line at the first boundaries after a boot, and `orch-inbox address rename --token <yours> --name <name> --ref <ref>`
   before acting when it changed; refused means it is no longer yours: act on nothing, tell your partner. Without a
-  backend, there is nothing to reconcile. **Off the roster means hands off applies here too:** close only a terminal recorded in a `retired` / `retired-terminal`
-  row, report any other. **The reconcile covers your own workspace too:** your predecessor's terminal is closed
-  only once it is positively identified, and a predecessor with no address file to fence it is never messaged
-  (`paradev-adapter`'s `references/reconcile.md` (§ Your own workspace)).
-- **Act only on an item you have claimed:** `orch-inbox claim <item> --token <yours>`, act, then
-  `orch-inbox done <item> --token <yours>`. Acting without a claim is how a report gets acted on twice across a
-  hand-over. On exit 3 from `claim` or `done`, do what its `->` line says; never work around a refusal.
-- **Run `orch-inbox list` at every boundary and every wake,** not only when a doorbell rings, because a lost doorbell
-  leaves its item waiting there.
-- **A `reconcile` row is an item your predecessor claimed and never marked done.** It may or may not have acted.
-  Check for the action's effect (the dispatch file, the reply, the ticket) before you act: claim it, then either mark
-  it done (the action happened) or act and then mark it done.
-- **Write your continuation after your last `done`,** so it never lists as pending an item you already acted on, and
-  a successor doesn't redo it.
+  backend, there is nothing to reconcile. **Off the roster means hands off applies here too:** close only a terminal
+  recorded in a `retired` / `retired-terminal` row, report any other. **The reconcile covers your own workspace too:**
+  your predecessor's terminal is closed only once it is positively identified, and a predecessor with no address file
+  to fence it is never messaged (`paradev-adapter`'s `references/reconcile.md` (§ Your own workspace)).
+- **Act only on an item you have claimed:** `orch-inbox claim <item> --token <yours>`, act, then `orch-inbox done
+  <item> --token <yours>`; acting without a claim is how a report gets acted on twice across a hand-over. On exit 3
+  from `claim` or `done`, do what its `->` line says; never work around a refusal.
+- **Run `orch-inbox list` at every boundary and every wake,** not only when a doorbell rings: a lost doorbell leaves
+  its item waiting there.
+- **A `reconcile` row is an item your predecessor claimed and never marked done.** It may or may not have acted. Check
+  for the action's effect (the dispatch file, the reply, the ticket) before you act: claim it, then either mark it done
+  (the action happened) or act and then mark it done.
+- **Write your continuation after your last `done`,** so it never lists as pending an item you already acted on.
 - **Tell each seat where to report:** the records folder, so it can run `orch-inbox write` and read the address
   (§ Dispatching, item 2).
-- **If your partner declines the records folder,** seats send to the session name you give them, and only the message carries the
-  report: nothing on disk survives a lost send.
+- **If your partner declines the records folder,** seats send to the session name you give them, and only the message
+  carries the report: nothing on disk survives a lost send.
 
 ## One workspace per slice
 
