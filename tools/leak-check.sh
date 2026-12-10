@@ -1,5 +1,5 @@
 #!/bin/sh
-# leak-check.sh [--history | --message <file>] [--canary <file>] | --help
+# leak-check.sh [--history | --message <file> | --range <file> [--ref <name> <sha>]...] [--canary <file>] | --help
 #
 # Scans the repo for owner-identifying content. Exit 0 clean, 1 with one
 # `where:pattern` line per hit, 2 when the check itself cannot be trusted
@@ -10,10 +10,16 @@
 # allowlist and tools/leak-history-accepted.txt are excluded by path, in the tree
 # scan and in the history scan.
 #
-# --history   also scans every commit message and diff (git log --all -p).
-#             Author and committer emails are not checked. A diff line is scanned
-#             without its leading diff marker. A generic hit listed
+# --history   also scans every commit message and diff (git log --all -p), merge resolutions
+#             included. Author and committer emails are not checked. A diff line is
+#             scanned without its leading diff marker. A generic hit listed
 #             in tools/leak-history-accepted.txt is dropped.
+# --range F   scans only the commits F selects (one revision per line, as `git log --stdin`
+#             reads them: <sha> or ^<sha>, at least one without the ^): each commit message,
+#             author and committer name and address, diff path and added line, and no tree.
+#             A commit with three or more parents is a hit. The pre-push check calls this.
+# --ref N S   (with --range, repeatable) also scans the ref name N and, when object S is an
+#             annotated tag, its message and tagger.
 # --message F scans only file F, as one commit message (a PR title and body), for
 #             use before a PR is handed off: squash merge writes them into main.
 # In a commit message (--message, and the message lines of --history) the "#N" right
@@ -23,11 +29,14 @@
 # " (#N)" on the subject; tracked files and diff lines get neither exemption.
 # --canary F  the private pattern set must match at least one line of F, or the
 #             check fails loudly (a filter that matches nothing proves nothing).
+# The pattern files are read from the directory this script lives in, so a copy kept elsewhere
+# (the pre-push check runs one taken from origin's main) never reads a branch's own copies.
+# A private pattern is never printed: a private hit is reported as <where>:private.
 set -u
 
 usage() {
     cat << 'EOF'
-Usage: leak-check.sh [--history | --message <file>] [--canary <file>]
+Usage: leak-check.sh [--history | --message <file> | --range <file> [--ref <name> <sha>]...] [--canary <file>]
        leak-check.sh --help
 
 Scans the tracked and untracked (not ignored) files for owner-identifying content.
@@ -44,6 +53,13 @@ Scans the tracked and untracked (not ignored) files for owner-identifying conten
                  after a closing keyword such as "Fixes"). Run it on a PR's title and
                  body before the PR is handed off, since squash merge writes both
                  into main. Not combinable with --history; an empty file exits 2
+  --range FILE   scan only the commits FILE selects, one revision per line as `git log --stdin` reads
+                 them (<sha> or ^<sha>; at least one without the ^): messages, author and committer
+                 names and addresses (an address must be a noreply one), diff paths and added lines.
+                 No tree scan. A merge's own resolution is scanned; a commit with three or more
+                 parents is a hit. Not combinable with --history or --message
+  --ref NAME SHA with --range, repeatable: also scan the ref name NAME and, when SHA is an annotated
+                 tag, its message and tagger
   --canary FILE  fail unless the private patterns match at least one line of FILE
   -h, --help     print this help and exit 0 without scanning
 
@@ -65,6 +81,9 @@ HISTORY=0
 CANARY=""
 MESSAGE=""
 MESSAGE_SET=0
+RANGE=""
+REFLIST=""
+TAB=$(printf '\t')
 while [ $# -gt 0 ]; do
     case $1 in
         -h | --help)
@@ -87,6 +106,29 @@ while [ $# -gt 0 ]; do
             MESSAGE=$1
             MESSAGE_SET=1
             ;;
+        --range)
+            [ $# -ge 2 ] || {
+                echo "leak-check: --range needs a file argument" >&2
+                exit 2
+            }
+            shift
+            case $1 in
+                '' | -*)
+                    echo "leak-check: --range needs a file argument, got: '$1'" >&2
+                    exit 2
+                    ;;
+            esac
+            RANGE=$1
+            ;;
+        --ref)
+            [ $# -ge 3 ] || {
+                echo "leak-check: --ref needs a name and a sha" >&2
+                exit 2
+            }
+            REFLIST="$REFLIST$2$TAB$3
+"
+            shift 2
+            ;;
         --canary)
             [ $# -ge 2 ] || {
                 echo "leak-check: --canary needs a file argument" >&2
@@ -103,6 +145,24 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+if [ -n "$RANGE" ]; then
+    [ "$HISTORY" -eq 0 ] && [ "$MESSAGE_SET" -eq 0 ] || {
+        echo "leak-check: --range cannot be combined with --history or --message" >&2
+        exit 2
+    }
+    case $RANGE in
+        /*) ;;
+        *) RANGE=$(pwd -P)/$RANGE ;;
+    esac
+elif [ -n "$REFLIST" ]; then
+    echo "leak-check: --ref needs --range" >&2
+    exit 2
+fi
+# The pattern files live beside this script, not under the repository being scanned.
+case $0 in
+    */*) TOOLS=$(cd "$(dirname "$0")" && pwd -P) || exit 2 ;;
+    *) TOOLS=$(pwd -P) ;;
+esac
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
     echo "leak-check: not inside a git repository" >&2
     exit 2
@@ -125,9 +185,13 @@ if [ "$MESSAGE_SET" -eq 1 ]; then
 fi
 cd "$ROOT" || exit 2
 
-GENERIC=tools/leak-patterns.txt
-ALLOW=tools/leak-allowlist.txt
-ACCEPTED=tools/leak-history-accepted.txt
+GENERIC=$TOOLS/leak-patterns.txt
+ALLOW=$TOOLS/leak-allowlist.txt
+ACCEPTED=$TOOLS/leak-history-accepted.txt
+# The repo-relative names of the same three files: what the scans leave out by path.
+GENERIC_REL=tools/leak-patterns.txt
+ALLOW_REL=tools/leak-allowlist.txt
+ACCEPTED_REL=tools/leak-history-accepted.txt
 PRIVATE=${LEAK_PATTERNS_PRIVATE:-}
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/leak-check.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
@@ -152,31 +216,43 @@ strip "$GENERIC" > "$WORK/generic"
 : > "$WORK/accepted"
 if [ -r "$ACCEPTED" ]; then
     strip "$ACCEPTED" > "$WORK/accepted-lines"
+    ACCN=0
     while IFS= read -r line; do
+        ACCN=$((ACCN + 1))
         printf '%s\n' "$line" | awk -F'\t' '
             NF != 4 || length($1) != 12 || $1 ~ /[^0-9a-f]/ || $2 == "" || $3 == "" || $4 == "" { exit 1 }'
-        [ $? -eq 0 ] || fail_guard "malformed line in $ACCEPTED (want sha12, location, pattern, reason, tab-separated): $line"
+        [ $? -eq 0 ] || fail_guard "malformed line $ACCN in the accepted-hits file (want sha12, location, pattern, reason, tab-separated)"
     done < "$WORK/accepted-lines"
     awk -F'\t' '{ print $1 ":" $2 ":" $3 }' "$WORK/accepted-lines" > "$WORK/accepted"
     # The pattern field must be a generic pattern, so a private pattern is never written down or exempted here.
-    awk -F'\t' '{ print $3 }' "$WORK/accepted-lines" | while IFS= read -r p; do
-        grep -q -x -F -e "$p" "$WORK/generic" || fail_guard "accepted pattern is not a line of $GENERIC: $p"
-    done
+    awk -F'\t' '{ print $3 }' "$WORK/accepted-lines" | {
+        ACCN=0
+        while IFS= read -r p; do
+            ACCN=$((ACCN + 1))
+            grep -q -x -F -e "$p" "$WORK/generic" || fail_guard "accepted pattern is not a line of the generic patterns (accepted-hits line $ACCN)"
+        done
+    }
     [ $? -eq 0 ] || exit 2
 fi
 
 : > "$WORK/private"
 if [ -n "$PRIVATE" ]; then
-    [ -r "$PRIVATE" ] || fail_guard "LEAK_PATTERNS_PRIVATE is set but unreadable: $PRIVATE"
+    [ -r "$PRIVATE" ] || fail_guard "LEAK_PATTERNS_PRIVATE is set but unreadable"
     strip "$PRIVATE" > "$WORK/private"
-    [ -s "$WORK/private" ] || fail_guard "LEAK_PATTERNS_PRIVATE holds no patterns: $PRIVATE"
+    [ -s "$WORK/private" ] || fail_guard "LEAK_PATTERNS_PRIVATE holds no patterns"
 fi
 
 # Every pattern must be a valid ERE in this grep (exit 2 means a regex error).
 for set in generic private allow; do
+    PN=0
     while IFS= read -r p; do
+        PN=$((PN + 1))
         printf '' | grep -E -e "$p" > /dev/null 2>&1
-        [ $? -le 1 ] || fail_guard "invalid pattern in $set set: $p"
+        if [ $? -gt 1 ]; then
+            # A private pattern is never printed, so it is named by its place in the stripped file.
+            [ "$set" = private ] && fail_guard "invalid pattern in private set (line $PN of the patterns, comments and blanks not counted)"
+            fail_guard "invalid pattern in $set set: $p"
+        fi
     done < "$WORK/$set"
 done
 
@@ -194,23 +270,27 @@ n=$(grep -c -E -f "$WORK/generic" "$WORK/canary-generic")
 [ "$n" -eq 6 ] || fail_guard "generic patterns matched $n of 6 canary lines: this grep cannot run them"
 
 if [ -n "$CANARY" ]; then
-    [ -r "$CANARY" ] || fail_guard "canary file unreadable: $CANARY"
+    [ -r "$CANARY" ] || fail_guard "canary file unreadable"
     [ -s "$WORK/private" ] || fail_guard "--canary needs LEAK_PATTERNS_PRIVATE"
     grep -q -i -E -f "$WORK/private" "$CANARY" ||
-        fail_guard "dead filter: the private patterns match no line of $CANARY"
+        fail_guard "dead filter: the private patterns match no line of the canary file"
 fi
 
 # Paths never scanned.
-EXCL="$GENERIC
-$ALLOW
-$ACCEPTED"
+EXCL="$GENERIC_REL
+$ALLOW_REL
+$ACCEPTED_REL"
+PRIVREL=""
 if [ -n "$PRIVATE" ]; then
     PDIR=$(cd "$(dirname "$PRIVATE")" && pwd -P)
     RROOT=$(pwd -P)
     PREL=${PDIR#"$RROOT"}
     case $PDIR in
-        "$RROOT"|"$RROOT"/*) EXCL="$EXCL
-${PREL#/}${PREL:+/}$(basename "$PRIVATE")" ;;
+        "$RROOT"|"$RROOT"/*)
+            PRIVREL="${PREL#/}${PREL:+/}$(basename "$PRIVATE")"
+            EXCL="$EXCL
+$PRIVREL"
+            ;;
     esac
 fi
 # A GitHub closing keyword ("Fixes #N") names this repo's own issue or PR, so in message text the "#N" right after one
@@ -251,6 +331,9 @@ if [ "$MESSAGE_SET" -eq 1 ]; then
         NR == 1 { sub(/ [(]#[0-9]+[)]$/, "") }
         { $0 = strip_closing($0) }
         { print "message" >> wf; print $0 >> tf }' "$MESSAGE"
+elif [ -n "$RANGE" ]; then
+    # Only the commits the range selects are scanned; the working tree is not.
+    :
 else
     # NUL-separated, so a non-ASCII path is not quoted and skipped. The path itself is scanned too.
     git ls-files -z -c -o --exclude-standard | tr '\0' '\n' > "$WORK/files"
@@ -262,21 +345,77 @@ else
         emit "$f" < "$f"
     done < "$WORK/files"
     # The accepted file is excluded by path, but its free-text fields are not trusted: scan location and reason.
-    [ -s "$WORK/accepted-lines" ] && awk -F'\t' '{ print $2; print $4 }' "$WORK/accepted-lines" | emit "$ACCEPTED"
+    [ -s "$WORK/accepted-lines" ] && awk -F'\t' '{ print $2; print $4 }' "$WORK/accepted-lines" | emit "$ACCEPTED_REL"
 fi
 
-if [ "$HISTORY" -eq 1 ]; then
-    # The prefixes are pinned because the awk reads each path from the " b/" in the diff header, and a repo that sets
-    # diff.noprefix, diff.srcPrefix or diff.dstPrefix would otherwise write headers without it.
-    # core.quotePath=false keeps a non-ASCII path out of the header's C-quoting. The log goes to a file, not a pipe, so
-    # git's own exit status is read: a failure ends the check (exit 2) instead of scanning nothing and passing.
-    git -c core.quotePath=false log --all -p --src-prefix=a/ --dst-prefix=b/ --format='@@COMMIT %H%n%w(0,4,4)%B' \
-        > "$WORK/gitlog" 2> "$WORK/giterr" || fail_guard "git log failed: $(tr '\n' ' ' < "$WORK/giterr")"
-    EXCL="$EXCL" awk -v wf="$WORK/where" -v tf="$WORK/text" "$CLOSEKW_AWK"'
-            BEGIN { n = split(ENVIRON["EXCL"], a, "\n"); for (i = 1; i <= n; i++) ex[a[i]] = 1 }
+if [ "$HISTORY" -eq 1 ] || [ -n "$RANGE" ]; then
+    # One engine reads the log for both modes. Pinned arguments, because the log is read by shape: the prefixes (the awk
+    # reads each path from the " b/" of the diff header, and diff.noprefix and the like would drop it), --text (a
+    # `-diff` or `binary` attribute from a tracked .gitattributes otherwise prints "Binary files differ" in place of the
+    # lines), --no-ext-diff and --no-textconv (no program from the repo's config or attributes runs), --no-color,
+    # --root (log.showRoot=false hides a root commit's diff) and --diff-merges=remerge (a merge's own diff is empty
+    # otherwise, so what a resolution adds is never seen). core.quotePath=false keeps a non-ASCII path out of the
+    # header's C-quoting. Addresses are read with %ae and %ce, never %aE and %cE, which a tracked .mailmap rewrites.
+    LOGARGS="--text --root --no-color --no-show-signature --no-ext-diff --no-textconv --diff-merges=remerge --src-prefix=a/ --dst-prefix=b/"
+    LOGFMT='@@COMMIT %H%n@@AE %ae%n@@CE %ce%n@@AN %an%n@@CN %cn%n%w(0,4,4)%B'
+    if [ -n "$RANGE" ]; then
+        [ -r "$RANGE" ] || fail_guard "range file unreadable"
+        grep -v -e '^[[:space:]]*$' "$RANGE" > "$WORK/revs"
+        [ -s "$WORK/revs" ] || fail_guard "range file holds no revisions"
+        if grep -q -v -E '^\^?[0-9a-f]{40,64}$' "$WORK/revs"; then fail_guard "range file: a line is not a revision (want <sha> or ^<sha>)"; fi
+        grep -q -v -e '^\^' "$WORK/revs" || fail_guard "range file holds no positive revision (a line without the ^)"
+        SEL="--stdin"
+        RANGEMODE=1
+    else
+        : > "$WORK/revs"
+        SEL="--all"
+        RANGEMODE=0
+    fi
+    # The log goes to a file, not a pipe, so git's own exit status is read: a failure ends the check (exit 2) instead
+    # of scanning nothing and passing. The commit count is checked too: git can print nothing and exit 0 (an object
+    # directory it cannot write for the remerge diff), and an empty corpus would read as clean.
+    # shellcheck disable=SC2086 # LOGARGS and SEL are lists of separate options
+    git -c core.quotePath=false log $LOGARGS -p $SEL --format="$LOGFMT" < "$WORK/revs" \
+        > "$WORK/gitlog" 2> "$WORK/giterr" || {
+        hint=""
+        grep -q 'diff-merges' "$WORK/giterr" && hint=" (this check needs git 2.36 or newer for --diff-merges=remerge)"
+        fail_guard "git log failed: $(tr '\n' ' ' < "$WORK/giterr")$hint"
+    }
+    grep -v -x 'diff: warning: Skipping remerge-diff for octopus merges[.]' "$WORK/giterr" > "$WORK/giterr2" || true
+    [ ! -s "$WORK/giterr2" ] || fail_guard "git log wrote to stderr: $(tr '\n' ' ' < "$WORK/giterr2")"
+    # shellcheck disable=SC2086 # SEL is one option
+    want=$(git rev-list --count $SEL < "$WORK/revs" 2> "$WORK/giterr") || fail_guard "git rev-list failed: $(tr '\n' ' ' < "$WORK/giterr")"
+    got=$(grep -c '^@@COMMIT ' "$WORK/gitlog" || true)
+    [ "$got" = "$want" ] || fail_guard "git log showed $got of $want commits: the scan cannot be trusted"
+    # A commit with three or more parents has no remerge diff: its content cannot be scanned, so it is refused.
+    : > "$WORK/idhits"
+    # shellcheck disable=SC2086 # SEL is one option
+    git rev-list --min-parents=3 $SEL < "$WORK/revs" > "$WORK/octo" 2> "$WORK/giterr" || fail_guard "git rev-list failed: $(tr '\n' ' ' < "$WORK/giterr")"
+    cut -c1-12 "$WORK/octo" | sed 's/$/:octopus-merge/' >> "$WORK/idhits"
+    # A NUL byte makes grep treat the rest of its input as binary and print nothing; the scan is by line, so drop them.
+    tr -d '\000' < "$WORK/gitlog" > "$WORK/gitlog.clean"
+    : > "$WORK/where-pv"
+    : > "$WORK/text-pv"
+    EXCL="$EXCL" GHC="noreply""@github.com" awk -v rangemode="$RANGEMODE" -v privrel="$PRIVREL" \
+        -v wf="$WORK/where" -v tf="$WORK/text" -v pwf="$WORK/where-pv" -v ptf="$WORK/text-pv" -v idf="$WORK/idhits" \
+        "$CLOSEKW_AWK"'
+            BEGIN { n = split(ENVIRON["EXCL"], a, "\n"); for (i = 1; i <= n; i++) ex[a[i]] = 1; ghc = ENVIRON["GHC"] }
+            function emit(w, t) { print w >> wf; print t >> tf }
+            function noreply(e) { return (e ~ /@users[.]noreply[.]github[.]com$/) }
+            /^@@COMMIT / { sha = substr($2, 1, 12); where = sha ":message"; skip = 0; pv = 0; subj = 1; indiff = 0; hunk = 0; conflict = 0; next }
+            # The four identity lines follow the commit line in column 0. Message lines are indented, so none can pass for one.
+            !indiff && /^@@(AE|CE|AN|CN) / {
+                key = substr($1, 3); val = substr($0, length($1) + 2)
+                if (rangemode) {
+                    if (key == "AE" && !noreply(val)) print sha ":author-email" >> idf
+                    if (key == "CE" && !noreply(val) && val != ghc) print sha ":committer-email" >> idf
+                    if (key == "AN") emit(sha ":author", val)
+                    if (key == "CN") emit(sha ":committer", val)
+                }
+                next
+            }
             # GitHub squash-merges append " (#N)" to the subject (the first message line). That is this repo'"'"'s own
             # PR number, not a leak, so exactly one trailing one is dropped from the subject; nothing else is.
-            /^@@COMMIT / { sha = substr($2, 1, 12); where = sha ":message"; skip = 0; subj = 1; indiff = 0; next }
             # %w(0,4,4) indents every message line by four spaces, and a real diff header starts in column 0, so a message
             # line cannot pass for one. The header test reads the line before the indent is dropped from message lines.
             { hdr = ($0 ~ /^diff --git /) }
@@ -294,38 +433,88 @@ if [ "$HISTORY" -eq 1 ]; then
                     if (substr(rest, 1, 2) == "a/" && substr(rest, l + 3, 3) == " b/" && substr(rest, 3, l) == substr(rest, l + 6, l)) path = substr(rest, 3, l)
                 }
                 if (path == "") { i = index($0, " b/"); path = substr($0, i + 3) }
-                where = sha ":" path; skip = (path in ex); indiff = 1; next
+                where = sha ":" path; skip = 0; pv = 0
+                if (path in ex) {
+                    # The pattern files and the private file are not scanned for generic hits. In a range their added lines
+                    # are scanned for private hits, and the private file itself must not be pushed at all.
+                    if (rangemode) { pv = 1; if (privrel != "" && path == privrel) print sha ":private-pattern-file" >> idf }
+                    else skip = 1
+                }
+                indiff = 1; hunk = 0; conflict = 0
+                # The path is scanned as text too: an empty or renamed file has no content line to carry it.
+                if (!skip && !pv) emit(where, path)
+                next
             }
-            # Inside a diff the first character is the diff marker (+, - or space), not content: left on, a line
-            # that starts with a dotted decorator reads as an address. One marker is dropped; message lines are not.
-            indiff && /^[-+ ]/ { $0 = substr($0, 2) }
-            !skip { print where >> wf; print $0 >> tf }' "$WORK/gitlog"
+            rangemode && indiff {
+                # Added lines only. "---" and "+++" are headers only before the first hunk; after it every "+" line is content.
+                if ($0 ~ /^@@ /) { hunk = 1; next }
+                if (hunk && $0 ~ /^[+]/) {
+                    line = substr($0, 2)
+                    if (pv) { print where >> pwf; print line >> ptf } else emit(where, line)
+                }
+                next
+            }
+            indiff {
+                if (!hunk && $0 ~ /^@@ /) hunk = 1
+                if (!hunk && $0 ~ /^remerge CONFLICT/) conflict = 1
+                # In a conflicted merge the marker lines are removed lines; their labels carry the subjects of the merged
+                # commits (and so a squash subject'"'"'s "(#N)"). They are not content.
+                if (hunk && conflict && $0 ~ /^-(<<<<<<< |>>>>>>> |[|][|][|][|][|][|][|] |=======$)/) next
+                # Inside a diff the first character is the diff marker (+, - or space), not content: left on, a line
+                # that starts with a dotted decorator reads as an address. One marker is dropped; message lines are not.
+                if ($0 ~ /^[-+ ]/) $0 = substr($0, 2)
+            }
+            !skip { emit(where, $0) }' "$WORK/gitlog.clean"
+    # Ref names are published, and an annotated tag carries a message and a tagger.
+    if [ -n "$REFLIST" ]; then
+        printf '%s' "$REFLIST" | while IFS="$TAB" read -r rname rsha; do
+            printf '%s\n' "$rname" | emit "ref"
+            [ "$(git cat-file -t "$rsha" 2> /dev/null)" = tag ] || continue
+            git cat-file tag "$rsha" 2> /dev/null | GHC="noreply""@github.com" awk -v wf="$WORK/where" -v tf="$WORK/text" -v idf="$WORK/idhits" '
+                BEGIN { ghc = ENVIRON["GHC"] }
+                !seen && $0 == "" { seen = 1; next }
+                !seen && /^tagger / {
+                    line = $0; sub(/^tagger /, "", line)
+                    em = line; sub(/^[^<]*</, "", em); sub(/>.*$/, "", em)
+                    nm = line; sub(/ *<.*$/, "", nm)
+                    print "tagger" >> wf; print nm >> tf
+                    if (em !~ /@users[.]noreply[.]github[.]com$/ && em != ghc) print "tag-email" >> idf
+                    next
+                }
+                seen { print "tag-message" >> wf; print $0 >> tf }'
+        done
+    fi
 fi
 
 # --- scan ---------------------------------------------------------------------
-scan_set() { # scan_set <patternfile> <case flag or empty>
+scan_set() { # scan_set <patternfile> <case flag or empty> <where file> <text file> <redact: 1 prints "private" for the pattern>
     [ -s "$1" ] || return 0
     while IFS= read -r p; do
         # -o -n: "lineno:matched text"; the allowlist drops matches in full.
-        grep -o -n $2 -E -e "$p" "$WORK/text" 2> /dev/null | while IFS= read -r hit; do
+        grep -o -n $2 -E -e "$p" "$4" 2> /dev/null | while IFS= read -r hit; do
             ln=${hit%%:*}
             txt=${hit#*:}
             if [ -s "$WORK/allow" ] && printf '%s\n' "$txt" | grep -q -x -E -f "$WORK/allow"; then
                 continue
             fi
-            printf '%s:%s\n' "$(sed -n "${ln}p" "$WORK/where")" "$p"
+            shown=$p
+            [ "$5" = 1 ] && shown=private
+            printf '%s:%s\n' "$(sed -n "${ln}p" "$3")" "$shown"
         done
     done < "$1"
 }
 # Accepted history hits drop from the generic hits only: a private hit is a real leak and is never exempted.
-scan_set "$WORK/generic" "" > "$WORK/hits-generic"
+scan_set "$WORK/generic" "" "$WORK/where" "$WORK/text" 0 > "$WORK/hits-generic"
 if [ -s "$WORK/accepted" ]; then
     grep -v -x -F -f "$WORK/accepted" "$WORK/hits-generic" > "$WORK/hits"
-    [ $? -le 1 ] || fail_guard "cannot filter hits with $ACCEPTED"
+    [ $? -le 1 ] || fail_guard "cannot filter hits with the accepted-hits file"
 else
     cp "$WORK/hits-generic" "$WORK/hits"
 fi
-scan_set "$WORK/private" "-i" >> "$WORK/hits"
+scan_set "$WORK/private" "-i" "$WORK/where" "$WORK/text" 1 >> "$WORK/hits"
+# Added lines of the pattern files in a range: private patterns only (generic patterns are written there on purpose).
+[ -s "$WORK/where-pv" ] && scan_set "$WORK/private" "-i" "$WORK/where-pv" "$WORK/text-pv" 1 >> "$WORK/hits"
+[ -s "$WORK/idhits" ] && cat "$WORK/idhits" >> "$WORK/hits"
 
 if [ -s "$WORK/hits" ]; then
     sort -u "$WORK/hits"

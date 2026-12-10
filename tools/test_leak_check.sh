@@ -65,6 +65,14 @@ expect() { # expect <name> <rc> [substring]
     ok "$name"
 }
 
+# no_word <what>: the last run's output (stdout and stderr) does not hold the private word.
+no_word() {
+    case $OUT in
+        *"$PRIV_WORD"*) bad "$1: output holds the private word: $OUT" ;;
+        *) ok "$1: the private word is not printed" ;;
+    esac
+}
+
 sha12() { (cd "$1" && git rev-parse "${2:-HEAD}" | cut -c1-12); }
 commit_all() { (cd "$1" && git add -A && git commit -q -m "$2"); }
 
@@ -82,7 +90,8 @@ run "$TMP/priv"
 expect "private patterns, nothing planted -> clean" 0
 printf 'x %s y\n' "$PRIV_WORD" > "$TMP/priv/notes.md"
 run "$TMP/priv"
-expect "private pattern hit exits 1 and names pattern" 1 "$PRIV_WORD"
+expect "private pattern hit exits 1 and names the location, not the pattern" 1 "notes.md:private"
+no_word "private hit"
 case $OUT in *notes.md*) ok "hit names the file" ;; *) bad "hit names the file: $OUT" ;; esac
 printf 'x %s y\n' "$(printf '%s' "$PRIV_WORD" | tr a-z A-Z)" > "$TMP/priv/notes.md"
 run "$TMP/priv"
@@ -446,11 +455,13 @@ export LEAK_PATTERNS_PRIVATE
 PRIV_SHA=$(sha12 "$TMP/acc_priv")
 accept "$TMP/acc_priv" "$PRIV_SHA" message "$PRPAT"
 run "$TMP/acc_priv" --history
-expect "the generic hit is accepted but the private hit in the same message still fails" 1 "$PRIV_SHA:message:$PRIV_WORD"
+expect "the generic hit is accepted but the private hit in the same message still fails" 1 "$PRIV_SHA:message:private"
+no_word "accepted-file private hit"
 case $OUT in *"$PRIV_SHA:message:$PRPAT"*) bad "the accepted generic hit reappears: $OUT" ;; *) ok "only the private hit remains" ;; esac
 accept "$TMP/acc_priv" "$PRIV_SHA" message "$PRIV_WORD"
 run "$TMP/acc_priv" --history
 expect "an accepted line naming a private pattern fails loudly (never written down or exempted)" 2 "not a line of"
+no_word "accepted line naming a private pattern"
 unset LEAK_PATTERNS_PRIVATE
 
 # malformed accepted lines fail loudly
@@ -508,7 +519,8 @@ printf 'fix: do it\n\nnotes %s\n' "$PRIV_WORD" > "$TMP/msg.priv"
 LEAK_PATTERNS_PRIVATE="$TMP/msgpriv.patterns"
 export LEAK_PATTERNS_PRIVATE
 run "$TMP/msg" --message "$TMP/msg.priv"
-expect "--message applies the private patterns" 1 "message:$PRIV_WORD"
+expect "--message applies the private patterns" 1 "message:private"
+no_word "--message private hit"
 run "$TMP/msg" --message "$TMP/msg.clean"
 expect "control: the private patterns pass a clean message" 0
 unset LEAK_PATTERNS_PRIVATE
@@ -582,7 +594,7 @@ rm -f "$TMP/names/notes-for-$PRIV_WORD.md"
 printf 'caf\303\251 body\n' > "$TMP/names/caf$(printf '\303\251').md"
 printf '%s\n' "$PRIV_WORD" > "$TMP/names/zz$(printf '\303\251').txt"
 run "$TMP/names"
-expect "a leak inside a non-ASCII path is scanned, not skipped" 1 "$PRIV_WORD"
+expect "a leak inside a non-ASCII path is scanned, not skipped" 1 ":private"
 rm -f "$TMP/names/zz"*.txt
 run "$TMP/names"
 expect "control: same repo without the planted word is clean" 0
@@ -616,6 +628,570 @@ for sig in TERM; do
     RC=$?
     [ "$RC" -ne 0 ] && ok "SIG$sig mid-scan does not exit clean (rc=$RC)" || bad "SIG$sig mid-scan exited 0"
 done
+
+# --- 11. the pushed range: --range, the pre-push check, the installer and its shim ---------------------------------
+# These sections run with no user or system git config (a caller's tag.gpgSign, core.hooksPath, color.ui or diff driver
+# would otherwise change the results) and with no inherited private patterns unless a case sets them.
+GIT_CONFIG_GLOBAL=/dev/null
+GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM
+unset LEAK_PATTERNS_PRIVATE
+ZEROS=0000000000000000000000000000000000000000
+GHC_ID="noreply""@github.com"
+BOT_ID="12345+rel[bot]@users.noreply.github.com"
+USERS_DIR="Use""rs"
+
+# put <repo> <path> <content> <message>: write a file and commit it.
+put() {
+    mkdir -p "$(dirname "$1/$2")"
+    printf '%s\n' "$3" > "$1/$2"
+    (cd "$1" && git add -A && git commit -q -m "$4")
+}
+head_of() { (cd "$1" && git rev-parse "${2:-HEAD}"); }
+# revs <file> <rev>...: a rev file; a leading ^ is passed through.
+revs() { f=$1; shift; printf '%s\n' "$@" > "$f"; }
+# rr <repo> <rev>...: run --range over the revs.
+rr() {
+    r=$1
+    shift
+    revs "$TMP/revfile" "$@"
+    run "$r" --range "$TMP/revfile"
+}
+# in the repo's own directory, run a git command
+g() { r=$1; shift; (cd "$r" && git "$@"); }
+
+# --- 11a. --range scans exactly the range ------------------------------------
+new_repo rg
+BASE=$(head_of "$TMP/rg")
+put "$TMP/rg" leak.txt "k $MAIL" "chore: add"
+TIP=$(head_of "$TMP/rg")
+RGBASE=$BASE
+rr "$TMP/rg" "$TIP" "^$BASE"
+expect "--range: an added leak in the range exits 1 and names commit and path" 1 "$(echo "$TIP" | cut -c1-12):leak.txt"
+rr "$TMP/rg" "$TIP" "^$TIP"
+expect "--range: the same leak outside the range is not scanned (control)" 0
+put "$TMP/rg" ok.txt "clean" "chore: clean"
+TIP2=$(head_of "$TMP/rg")
+rr "$TMP/rg" "$TIP2" "^$TIP"
+expect "--range: a clean commit above a leaking one is clean" 0
+# the removed line of a fix is not scanned; --history still reads it (control)
+g "$TMP/rg" rm -q leak.txt
+g "$TMP/rg" commit -q -m "fix: remove it"
+FIX=$(head_of "$TMP/rg")
+rr "$TMP/rg" "$FIX" "^$TIP"
+expect "--range: a commit that only removes a leak is clean" 0
+run "$TMP/rg" --history
+expect "--history control: the removed leak is still reported" 1
+# a message leak, with the closing keyword and subject exemptions of the other modes
+new_repo rgm
+BASE=$(head_of "$TMP/rgm")
+g "$TMP/rgm" commit -q --allow-empty -m "fix: thing $PRNUM"
+rr "$TMP/rgm" "$(head_of "$TMP/rgm")" "^$BASE"
+expect "--range: a leak in a commit message exits 1" 1 ":message"
+g "$TMP/rgm" reset -q --hard "$BASE"
+g "$TMP/rgm" commit -q --allow-empty -m "fix: thing (#""12)" -m "Fixes #""13"
+rr "$TMP/rgm" "$(head_of "$TMP/rgm")" "^$BASE"
+expect "--range: a subject (#N) and a closing keyword's #N pass" 0
+# an added line that starts with "++" is content, not a header
+new_repo rgp
+BASE=$(head_of "$TMP/rgp")
+put "$TMP/rgp" trace.txt "++ curl $MAIL" "docs: trace"
+rr "$TMP/rgp" "$(head_of "$TMP/rgp")" "^$BASE"
+expect "--range: an added line starting with ++ is scanned" 1 ":trace.txt"
+# a path is scanned even when the file is empty or only renamed
+new_repo rgn
+BASE=$(head_of "$TMP/rgn")
+mkdir -p "$TMP/rgn/docs/$USERS_DIR/jdoe"
+: > "$TMP/rgn/docs/$USERS_DIR/jdoe/empty.txt"
+g "$TMP/rgn" add -A
+g "$TMP/rgn" commit -q -m "docs: empty"
+rr "$TMP/rgn" "$(head_of "$TMP/rgn")" "^$BASE"
+expect "--range: the path of a new empty file is scanned" 1 "empty.txt"
+g "$TMP/rgn" reset -q --hard "$BASE"
+put "$TMP/rgn" plain.txt "text" "docs: plain"
+MID=$(head_of "$TMP/rgn")
+mkdir -p "$TMP/rgn/docs/$USERS_DIR/jdoe"
+g "$TMP/rgn" mv plain.txt "docs/$USERS_DIR/jdoe/plain.txt"
+g "$TMP/rgn" commit -q -m "docs: rename"
+rr "$TMP/rgn" "$(head_of "$TMP/rgn")" "^$MID"
+expect "--range: a rename to a leaking path is scanned" 1 "plain.txt"
+run "$TMP/rgn" --history
+expect "--history: the same paths are reported" 1 "plain.txt"
+
+# --- 11b. data on the branch cannot hide content ------------------------------
+new_repo rga
+BASE=$(head_of "$TMP/rga")
+printf 'notes.md -diff\n' > "$TMP/rga/.gitattributes"
+printf 'x %s\n' "$MAIL" > "$TMP/rga/notes.md"
+g "$TMP/rga" add -A
+g "$TMP/rga" commit -q -m "docs: notes"
+rr "$TMP/rga" "$(head_of "$TMP/rga")" "^$BASE"
+expect "--range: a -diff attribute does not hide an added line" 1 ":notes.md"
+run "$TMP/rga" --history
+expect "--history: a -diff attribute does not hide an added line" 1
+new_repo rgz
+BASE=$(head_of "$TMP/rgz")
+printf 'line one\nline two %s\0junk\nline three %s\n' "$MAIL" "$MAIL" > "$TMP/rgz/bin.dat"
+g "$TMP/rgz" add -A
+g "$TMP/rgz" commit -q -m "chore: data"
+rr "$TMP/rgz" "$(head_of "$TMP/rgz")" "^$BASE"
+expect "--range: a NUL byte in a file does not end the scan of its other lines" 1 ":bin.dat"
+new_repo rgc
+BASE=$(head_of "$TMP/rgc")
+g "$TMP/rgc" config color.ui always
+put "$TMP/rgc" c.txt "k $MAIL" "chore: add"
+rr "$TMP/rgc" "$(head_of "$TMP/rgc")" "^$BASE"
+expect "--range: color.ui=always does not hide headers or turn removed lines into message lines" 1 ":c.txt"
+# an external diff driver and a textconv filter are not run
+new_repo rgd
+BASE=$(head_of "$TMP/rgd")
+printf 'd.txt diff=fake\n' > "$TMP/rgd/.gitattributes"
+g "$TMP/rgd" config diff.fake.command "true"
+g "$TMP/rgd" config diff.fake.textconv "true"
+printf 'x %s\n' "$MAIL" > "$TMP/rgd/d.txt"
+g "$TMP/rgd" add -A
+g "$TMP/rgd" commit -q -m "chore: d"
+rr "$TMP/rgd" "$(head_of "$TMP/rgd")" "^$BASE"
+expect "--range: an external diff driver and a textconv filter are not run" 1 ":d.txt"
+# log.showRoot=false must not hide a root commit's added lines
+new_repo rgr
+g "$TMP/rgr" config log.showRoot false
+printf 'x %s\n' "$MAIL" > "$TMP/rgr/r.txt"
+g "$TMP/rgr" add -A
+g "$TMP/rgr" commit -q --amend --no-edit
+rr "$TMP/rgr" "$(head_of "$TMP/rgr")"
+expect "--range: log.showRoot=false does not hide a root commit's added lines" 1 ":r.txt"
+# diff.external must not run a program from the repo's config
+new_repo rge
+BASE=$(head_of "$TMP/rge")
+g "$TMP/rge" config diff.external true
+put "$TMP/rge" e.txt "k $MAIL" "chore: e"
+rr "$TMP/rge" "$(head_of "$TMP/rge")" "^$BASE"
+expect "--range: diff.external does not hide an added line" 1 ":e.txt"
+# a tracked .mailmap must not rewrite the address that is checked
+new_repo rgmm
+BASE=$(head_of "$TMP/rgmm")
+printf '%s <%s>\n' "Test" "$GOOD_ID" > "$TMP/rgmm/.mailmap"
+printf '%s\n' "x" > "$TMP/rgmm/x.txt"
+g "$TMP/rgmm" add -A
+g "$TMP/rgmm" -c user.email="$BAD_ID" commit -q -m "chore: mailmap"
+rr "$TMP/rgmm" "$(head_of "$TMP/rgmm")" "^$BASE"
+expect "--range: a .mailmap on the branch does not rewrite a bad address into a good one" 1 "author-email"
+
+# --- 11c. merge commits: the resolution is scanned, in both modes --------------
+# mk_merge <name> <resolution>: a conflicted merge of "side" into "trunk" resolved to <resolution>.
+mk_merge() {
+    new_repo "$1"
+    r="$TMP/$1"
+    put "$r" f.txt base "chore: base"
+    MBASE=$(head_of "$r")
+    g "$r" checkout -q -b trunk
+    g "$r" checkout -q -b side
+    put "$r" f.txt side "feat: side thing (#""12)"
+    g "$r" checkout -q trunk
+    put "$r" f.txt trunk "feat: trunk thing (#""13)"
+    g "$r" merge side > /dev/null 2>&1
+    printf '%s\n' "$2" > "$r/f.txt"
+    g "$r" add f.txt
+    g "$r" commit -q -m "chore: merge side"
+    MTIP=$(head_of "$r")
+}
+mk_merge mg "resolved by $MAIL"
+rr "$TMP/mg" "$MTIP" "^$MBASE"
+expect "--range: a conflict resolution that holds a leak exits 1, located at the merge" 1 "$(echo "$MTIP" | cut -c1-12):f.txt"
+mk_merge mgh "resolved by $MAIL"
+g "$TMP/mgh" checkout -q -b later
+printf 'clean\n' > "$TMP/mgh/f.txt"
+g "$TMP/mgh" commit -q -am "fix: clean"
+run "$TMP/mgh" --history
+case $OUT in *"$(echo "$MTIP" | cut -c1-12):f.txt"*) ok "--history: the leak is also located at the merge commit" ;; *) bad "--history: no hit at the merge: $OUT" ;; esac
+mk_merge mgc "resolved cleanly"
+rr "$TMP/mgc" "$MTIP" "^$MBASE"
+expect "--range: a conflict resolved cleanly is clean (the (#N) in the marker labels is not a hit)" 0
+run "$TMP/mgc" --history
+expect "--history: the marker labels of a clean resolution are not scanned (control for the planted case above)" 0
+# an octopus merge is refused: remerge cannot show it
+new_repo mo
+put "$TMP/mo" f.txt base "chore: base"
+OBASE=$(head_of "$TMP/mo")
+g "$TMP/mo" checkout -q -b trunk
+for b in a b c; do
+    g "$TMP/mo" checkout -q -b "br$b" trunk
+    put "$TMP/mo" "$b.txt" "$b" "feat: $b"
+done
+g "$TMP/mo" checkout -q trunk
+g "$TMP/mo" merge --no-commit bra brb brc > /dev/null 2>&1
+printf 'k %s\n' "$MAIL" > "$TMP/mo/evil.txt"
+g "$TMP/mo" add -A
+g "$TMP/mo" commit -q -m "chore: octopus"
+OTIP=$(head_of "$TMP/mo")
+rr "$TMP/mo" "$OTIP" "^$OBASE"
+expect "--range: an octopus merge is refused" 1 "$(echo "$OTIP" | cut -c1-12):octopus-merge"
+run "$TMP/mo" --history
+expect "--history: an octopus merge is refused" 1 "octopus-merge"
+
+# --- 11d. a log that shows nothing is never a clean scan -----------------------
+mkdir -p "$TMP/emptygit"
+printf '#!/bin/sh\nfor a in "$@"; do\n    if [ "$a" = log ]; then exit 0; fi\ndone\nexec "%s" "$@"\n' "$REAL_GIT" > "$TMP/emptygit/git"
+chmod +x "$TMP/emptygit/git"
+PATH="$TMP/emptygit:$PATH"
+rr "$TMP/rg" "$TIP" "^$RGBASE"
+PATH=$OLD_PATH
+expect "--range: a git log that prints nothing and exits 0 exits 2" 2 "git log"
+RC=$(cd "$TMP/rg" && PATH="$TMP/emptygit:$PATH" sh tools/leak-check.sh --history > /dev/null 2>&1; echo $?)
+[ "$RC" -eq 2 ] && ok "--history: a git log that prints nothing and exits 0 exits 2" || bad "--history: empty log read as rc=$RC"
+# a git that cannot do remerge says so, with git's own message plus the version hint
+mkdir -p "$TMP/oldgit"
+printf '#!/bin/sh\nfor a in "$@"; do\n    case $a in --diff-merges=*) echo "fatal: invalid argument to --diff-merges" >&2; exit 128 ;; esac\ndone\nexec "%s" "$@"\n' "$REAL_GIT" > "$TMP/oldgit/git"
+chmod +x "$TMP/oldgit/git"
+RC=$(cd "$TMP/rg" && PATH="$TMP/oldgit:$PATH" sh tools/leak-check.sh --history > "$TMP/old.out" 2>&1; echo $?)
+OUT=$(cat "$TMP/old.out")
+expect "a git without --diff-merges=remerge exits 2 and names git 2.36" 2 "2.36"
+
+# --- 11e. --range input checks --------------------------------------------------
+revs "$TMP/revfile" "^$BASE"
+run "$TMP/rg" --range "$TMP/revfile"
+expect "--range: a file with no positive rev exits 2" 2 "positive"
+printf '\n\n' > "$TMP/revfile"
+run "$TMP/rg" --range "$TMP/revfile"
+expect "--range: a blank file exits 2" 2
+revs "$TMP/revfile" "not-a-sha"
+run "$TMP/rg" --range "$TMP/revfile"
+expect "--range: a line that is not a sha exits 2" 2
+run "$TMP/rg" --range "$TMP/does-not-exist"
+expect "--range: a missing file exits 2" 2
+revs "$TMP/revfile" "$TIP"
+run "$TMP/rg" --range "$TMP/revfile" --history
+expect "--range cannot be combined with --history" 2
+run "$TMP/rg" --range "$TMP/revfile" --message "$TMP/revfile"
+expect "--range cannot be combined with --message" 2
+
+# --- 11f. identities and tags ---------------------------------------------------
+# id_commit <name> <author email> <committer email> [<author name>]
+id_commit() {
+    new_repo "$1"
+    IBASE=$(head_of "$TMP/$1")
+    (cd "$TMP/$1" && GIT_AUTHOR_EMAIL=$2 GIT_COMMITTER_EMAIL=$3 GIT_AUTHOR_NAME=${4:-Test} git commit -q --allow-empty -m "chore: id")
+    ITIP=$(head_of "$TMP/$1")
+    rr "$TMP/$1" "$ITIP" "^$IBASE"
+}
+id_commit id1 "$BAD_ID" "$GOOD_ID"
+expect "identity: a corporate author address exits 1 and names the field, not the address" 1 "$(echo "$ITIP" | cut -c1-12):author-email"
+case $OUT in *"$BAD_ID"*) bad "the address is printed: $OUT" ;; *) ok "identity: the address is not printed" ;; esac
+id_commit id2 "$GOOD_ID" "$BAD_ID"
+expect "identity: a corporate committer address exits 1" 1 "committer-email"
+id_commit id3 "$GHC_ID" "$GOOD_ID"
+expect "identity: GitHub's committer address is not an author address" 1 "author-email"
+id_commit id4 "$GOOD_ID" "$GHC_ID"
+expect "identity: GitHub's committer address is a committer address (control)" 0
+id_commit id5 "$BOT_ID" "$BOT_ID"
+expect "identity: a bot's noreply address passes as author and committer (control)" 0
+printf '%s\n' "$PRIV_WORD" > "$TMP/idpriv.patterns"
+LEAK_PATTERNS_PRIVATE="$TMP/idpriv.patterns"
+export LEAK_PATTERNS_PRIVATE
+id_commit id6 "$GOOD_ID" "$GOOD_ID" "Mr $PRIV_WORD"
+expect "identity: an author name goes through the private patterns" 1 ":author:private"
+no_word "author name hit"
+unset LEAK_PATTERNS_PRIVATE
+id_commit id7 "$GOOD_ID" "$GOOD_ID" "Mr $PRIV_WORD"
+expect "identity: the same name is clean without the private patterns (control)" 0
+run "$TMP/id1" --history
+expect "--history still does not read addresses (section 6 stays true)" 0
+# annotated tags: the message and the tagger address, and a ref name
+new_repo tg
+TAGBASE=$(head_of "$TMP/tg")
+g "$TMP/tg" tag -a -m "release for $MAIL" t1
+revs "$TMP/revfile" "$(head_of "$TMP/tg" t1)" "^$TAGBASE"
+run "$TMP/tg" --range "$TMP/revfile" --ref refs/tags/t1 "$(head_of "$TMP/tg" t1)"
+expect "--ref: an annotated tag's message is scanned" 1 "tag-message"
+g "$TMP/tg" -c user.email="$BAD_ID" tag -a -m "clean" t2
+run "$TMP/tg" --range "$TMP/revfile" --ref refs/tags/t2 "$(head_of "$TMP/tg" t2)"
+expect "--ref: a corporate tagger address exits 1" 1 "tag-email"
+g "$TMP/tg" tag -a -m "clean" t3
+run "$TMP/tg" --range "$TMP/revfile" --ref refs/tags/t3 "$(head_of "$TMP/tg" t3)"
+expect "--ref: a clean annotated tag passes (control)" 0
+LEAK_PATTERNS_PRIVATE="$TMP/idpriv.patterns"
+export LEAK_PATTERNS_PRIVATE
+run "$TMP/tg" --range "$TMP/revfile" --ref "refs/heads/work-$PRIV_WORD" "$TAGBASE"
+expect "--ref: a ref name is scanned with the private patterns" 1 "ref:private"
+no_word "ref name hit"
+unset LEAK_PATTERNS_PRIVATE
+
+# --- 11g. private patterns are never printed: every print path -------------------
+printf '(unclosed\n' > "$TMP/bad2.patterns"
+LEAK_PATTERNS_PRIVATE="$TMP/bad2.patterns"
+export LEAK_PATTERNS_PRIVATE
+run "$TMP/guard"
+expect "an invalid private regex exits 2 and names its line, not its text" 2 "line 1"
+case $OUT in *"(unclosed"*) bad "invalid private regex is printed: $OUT" ;; *) ok "the invalid private regex text is not printed" ;; esac
+LEAK_PATTERNS_PRIVATE="$TMP/does-not-exist-$PRIV_WORD"
+export LEAK_PATTERNS_PRIVATE
+run "$TMP/guard"
+expect "an unreadable private file exits 2 without printing its path" 2 "unreadable"
+case $OUT in *"$PRIV_WORD"*) bad "the private path is printed: $OUT" ;; *) ok "the unreadable private path is not printed" ;; esac
+printf '%s\n' "$PRIV_WORD" > "$TMP/pw.patterns"
+LEAK_PATTERNS_PRIVATE="$TMP/pw.patterns"
+export LEAK_PATTERNS_PRIVATE
+printf 'some corpus\n' > "$TMP/pw.corpus"
+run "$TMP/guard" --canary "$TMP/pw.corpus"
+expect "a dead-filter failure does not print the canary path" 2 "dead filter"
+case $OUT in *"pw.corpus"*) bad "the canary path is printed: $OUT" ;; *) ok "the canary path is not printed" ;; esac
+new_repo mal
+printf 'abc\tmessage\t%s\treason %s\n' "$PRPAT" "$PRIV_WORD" > "$TMP/mal/tools/leak-history-accepted.txt"
+run "$TMP/mal" --history
+expect "a malformed accepted line exits 2 and names its line number, not its text" 2 "line 1"
+no_word "malformed accepted line"
+# control: "absent" can fail. A generic hit in the same kind of run still prints its pattern.
+new_repo gen
+printf 'k %s\n' "$MAIL" > "$TMP/gen/g.txt"
+run "$TMP/gen"
+expect "control: a generic hit still prints its pattern" 1 "$EMAILPAT"
+unset LEAK_PATTERNS_PRIVATE
+
+# --- 11h. T0: a trusted copy reads its own configuration -----------------------------
+# The copy is run in a repo whose own allowlist holds ".*": a script that read the repo's tools/ would drop every hit.
+new_repo t0
+printf 'k %s\n' "$MAIL" > "$TMP/t0/leak.txt"
+mkdir -p "$TMP/trusted/tools"
+cp "$HERE/leak-check.sh" "$HERE/leak-patterns.txt" "$HERE/leak-allowlist.txt" "$HERE/leak-history-accepted.txt" "$TMP/trusted/tools/"
+printf '.*\n' >> "$TMP/t0/tools/leak-allowlist.txt"
+run "$TMP/t0"
+expect "control: the repo's own copy is silenced by its own allowlist" 0
+# runt <repo> [args...]: the pristine copy outside the repo, run in the repo (as the shim does)
+runt() { r=$1; shift; OUT=$(cd "$r" && sh "$TMP/trusted/tools/leak-check.sh" "$@" 2>&1); RC=$?; }
+runt "$TMP/t0"
+expect "T0: a trusted copy elsewhere still reports the hit" 1 "leak.txt"
+# the branch's own pattern files, when pushed, are scanned with the private set only; and the private file's own path is a hit
+new_repo t0b
+BASE=$(head_of "$TMP/t0b")
+printf '%s\n' "$PRIV_WORD" > "$TMP/t0b.patterns"
+printf '# note\nsomething %s\n' "$PRIV_WORD" >> "$TMP/t0b/tools/leak-history-accepted.txt"
+g "$TMP/t0b" add -A
+g "$TMP/t0b" commit -q -m "chore: accept"
+revs "$TMP/revfile" "$(head_of "$TMP/t0b")" "^$BASE"
+LEAK_PATTERNS_PRIVATE="$TMP/t0b.patterns"
+export LEAK_PATTERNS_PRIVATE
+runt "$TMP/t0b" --range "$TMP/revfile"
+expect "--range: an added line in the branch's accepted file is scanned with the private set" 1 "leak-history-accepted.txt"
+no_word "pattern-file hit"
+unset LEAK_PATTERNS_PRIVATE
+runt "$TMP/t0b" --range "$TMP/revfile"
+expect "control: without the private patterns the same push is clean (generic patterns are not applied to those files)" 0
+new_repo t0c
+BASE=$(head_of "$TMP/t0c")
+printf '%s\n' "$PRIV_WORD" > "$TMP/t0c/mine.patterns"
+g "$TMP/t0c" add -f mine.patterns
+g "$TMP/t0c" commit -q -m "chore: oops"
+revs "$TMP/revfile" "$(head_of "$TMP/t0c")" "^$BASE"
+LEAK_PATTERNS_PRIVATE="$TMP/t0c/mine.patterns"
+export LEAK_PATTERNS_PRIVATE
+run "$TMP/t0c" --range "$TMP/revfile"
+expect "--range: committing the private pattern file itself is a hit, not an exclusion" 1 "private-pattern-file"
+unset LEAK_PATTERNS_PRIVATE
+
+# --- 11i. the pre-push check, driven by its stdin ----------------------------------------
+# hook_repo <name>: a repo with a bare origin, a pushed trunk and fetched tracking refs.
+hook_repo() {
+    new_repo "$1"
+    HR="$TMP/$1"
+    cp "$HERE/prepush-check.sh" "$HR/tools/"
+    g "$HR" add -A
+    g "$HR" commit -q -m "chore: prepush check"
+    git init -q --bare "$TMP/$1.git"
+    g "$HR" remote add origin "$TMP/$1.git"
+    g "$HR" push -q origin HEAD:refs/heads/trunk 2> /dev/null
+    g "$HR" fetch -q origin
+    HBASE=$(head_of "$HR")
+}
+# hk <repo> <remote> <url> <stdin text>: run the check; sets RC and OUT
+hk() {
+    OUT=$(cd "$1" && printf '%s' "$4" | sh tools/prepush-check.sh "$2" "$3" 2>&1)
+    RC=$?
+}
+line() { printf '%s %s %s %s\n' "$1" "$2" "$3" "$4"; }
+hook_repo hk1
+URL="$TMP/hk1.git"
+g "$HR" checkout -q -b f1
+put "$HR" leak.txt "k $MAIL" "chore: leak"
+LTIP=$(head_of "$HR")
+hk "$HR" origin "$URL" "$(line refs/heads/f1 "$LTIP" refs/heads/f1 "$ZEROS")"
+expect "pre-push: a new branch with a leak is refused, with the one-line message" 1 "push refused (git push --no-verify skips this check)"
+case $OUT in *"leak.txt"*) ok "pre-push: the hit is located" ;; *) bad "pre-push: no location: $OUT" ;; esac
+g "$HR" checkout -q -b f2 "$HBASE"
+put "$HR" ok.txt clean "chore: clean"
+CTIP=$(head_of "$HR")
+hk "$HR" origin "$URL" "$(line refs/heads/f2 "$CTIP" refs/heads/f2 "$ZEROS")"
+expect "pre-push: a clean new branch passes (control)" 0
+# an update scans only the new commit: the remote tip holds an older leak
+g "$HR" checkout -q -b old "$HBASE"
+put "$HR" older.txt "k $MAIL" "chore: older leak"
+OLDL=$(head_of "$HR")
+g "$HR" push -q --no-verify origin "$OLDL:refs/heads/g1" 2> /dev/null
+g "$HR" fetch -q origin
+put "$HR" more.txt more "chore: more"
+hk "$HR" origin "$URL" "$(line refs/heads/old "$(head_of "$HR")" refs/heads/g1 "$OLDL")"
+expect "pre-push: an update scans only what it adds (an older leak on the remote tip is not rescanned)" 0
+# a force push whose old tip is not in the local object store: a wider range, still catches a leak
+g "$HR" checkout -q -b f4 "$HBASE"
+put "$HR" leak4.txt "k $MAIL" "chore: leak four"
+L4=$(head_of "$HR")
+hk "$HR" origin "$URL" "$(line refs/heads/f4 "$L4" refs/heads/gone 1111111111111111111111111111111111111111)"
+expect "pre-push: an unknown old tip falls back to a wider range and still catches the leak" 1 "leak4.txt"
+# the pushed branch's own tracking ref is not trusted: a deleted and re-pushed branch
+g "$HR" checkout -q -b f5 "$HBASE"
+put "$HR" leak5.txt "k $MAIL" "chore: leak five"
+L5=$(head_of "$HR")
+g "$HR" push -q --no-verify origin "$L5:refs/heads/stale" 2> /dev/null
+g "$HR" fetch -q origin
+git -C "$TMP/hk1.git" branch -q -D stale
+hk "$HR" origin "$URL" "$(line refs/heads/stale "$L5" refs/heads/stale "$ZEROS")"
+expect "pre-push: a stale tracking ref of the same branch does not hide its commits" 1 "leak5.txt"
+# two stdin lines: the leak is in the first only; and a delete plus a leaking update
+hk "$HR" origin "$URL" "$(line refs/heads/f1 "$LTIP" refs/heads/f1 "$ZEROS")
+$(line refs/heads/f2 "$CTIP" refs/heads/f2 "$ZEROS")"
+expect "pre-push: a leak in the first of two refs refuses the push" 1 "leak.txt"
+hk "$HR" origin "$URL" "$(line refs/heads/f2 "$CTIP" refs/heads/f2 "$ZEROS")
+$(line refs/heads/f1 "$LTIP" refs/heads/f1 "$ZEROS")"
+expect "pre-push: a leak in the last of two refs refuses the push" 1 "leak.txt"
+hk "$HR" origin "$URL" "$(line "(delete)" "$ZEROS" refs/heads/old "$LTIP")
+$(line refs/heads/f1 "$LTIP" refs/heads/f1 "$ZEROS")"
+expect "pre-push: a delete next to a leaking update refuses the push" 1 "leak.txt"
+hk "$HR" origin "$URL" "$(line "(delete)" "$ZEROS" refs/heads/old "$LTIP")"
+expect "pre-push: a delete alone passes and calls nothing" 0
+# every remote is scanned: a leak known only to a second remote's tracking refs is still scanned for origin
+git init -q --bare "$TMP/hk1b.git"
+g "$HR" remote add other "$TMP/hk1b.git"
+g "$HR" push -q --no-verify other "$LTIP:refs/heads/x" 2> /dev/null
+g "$HR" fetch -q other
+hk "$HR" origin "$URL" "$(line refs/heads/f1 "$LTIP" refs/heads/f1 "$ZEROS")"
+expect "pre-push: another remote's tracking refs do not hide a commit from this remote" 1 "leak.txt"
+hk "$HR" other "$TMP/hk1b.git" "$(line refs/heads/f1 "$LTIP" refs/heads/f1b "$ZEROS")"
+expect "pre-push: a second remote that already holds the commit is not rescanned (its tracking refs are the base)" 0
+hk "$HR" "$URL" "$URL" "$(line refs/heads/f1 "$LTIP" refs/heads/f1 "$ZEROS")"
+expect "pre-push: a push by URL uses no tracking ref: the whole history of the tip is scanned" 1 "leak.txt"
+g "$HR" config remote.origin.pushurl "$TMP/hk1b.git"
+hk "$HR" origin "$TMP/hk1b.git" "$(line refs/heads/f1 "$LTIP" refs/heads/f1c "$ZEROS")"
+expect "pre-push: a push url that differs from the fetch url does not trust the tracking refs" 1 "leak.txt"
+g "$HR" config --unset remote.origin.pushurl
+# annotated tag with a leaking message, a ref name with a private word
+g "$HR" checkout -q f2
+g "$HR" tag -a -m "for $MAIL" tmsg
+hk "$HR" origin "$URL" "$(line refs/tags/tmsg "$(head_of "$HR" tmsg)" refs/tags/tmsg "$ZEROS")"
+expect "pre-push: an annotated tag's message is scanned" 1 "tag-message"
+printf '%s\n' "$PRIV_WORD" > "$TMP/hkpriv.patterns"
+LEAK_PATTERNS_PRIVATE="$TMP/hkpriv.patterns"
+export LEAK_PATTERNS_PRIVATE
+hk "$HR" origin "$URL" "$(line refs/heads/f2 "$CTIP" "refs/heads/proj-$PRIV_WORD" "$ZEROS")"
+expect "pre-push: a ref name holding a private word is refused, without the word" 1 "private"
+no_word "ref name"
+# the private patterns: unset warns, relative refuses, missing refuses, each in one line
+unset LEAK_PATTERNS_PRIVATE
+hk "$HR" origin "$URL" "$(line refs/heads/f2 "$CTIP" refs/heads/f2 "$ZEROS")"
+expect "pre-push: LEAK_PATTERNS_PRIVATE unset warns and passes" 0 "private patterns not checked"
+LEAK_PATTERNS_PRIVATE="relative.patterns"
+export LEAK_PATTERNS_PRIVATE
+hk "$HR" origin "$URL" "$(line refs/heads/f2 "$CTIP" refs/heads/f2 "$ZEROS")"
+expect "pre-push: a relative LEAK_PATTERNS_PRIVATE is refused" 1 "not an absolute path"
+LEAK_PATTERNS_PRIVATE="$TMP/does-not-exist"
+hk "$HR" origin "$URL" "$(line refs/heads/f2 "$CTIP" refs/heads/f2 "$ZEROS")"
+expect "pre-push: an unreadable private file fails closed, naming --no-verify" 1 "push refused (git push --no-verify skips this check)"
+[ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" -eq 1 ] && ok "pre-push: the could-not-run path prints one line" || bad "pre-push: could-not-run output is not one line: $OUT"
+unset LEAK_PATTERNS_PRIVATE
+
+# --- 11j. the installer and the shim, with real pushes ---------------------------------------
+# inst_repo <name>: hook_repo plus a fetched refs/remotes/origin/main that carries tools/.
+inst_repo() {
+    hook_repo "$1"
+    cp "$HERE/install-prepush.sh" "$HR/tools/"
+    g "$HR" add -A
+    g "$HR" commit -q -m "chore: tools"
+    g "$HR" push -q origin HEAD:refs/heads/main 2> /dev/null
+    g "$HR" fetch -q origin
+    HOOKFILE="$HR/.git/hooks/pre-push"
+}
+mkdir -p "$TMP/shimtmp"
+TMPDIR="$TMP/shimtmp"
+export TMPDIR
+inst_repo ins
+OUT=$(cd "$HR" && sh tools/install-prepush.sh 2>&1)
+RC=$?
+expect "installer: installs the shim" 0
+[ -x "$HOOKFILE" ] && ok "installer: the shim is executable" || bad "installer: the shim is not executable"
+OUT=$(cd "$HR" && sh tools/install-prepush.sh 2>&1)
+RC=$?
+expect "installer: refuses to overwrite an existing pre-push hook" 2 "already exists"
+OUT=$(cd "$HR" && sh tools/install-prepush.sh --check 2>&1)
+RC=$?
+expect "installer --check: reports an installed shim" 0
+g "$HR" config core.hooksPath somewhere
+OUT=$(cd "$HR" && sh tools/install-prepush.sh --check 2>&1)
+RC=$?
+expect "installer --check: a core.hooksPath set later is reported" 1 "core.hooksPath"
+g "$HR" config --unset core.hooksPath
+# real pushes through the shim
+g "$HR" checkout -q -b leaky "$HBASE"
+put "$HR" leak.txt "k $MAIL" "chore: leak"
+g "$HR" push -q origin leaky > "$TMP/push.out" 2>&1
+PRC=$?
+[ "$PRC" -ne 0 ] && ok "shim: a push with a planted leak is refused" || bad "shim: the leaking push went through"
+[ -z "$(git -C "$TMP/ins.git" rev-parse -q --verify refs/heads/leaky)" ] && ok "shim: the remote ref was not created" || bad "shim: the remote got the ref"
+g "$HR" push -q --no-verify origin leaky > /dev/null 2>&1
+[ -n "$(git -C "$TMP/ins.git" rev-parse -q --verify refs/heads/leaky)" ] && ok "shim: --no-verify bypasses it (documented)" || bad "shim: --no-verify did not bypass"
+g "$HR" checkout -q -b cleanb "$HBASE"
+put "$HR" fine.txt fine "chore: fine"
+g "$HR" push -q origin cleanb > /dev/null 2>&1
+[ -n "$(git -C "$TMP/ins.git" rev-parse -q --verify refs/heads/cleanb)" ] && ok "shim: a clean push goes through (control)" || bad "shim: a clean push was refused"
+# a branch with no tools/ at all is still checked
+g "$HR" checkout -q --orphan bare
+g "$HR" rm -rfq . 2> /dev/null
+printf 'k %s\n' "$MAIL" > "$HR/x.txt"
+g "$HR" add x.txt
+g "$HR" commit -q -m "chore: bare"
+g "$HR" push -q origin bare > /dev/null 2>&1
+[ $? -ne 0 ] && ok "shim: a branch without tools/ is still checked" || bad "shim: a branch without tools/ pushed unchecked"
+# a linked worktree runs it too
+g "$HR" worktree add -q "$TMP/inswt" -b wtb "$HBASE" 2> /dev/null
+put "$TMP/inswt" leak2.txt "k $MAIL" "chore: leak"
+g "$TMP/inswt" push -q origin wtb > /dev/null 2>&1
+[ $? -ne 0 ] && ok "shim: a push from a linked worktree is checked" || bad "shim: a linked worktree pushed unchecked"
+# H1: a branch's own hooks and its own copy of the check do not run
+g "$HR" checkout -q -b hostile "$HBASE"
+mkdir -p "$HR/tools/githooks"
+printf '#!/bin/sh\necho ran > "%s/marker"\n' "$TMP" > "$HR/tools/githooks/post-checkout"
+chmod +x "$HR/tools/githooks/post-checkout"
+printf '#!/bin/sh\necho ran > "%s/marker2"\ncat > /dev/null\nexit 0\n' "$TMP" > "$HR/tools/prepush-check.sh"
+printf 'k %s\n' "$MAIL" > "$HR/leak3.txt"
+g "$HR" add -A
+g "$HR" commit -q -m "chore: hostile"
+g "$HR" checkout -q cleanb
+g "$HR" checkout -q hostile
+g "$HR" push -q origin hostile > /dev/null 2>&1
+[ $? -ne 0 ] && ok "H1: a branch that weakens its own check is still refused" || bad "H1: the hostile branch pushed"
+[ ! -e "$TMP/marker" ] && [ ! -e "$TMP/marker2" ] && ok "H1: no hook or check from the branch ran" || bad "H1: the branch's own code ran"
+# a local branch named origin/main does not replace the trusted ref
+g "$HR" checkout -q -b origin/main hostile
+g "$HR" push -q origin origin/main:refs/heads/decoy > /dev/null 2>&1
+[ $? -ne 0 ] && ok "shim: a decoy local branch named origin/main is not trusted" || bad "shim: decoy branch used"
+g "$HR" checkout -q cleanb
+# no trusted copy: refused naming --no-verify
+g "$HR" update-ref -d refs/remotes/origin/main
+g "$HR" push -q origin cleanb:refs/heads/again > "$TMP/push.out" 2>&1
+[ $? -ne 0 ] && ok "shim: with no origin/main the push is refused" || bad "shim: pushed without a trusted copy"
+grep -q -e '--no-verify' "$TMP/push.out" && ok "shim: the refusal names --no-verify" || bad "shim: refusal text: $(cat "$TMP/push.out")"
+g "$HR" fetch -q origin
+# the temp directory is removed
+[ -z "$(ls -A "$TMP/shimtmp")" ] && ok "shim: no temp dir is left behind" || bad "shim: left behind: $(ls "$TMP/shimtmp")"
+# installer refusals
+hook_repo ins2
+OUT=$(cd "$HR" && cp "$HERE/install-prepush.sh" tools/ && sh tools/install-prepush.sh 2>&1)
+RC=$?
+expect "installer: refuses when origin/main does not carry the check (fetch first)" 2 "origin/main"
+inst_repo ins3
+g "$HR" config core.hooksPath somewhere
+OUT=$(cd "$HR" && sh tools/install-prepush.sh 2>&1)
+RC=$?
+expect "installer: refuses when core.hooksPath is set" 2 "core.hooksPath"
+[ ! -e "$HOOKFILE" ] && ok "installer: nothing was written after a refusal" || bad "installer: wrote a hook after refusing"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

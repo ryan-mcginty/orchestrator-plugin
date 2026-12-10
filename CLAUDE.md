@@ -8,8 +8,8 @@ Rules for working in this repo. This file is public: it holds rules only, never 
 
 ## Identity and attribution
 
-- Commits use the owner's name and their GitHub noreply address, never a personal email. The leak check does not
-  assert this: check it yourself before a push: `git log --format='%ae%n%ce' origin/main..HEAD | sort -u` must print only the
+- Commits use the owner's name and their GitHub noreply address, never a personal email. The leak check run by hand does not
+  assert this (the pre-push hook does, for what a push publishes; § Leak check): check it yourself before a push: `git log --format='%ae%n%ce' origin/main..HEAD | sort -u` must print only the
   noreply address (GitHub's own committer address may also appear on merged commits).
   `CONTRIBUTING.md` tells outside contributors the same.
 - **No attribution lines in commits or PR descriptions:** no `Co-Authored-By` trailer, no "Generated with" line.
@@ -31,6 +31,9 @@ Rules for working in this repo. This file is public: it holds rules only, never 
 
 - Commit with `tools/leak-check.sh && git commit ...`. Use `&&`, never `;`, so a failing check blocks the commit.
 - Run `tools/leak-check.sh --history` before every push.
+- A clone that ran `sh tools/install-prepush.sh` also refuses a push whose range (messages, authors, paths, added lines,
+  merge resolutions, ref names, tags) holds a hit: `tools/prepush-check.sh`, run from origin's main, never from the
+  checked-out branch. `git push --no-verify` skips it and CI stays the backstop. The owner installs it once per clone.
 - Before a PR is handed off as ready, check its title and body with `tools/leak-check.sh --message <file>`: squash
   merge writes both into `main`, where `--history` then scans them.
 - A `--history` hit already on `main` is exempted only by a reviewed line in `tools/leak-history-accepted.txt`
@@ -104,9 +107,9 @@ Each rule names what enforces it; "review" means judgement only. The table in `C
   every backend's command keeps), and `orch-questions count`, which a status line runs, exits 0 on every path and never
   writes to stderr; an unknown flag is ignored. (`test_cli_bad_input` for an unknown flag, the no-arguments run, a
   subcommand's own error and a parser built another way; review for the rest)
-- **Hooks.** A hook's own failure never blocks or breaks the session (exit 0); a hook blocks only as its documented
-  function (`nx_wait` exit 2, `close_guard` exit 2 in its `refuse` mode, the `PreCompact` hold's `gate.sh block` exit 2).
-  (review)
+- **Hooks.** A plugin hook's own failure never blocks or breaks the session (exit 0); a hook blocks only as its documented
+  function (`nx_wait` exit 2, `close_guard` exit 2 in its `refuse` mode, the `PreCompact` hold's `gate.sh block` exit 2). The pre-push hook (§ Leak check) is not a
+  plugin hook: it fails closed by design, refusing the push when its check cannot run. (review)
 
 ## Specs, plans and local files
 

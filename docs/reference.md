@@ -215,6 +215,6 @@ Python 3.9 and the standard library only; shell is POSIX `sh`. The unit suite is
 `tools/test_leak_check.sh`, `tools/check-section-refs.py` and the lint (`tools/lint.sh`: ruff and shellcheck at the versions pinned in `tools/lint-requirements.txt`, which prints `lint: skipped (...)` where they are not installed) with its tests (`tools/test_lint.sh`). `sh tools/ci-suites.sh` runs all of them and judges each by its own pass line (each suite's last line
 must show a count above zero and no failure), and it is what CI runs on every pull request and every
 push to `main`. On a machine where another session may hold the lane lock, `CI_SUITES_SKIP=lane` leaves out the lane suite. `tools/leak-check.sh` scans the tree and the history for personal or private content and
-must pass before every commit. `tools/acceptance.sh` runs the automatable acceptance checks, and
+must pass before every commit; its `--range` mode, run by the pre-push hook that `tools/install-prepush.sh` installs, scans what a push publishes. `tools/acceptance.sh` runs the automatable acceptance checks, and
 `docs/acceptance-manual.md` is the checklist for a real install on another machine. See `docs/design.md` for the
 design and `docs/platform-notes.md` for what was read and probed on a real install.
