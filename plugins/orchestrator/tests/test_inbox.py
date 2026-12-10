@@ -20,7 +20,7 @@ CLI = os.path.join(PLUGIN, "bin", "orch-inbox")
 LIB = os.path.join(PLUGIN, "lib")
 sys.path.insert(0, LIB)
 
-from orchlib import address
+from orchlib import address, inbox
 
 EXIT_REFUSED = 3
 EXIT_BOUND = 2
@@ -401,6 +401,20 @@ class ClaimTests(InboxCase):
         self.assertEqual(self.published(), [])
         found = [os.path.join(d, n) for d, _, ns in os.walk(self.inbox) for n in ns if n == os.path.basename(item)]
         self.assertEqual(found, [winners[0]])
+
+    def test_claiming_a_peer_item_prints_its_origin(self):
+        self.go_online("t1", 0)
+        item = inbox.write_item(self.records, "peer-some-domain", b"# Finding\n")
+        lines = self.cli("claim", item, "--token", "t1", expect=0).stdout.splitlines()
+        self.assertEqual(lines[0], os.path.join(self.inbox, "claimed", "1", os.path.basename(item)))
+        self.assertEqual(len(lines), 2, lines)
+        self.assertTrue(lines[1].startswith("origin: peer item named as from some-domain "), lines[1])
+
+    def test_claiming_a_seat_item_prints_only_the_path(self):
+        self.go_online("t1", 0)
+        item = self.write_item()
+        out = self.cli("claim", item, "--token", "t1", expect=0).stdout
+        self.assertEqual(out.splitlines(), [os.path.join(self.inbox, "claimed", "1", os.path.basename(item))])
 
     def test_claim_refused_for_stale_token(self):
         self.go_online("t1", 0)

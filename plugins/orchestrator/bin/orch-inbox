@@ -7,7 +7,8 @@
                                             while the records lock is held exclusively
   list                                      pending items oldest first, then `reconcile` items an older epoch
                                             claimed but never marked done
-  claim <item> --token <t>                  take an item (holder's token, state online); prints its new path
+  claim <item> --token <t>                  take an item (holder's token, state online); prints its new path, then
+                                            for a peer item one `origin:` line (a report to adjudicate)
   done <item> --token <t>                   mark a claimed item acted on. On exit 3 both print, on stderr after the
                                             refusal, one `->` line saying what to do for its cause
   address get [--token <t>]                 print the address (`legacy: true` for a tokenless file). It never prints
@@ -46,7 +47,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, bootrows, cliargs, inbox, pluginupdate
+from orchlib import address, bootrows, cliargs, inbox, notify, pluginupdate
 
 EXIT_MISSING = 1
 EXIT_BAD = 2
@@ -74,7 +75,11 @@ def cmd_list(args):
 
 
 def cmd_claim(args):
-    print(inbox.claim(cliargs.records_dir(args.dir), args.item, args.token))
+    path = inbox.claim(cliargs.records_dir(args.dir), args.item, args.token)
+    print(path)
+    origin = notify.origin_line(path)
+    if origin:
+        print(origin)
     return 0
 
 
