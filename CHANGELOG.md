@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.0.0 (2026-12-10)
+
+### Breaking changes
+
+- hold auto-compaction off in orchestrator and seat sessions after the seam notice, and stop writing it globally ([ef29cb0](https://github.com/ryan-mcginty/orchestrator-plugin/commit/ef29cb00af007ad5177a54f75543b68af5371096))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v2.2.1...v3.0.0
+
 ## 2.2.1 (2026-12-09)
 
 ### Fixes
