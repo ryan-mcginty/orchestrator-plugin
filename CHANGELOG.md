@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.0.7 (2026-12-10)
+
+### Fixes
+
+- tighten the seat skill and move its brainstorm section ([cb9393f](https://github.com/ryan-mcginty/orchestrator-plugin/commit/cb9393fc6f331cc2898aa850f6b073215d591372))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.0.6...v3.0.7
+
 ## 3.0.6 (2026-12-10)
 
 ### Fixes
