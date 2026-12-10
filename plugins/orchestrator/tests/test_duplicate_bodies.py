@@ -10,7 +10,7 @@ counts: a reader counting statements gets a smaller number than the one this tes
 
 Not caught: a renamed parameter or variable, a reordered statement, a near copy, a copy across plugins, a function under
 MIN_NODES, a nested def (a closure over different free variables cannot be merged), a dunder method (a second exception
-class with `self.code = code` is not a copy to merge), code outside a function.
+class with `self.code = code` is not a copy to merge), code outside a function, and a function defined under a module-level `if`, `try` or `with`.
 
 A group that is deliberate goes in EXCEPTIONS, keyed by the sorted `file:function` names, with the reason. A key that
 matches no group fails, so an entry cannot outlive the copy it excused.
@@ -29,8 +29,8 @@ REPO = stdlib_only.REPO
 MIN_NODES = 12
 # One-call delegations stay under the threshold: a 3-argument call is 10 nodes. A one-expression body such as
 # `return datetime.datetime.now(datetime.timezone.utc)` is 14, so repeated in one plugin it is a group.
-# Looser than the real counts (80 files, 1037 units at the time of writing): merging copies, as this guard demands,
-# lowers the number, and a path filter that empties the set must fail rather than pass on nothing.
+# Loose on purpose: merging copies, as this guard demands, lowers the count, and a path filter that empties the set
+# must fail rather than pass on nothing.
 MIN_FILES = 60
 MIN_UNITS = 800
 SCANNED = ("lib", "bin", "hooks")

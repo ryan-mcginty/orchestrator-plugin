@@ -7,7 +7,7 @@ Outside the plugin's args module (declared in ARGS_MODULES, not globbed) a file 
   2. a call to `sys.exit`, `os._exit`, a bare `exit(...)` or `quit(...)`, `raise SystemExit`, or `from sys import exit`;
   3. any read of `sys.argv`;
   4. a module-level `def main` (a command's entry point);
-  5. hand parsing: a string constant that starts with `-`, tested with `in` / `not in` against, or passed to `.index()`
+  5. hand parsing: a string constant shaped like an option (`-x`, `--name`), tested with `in` / `not in` against, or passed to `.index()`
      on, a parameter of the enclosing function (a parameter merely named `argv` is not the test);
   6. parsing through the plugin's own `Parser`: a `parse_args`, `parse_known_args`, `parse_intermixed_args`,
      `add_argument` or `add_subparsers` call, or any reference to `cliargs.Parser`, `paradev_cliargs.Parser` or the
@@ -21,6 +21,7 @@ EXCEPTIONS (keyed `file:function`, each with a reason) excuse a deliberate findi
 """
 import ast
 import os
+import re
 import sys
 import unittest
 
@@ -48,8 +49,12 @@ def _is_name(node, name):
     return isinstance(node, ast.Name) and node.id == name
 
 
+FLAG = re.compile(r"^--?[A-Za-z]")
+
+
 def _dash_const(node):
-    return isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("-")
+    """A string constant shaped like an option (`-x`, `--name`), not a bare `-` or a negative number."""
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and bool(FLAG.match(node.value))
 
 
 def lib_problems(source, relpath, args_module=False):
@@ -251,6 +256,7 @@ class PlantedTests(unittest.TestCase):
             "a local tested": ("def f(text):\n    line = text.strip()\n    return '--flag' in line\n", None, False),
             "a caught SystemExit": ("def f(g):\n    try:\n        g()\n    except SystemExit:\n        pass\n",
                                     None, False),
+            "a bare dash tested against a parameter": ("def f(name):\n    return '-' in name\n", None, False),
             "a parameter tested against a tuple": ("def f(a):\n    return a in ('-x', '-y')\n", None, False),
         }
         for name, (src, path, allow) in cases.items():

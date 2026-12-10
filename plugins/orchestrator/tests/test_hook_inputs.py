@@ -92,8 +92,11 @@ def run_one(root, plugin, script, data, marked, timeout=60):
                "PYTHONIOENCODING": "utf-8:strict"}
         if marked:
             env["CLAUDE_PLUGIN_OPTION_NX_WAIT_ENABLED"] = "true"
-        return subprocess.run([sys.executable, os.path.join(root, "plugins", plugin, script)], input=data,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env, timeout=timeout)
+        try:
+            return subprocess.run([sys.executable, os.path.join(root, "plugins", plugin, script)], input=data,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env, timeout=timeout)
+        except subprocess.TimeoutExpired:  # a hang on malformed input is a fail-open breach, named like any other
+            return subprocess.CompletedProcess([], -1, b"", b"timeout after %d s" % timeout)
     finally:
         shutil.rmtree(tmp, True)
 
@@ -101,7 +104,7 @@ def run_one(root, plugin, script, data, marked, timeout=60):
 def verdict(proc):
     """None when the run failed open, else why not."""
     if proc.returncode != 0:
-        return "exit %d" % proc.returncode
+        return "timeout" if proc.stderr.startswith(b"timeout after") else "exit %d" % proc.returncode
     if proc.stderr:
         return "stderr: %s" % proc.stderr.decode("utf-8", "replace").strip().splitlines()[-1][:120]
     if proc.stdout.strip():
@@ -186,6 +189,15 @@ class PlantedTests(unittest.TestCase):
 
     def test_a_traceback_with_exit_zero_is_reported(self):
         self.assertTrue(self.failures("import sys\nsys.stderr.write('Traceback (most recent call last):\\n')\n"))
+
+    def test_a_hang_is_reported_with_its_script_and_input(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        plugin_with(tmp, "import time\ntime.sleep(30)\n")
+        found, _ = scripts_of(tmp)
+        proc = run_one(tmp, "planted", "hooks/h.py", b"", False, timeout=1)
+        self.assertEqual("timeout", verdict(proc))
+        self.assertEqual([("planted", "hooks/h.py")], found)
 
     def test_stdout_must_be_empty_or_one_json_object(self):
         self.assertEqual([], self.failures("print('{\"systemMessage\": \"x\"}')\n"))

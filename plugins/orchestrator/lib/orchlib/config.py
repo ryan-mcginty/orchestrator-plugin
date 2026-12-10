@@ -27,12 +27,8 @@ def config_dir(env):
 def installed_plugins(directory):
     """The `plugins` map of `<directory>/plugins/installed_plugins.json` (`<name>@<marketplace>` to a list of
     entries), or {} when the file is missing, unreadable or not that shape. `directory` is a Claude config dir."""
-    try:
-        with open(os.path.join(directory, "plugins", "installed_plugins.json"), encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return {}
-    plugins = data.get("plugins") if isinstance(data, dict) else None
+    data = load_json_object(os.path.join(directory, "plugins", "installed_plugins.json"))
+    plugins = data.get("plugins") if data else None
     return plugins if isinstance(plugins, dict) else {}
 
 

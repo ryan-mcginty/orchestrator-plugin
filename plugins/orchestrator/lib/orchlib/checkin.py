@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 
-from orchlib import activation, address, ghrun, inbox, procs, prwatchstate, roster, sessionstate
+from orchlib import activation, address, config, ghrun, inbox, procs, prwatchstate, roster, sessionstate
 
 PROC_ROOT = "/proc"
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -599,12 +599,7 @@ def _no_roster(records):
 
 
 def _load_last(records):
-    try:
-        with open(os.path.join(records, "check-in", "last.json"), encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    return config.load_json_object(os.path.join(records, "check-in", "last.json")) or {}
 
 
 def _save(records, now, rows, detached, log_lines):

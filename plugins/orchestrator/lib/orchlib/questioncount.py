@@ -368,7 +368,7 @@ def print_segment(payload_file):
                     payload = json.load(fh)
             elif not sys.stdin.isatty():
                 payload = json.loads(sys.stdin.read())
-        except (OSError, ValueError, IndexError):
+        except (OSError, ValueError):
             payload = {}
         text = segment(os.environ, payload)
         if text:
