@@ -2,6 +2,15 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.0.4 (2026-12-10)
+
+### Fixes
+
+- load a step's skill at its step, and read large files by range ([c0fb935](https://github.com/ryan-mcginty/orchestrator-plugin/commit/c0fb9350c0b54b2a0ee9b8bfbf8b724197084c27))
+- show the auto-compact migration notice in interactive sessions ([edf9df0](https://github.com/ryan-mcginty/orchestrator-plugin/commit/edf9df0d9de852ae76e01bbe250609cc378098f9))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.0.3...v3.0.4
+
 ## 3.0.3 (2026-12-10)
 
 ### Fixes
