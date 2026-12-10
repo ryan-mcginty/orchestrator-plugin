@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -635,6 +636,53 @@ class MalformedInputTests(HookCase):
         self.configure(soft=10, hard=20000)
         out = self.run_hook(self.payload(os.path.join(FIXTURES, "small_then_truncated.jsonl")))
         self.assertIn("~35 input tokens", self.context(out))
+
+
+class FallbackFolderTests(HookCase):
+    """With no plugin data dir the marker goes to `$TMPDIR/orchestrator-seam`, a fixed path in a shared folder: a link
+    or another user's folder there is never written through, and the hook still exits 0 without a word on stderr."""
+
+    def fire_at_fallback(self):
+        self.configure(soft=100000, hard=300000)
+        proc = subprocess.run([sys.executable, HOOK], input=json.dumps(self.payload(self.transcript(100000))),
+                              capture_output=True, text=True, env=self.env(CLAUDE_PLUGIN_DATA=None), timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stderr, "")
+        return proc.stdout
+
+    def fallback(self):
+        return os.path.join(self.tmpdir, "orchestrator-seam")
+
+    def test_a_symlinked_fallback_gets_no_marker_and_no_warning(self):
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(elsewhere)
+        os.symlink(elsewhere, self.fallback())
+        self.assertEqual(self.fire_at_fallback(), "")
+        self.assertEqual(os.listdir(elsewhere), [])
+
+    def test_a_folder_another_user_owns_gets_no_marker(self):
+        os.makedirs(self.fallback())
+        real = os.getuid()
+        # the hook is a child process: make the folder look foreign by running it as a different uid is not possible
+        # here, so the check runs in this process against the same helper the hook calls
+        sys.path.insert(0, os.path.join(PLUGIN, "lib"))
+        from orchlib import private
+        with mock.patch("os.getuid", return_value=real + 1):
+            self.assertFalse(private.safe_dir(self.fallback()))
+        self.assertEqual(os.listdir(self.fallback()), [])
+
+    def test_a_group_writable_folder_we_own_is_tightened_and_used(self):
+        os.makedirs(self.fallback())
+        os.chmod(self.fallback(), 0o775)
+        out = self.fire_at_fallback()
+        self.assertIn(SOFT_PREFIX, out)
+        self.assertEqual(stat.S_IMODE(os.stat(self.fallback()).st_mode), 0o700)
+        marker = os.path.join(self.fallback(), os.listdir(self.fallback())[0])
+        self.assertEqual(stat.S_IMODE(os.stat(marker).st_mode), 0o600)
+
+    def test_a_missing_fallback_is_made_0700(self):
+        self.assertIn(SOFT_PREFIX, self.fire_at_fallback())
+        self.assertEqual(stat.S_IMODE(os.stat(self.fallback()).st_mode), 0o700)
 
 
 class HandHookFindTests(unittest.TestCase):

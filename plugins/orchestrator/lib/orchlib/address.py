@@ -71,6 +71,8 @@ import os
 import time
 from contextlib import contextmanager
 
+from orchlib import private
+
 FILE_NAME = "ORCHESTRATOR"
 LOCK_NAME = "ORCHESTRATOR.lock"
 STATES = ("online", "reseating", "closed")
@@ -101,8 +103,8 @@ def address_path(records):
 @contextmanager
 def locked(records, shared=False):
     """Hold the records lock. Readers that need a consistent view with the inbox take it shared."""
-    os.makedirs(records, exist_ok=True)
-    fd = os.open(os.path.join(records, LOCK_NAME), os.O_RDWR | os.O_CREAT, 0o644)
+    private.make_dirs(records)
+    fd = private.open_lock(os.path.join(records, LOCK_NAME))
     try:
         fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
         yield
@@ -228,12 +230,7 @@ def read(records):
 
 def _write_atomic(records, addr):
     path = address_path(records)
-    tmp = "%s.tmp.%d" % (path, os.getpid())
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write(render(addr))
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    private.write_replace(path, render(addr).encode("utf-8"))
 
 
 def _ref(value):

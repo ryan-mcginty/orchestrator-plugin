@@ -33,6 +33,7 @@ import os
 
 import closeverbs
 import guardsession
+import privatefs
 import workspacemark
 
 MODE_VAR = "CLAUDE_PLUGIN_OPTION_CLOSE_GUARD_MODE"
@@ -70,7 +71,12 @@ def data_dir(env):
     """The plugin data dir, else (the variable unset) a per-user folder under `$TMPDIR`, so another local user's planted
     folder or link at a fixed path is never written through."""
     base = env.get("CLAUDE_PLUGIN_DATA")
-    return base if base else os.path.join(env.get("TMPDIR") or "/tmp", "orchestrator-paradev-close-guard-%d" % os.getuid())
+    if base:
+        return base
+    fallback = os.path.join(env.get("TMPDIR") or "/tmp", "orchestrator-paradev-close-guard-%d" % os.getuid())
+    if not privatefs.safe_dir(fallback):
+        raise OSError("%s is a link or another user's folder; not written through" % fallback)
+    return fallback
 
 
 def log_path(env):
@@ -93,8 +99,8 @@ def log_line(now, session, pairs, reason):
 def append_log(env, line):
     """Append `line` (a single `O_APPEND` write, so concurrent calls never interleave). The dir is 0700, the file 0600."""
     folder = os.path.join(data_dir(env), LOG_DIR)
-    os.makedirs(folder, mode=0o700, exist_ok=True)
-    fd = os.open(os.path.join(folder, LOG_NAME), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    privatefs.make_dirs(folder)
+    fd = privatefs.open_append(os.path.join(folder, LOG_NAME))
     try:
         os.write(fd, (line + "\n").encode("utf-8"))
     finally:

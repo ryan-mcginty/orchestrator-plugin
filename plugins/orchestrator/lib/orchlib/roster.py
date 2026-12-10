@@ -30,7 +30,7 @@ import os
 import re
 import urllib.parse
 
-from orchlib import address
+from orchlib import address, private
 
 ROSTER_NAME = "roster"
 
@@ -248,16 +248,7 @@ def render(r):
 def write_locked(records, r):
     """`write`'s body; the caller holds `address.locked(records)` (a second lock here would block on it)."""
     target = path(records)
-    tmp = "%s.tmp.%d" % (target, os.getpid())
-    try:
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(render(r))
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, target)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+    private.write_replace(target, render(r).encode("utf-8"))
 
 
 def write(records, r):

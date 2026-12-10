@@ -16,6 +16,8 @@ import os
 import re
 import stat
 
+from orchlib import private
+
 SCOPE_FILE = "SCOPE.md"
 KEYS = ("repo", "now", "wants", "keywords", "updated")
 REQUIRED = ("repo", "now", "wants")
@@ -123,9 +125,8 @@ def write_template(records):
     path = _path(records)
     created = False
     try:
-        with open(path, "x", encoding="utf-8") as fh:
-            created = True
-            fh.write(template(os.path.basename(os.path.abspath(records))))
+        private.write_new(path, template(os.path.basename(os.path.abspath(records))).encode("utf-8"))
+        created = True
     except FileExistsError:
         raise ScopeError("%s already exists; not overwritten: %s" % (SCOPE_FILE, path))
     except OSError as exc:

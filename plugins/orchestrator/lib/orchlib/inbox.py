@@ -24,7 +24,7 @@ import os
 import re
 import time
 
-from orchlib import address
+from orchlib import address, private
 from orchlib.questioncount import questions_dir
 
 SEAT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -125,11 +125,11 @@ def publish_data(tmp_dir, final_dir, data, make_name, tag, attempts=None):
     `attempts=1` the `FileExistsError` is raised (a fixed name). Nothing is overwritten, and a failure leaves no
     staged file behind (a process that dies outright still leaves it in `tmp_dir`, never in `final_dir`)."""
     attempts = PUBLISH_ATTEMPTS if attempts is None else attempts
-    os.makedirs(tmp_dir, exist_ok=True)
-    os.makedirs(final_dir, exist_ok=True)
+    private.make_dirs(tmp_dir)
+    private.make_dirs(final_dir)
     staged = os.path.join(tmp_dir, "%s.%d.%s.part" % (tag, os.getpid(), binascii.hexlify(os.urandom(8)).decode()))
     try:
-        with open(staged, "wb") as fh:
+        with os.fdopen(private.open_new(staged), "wb") as fh:
             _copy(data, fh)
             fh.flush()
             os.fsync(fh.fileno())
@@ -281,7 +281,7 @@ def _locate(records, item):
 def _move(src, dst_dir):
     """Rename `src` into `dst_dir`. Callers hold the records lock, so the free-target check can't be raced by
     another mover; writers only ever create names in inbox/ itself."""
-    os.makedirs(dst_dir, exist_ok=True)
+    private.make_dirs(dst_dir)
     dst = os.path.join(dst_dir, os.path.basename(src))
     if os.path.lexists(dst):
         raise address.Refused("%s already exists; not overwriting it" % dst, cause="target-exists")

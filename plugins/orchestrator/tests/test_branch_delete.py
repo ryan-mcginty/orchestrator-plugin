@@ -267,6 +267,52 @@ class DeleteTests(RepoCase):
         self.assertTrue(self.exists("feat"))
 
 
+class OptionShapedNameTests(RepoCase):
+    """A branch named `-x` is a legal ref (`git update-ref refs/heads/-x`), and git reads `-x` as an option."""
+
+    def plant(self, name="-x"):
+        git(self.work, "update-ref", "refs/heads/" + name, git(self.work, "rev-parse", "main"))
+        self.assertTrue(self.exists(name))  # control: the branch is really there
+
+    def test_assess_refuses_an_option_shaped_branch_before_any_git_call(self):
+        self.plant()
+        verdict = branchdelete.assess(self.work, "-x")
+        self.assertFalse(verdict.delete)
+        self.assertIn("option-shaped", verdict.reason)
+
+    def test_delete_refuses_an_option_shaped_branch_without_running_git(self):
+        self.plant()
+        calls = []
+        real = branchdelete.git
+        branchdelete.git = lambda *a, **k: calls.append(a) or real(*a, **k)
+        try:
+            why = branchdelete.delete(self.work, "-x")
+        finally:
+            branchdelete.git = real
+        self.assertIn("option-shaped", why)
+        self.assertEqual(calls, [])
+        self.assertTrue(self.exists("-x"))
+
+    def test_assess_refuses_an_option_shaped_remote(self):
+        self.branch_with_commit()
+        git(self.work, "config", "branch.feat.remote", "-x")
+        verdict = branchdelete.assess(self.work, "feat")
+        self.assertFalse(verdict.delete)
+        self.assertIn("option-shaped", verdict.reason)
+
+    def test_delete_passes_double_dash_before_the_branch(self):
+        """Defence in depth under the refusal: a branch that merely contains a dash still deletes by the `--` form."""
+        self.branch_with_commit(name="a-b", push=True)
+        seen = []
+        real = branchdelete.git
+        branchdelete.git = lambda repo, *a, **k: seen.append(a) or real(repo, *a, **k)
+        try:
+            self.assertIsNone(branchdelete.delete(self.work, "a-b"))
+        finally:
+            branchdelete.git = real
+        self.assertIn(("branch", "-D", "--", "a-b"), seen)
+
+
 class FactTests(RepoCase):
     def test_repo_of_a_linked_worktree_is_the_main_repos_git_dir_and_current_branch_is_its_branch(self):
         self.branch_with_commit(push=True)

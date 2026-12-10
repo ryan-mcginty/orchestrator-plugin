@@ -21,6 +21,7 @@ import urllib.parse
 import closeguard
 import launcher
 import paradevws
+import privatefs
 import screens
 from paradevws import Stop
 
@@ -176,7 +177,7 @@ def take_lock(ctx):
     the lock when the process ends, so a killed run leaves none behind. Returns the open file (keep it open)."""
     path = os.path.join(ctx.records, ".seat-reseat-%s.lock" % ctx.opts.seat)
     try:
-        fh = open(path, "a+")
+        fh = os.fdopen(privatefs.open_lock(path), "r+")
     except OSError as exc:
         raise Stop(EXIT_REFUSED, "cannot open the lock %s: %s. Nothing was launched" % (path, exc))
     try:
@@ -523,12 +524,11 @@ def save_row(ctx, judged):
     if not judged.row and judged.turn == "path":
         return None
     folder = os.path.join(ctx.records, "seat-reseat")
-    os.makedirs(folder, exist_ok=True)
+    privatefs.make_dirs(folder)
     path = os.path.join(folder, "%s-%s-prompt-row.txt" % (ctx.opts.seat, utc_now().replace(":", "")))
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write("seat: %s\nterminal: %s\nprompt row: %s\nlast turn: %s\naccept-turn reason: %s\nlast ⏺ line: %s\n" % (
-            ctx.opts.seat, ctx.predecessor, judged.row, judged.turn,
-            ctx.opts.accept_turn.strip() if ctx.opts.accept_turn else "-", judged.last or "-"))
+    privatefs.write_new(path, ("seat: %s\nterminal: %s\nprompt row: %s\nlast turn: %s\naccept-turn reason: %s\nlast ⏺ line: %s\n" % (
+        ctx.opts.seat, ctx.predecessor, judged.row, judged.turn,
+        ctx.opts.accept_turn.strip() if ctx.opts.accept_turn else "-", judged.last or "-")).encode("utf-8"))
     return path
 
 

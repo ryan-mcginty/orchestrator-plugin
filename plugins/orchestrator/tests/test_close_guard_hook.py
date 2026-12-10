@@ -165,6 +165,19 @@ class LogOnlyTests(Hook):
         self.assertEqual(stat.S_IMODE(os.stat(base).st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(os.stat(os.path.join(base, "would-refuse.log")).st_mode), 0o600)
 
+    def test_a_symlinked_temp_fallback_is_not_written_through(self):
+        self.guarded_effort()
+        shared = os.path.join(self.tmp, "shared-tmp")
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(shared)
+        os.makedirs(elsewhere)
+        os.symlink(elsewhere, os.path.join(shared, "orchestrator-paradev-close-guard-%d" % os.getuid()))
+        self.env = {"CLAUDE_PLUGIN_DATA": "", "TMPDIR": shared}  # no data dir: the per-user temp folder is used
+        res = self.run_hook()
+        self.assertEqual(res.returncode, 0)
+        self.assertIn("could not write the would-refuse log", self.message(res))
+        self.assertEqual(os.listdir(elsewhere), [])
+
     def test_every_destructive_call_adds_a_line(self):
         self.guarded_effort()
         for _ in range(3):

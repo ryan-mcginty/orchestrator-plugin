@@ -25,6 +25,14 @@ file under `${CLAUDE_PLUGIN_DATA}/pointers`, named by a hash of the project dire
 path, the project directory and a creation time. Continuation files are written where the session is told to put them,
 by default outside the worktree under the plugin data directory, and are never committed.
 
+**File modes.** Everything the plugins create in the records folder and the data directory is created `0600` in
+`0700` folders, with an explicit mode at each write (never the process umask, which every child process would inherit).
+A file the plugin rewrites becomes `0600` at its next write: the address file, the roster, the mode file, the resume
+pointers and the questions. Append-only files (the continuation history, `pr-<n>.log`), lock files and folders that
+already exist keep the mode they have. To tighten an existing records folder run `chmod -R go-rwx <records folder>`
+once. A link or another user's folder at a fixed path under the temp directory is never written through: the seam
+warning, the close-guard log and the workspace mark's retry lock are skipped there. A lock or log file that is itself a link is refused: the command prints one line naming the path (`a symlink is refused`) and exits with its failure code, and a hook carries on.
+
 ### Which sessions the hooks run in
 
 The hooks run their Python only in the sessions they act in. Each hook's command is a small `sh` gate
@@ -110,7 +118,7 @@ How a seat's workspace is created, re-seated and closed depends on the backend.
   project directory and expires after 24 hours.
 - **Superset/Paradev (`orchestrator-paradev`).** Creates a workspace per seat, makes a new session visible
   (`terminals list` then `panes new-tab`), re-seats a seat as a fresh session with `--model` (never `/model`), closes a
-  replaced session through its pane, and archives a finished workspace. It also supplies `orch-session-alive`, which prints one line saying whether a seat's terminal still holds a live session, and `orch-own-workspace`, which reads the session's own workspace after a boot, classifies the predecessor's terminal and prints (never runs) the close command where the rules allow one, `orch-close`, the one checked way to close a terminal or pane or archive a workspace (it judges the target against the roster, the address and live facts, prints `refused:` and exits 3 otherwise, and takes `--dry-run`; an archive also deletes the workspace's branch when every commit on it is on a remote ref, prints a `branch:` line either way, and takes `--keep-branch` to opt out), and `orch-workspace-mark`, which puts a `? ` on the orchestrator's own
+  replaced session through its pane, and archives a finished workspace. It also supplies `orch-session-alive`, which prints one line saying whether a seat's terminal still holds a live session, and `orch-own-workspace`, which reads the session's own workspace after a boot, classifies the predecessor's terminal and prints (never runs) the close command where the rules allow one, `orch-close`, the one checked way to close a terminal or pane or archive a workspace (it judges the target against the roster, the address and live facts, prints `refused:` and exits 3 otherwise, and takes `--dry-run`; an archive also deletes the workspace's branch when every commit on it is on a remote ref, prints a `branch:` line either way, and takes `--keep-branch` to opt out; a branch or remote name starting with `-` is refused, never passed to git), and `orch-workspace-mark` (a workspace name starting with `-` is refused, never passed to `superset`), which puts a `? ` on the orchestrator's own
   sidebar row while it has open questions, `orch-seat-reseat`, which re-seats a roster seat on a fresh session in one
   process (a read-only gate on the seat's screen, the launch, the read-back, the close and the roster row; it prints
   only verdict lines), and `orch-reseat`, the

@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 
-from orchlib import activation, address, config, ghrun, inbox, procs, prwatchstate, roster, sessionstate
+from orchlib import activation, address, config, ghrun, inbox, private, procs, prwatchstate, roster, sessionstate
 
 PROC_ROOT = "/proc"
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -609,7 +609,7 @@ def _save(records, now, rows, detached, log_lines):
              "rows": {r["id"]: {"key": r["key"], "flags": r["flags"]} for r in rows}, "detached": detached}
     try:
         with address.locked(records):
-            os.makedirs(directory, mode=0o700, exist_ok=True)
+            private.make_dirs(directory)
             fd, tmp = tempfile.mkstemp(dir=directory, prefix="last-", suffix=".tmp")
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:

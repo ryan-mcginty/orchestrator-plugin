@@ -15,7 +15,7 @@ import stat
 import sys
 import time
 
-from . import config
+from . import config, private
 
 ID_RE = re.compile(r"^q-\d{8}T\d{6}\.\d{6}Z-\d+-[0-9a-f]{8}\.json$")
 FOLDERS = ("open", "answered", "acted", "withdrawn")
@@ -316,9 +316,12 @@ def _stamp(domain, now):
     except OSError:
         pass
     try:
-        with open(path, "a"):
+        try:
+            private.write_new(path, b"")
+        except FileExistsError:
             pass
-        os.utime(path, None)
+        if not os.path.islink(path):  # a link planted here is never followed, not even to touch its target
+            os.utime(path, None)
     except OSError:
         pass
 
