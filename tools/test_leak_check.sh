@@ -157,6 +157,21 @@ new_repo histmsg
 run "$TMP/histmsg" --history
 expect "commit message leak caught by --history" 1
 
+# --- 5-dep. history: a Dependabot-style side branch ----------------------------
+# Every Dependabot commit message ends with a sign-off carrying GitHub's public bot address. --history scans every
+# branch, so the allowlist must absorb that one address and no other in that position.
+DEP_SIGN="Signed-off-by: dependabot[bot] <support""@github.com>"
+new_repo depbot
+(cd "$TMP/depbot" && git checkout -q -b dependabot/github_actions/actions-abc \
+    && git commit -q --allow-empty -m "ci(deps): bump the actions group" -m "$DEP_SIGN")
+run "$TMP/depbot" --history
+expect "a Dependabot sign-off on a side branch passes --history" 0
+new_repo depother
+(cd "$TMP/depother" && git checkout -q -b dependabot/github_actions/actions-abc \
+    && git commit -q --allow-empty -m "ci(deps): bump the actions group" -m "Signed-off-by: x <someone@exam""ple.org>")
+run "$TMP/depother" --history
+expect "control: another address in the sign-off position still fails --history" 1 "message:"
+
 # --- 5a. history: a diff line is scanned without its diff marker ---------------
 # A top-level dotted decorator line reads as an address only through the "+" or "-" the diff puts in front of it.
 new_repo deco_add

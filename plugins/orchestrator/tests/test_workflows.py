@@ -6,6 +6,7 @@ The rules these hold are the repo's CI rules: every `uses:` pinned to a full com
 exit is 0 but whose own pass line is missing or says a failure (a suite once shipped `1 failed` beside `EXIT=0`).
 """
 import glob
+import importlib.util
 import os
 import re
 import shutil
@@ -22,6 +23,8 @@ CI = os.path.join(WORKFLOWS, "ci.yml")
 PR_META = os.path.join(WORKFLOWS, "pr-meta.yml")
 SUITES = os.path.join(REPO, "tools", "ci-suites.sh")
 CLASSIFY = os.path.join(REPO, "tools", "ci-classify.py")
+DEPENDABOT = os.path.join(REPO, ".github", "dependabot.yml")
+RELEASE = os.path.join(REPO, "tools", "release.py")
 # the heavy jobs a Markdown-only pull request skips; the Linux unit and lane jobs, leak and pr-meta always run
 HEAVY_JOBS = ("unit-macos", "lane-macos", "acceptance")
 # !cancelled() and not always(): a failed `changes` leaves docs_only empty, which is not 'true', so the heavy jobs run
@@ -67,6 +70,25 @@ def job_blocks(lines):
             elif current is not None:
                 jobs[current].append(line)
     return jobs
+
+
+def load_release():
+    spec = importlib.util.spec_from_file_location("release_under_test", RELEASE)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def dependabot_problems(lines):
+    """What is wrong with a dependabot.yml (line-parsed): it must update github-actions monthly and prefix its commits
+    `ci`, the one prefix whose `ci(deps): ...` title `check-title` accepts as a non-releasing change."""
+    problems = []
+    for key, want in (("package-ecosystem", "github-actions"), ("interval", "monthly"), ("prefix", "ci")):
+        values = [strip_comment(m.group(1)).strip("\"'") for m in
+                  (re.match(r"^\s*(?:- )?%s:\s*(.*)$" % key, l) for l in lines) if m]
+        if values != [want]:
+            problems.append("%s: want only %r, found %r" % (key, want, values))
+    return problems
 
 
 class WorkflowRuleTests(unittest.TestCase):
@@ -122,6 +144,19 @@ class WorkflowRuleTests(unittest.TestCase):
     def test_only_yml_or_yaml_files_exist(self):
         for name in os.listdir(WORKFLOWS):
             self.assertRegex(name, r"\.ya?ml$", "unexpected file in .github/workflows: " + name)
+
+    def test_dependabot_config_shape(self):
+        self.assertTrue(os.path.isfile(DEPENDABOT), "no .github/dependabot.yml")
+        self.assertEqual(dependabot_problems(read(DEPENDABOT)), [])
+        # the title its prefix produces is one pr-meta accepts, and it releases nothing
+        self.assertEqual(load_release().check_title("ci(deps): bump the actions group with 3 updates", ""), "nothing")
+
+    def test_a_dependabot_config_with_another_prefix_is_reported(self):
+        good = read(DEPENDABOT)
+        for prefix in ("chore", "build"):
+            planted = [re.sub(r"prefix: ci\b", "prefix: " + prefix, l) for l in good]
+            self.assertEqual(len(dependabot_problems(planted)), 1, prefix)
+        self.assertEqual(len(dependabot_problems([])), 3)
 
     def test_write_appears_only_as_the_app_token_permission_in_the_release_job(self):
         for path in workflow_files():

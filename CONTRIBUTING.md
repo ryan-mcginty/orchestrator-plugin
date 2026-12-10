@@ -45,6 +45,16 @@ only, with the pinned
 ruff and shellcheck installed from `tools/lint-requirements.txt` and `CI_REQUIRE_LINT=1`, so a missing tool fails there; on a machine
 without them `sh tools/ci-suites.sh` prints `suite: lint skipped (...)`, which is not a pass.
 
+Dependabot (`.github/dependabot.yml`) opens a monthly pull request for the GitHub Actions the workflows use. Treat it as
+a notification, not a pull request to merge: a squash merge would author the commit as `dependabot[bot]`, which only the
+release workflow's own commits may be, and its body carries upstream `#N` and `pull/N` references that the leak check's
+`--message` pass refuses, so `pr-meta` fails it by design. Re-apply its diff on your own branch under your own identity,
+with a conventional title (`ci(deps): ...`) and a plain body, open that pull request, and close Dependabot's with a link
+to it before you hand the new one off. Closing deletes Dependabot's branch; run `git fetch --prune` (or `git remote
+prune origin`) afterwards, because a clone that fetched `dependabot/...` keeps its remote-tracking ref until pruned, and
+`--history` scans it. Dependabot's commit messages end with a sign-off carrying GitHub's public bot address, which
+`tools/leak-allowlist.txt` absorbs (and only that address) so that branch never turns the `leak` check red.
+
 ## Releases
 
 Releases are automatic and the pull request title decides them: it becomes the squash commit subject, and the release
