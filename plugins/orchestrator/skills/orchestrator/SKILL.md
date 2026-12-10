@@ -21,20 +21,20 @@ whole skill at boot.
 Four sources fill in what this core skill leaves open. Check them at the start of an effort and after every clear.
 
 1. **The repo profile.** Invoke `orchestrator-profile` if this repo has one. It holds the repo's role map (which skill
-   does review, PRs, debugging, verification), its readiness bar, its review channel, its plan contracts, its
-   shared-resource lanes and its PR and tracker rules. Without one, use the project's own review, PR and test skills
-   if it has them, and otherwise ask your partner. A project with no PR skill of its own gets the core's
-   `carrying-a-pr`. An unmarked line in it is a rule, except that no shared line sets a personal-only key.
+   does review, PRs, debugging, verification), readiness bar, review channel, plan contracts, shared-resource lanes
+   and PR and tracker rules. Without one, use the project's own review, PR and test skills if it has them, and
+   otherwise ask your partner. A project with no PR skill of its own gets the core's `carrying-a-pr`. An unmarked line
+   in the profile is a rule, except that no shared line sets a personal-only key.
 2. **The personal policy.** Read `$CLAUDE_CONFIG_DIR/orchestrator-policy.md` (default `~/.claude/orchestrator-policy.md`)
-   if present. It holds your partner's choices: who merges, which standing authorisations they gave, the model IDs for
-   each tier, how usage is billed, and attribution lines. Without it, use the conservative defaults: **your partner
-   merges every PR, and nothing is pre-authorised.**
-3. **The per-repo personal file.** Your partner's own overrides for this one repo. Get its path from
-   `orch-profile-detect --personal-path` (it is keyed by the repo's chosen remote, so every worktree and seat finds the
-   same file); never derive it by hand. The precedence is the shared profile, then the global policy, then this file. A
-   personal line never overrides a shared `Rule`; it overrides a `Default`, and a policy line it names. `orch-profile-detect
-   --effective` prints the merged view, with a warning for each ignored line. A personal file with no visible shared
-   profile (none, or one still in flight) is read for its key lines only.
+   if present: your partner's choices of who merges, the standing authorisations they gave, the model IDs per tier,
+   how usage is billed, and attribution lines. Without it, use the conservative defaults: **your partner merges every
+   PR, and nothing is pre-authorised.**
+3. **The per-repo personal file:** your partner's own overrides for this one repo. Get its path from
+   `orch-profile-detect --personal-path` (keyed by the repo's chosen remote, so every worktree and seat finds the same
+   file); never derive it by hand. The precedence is the shared profile, then the global policy, then this file. A
+   personal line never overrides a shared `Rule`; it overrides a `Default`, and a policy line it names.
+   `orch-profile-detect --effective` prints the merged view, with a warning for each ignored line. With no visible
+   shared profile (none, or one still in flight), read only the file's key lines.
 4. **Presets.** A preset is present if its skill is listed in your available skills: `nx-lane` (a build-tool lane),
    `paradev-adapter` and `orchestrator-reseat` (a workspace backend that can launch sessions), `superpowers-role-map`
    (a role-to-skill map). Use a preset when it is present.
@@ -45,22 +45,17 @@ file's own precedence is item 3.)
 **Telling whether a profile exists.** It exists if `orchestrator-profile` is in your available skills. A worktree cut
 before the profile merged doesn't list it, so when it isn't listed, check the default branch's copy before you
 conclude there is none: `git cat-file -e refs/remotes/<remote>/<default>:.claude/skills/orchestrator-profile/SKILL.md`
-(after a `git fetch`), with the remote `orch-profile-detect` names (`repo.remote`) rather than a fixed `origin`. If it
-is there, read it with `git show`, or tell your partner the worktree is stale. Only when both checks say none do you
-work without one.
+(after a `git fetch`), with the remote `orch-profile-detect` names (`repo.remote`), not a fixed `origin`. If it is
+there, read it with `git show`, or tell your partner the worktree is stale. Only when both checks say none do you work
+without one.
 
 **The project's standards apply to every slice.** `CLAUDE.md` is loaded into every session, yours and every seat's.
 The default reading list is `CLAUDE.md`, every doc it marks required, and `CONTRIBUTING.md`, `AGENTS.md` or
 `docs/conventions.md` if present. A profile may override the list. Dispatches cite these; they never restate them.
 
 **In an effort that spans repos,** "the profile", "the personal file", "this repo" and "the project's standards" mean
-the seat's repo, and items 1 and 3 are read once per repo, before its first dispatch and after every clear. Take
-another repo's profile from a checkout on this machine (no checkout: ask your partner). `orch-profile-detect --cwd
-<checkout>` names its remote and default branch, never a fixed `origin`: run `git -C <checkout> fetch <that remote>`
-(the only write there), then the `cat-file`/`show` form above with `-C <checkout>`. The detect command's
-`--personal-path` and `--effective` take `--cwd` too; `--effective` reads that working tree first, so it can differ
-from the default branch's copy. A subagent may return the review row and bar verbatim to a file. Your continuation
-records each repo and its checkout path.
+the seat's repo, and items 1 and 3 are read once per repo, before its first dispatch and after every clear: read
+`references/sources.md` (§ An effort that spans repos) for how.
 
 ## The boundary
 
