@@ -186,7 +186,7 @@ def main():
         return 0
 
     data_dir = env.get("CLAUDE_PLUGIN_DATA")
-    state_dir = os.path.join(data_dir, "seam") if data_dir else os.path.join(env.get("TMPDIR", "/tmp"), "orchestrator-seam")
+    state_dir = os.path.join(data_dir, "seam") if data_dir else os.path.join((env.get("TMPDIR") or "/tmp"), "orchestrator-seam")
     if not data_dir and not private.safe_dir(state_dir):
         state_dir = None  # a fixed path in a shared temp dir: a symlink or another user's folder there is never written through
 

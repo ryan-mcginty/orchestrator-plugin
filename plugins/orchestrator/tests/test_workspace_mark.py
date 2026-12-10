@@ -221,6 +221,14 @@ class OptionShapedNameTests(MarkCase):
         self.set_name("? dom-orchestrator")  # control: the same row with an ordinary name unmarks
         self.assertRan(self.mark(), 0, "unmarked: dom-orchestrator")
 
+    def test_marking_a_name_that_starts_with_a_dash_is_refused_so_it_is_never_stranded(self):
+        self.ask()
+        self.set_name("-x")
+        proc = self.mark()
+        self.assertRan(proc, 3)
+        self.assertIn("not marked", proc.stderr)
+        self.assertEqual(self.updates(), [])
+
 
 class FindTests(MarkCase):
     def other(self, ws_id="ws2", name="seat-1", path=None):

@@ -320,7 +320,8 @@ def _stamp(domain, now):
             private.write_new(path, b"")
         except FileExistsError:
             pass
-        os.utime(path, None)
+        if not os.path.islink(path):  # a link planted here is never followed, not even to touch its target
+            os.utime(path, None)
     except OSError:
         pass
 

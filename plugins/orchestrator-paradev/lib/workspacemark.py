@@ -74,6 +74,8 @@ def mark(count, workspace=None, timeout=60):
     if not isinstance(name, str):
         raise Stop(EXIT_FAILED, "the workspace has no name")
     if count > 0 and not name.startswith(PREFIX):
+        if name.startswith("-"):  # the unmark would have to restore it, and a name like that is never passed to superset
+            raise Stop(EXIT_REFUSED, "a workspace name starting with '-' is not marked: it could not be restored")
         rename(entry, PREFIX + name, timeout)
         return "marked", PREFIX + name
     if count == 0 and name.startswith(PREFIX):
