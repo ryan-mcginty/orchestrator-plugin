@@ -5,6 +5,7 @@ Every mode is explicit at the call, never taken from the process umask: a umask 
 (`git`, `superset`). A new file is 0600 and a new folder 0700. A file `write_replace` writes becomes 0600; append-only
 files (`open_append`), lock files (`open_lock`) and existing folders keep the mode they have.
 """
+import errno
 import os
 import stat
 import tempfile
@@ -78,11 +79,22 @@ def write_replace(path, data, stage_dir=None):
         raise
 
 
+def _link_refused(path, flags, mode):
+    """`os.open` with `NOFOLLOW`; a symlink at `path` is one `OSError(ELOOP, "a symlink is refused", path)`, so a caller's
+    one-line `OSError` report names the path and the reason on every platform."""
+    try:
+        return os.open(path, flags | NOFOLLOW, mode)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise OSError(errno.ELOOP, "a symlink is refused", path) from None
+        raise
+
+
 def open_append(path):
-    """An fd for appending to `path`, created 0600 when absent; an existing file keeps its mode."""
-    return os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | NOFOLLOW, 0o600)
+    """An fd for appending to `path`, created 0600 when absent; an existing file keeps its mode. A symlink is refused."""
+    return _link_refused(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
 
 
 def open_lock(path):
-    """An fd on the lock file `path`, created 0600 when absent; an existing file keeps its mode."""
-    return os.open(path, os.O_RDWR | os.O_CREAT | NOFOLLOW, 0o600)
+    """An fd on the lock file `path`, created 0600 when absent; an existing file keeps its mode. A symlink is refused."""
+    return _link_refused(path, os.O_RDWR | os.O_CREAT, 0o600)

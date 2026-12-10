@@ -31,7 +31,7 @@ A file the plugin rewrites becomes `0600` at its next write: the address file, t
 pointers and the questions. Append-only files (the continuation history, `pr-<n>.log`), lock files and folders that
 already exist keep the mode they have. To tighten an existing records folder run `chmod -R go-rwx <records folder>`
 once. A link or another user's folder at a fixed path under the temp directory is never written through: the seam
-warning, the close-guard log and the workspace mark's retry lock are skipped there.
+warning, the close-guard log and the workspace mark's retry lock are skipped there. A lock or log file that is itself a link is refused: the command prints one line naming the path (`a symlink is refused`) and exits with its failure code, and a hook carries on.
 
 ### Which sessions the hooks run in
 
