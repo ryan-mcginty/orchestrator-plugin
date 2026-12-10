@@ -68,9 +68,9 @@ Read these before editing a path of the class. A path takes every class it match
 | Class | Read first |
 | --- | --- |
 | `code` | § Code standards, § Testing, § Workflow; `REVIEW.md` § Code lens |
-| `skill` | § Workflow; `REVIEW.md` § Skill lens; `docs/rule-placement.md` |
+| `skill` | § Workflow; `REVIEW.md` § Skill lens; `docs/design.md` § Layers |
 | `test` | § Testing; `REVIEW.md` § Test lens |
-| `tooling` | § Leak check, § Code standards; `REVIEW.md` § Tooling lens |
+| `tooling` | § Leak check, § Code standards, § Workflow; `REVIEW.md` § Tooling lens |
 | `doc` | § Specs, plans and local files; `REVIEW.md` § Doc lens |
 
 ## Testing

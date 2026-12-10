@@ -17,7 +17,7 @@ as `CLAUDE.md` § Before you edit.
 | `doc` | `*.md` and `LICENSE` at the root, `docs/**` | § Doc lens |
 | every path, and the PR title and body | `**` | § Private-material lens |
 
-`tools/test_leak_check.sh` is `test` and `tooling`; a skill's `references/*.md` is `skill`, not `doc`.
+Every `tools/test_*.sh` is `test` and `tooling`; a skill's `references/*.md` is `skill`, not `doc`.
 
 ## Severity
 
@@ -29,7 +29,8 @@ broken rule by default. A rule that names no severity is reported as Nit, so thi
 `CLAUDE.md` § Code standards and § Testing apply: the layering, one-`gh`-runner, CLI-errors and hooks rules among them.
 So does the same-PR doc rule in `CLAUDE.md` § Workflow, whatever other class the change takes.
 Reuse: for every `def`, constant and string literal the diff adds, search its name stem and a distinctive substring of
-its body outside the diff with plain `git grep`. A hit is one finding naming both sites.
+its body outside the diff with plain `git grep`. A hit in the same plugin is one finding naming both sites; a hit in
+another plugin is not a finding (`CLAUDE.md` § Code standards: plugins install separately).
 
 ## Skill lens
 
@@ -118,7 +119,7 @@ Then check, in bash, that the reply reviewed exactly the PR's paths:
 
 ```sh
 diff <(sed -n '/^#* *`\{0,1\}Coverage`\{0,1\} *:\{0,1\} *$/,$p' <findings file> \
-       | sed -nE 's/^[-*] *`?(.*[^`])`?: *(reviewed|skipped).*/\1/p' | sort) \
+       | sed -nE 's/^[-*] *`?([^`:]+)`?: *(reviewed|skipped).*/\1/p' | sort) \
      <(git diff --name-only origin/main...<head ref> | sort)
 ```
 
