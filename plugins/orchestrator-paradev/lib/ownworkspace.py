@@ -11,6 +11,7 @@ import sys
 import time
 
 import closeguard
+import orcname
 import paradevws
 import screens
 from paradevws import Stop, agent_states, json_of, panes_of
@@ -439,15 +440,19 @@ def run(args):
     else:
         print("own terminal: unknown")
     if args.domain:
-        want_name = "%s-orchestrator" % args.domain
+        want_name = shlex.quote(orcname.workspace_name(args.domain))
         name = ws.get("name") if isinstance(ws.get("name"), str) else ""
-        if name.startswith("? "):
-            name = name[2:]
-        if name == want_name and args.domain in tag_set(ws.get("tags")):
+        parsed = orcname.parse(name)
+        named = parsed is not None and parsed[0] == args.domain
+        tagged = args.domain in tag_set(ws.get("tags"))
+        if named and tagged and parsed[1] == "label":
             print("name/tag: ok")
+        elif named and tagged:
+            print("name/tag: fix: superset workspaces update %s --local --name %s (renames the old %s; the tags are "
+                  "kept), then run orch-workspace-mark" % (wid, want_name, shlex.quote(orcname.legacy_name(args.domain))))
         else:
             print("name/tag: fix: superset workspaces update %s --local --name %s --tag %s (replaces the tag set), "
-                  "then run orch-workspace-mark" % (wid, want_name, args.domain))
+                  "then run orch-workspace-mark" % (wid, want_name, shlex.quote(args.domain)))
     else:
         print("name/tag: not checked")
     if args.session and os.environ.get("CLAUDE_CODE_SESSION_ID") and args.session != os.environ["CLAUDE_CODE_SESSION_ID"]:

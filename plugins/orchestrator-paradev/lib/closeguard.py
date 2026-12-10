@@ -14,6 +14,7 @@ import time
 import urllib.parse
 
 import launcher
+import orcname
 import paradevws
 from paradevws import Stop
 
@@ -258,21 +259,20 @@ def _pane(pid, wid, target, owned_, live, own):
 
 
 def domain_tag(live, own):
-    """(tag, None) or (None, why not): the tag `T` of the own workspace for which its name is `T-orchestrator` (a
-    leading `? ` dropped), read from the live listing; other tags on the workspace are ignored."""
+    """(tag, None) or (None, why not): the tag `T` of the own workspace whose name carries `T` (`[orc] T`, or the
+    legacy `T-orchestrator`, either with a leading `? `), read from the live listing; other tags are ignored."""
     if not own.workspace:
         return None, "$SUPERSET_WORKSPACE_ID is unset, so your own workspace's tag cannot be read"
     entry = live.workspaces.get(own.workspace)
     if entry is None:
         return None, "your own workspace %s is not in the live workspace listing" % own.workspace
     name = entry.get("name") if isinstance(entry.get("name"), str) else ""
-    if name.startswith("? "):
-        name = name[2:]
+    parsed = orcname.parse(name)
     tags = entry.get("tags") or []
-    found = sorted(set(t for t in tags if name == "%s-orchestrator" % t))
+    found = sorted(set(t for t in tags if parsed and parsed[0] == t))
     if len(found) != 1:
-        return None, "your own workspace %s (name %r, tags %s) carries no single tag it is named for (<tag>-orchestrator)" % (
-            own.workspace, name, ", ".join(tags) or "none")
+        return None, ("your own workspace %s (name %r, tags %s) carries no single tag it is named for ('[orc] <tag>' "
+                      "or '<tag>-orchestrator')" % (own.workspace, name, ", ".join(tags) or "none"))
     return found[0], None
 
 
