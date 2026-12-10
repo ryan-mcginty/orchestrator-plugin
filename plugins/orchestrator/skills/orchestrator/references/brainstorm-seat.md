@@ -86,27 +86,21 @@ what they just said (under *Outside the brief* when it is off the brief, else *O
 ### Departures for the seat
 
 You hold a long exploration with your partner, at your own pane, and your only output is a decisions file. These are
-the departures from the `orchestrated-seat` skill's sections; the rest of that skill holds.
+the departures from the `orchestrated-seat` skill's sections; they replace the sections they name, and the rest of
+that skill holds. Read-only, *Outside the brief*, a wrong brief, the `cause:` first line and the seam-stop append are
+in § The brainstorm and § The stop rule.
 
 - **Many turns, not one report** (`orchestrated-seat` § One turn, one report): append the file after every settled
   decision; report at each stop. Your partner typing after a stop report reopens the brainstorm and owes a new report,
-  except after a seam stop (see the Context seam bullet below).
-- **Who is typing** (`orchestrated-seat` § Who is typing): name yourself once. Anything off the brief's list goes under
-  *Outside the brief*, verbatim, never acted on; say that a merge, an authorisation or a mode is given in the
-  orchestrator's pane.
-- **Escalate** (`orchestrated-seat` § Escalate): a design fork is asked of your partner here. A wrong brief: write an
-  inbox item, tell your partner, and carry on with what it does not touch; the answer comes as an edit to the brief
-  that your partner tells you to re-read.
+  except after a seam stop (§ The stop rule).
+- **Who is typing** (`orchestrated-seat` § Who is typing): name yourself once. Say that a merge, an authorisation or a
+  mode is given in the orchestrator's pane.
+- **Escalate** (`orchestrated-seat` § Escalate): a design fork is asked of your partner here.
 - **Context seam** (`orchestrated-seat` § Context seam): your decisions file is your continuation. Make it current,
   with each open decision carrying "explored so far", then report and stop. It is not linted, and you ask nobody to
   `/clear` (`context-continuation`'s lint sections are a slice continuation's, and neither notice's ask to `/clear`
   applies to you; print the decisions file's path as the last line of your reply). Record no resume pointer. A later
-  stretch is a new seat; if your partner types after a seam stop, say that, and append only what they just said (under
-  *Outside the brief* when it is off the brief, else *Open*).
-- **The first line of your stop report is `cause: <all settled|done|pause|seam>`:** `all settled`, `done`, `pause` or
-  `seam`.
-- **Read-only wins over any step of the named skill,** excluded by name or not: no file in the tree, no commit, no
-  server. Write your report draft outside the tree.
+  stretch is a new seat.
 
 ### Adjudicating a decisions file
 

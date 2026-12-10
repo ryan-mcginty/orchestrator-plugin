@@ -28,8 +28,8 @@ This skill builds on `context-continuation`, which holds the continuation discip
 If this repo has an `orchestrator-profile` skill, invoke it: it names the repo's review, PR and verification skills,
 its readiness bar and its shared-resource lanes. Read the personal policy (`$CLAUDE_CONFIG_DIR/orchestrator-policy.md`,
 default `~/.claude/orchestrator-policy.md`) if present, for the model IDs per tier and attribution lines. Also read the
-per-repo personal file, whose path `orch-profile-detect --personal-path` prints (keyed by the remote); the
-`orchestrator` skill's section on what it reads first has the precedence.
+per-repo personal file, whose path `orch-profile-detect --personal-path` prints (keyed by the remote, so a worktree
+doesn't matter); the `orchestrator` skill's section on what it reads first has the precedence.
 
 **First, mark this session:** run `orch-mark` and check it prints `marked: <id>`. It turns on the plugin's hooks for
 this session (the context-seam notice; auto-compaction held after it). If it fails, put its output in your report.
@@ -60,8 +60,8 @@ unmentioned standards get skipped. The default reading list also includes `CONTR
   convention fixes are made there, and behaviour bugs are listed under *Held, not done*, not fixed silently inside a
   move. Report the review run's cost.
 - **Never put a secret's literal value in a command line, a report, an inbox item or chat.** Write it once to a
-  mode-600 file outside the repo (create it under `umask 077`) and reference it (`$(cat <file>)` or an environment
-  variable). Don't quote back a secret a tool returned. Command lines, reports and transcripts persist on disk, and a
+  mode-600 file outside the repo (create it under `umask 077`, so it is never readable by others) and reference it
+  (`$(cat <file>)` or an environment variable). Don't quote back a secret a tool returned. Command lines, reports and transcripts persist on disk, and a
   printed secret can't be unprinted. Best is a tool that reads the secret itself, from stdin, a file flag or an
   exported variable. `$(cat <file>)` as an argument keeps the value out of the transcript, but the expanded command
   line still shows it in the process list. The profile may name the repo's tools known to return secrets.
@@ -277,9 +277,9 @@ orchestrator's window on what a path buys free.
 ## A brainstorm seat
 
 Applies when your dispatch says you are one (a long exploration with your partner at your own pane; your only output
-is a decisions file). Before your first turn's work, Read the `orchestrator` skill's
-`references/brainstorm-seat.md` (§ Departures for the seat, § The decisions file, § The stop rule): its departures
-replace this skill's sections they name.
+is a decisions file). After `orch-mark` and before your first question to your partner, Read the `orchestrator`
+skill's `references/brainstorm-seat.md` (§ Departures for the seat, § The decisions file, § The stop rule): its
+departures replace the sections of this skill they name, and the rest of this skill holds.
 
 ## Pushing back
 
