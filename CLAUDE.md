@@ -46,6 +46,8 @@ Rules for working in this repo. This file is public: it holds rules only, never 
   - Never edit a plugin manifest's `version`, a `CHANGELOG.md` version section or a `v<x.y.z>` tag by hand: the
     release job owns them.
 - Resolve every review thread.
+- A change to what a bin, hook, option or skill does updates its `docs/reference.md` or `README.md` line in the same PR.
+- Run the review as `REVIEW.md` § Running the review says: in a fresh clone at the base, in its own session.
 - Request Copilot by hand, once, when the PR is otherwise ready: gates green, local review adjudicated, threads
   resolved. Not on every push. Each request spends review quota.
 - After Copilot has reviewed a PR, re-request it only when a later push changes behaviour: code logic, test
@@ -57,6 +59,18 @@ Rules for working in this repo. This file is public: it holds rules only, never 
 - **One exception to "through pull requests":** the release workflow pushes its `chore(release)` commit and tag
   straight to `main` as a GitHub App, which is the only bypass actor of the ruleset holding the pull-request rule. Every
   other change to `main` is a squash-merged pull request.
+
+## Before you edit
+
+Read these before editing a path of the class; a path takes every class it matches (`REVIEW.md` § Classes).
+
+| Class | Paths | Read first |
+| --- | --- | --- |
+| `code` | `plugins/*/lib/**`, `plugins/*/bin/*`, `plugins/*/hooks/**` | § Code standards, § Testing; `REVIEW.md` § Code lens |
+| `skill` | `plugins/*/skills/**`, `plugins/*/examples/**` | § Workflow; `REVIEW.md` § Skill lens; `docs/rule-placement.md` |
+| `test` | `plugins/*/tests/**`, `tools/test_*.sh` | § Testing; `REVIEW.md` § Test lens |
+| `tooling` | `tools/**`, `.github/**`, `ruff.toml`, `plugins/*/.claude-plugin/**`, `.claude-plugin/**` | § Leak check, § Code standards; `REVIEW.md` § Tooling lens |
+| `doc` | `*.md` at the root, `docs/**` | § Specs, plans and local files; `REVIEW.md` § Doc lens |
 
 ## Testing
 
