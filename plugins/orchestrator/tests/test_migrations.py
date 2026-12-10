@@ -1,6 +1,10 @@
 """Tests for `orchlib.migrations` (the global auto-compact setting the plugin used to write) and the `orch-migrate`
 command."""
 import builtins
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
 import json
 import os
 import shutil
@@ -109,6 +113,29 @@ class WordingTests(MigrationCase):
 
     def test_no_notice_when_nothing_is_pending(self):
         self.assertIsNone(migrations.notice(self.env, self.data, managed_path=self.managed))
+
+
+class OneReadTests(MigrationCase):
+    """The global config is rewritten by Claude Code while a session starts: a second read can find it unreadable."""
+
+    def test_notice_reads_the_global_config_once(self):
+        with mock.patch.object(migrations, "autocompact_global", side_effect=[(self.settings(), False), None]) as spy:
+            line = migrations.notice(self.env, self.data, managed_path=self.managed)
+        self.assertEqual(spy.call_count, 1)
+        self.assertIn("in %s" % self.settings(), line)
+
+    def test_orch_migrate_keep_reads_the_global_config_once(self):
+        loader = importlib.machinery.SourceFileLoader("orch_migrate_cli", CLI)
+        spec = importlib.util.spec_from_loader("orch_migrate_cli", loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        out = io.StringIO()
+        with mock.patch.object(migrations, "autocompact_global", side_effect=[(self.settings(), False), None]) as spy, \
+                mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stdout(out):
+            rc = module.main(["keep", IDENT, "--data-dir", self.data])
+        self.assertEqual((rc, out.getvalue().strip()), (0, "kept: %s" % IDENT))
+        self.assertEqual(spy.call_count, 1)
+        self.assertTrue(migrations.kept(self.data, IDENT))
 
 
 class KeepTests(MigrationCase):

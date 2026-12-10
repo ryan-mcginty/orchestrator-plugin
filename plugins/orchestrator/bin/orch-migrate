@@ -57,11 +57,12 @@ def main(argv):
             return 2
         print(("unkept: %s" if removed else "no keep record: %s") % args.ident)
         return 0
-    if args.ident not in migrations.pending(os.environ, data_dir):
+    waiting, found = migrations.pending_found(os.environ, data_dir)
+    if args.ident not in waiting or found is None:
         print("not pending: %s" % args.ident)
         return 0
     try:
-        migrations.keep(data_dir, args.ident, migrations.autocompact_global(os.environ)[0], time.time())
+        migrations.keep(data_dir, args.ident, found[0], time.time())
     except OSError as exc:
         sys.stderr.write("orch-migrate: cannot record the choice: %s\n" % (exc.strerror or exc))
         return 2
