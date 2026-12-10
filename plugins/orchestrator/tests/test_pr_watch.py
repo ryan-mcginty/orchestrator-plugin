@@ -1625,6 +1625,46 @@ class WatchSignalTests(WatchCase):
         self.assertEqual((w["trigger"], w["exited"] is not None), ("STOPPED", True))
 
 
+class WatchStopWaitTests(WatchCase):
+    """The stop signal only sets a flag, so every wait in the loop must watch it: a stop during one ends the watch in
+    seconds, not when the wait runs out."""
+
+    def stopped_within(self, proc, seconds):
+        start = time.monotonic()
+        code = proc.wait(timeout=seconds + 30)
+        elapsed = time.monotonic() - start
+        proc.stdout.close()
+        proc.stderr.close()
+        w = self.store().load()["watch"]
+        return code, elapsed < seconds, w["trigger"]
+
+    def test_stop_during_the_mergeability_wait_of_a_read(self):
+        # UNKNOWN mergeability makes the read wait SPACING seconds between rereads (60 s here) before any line prints
+        self.armed()
+        self.script_core(core(mergeable="UNKNOWN", mergeStateStatus="UNKNOWN"))
+        env = dict(self.env(), ORCH_PR_WATCH_TEST_SPACING="30")
+        proc = subprocess.Popen([sys.executable, CLI, "1", "--head", fx.HEAD, "--repo", fx.REPO, "--state-dir", self.state,
+                                 "--watch", "--interval", "600"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=env, cwd=self.tmp)
+        self.addCleanup(lambda: (proc.poll() is None and (proc.kill(), proc.wait())))
+        give_up = time.monotonic() + 20
+        while not any(c.startswith("core ") for c in self.calls()) and time.monotonic() < give_up:
+            time.sleep(0.05)
+        self.assertTrue(any(c.startswith("core ") for c in self.calls()), "the first read never started")
+        proc.send_signal(signal.SIGTERM)
+        self.assertEqual(self.stopped_within(proc, 10), (143, True, "STOPPED"))
+
+    def test_stop_during_the_retry_wait(self):
+        self.armed()
+        self.script_core({"_fail": {"rc": 1, "stderr": "HTTP 502"}})
+        proc = self.spawn()
+        self.addCleanup(lambda: (proc.poll() is None and (proc.kill(), proc.wait())))
+        line = self.first_line(proc)
+        self.assertIn(" RETRY 1/10 ", line or "")  # then it waits min(600 x 2, 300) s
+        proc.send_signal(signal.SIGTERM)
+        self.assertEqual(self.stopped_within(proc, 10), (143, True, "STOPPED"))
+
+
 # --- a permanent `gh` failure ends the watch at once -----------------------------------------------------------------
 # REAL fixtures (fixtures/prwatch/gh-failures-real.json) are the 401 and not-logged-in forms captured from gh 2.105.0; every
 # other failure class below is SYNTHETIC: the forms are from gh's documented behaviour, not probed.
