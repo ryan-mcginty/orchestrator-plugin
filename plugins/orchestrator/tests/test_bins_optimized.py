@@ -31,8 +31,8 @@ class OptimizedStartTests(unittest.TestCase):
                 with self.subTest(bin=rel):
                     proc = subprocess.run([sys.executable, os.path.join(REPO, rel), "--help"], env=env, cwd=scratch,
                                           capture_output=True, text=True, timeout=60)
-                    self.assertNotIn("Traceback", proc.stderr, proc.stderr)
                     checked += 1
+                    self.assertNotIn("Traceback", proc.stderr, proc.stderr)
             self.assertEqual(checked, len(bins))
 
 
