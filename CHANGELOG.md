@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.0.2 (2026-12-10)
+
+### Fixes
+
+- handle the None and race paths a type check found in six plugin functions ([eb683fd](https://github.com/ryan-mcginty/orchestrator-plugin/commit/eb683fdc2c99742edf3087b263f8ddc4805d8a2d))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.0.1...v3.0.2
+
 ## 3.0.1 (2026-12-10)
 
 ### Fixes
