@@ -648,7 +648,7 @@ def plan_profile_local(env, cwd, source):
         raise Refused("the remote is ambiguous (%s), so there is no one personal file. Settle it with `gh repo "
                       "set-default <owner>/<repo>` or `git config remote.<name>.gh-resolved base`, then run this again"
                       % ", ".join(key["ambiguous"]))
-    target = repoid.personal_profile_path(env, cwd)
+    target = repoid.profile_path_of_key(env, key)
     probe = os.path.dirname(os.path.realpath(target))
     while probe and not os.path.exists(probe):
         probe = os.path.dirname(probe)

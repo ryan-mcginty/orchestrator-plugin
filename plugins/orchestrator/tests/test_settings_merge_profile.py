@@ -348,6 +348,15 @@ class WriteProfileLocalTests(ProfileOpsCase):
         self.assertIn("gh repo set-default", proc.stderr)
         self.assertIn("gh-resolved base", proc.stderr)
 
+    def test_plan_profile_local_reads_the_repo_key_once(self):
+        from orchlib import repoid
+        usable = repoid.repo_key(self.path)
+        env = {"CLAUDE_CONFIG_DIR": self.cfg, "HOME": self.tmp}
+        with mock.patch.object(repoid, "repo_key", side_effect=[usable, {"ambiguous": ["a", "b"]}]) as spy:
+            plan = sm.plan_profile_local(env, self.path, self.local_draft)
+        self.assertEqual(spy.call_count, 1)
+        self.assertEqual(plan[0][0], repoid.profile_path_of_key(env, usable))
+
     def test_personal_path_matches_write_profile_local(self):
         self.cli("apply", "write-profile-local", self.local_draft)
         expected = self.personal()

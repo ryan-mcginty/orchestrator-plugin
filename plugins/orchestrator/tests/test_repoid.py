@@ -175,6 +175,19 @@ class RepoKeyTests(GitCase):
         self.assertEqual(len(asked), 1)
         self.assertEqual(key["host"], "example.org")
 
+    def test_profile_path_of_key_refuses_an_ambiguous_key(self):
+        with self.assertRaises(ValueError):
+            repoid.profile_path_of_key(os.environ, {"ambiguous": ["origin", "upstream"]})
+        path = self.repo(remotes={"origin": "https://github.com/o/r.git"})
+        key = repoid.repo_key(path)
+        self.assertEqual(repoid.profile_path_of_key(os.environ, key), repoid.personal_profile_path(os.environ, path))
+
+    def test_personal_profile_path_reads_the_repo_key_once(self):
+        path = self.repo(remotes={"origin": "https://github.com/o/r.git"})
+        with mock.patch.object(repoid, "repo_key", wraps=repoid.repo_key) as spy:
+            repoid.personal_profile_path(os.environ, path)
+        self.assertEqual(spy.call_count, 1)
+
     def test_userinfo_never_returned(self):
         url = "https://user:%s%sgithub.com/o/r.git" % (TOKEN, AT)
         path = self.repo(remotes={"origin": url})
