@@ -69,19 +69,31 @@ it notifies nobody.
 
 ## What enforces each standard
 
-The rules are in `CLAUDE.md` § Code standards. This table says what fails when one is broken, and where nothing does.
+The code rules are in `CLAUDE.md` § Code standards; the other rows are the repo's other guards. This table says what
+fails when one is broken, and where nothing does.
+*Proven by* names the test whose planted violation fails; a row with none is never skipped in review (`REVIEW.md`
+§ Register).
 
-| Standard | Enforced by | Gap |
-| --- | --- | --- |
-| Stdlib only, 3.9 syntax | `test_stdlib_only` (the file set comes from `tools/pyfiles.py`) | 3.9 runtime behaviour (a call that exists only on a newer Python) is caught only by the unit suite under `CI_REQUIRE_PY=3.9`. Python embedded in shell (`tools/acceptance.sh`, `tools/ci-suites.sh`) is outside the walk. |
-| Python and shell lint | the `lint` suite (`tools/lint.sh`, pins in `tools/lint-requirements.txt`) | It runs where the pinned tools are installed; elsewhere it skips, and only `unit-linux` requires it. |
-| Suppressions carry a code and a reason | `tools/lint.sh` | The scan runs without the linters, but only over the files `tools/lint.sh` names: a bash script or a shell file outside `tools/` and `plugins/*/tests/` is not scanned. |
-| Reuse before you write | review | No duplicate check in CI, by decision. |
-| Layering: logic in `lib/` | review | Known exceptions that hold logic outside `lib/`: `orch-session-alive`. |
-| One `gh` runner: only `ghrun.py` starts `gh` in the core | `test_gh_runner` | A name built at run time (`"g" + "h"`), a command held in a variable and run later, an untracked file, a shell wrapper with options (`timeout 5 gh x`) and a command string passed to a callee outside the test's list are not caught. The preset plugins are not scanned. |
-| Tests in the cheapest layer; a guard ships with a planted violation | review | Judgement only. |
-| Comments say why | review | Judgement only. |
-| CLI errors and hook behaviour | review | Judgement only. |
+| Standard | Enforced by | Proven by | Gap |
+| --- | --- | --- | --- |
+| Stdlib only, 3.9 syntax | `test_stdlib_only` (the file set comes from `tools/pyfiles.py`) | `test_stdlib_only` `PlantedTree` (a planted third-party import, a post-3.9 module, a `match` statement) | 3.9 runtime behaviour (a call that exists only on a newer Python) is caught only by the unit suite under `CI_REQUIRE_PY=3.9`. Python embedded in shell (`tools/acceptance.sh`, `tools/ci-suites.sh`) is outside the walk. Only `import` statements are read: `__import__` and `importlib.import_module` are not. A tracked file named like a package (`requests.py`) makes that import pass. |
+| Python and shell lint | the `lint` suite (`tools/lint.sh`, pins in `tools/lint-requirements.txt`) | `tools/test_lint.sh` (a hit from a fake linter, a stray backup file, an empty file set) | It runs where the pinned tools are installed; elsewhere it skips, and only `unit-linux` requires it. Its test runs fake linters, so `ruff.toml` itself is not exercised. Shellcheck lints every script as POSIX `sh`; a bin script with a bash shebang is not linted. |
+| Suppressions carry a code and a reason | `tools/lint.sh` | `tools/test_lint.sh` (planted suppressions without a code or a reason) | The scan runs without the linters, but only over the files `tools/lint.sh` names (`tools/*.sh`, `plugins/*/tests/*.sh`, `plugins/*/hooks/*.sh` and the bin files whose shebang is sh or dash): a bash script elsewhere is not scanned. |
+| Reuse before you write | review | none | No duplicate check in CI, by decision. |
+| Layering: logic in `lib/` | review | none | Known exceptions that hold logic outside `lib/`: `orch-session-alive`. |
+| One `gh` runner: only `ghrun.py` starts `gh` in the core | `test_gh_runner` | `test_gh_runner` `SpawnSiteScanner` (planted Python, shell and `hooks.json` sites) | A name built at run time (`"g" + "h"`), a command held in a variable and run later, an untracked file, a shell wrapper with options (`timeout 5 gh x`) and a command string passed to a callee outside the test's list are not caught. The preset plugins are not scanned. |
+| Tests in the cheapest layer; a guard ships with a planted violation | review | none | Judgement only. |
+| Comments say why | review | none | Judgement only. |
+| CLI errors and hook behaviour | review | none | Judgement only. |
+| A behaviour change updates its `docs/reference.md` or `README.md` line in the same PR (`CLAUDE.md` § Workflow) | review | none | Judgement only. |
+| Workflow rules: pinned actions, triggers, read-only permissions, `set -eu`, no PR text in `run:` | `test_workflows` (`WorkflowRuleTests`, `PrMetaTests`) | none | Each test reads the real workflow files; nothing plants a bad workflow. The parser is line-based; a pinned SHA is not compared with the tag in its comment. |
+| CI suite verdicts | `tools/ci-suites.sh` | `test_workflows` `CiSuitesTests` (a failing count line, a zero count, a good line with a non-zero exit) | A suite passes on its exit status and the pattern of its last line; what it ran is not checked. |
+| The docs-only fast path | `tools/ci-classify.py`, the `changes` step of `.github/workflows/ci.yml` | none | `ClassifyTests` and `ClassifyStepTests` plant bad inputs, but no mutation of the classifier has been shown to fail them. |
+| Hook registrations and seam thresholds | `test_manifests` | `test_manifests` (`test_table_check_catches_*`, `test_thresholds_check_fails_on_planted_literal`) | The hook table reads three plugins' `hooks.json`, not the superpowers preset's. The threshold scan skips `docs/` and `CHANGELOG.md`. The shared version and changelog-heading checks have no planted case. |
+| Every section reference resolves | `tools/check-section-refs.py` (the `section-refs` suite of `tools/ci-suites.sh`, and `tools/acceptance.sh`) | `test_section_refs` (a planted dangling reference in a skill, `REVIEW.md` and `CONTRIBUTING.md`) | Only the scanned files: skills, `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `REVIEW.md`, `docs/**`. A reference resolves when it starts with a heading's text, so trailing words after a real heading pass, and so does a reference of two or more words that only starts a longer heading; an unbackticked misspelt skill name falls back to the citing file. |
+| Skill text never runs a raw close or archive | `test_close_guard_text` | `test_close_guard_text` `test_planted_raw_line_fails_the_scan` | Only `*.md` under `plugins/`, tests excluded. Any line of an allow-listed file that contains its marker passes. |
+| No private material in tracked files, history or PR text | `tools/leak-check.sh` (CI, and `--history`, `--message` by hand) | `tools/test_leak_check.sh` (a planted leak per pattern shape, in a file, a commit and a message) | Private patterns never run in CI. Author and committer emails, binary files, branch names, tags and PR comments are not scanned. |
+| PR title and no hand release edit | the `pr-meta` workflow (`tools/release.py check-title`, `check-hand-release`; `tools/leak-check.sh --message`) | `test_release` `CheckTitleTests`, `HandReleaseEditTests`; `tools/test_leak_check.sh` | The title's type is not compared with the diff, so a releasing type on a docs-only change passes. Nothing runs the workflow file itself on a bad PR. |
 
 ## Use a GitHub noreply address for your commits
 

@@ -82,6 +82,33 @@ class SectionRefTests(unittest.TestCase):
         self.put("plugins/p/skills/core/SKILL.md", "# Core\n\n## Inline rule\n\n## Second rule\n\ntext\n")
         self.assertEqual(self.cite("See `core` § Inline rule, § Second rule."), [])
 
+    def test_a_dangling_reference_in_review_md_is_caught(self):
+        # The review rules at the root are scanned: a § reference there that names no heading is reported.
+        self.put("REVIEW.md", "# Review\n\n## Classes\n\nSee § No such part.\n")
+        bad, _ = self.mod.check(self.root)
+        bad = [b for b in bad if b.startswith("REVIEW.md:")]
+        self.assertEqual(len(bad), 1, bad)
+        self.assertIn("No such part", bad[0])
+
+    def test_a_dangling_reference_in_contributing_md_is_caught(self):
+        self.put("CLAUDE.md", "# C\n\n## Code standards\n")
+        self.put("CONTRIBUTING.md", "# Contributing\n\nSee `CLAUDE.md` § Nowhere.\n")
+        bad, _ = self.mod.check(self.root)
+        bad = [b for b in bad if b.startswith("CONTRIBUTING.md:")]
+        self.assertEqual(len(bad), 1, bad)
+        self.assertIn("Nowhere", bad[0])
+
+    def test_control_a_resolving_reference_in_contributing_md_passes(self):
+        self.put("CLAUDE.md", "# C\n\n## Code standards\n")
+        self.put("CONTRIBUTING.md", "# Contributing\n\nSee `CLAUDE.md` § Code standards.\n")
+        bad, _ = self.mod.check(self.root)
+        self.assertEqual([b for b in bad if b.startswith("CONTRIBUTING.md:")], [])
+
+    def test_control_a_resolving_reference_in_review_md_passes(self):
+        self.put("REVIEW.md", "# Review\n\n## Classes\n\nSee § Classes.\n")
+        bad, _ = self.mod.check(self.root)
+        self.assertEqual([b for b in bad if b.startswith("REVIEW.md:")], [])
+
 
 if __name__ == "__main__":
     unittest.main()
