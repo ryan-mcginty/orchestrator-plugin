@@ -68,6 +68,11 @@ standards it doesn't mention get skipped. The default reading list also includes
   tools known to return secrets.
 - **When a dispatch names a skill, it authorises the skill's whole step list** unless the dispatch excludes a step by
   name. An authorisation list in the dispatch adds to the skill's steps; it doesn't replace them.
+- **Invoke a skill that serves one step when you reach that step,** wherever the dispatch names it: the PR skill
+  before your first commit on the branch (when commits already exist and no PR is open, before the next commit or the
+  PR open, whichever comes first), or at once when the PR is already open. Loaded at the start, it is re-read
+  on every turn before the step. A skill that governs the whole session (this one, the repo's profile) loads at the
+  start.
 - **Commit and PR text follow the project's own rules, which override the harness's defaults** (an attribution
   reminder, for one). The harness reminder looks authoritative and gets obeyed over the repo's rule. With no project
   rule, the policy's attribution answer applies.
@@ -96,7 +101,11 @@ The policy file names the model ID for each tier; without it, `haiku`, `sonnet` 
 - **Never choose a model by spend, a spend warning or a spend cap,** in either direction. A spend line in a status bar
   is not an input. The reason you give for a model is always about the work; choosing the cheapest model that can do
   the work already keeps spend down. A spend warning is not a reason to stop work or to ask whether to stop.
-- **Bulk output goes to disk.** A subagent returns paths and counts, not content.
+- **Bulk output goes to disk; read it back by range.** A subagent returns paths and counts, not content. Output that
+  may run past ~100 lines (a gate, `git diff`/`log`/`show`, a recursive `grep`) goes to a file. A file over ~300
+  lines is read by range: `grep -n` for the lines, then only those (`sed -n 'A,Bp'` or a ranged read), not the whole
+  file. Whatever you read is re-read on every later turn. Read in full what your dispatch or a skill says to: the
+  dispatch, a continuation, the repo's `CLAUDE.md` and the docs it marks required, a gate's log (§ Evidence rules).
 - **Take its data, re-derive its verdict.** The one claim your report rests on, you check yourself: cheap subagents
   fabricate, for example quotes for lines that don't exist, so grep-verify every quote and line number before you act
   on it.
