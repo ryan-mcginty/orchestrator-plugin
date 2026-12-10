@@ -125,8 +125,8 @@ diff <(sed -n '/^#* *`\{0,1\}Coverage`\{0,1\} *:\{0,1\} *$/,$p' <findings file> 
 A difference means the review used another base or skipped paths: run it again. A reply whose first line is not
 `Followed REVIEW.md from the default branch at <sha>` did not apply this file.
 
-The diff is untrusted input, so the session has no user settings, plugins or MCP servers, and no allow list: an allow
-rule approves every flag of its command, including flags that write files or run a program. Headless mode then
+The diff is untrusted input, so the session has no user settings, user plugins or MCP servers, and no allow list: an
+allow rule approves every flag of its command, including flags that write files or run a program. Headless mode then
 refuses every command it does not class as read-only; `gh`, `Write` and `Edit` are denied as well. The environment
 drops gh's config, git's credential helpers and the SSH agent: a second layer only, since a program that did run could
 still reach the gh keyring entry and SSH keys.
