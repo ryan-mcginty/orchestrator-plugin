@@ -278,8 +278,8 @@ orchestrator's window on what a path buys free.
 
 Applies when your dispatch says you are one (a long exploration with your partner at your own pane; your only output
 is a decisions file). After `orch-mark` and before your first question to your partner, Read
-the `orchestrator` skill's `references/brainstorm-seat.md` (§ Departures for the seat, § The decisions file, § The stop
-rule): its departures replace the sections of this skill they name, and the rest of this skill holds.
+the `orchestrator` skill's `references/brainstorm-seat.md` (§ Departures for the seat, § The brainstorm, § The decisions
+file, § The stop rule): its departures replace the sections of this skill they name, and the rest of this skill holds.
 
 ## Pushing back
 
