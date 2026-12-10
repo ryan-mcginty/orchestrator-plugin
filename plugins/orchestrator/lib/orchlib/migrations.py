@@ -63,22 +63,30 @@ def kept(data_dir, ident):
     return bool(data_dir) and os.path.exists(keep_path(data_dir, ident))
 
 
+def pending_found(env, data_dir, managed_path=None):
+    """`(idents, found)`: the migrations that still need an answer, and the one `autocompact_global` read they came
+    from. A caller that needs the file's path takes it from `found` instead of reading again: the file is rewritten
+    while sessions start, so a second read can find it unreadable. `idents` is empty whenever `found` is None."""
+    found = autocompact_global(env)
+    if found is None or found[1] is not False or _overridden(env, managed_path):
+        return [], found
+    return ([] if kept(data_dir, "autocompact-global") else ["autocompact-global"]), found
+
+
 def pending(env, data_dir, managed_path=None):
     """The migrations that still need an answer: the global value is `false`, nothing overrides it and no keep record
     exists. A revert ends it by changing the value, so there is no done-flag."""
-    found = autocompact_global(env)
-    if found is None or found[1] is not False or _overridden(env, managed_path):
-        return []
-    return [] if kept(data_dir, "autocompact-global") else ["autocompact-global"]
+    return pending_found(env, data_dir, managed_path)[0]
 
 
 def notice(env, data_dir, managed_path=None, lead="orchestrator plugin: "):
     """The one-line notice while `autocompact-global` is pending, else None. The wording names the file found, so it
     never claims the setup wrote a value it only offered to write (or one in a file it never touches). `lead` begins
     the line: `orch-boot` passes its `-> `."""
-    if "autocompact-global" not in pending(env, data_dir, managed_path):
+    idents, found = pending_found(env, data_dir, managed_path)
+    if "autocompact-global" not in idents or found is None:
         return None
-    path = autocompact_global(env)[0]
+    path = found[0]
     return ("%sauto-compact is off in your user settings (autoCompactEnabled is set to false in %s); a project's own "
             "settings can still turn it on. The plugin now holds it off only in orchestrator and seat sessions. To "
             "turn it back on for normal sessions, or to keep it off and stop this notice, run %s (step Auto-compact)."

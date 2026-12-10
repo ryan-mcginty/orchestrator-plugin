@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
@@ -169,6 +170,31 @@ class CliOutput(TokenHashCase):
         self.legacy_file()
         self.assertIn("holder: yes", self.cli("get", "--token", RAW).stdout.splitlines())
         self.assertIn("holder: no", self.cli("get", "--token", RAW2).stdout.splitlines())
+
+
+class FindSession(unittest.TestCase):
+    def setUp(self):
+        self.root = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
+        for name in ("a", "b"):
+            folder = os.path.join(self.root, name)
+            os.mkdir(folder)
+            with open(os.path.join(folder, "ORCHESTRATOR"), "w", encoding="utf-8") as fh:
+                fh.write("orch-%s\nstate: online\nsession: S\nepoch: 1\n" % name)
+
+    def test_find_session_ignores_an_address_that_vanishes_after_the_check(self):
+        real_read = address.read
+        calls = []
+
+        def read(folder):
+            calls.append(folder)
+            return None if len(calls) == 1 else real_read(folder)
+
+        with mock.patch.object(address, "read", side_effect=read):
+            matches, skipped = address.find_session(self.root, "S")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(skipped, [])
+        self.assertEqual(matches, [(os.path.join(self.root, "b"), "online", "session")])
 
 
 if __name__ == "__main__":

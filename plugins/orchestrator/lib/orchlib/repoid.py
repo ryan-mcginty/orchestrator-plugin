@@ -229,6 +229,14 @@ def personal_profile_path(env, cwd, remote=None, run=subprocess.run):
     key = repo_key(cwd, remote, run)
     if "ambiguous" in key:
         return None
+    return profile_path_of_key(env, key)
+
+
+def profile_path_of_key(env, key):
+    """The personal profile path for a key `repo_key` already returned. A caller that checked the key passes it here, so
+    the repo is read once: a second read can disagree with the first. Raises ValueError for an ambiguous key."""
+    if "ambiguous" in key:
+        raise ValueError("an ambiguous key has no personal profile path")
     base = os.path.join(config.config_dir(env), _PROFILES_DIR)
     if key["host"] is None:
         return os.path.join(base, "_local", key["path_key"] + ".md")

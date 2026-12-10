@@ -48,7 +48,7 @@ def nonneg_float(text):
 
 
 def main(argv):
-    p = argparse.ArgumentParser(prog="orch-close", description=__doc__.split("\n")[0])
+    p = argparse.ArgumentParser(prog="orch-close", description=(__doc__ or "").split("\n")[0])
     p.add_argument("--dir", required=True, help="the records dir")
     p.add_argument("--token", help="your token (required while the address is online, except for --own)")
     p.add_argument("--continuation", help="the continuation path this session was started from")

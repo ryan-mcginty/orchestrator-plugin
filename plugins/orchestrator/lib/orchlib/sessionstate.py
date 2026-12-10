@@ -270,8 +270,10 @@ def record(data_dir, payload, env, now, ps=default_ps, ppid=None):
         return
     name = payload.get("hook_event_name")
     if name == "SessionStart":
-        event = START_EVENTS.get(payload.get("source"), "start")
-    elif name in HOOK_EVENTS:
+        source = payload.get("source")
+        # a payload's source can be any JSON value, and only a string can key the table
+        event = START_EVENTS.get(source, "start") if isinstance(source, str) else "start"
+    elif isinstance(name, str) and name in HOOK_EVENTS:
         event = HOOK_EVENTS[name]
     else:
         return

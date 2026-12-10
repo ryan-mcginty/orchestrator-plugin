@@ -9,6 +9,10 @@ repo rewritten to example-org/example-repo. Capture, per fixture:
   rules_*.json         gh api --paginate --slurp repos/<o>/<r>/rules/branches/<b>   (a list of pages)
   rate_limit.json      the body GitHub documents for a rate-limited 403 (written by hand, not captured)
 """
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
 import json
 import re
 import os
@@ -24,7 +28,7 @@ CLI = os.path.join(PLUGIN, "bin", "orch-profile-detect")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
-from orchlib import profiledetect, profilelines
+from orchlib import profiledetect, profilelines, repoid
 from gitfix import GitCase, git
 
 FIX = os.path.join(HERE, "fixtures", "gh")
@@ -1152,6 +1156,23 @@ class CliTests(DetectCase):
         self.assertEqual(proc.stdout.strip(), "ambiguous upstream origin")
         self.assertIn("gh repo set-default", proc.stderr)
         self.assertIn("gh-resolved base", proc.stderr)
+
+
+class PersonalPathReadsOnce(DetectCase):
+    def test_personal_path_reads_the_repo_key_once(self):
+        path = self.github_repo("once")
+        usable = repoid.repo_key(path)
+        loader = importlib.machinery.SourceFileLoader("orch_profile_detect_cli", CLI)
+        spec = importlib.util.spec_from_loader("orch_profile_detect_cli", loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        out = io.StringIO()
+        with mock.patch.object(repoid, "repo_key", side_effect=[usable, {"ambiguous": ["a", "b"]}]) as spy, \
+                contextlib.redirect_stdout(out):
+            rc = module.main(["--personal-path", "--cwd", path])
+        self.assertEqual(rc, 0)
+        self.assertEqual(spy.call_count, 1)
+        self.assertEqual(out.getvalue().splitlines()[1], "absent")
 
 
 class EffectiveAndPolicyTests(DetectCase):

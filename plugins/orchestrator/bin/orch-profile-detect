@@ -48,7 +48,7 @@ def main(argv):
             print("ambiguous %s" % " ".join(key["ambiguous"]))
             sys.stderr.write("orch-profile-detect: the remote is ambiguous (%s); %s\n" % (", ".join(key["ambiguous"]), SETTLE))
             return 0
-        path = repoid.personal_profile_path(os.environ, cwd, args.remote)
+        path = repoid.profile_path_of_key(os.environ, key)
         print(path)
         print("exists" if os.path.isfile(path) else "absent")
         return 0

@@ -419,6 +419,9 @@ def find_session(root, session_id):
         except OSError as exc:
             skipped.append((folder, "unreadable (%s)" % (exc.strerror or exc)))
             continue
+        if addr is None:
+            # the file went away after the isfile check: a folder with no address file is nothing, not a skip
+            continue
         for key in ("session", "closed_session", "prev_session"):
             if addr.get(key) == session_id:
                 matches.append((folder, addr["state"] or "unknown", key))
