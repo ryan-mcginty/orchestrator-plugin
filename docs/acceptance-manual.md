@@ -16,11 +16,14 @@ Use a clean machine or a fresh `CLAUDE_CONFIG_DIR`. Never test against a config 
 - [ ] From the cache, `orch-nx-lane busy` and `orch-reseat --help` run as bare commands in a Bash tool call.
 - [ ] Installing wrote only Claude Code's own plugin records (the enabled plugin and the marketplace entry in `settings.json`) and edited no other config file. Diff `settings.json` before and after: any other change is a defect.
 
-## 2. The warning is on after a plain enable
+## 2. The warning is on for marked sessions after a plain enable
 
-- [ ] With no other option set, start a marked session (`orch-mark`, or an orchestrator or seat session), or set
-      `seam_all_sessions` to true: an unmarked session shows no notice otherwise (README, options table). Work until
-      it passes the soft tier, or lower `seam_soft` with `/plugin configure` and make one tool call. The `[context-seam]` notice appears once.
+The notice shows only in a marked session (an orchestrator or seat session, or one where you ran `orch-mark`) unless
+`seam_all_sessions` is true. Run every check in this section in such a session, or set that option first: in an
+unmarked session no notice appears, so the "no notice" check below would pass for the wrong reason.
+
+- [ ] With no other option set, start a session and work until it passes the soft tier, or lower `seam_soft` with
+      `/plugin configure` and make one tool call. The `[context-seam]` notice appears once.
 - [ ] Set `seam_warn_enabled` to false: the next session prints no notice.
 - [ ] If you use a 200k-window model, lower `seam_soft` and `seam_hard` as the README says, and confirm the notice
       arrives before the window fills.
