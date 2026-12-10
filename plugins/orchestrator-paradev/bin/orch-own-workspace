@@ -78,7 +78,7 @@ def nonneg_float(text):
 
 
 def main(argv):
-    p = argparse.ArgumentParser(prog="orch-own-workspace", description=__doc__.split("\n")[0])
+    p = argparse.ArgumentParser(prog="orch-own-workspace", description=(__doc__ or "").split("\n")[0])
     p.add_argument("--dir", required=True, help="the records dir")
     p.add_argument("--continuation", help="the continuation path this session was started from; omit it on a first boot, "
                                            "when no continuation exists yet")

@@ -46,7 +46,7 @@ def mark(args):
 
 
 def main(argv):
-    p = argparse.ArgumentParser(prog="orch-workspace-mark", description=__doc__.split("\n")[0])
+    p = argparse.ArgumentParser(prog="orch-workspace-mark", description=(__doc__ or "").split("\n")[0])
     p.add_argument("--dir", required=True, help="the records dir")
     p.add_argument("--token", required=True, help="your token (it must hold the address)")
     p.add_argument("--workspace", help="this orchestrator's workspace id (default: $SUPERSET_WORKSPACE_ID)")

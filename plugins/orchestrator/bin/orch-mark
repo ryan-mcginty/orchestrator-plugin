@@ -22,7 +22,7 @@ from orchlib import activation, pointer, sessionstate
 
 
 def main(argv):
-    p = argparse.ArgumentParser(prog="orch-mark", description=__doc__.split("\n\n")[0])
+    p = argparse.ArgumentParser(prog="orch-mark", description=(__doc__ or "").split("\n\n")[0])
     what = p.add_mutually_exclusive_group()
     what.add_argument("--remove", action="store_true", help="remove the mark")
     what.add_argument("--status", action="store_true", help="say whether the session is marked or watched")

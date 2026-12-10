@@ -37,7 +37,7 @@ from orchlib import prwatch, prwatchstate, repoid
 from orchlib.prwatchcycle import clock, cycle, hook
 
 def build_parser():
-    p = argparse.ArgumentParser(prog="orch-pr-watch", description=__doc__.split("\n\n")[0])
+    p = argparse.ArgumentParser(prog="orch-pr-watch", description=(__doc__ or "").split("\n\n")[0])
     p.add_argument("number", type=int)
     p.add_argument("--head", required=True, help="the head you judged (7 to 40 hex characters)")
     p.add_argument("--repo")

@@ -30,7 +30,7 @@ class OneLineParser(argparse.ArgumentParser):
 
 
 def main(argv):
-    p = OneLineParser(prog="orch-migrate", description=__doc__.split("\n\n")[0])
+    p = OneLineParser(prog="orch-migrate", description=(__doc__ or "").split("\n\n")[0])
     p.add_argument("verb", choices=("list", "keep", "unkeep"))
     p.add_argument("ident", nargs="?", help="the migration: %s" % ", ".join(migrations.IDENTS))
     p.add_argument("--data-dir", help="the plugin data dir")
