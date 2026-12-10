@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.0.10 (2026-12-10)
+
+### Fixes
+
+- read forge text into variables and review others' PRs at the base ([3eb4762](https://github.com/ryan-mcginty/orchestrator-plugin/commit/3eb4762417fc530d543d2951a6670a23c048f903))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.0.9...v3.0.10
+
 ## 3.0.9 (2026-12-10)
 
 ### Fixes
