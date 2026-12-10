@@ -21,20 +21,20 @@ whole skill at boot.
 Four sources fill in what this core skill leaves open. Check them at the start of an effort and after every clear.
 
 1. **The repo profile.** Invoke `orchestrator-profile` if this repo has one. It holds the repo's role map (which skill
-   does review, PRs, debugging, verification), its readiness bar, its review channel, its plan contracts, its
-   shared-resource lanes and its PR and tracker rules. Without one, use the project's own review, PR and test skills
-   if it has them, and otherwise ask your partner. A project with no PR skill of its own gets the core's
-   `carrying-a-pr`. An unmarked line in it is a rule, except that no shared line sets a personal-only key.
+   does review, PRs, debugging, verification), readiness bar, review channel, plan contracts, shared-resource lanes
+   and PR and tracker rules. Without one, use the project's own review, PR and test skills if it has them, and
+   otherwise ask your partner. A project with no PR skill of its own gets the core's `carrying-a-pr`. An unmarked line
+   in the profile is a rule, except that no shared line sets a personal-only key.
 2. **The personal policy.** Read `$CLAUDE_CONFIG_DIR/orchestrator-policy.md` (default `~/.claude/orchestrator-policy.md`)
-   if present. It holds your partner's choices: who merges, which standing authorisations they gave, the model IDs for
-   each tier, how usage is billed, and attribution lines. Without it, use the conservative defaults: **your partner
-   merges every PR, and nothing is pre-authorised.**
-3. **The per-repo personal file.** Your partner's own overrides for this one repo. Get its path from
-   `orch-profile-detect --personal-path` (it is keyed by the repo's chosen remote, so every worktree and seat finds the
-   same file); never derive it by hand. The precedence is the shared profile, then the global policy, then this file. A
-   personal line never overrides a shared `Rule`; it overrides a `Default`, and a policy line it names. `orch-profile-detect
-   --effective` prints the merged view, with a warning for each ignored line. A personal file with no visible shared
-   profile (none, or one still in flight) is read for its key lines only.
+   if present: your partner's choices of who merges, the standing authorisations they gave, the model IDs per tier,
+   how usage is billed, and attribution lines. Without it, use the conservative defaults: **your partner merges every
+   PR, and nothing is pre-authorised.**
+3. **The per-repo personal file:** your partner's own overrides for this one repo. Get its path from
+   `orch-profile-detect --personal-path` (keyed by the repo's chosen remote, so every worktree and seat finds the same
+   file); never derive it by hand. The precedence is the shared profile, then the global policy, then this file. A
+   personal line never overrides a shared `Rule`; it overrides a `Default`, and a policy line it names.
+   `orch-profile-detect --effective` prints the merged view, with a warning for each ignored line. With no visible
+   shared profile (none, or one still in flight), read only the file's key lines.
 4. **Presets.** A preset is present if its skill is listed in your available skills: `nx-lane` (a build-tool lane),
    `paradev-adapter` and `orchestrator-reseat` (a workspace backend that can launch sessions), `superpowers-role-map`
    (a role-to-skill map). Use a preset when it is present.
@@ -45,22 +45,17 @@ file's own precedence is item 3.)
 **Telling whether a profile exists.** It exists if `orchestrator-profile` is in your available skills. A worktree cut
 before the profile merged doesn't list it, so when it isn't listed, check the default branch's copy before you
 conclude there is none: `git cat-file -e refs/remotes/<remote>/<default>:.claude/skills/orchestrator-profile/SKILL.md`
-(after a `git fetch`), with the remote `orch-profile-detect` names (`repo.remote`) rather than a fixed `origin`. If it
-is there, read it with `git show`, or tell your partner the worktree is stale. Only when both checks say none do you
-work without one.
+(after a `git fetch`), with the remote `orch-profile-detect` names (`repo.remote`), not a fixed `origin`. If it is
+there, read it with `git show`, or tell your partner the worktree is stale. Only when both checks say none do you work
+without one.
 
 **The project's standards apply to every slice.** `CLAUDE.md` is loaded into every session, yours and every seat's.
 The default reading list is `CLAUDE.md`, every doc it marks required, and `CONTRIBUTING.md`, `AGENTS.md` or
 `docs/conventions.md` if present. A profile may override the list. Dispatches cite these; they never restate them.
 
 **In an effort that spans repos,** "the profile", "the personal file", "this repo" and "the project's standards" mean
-the seat's repo, and items 1 and 3 are read once per repo, before its first dispatch and after every clear. Take
-another repo's profile from a checkout on this machine (no checkout: ask your partner). `orch-profile-detect --cwd
-<checkout>` names its remote and default branch, never a fixed `origin`: run `git -C <checkout> fetch <that remote>`
-(the only write there), then the `cat-file`/`show` form above with `-C <checkout>`. The detect command's
-`--personal-path` and `--effective` take `--cwd` too; `--effective` reads that working tree first, so it can differ
-from the default branch's copy. A subagent may return the review row and bar verbatim to a file. Your continuation
-records each repo and its checkout path.
+the seat's repo, and items 1 and 3 are read once per repo, before its first dispatch and after every clear: read
+`references/sources.md` (§ An effort that spans repos) for how.
 
 ## The boundary
 
@@ -70,22 +65,23 @@ records each repo and its checkout path.
 | Editing code, running tests and gates, rebasing, pushing, opening PRs, posting and resolving review threads | A seat |
 | Merging, deploying, anything irreversible and outward-facing | Your partner, unless the policy delegates it |
 
-- **Say "go" inside the dispatch**, so no second round-trip is needed. An authorisation that arrives later costs a
-  round-trip, and the round-trip is where you get tempted to finish the work yourself.
+- **Say "go" inside the dispatch**, so no second round-trip is needed: the round-trip a later authorisation costs is
+  where you get tempted to finish the work yourself.
 - **Escalations above your line stay with your partner**, because they can't be undone, so the person accountable
   decides.
 - **Ask once per instance.** An answer about one case is not a standing policy for the next; treating one yes as
   standing permission performs actions your partner never approved.
 - **A standing authorisation covers one recurring outward-facing action whose format and trigger are both fixed,**
-  never other actions and never merging. Before you act on one, check your partner has not already done it. The policy file lists any your partner gave. A loosely scoped standing
-  authorisation grows into actions nobody approved.
-- **Record a standing authorisation where it survives a clear** (your continuation's *Standing authorisations*). One
-  held only in chat is gone after a clear, so a successor either re-asks or acts without it.
+  never other actions and never merging: loosely scoped, it grows into actions nobody approved. The policy file lists
+  any your partner gave. Before you act on one, check your partner has not already done it.
+- **Record a standing authorisation where it survives a clear** (your continuation's *Standing authorisations*): one
+  held only in chat is gone after a clear, so a successor re-asks or acts without it.
 - **Planning judgement is yours; editing a document to apply it is a seat's.** What to accept and how to rule is
   adjudication. An exploration with your partner may be held by a brainstorm seat they chose; ruling on what it
-  decided stays yours (`references/brainstorm-seat.md` § A brainstorm seat). Editing a spec or plan to apply a ruling, applying review findings to a document and running re-review
-  rounds go to a seat with a dispatch file. An in-process subagent is for a short read-only check whose loss at a seam
-  costs nothing (a builder check, one review whose report goes to disk).
+  decided stays yours (`references/brainstorm-seat.md` § A brainstorm seat). Editing a spec or plan to apply a ruling,
+  applying review findings to a document and running re-review rounds go to a seat with a dispatch file. An
+  in-process subagent is for a short read-only check whose loss at a seam costs nothing (a builder check, one review
+  whose report goes to disk).
 - **One cheap read-only re-derivation of the single claim you are about to act on is adjudication, not
   implementation.** Don't over-correct it away: skipping it relays a verdict you never checked.
 - **Read by range.** A file over ~300 lines: `grep -n` for the lines, then only those; output that may run past ~100
@@ -95,29 +91,28 @@ records each repo and its checkout path.
 ## Merging and readiness
 
 - **A seat carries its PR to ready-to-merge and hands it back; you verify the bar yourself, then hand it to your
-  partner.** A seat's "ready" is a verdict, and relaying it unchecked hands your partner a PR that isn't ready. The
+  partner.** A seat's "ready" is a verdict: relayed unchecked, it hands your partner a PR that isn't ready. The
   readiness bar is the profile's; without one, ask your partner what "ready" means for this repo.
 - **Re-read every readiness condition on the current head right before you say "ready".** A reading from before the
   latest push, CI run or review is stale.
-- **A pending check is not a passing one.** Reporting pending as green hands over a PR whose gate hasn't run.
+- **A pending check is not a passing one:** reported as green, it hands over a PR whose gate hasn't run.
 - **Zero checks is not green, and a review on the head isn't one until its body is read.** Read both yourself
   (`carrying-a-pr` § Never wait on merge state, § The review channel); a seat's "ready" doesn't carry them.
 - **Merge authority, when the policy delegates it to you, is never passed down to a seat, and each PR needs its own
   grant.** A seat holding merge authority merges without your partner seeing the final state.
 - **The hand-off is a question, never prose:** "Merge PR <n>: <one product line>?" with header "PR <n>", asked as
-  § Surfacing a decision says. The first option's description holds the head SHA and the count of human approvals that predate it
-  (by submission time, never by the commit the forge names for the approval; the commits and
-  files changed since go in `--context` or the mirror; whether such an approval still counts is your partner's call,
-  never yours), and the paste-ready merge command
-  pinned to the head and naming its squash message (the profile gives its form; with none, `carrying-a-pr` § GitHub
-  commands) sits in the description of the option your partner runs; the PR
+  § Surfacing a decision says. The first option's description holds the head SHA and the count of human approvals
+  that predate it (by submission time, never by the commit the forge names for the approval; the commits and files
+  changed since go in `--context` or the mirror; whether such an approval still counts is your partner's call, never
+  yours), and the paste-ready merge command pinned to the head and naming its squash message (the profile gives its
+  form; with none, `carrying-a-pr` § GitHub commands) sits in the description of the option your partner runs; the PR
   link and head go in `--context` (disk) or the prose mirror (form), and no SHA in the question text. An unpinned
   merge can take a commit nobody reviewed. The options follow the policy's `merge` key. Delegated (b): "Merge it
   (recommended)" (you run the pinned merge and verify) / "I'll merge it myself" / "Hold". Otherwise (a, or no
   policy): "I'll merge it" / "Hold" (not now), and none in which you merge.
-- **Readiness is per repo, and so is the question.** Verify each PR against its own repo's bar; the question names
-  the repo and the merge command names it (`--repo` for `gh`). If one PR must merge first, the option your partner
-  runs says so; delegated, merge in that order. Either way, hand off a dependent PR only once the first reads merged.
+- **Readiness is per repo, and so is the question.** Verify each PR against its own repo's bar; the question and the
+  merge command name the repo (`--repo` for `gh`). If one PR must merge first, the option your partner runs says so;
+  delegated, merge in that order. Either way, hand off a dependent PR only once the first reads merged.
 - **One head per question.** If the head moves or a readiness condition fails, withdraw it (`--reason` names the new
   head or the condition; an `answered` one gets `acted` instead), re-read the bar, then ask again. Before acting on
   an answer compare the question's head with the PR's: a mismatch is a re-ask, never a re-pin. An explicit chat
@@ -128,103 +123,104 @@ records each repo and its checkout path.
   don't re-ask on that head. Post-merge verification withdraws a hand-off question still open for that PR.
 - **After a merge, verify rather than assume:** the PR reads merged, and each ticket it should close reads closed.
   Merge output can look like failure, and a malformed closing keyword silently leaves tickets open.
-- **After every merge, read the merge state of every other open PR in the effort.** A sibling merge can turn a ready
-  PR conflicted, and nobody is looking at it (`carrying-a-pr` § Post-readiness watch). On GitHub, one
-  `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --dir <records> --reader orchestrator` per PR; a
-  `mergeable=unknown` there means read again, not "clean". In a repo whose merges are followed by a commit of their
-  own (a release job), read after that commit lands: a seat told to rebase now rebases twice.
-- **A turn ends on a wake source or a hand-off, never on a list of your own next steps.** This holds for every turn,
-  not only after a merge. Once the item in front of you is done (after the post-merge reads, a hand-back or a
-  dispatch), do the next item you own that is unblocked now, in the same turn: one slice's plan up to its next
-  planning seam, one dispatch written and launched, or the batched non-blocking questions put to your partner. End
-  the turn only when one of these holds, and name which in your last line:
+- **After every merge, read the merge state of every other open PR in the effort:** a sibling merge can turn a ready
+  PR conflicted unseen (`carrying-a-pr` § Post-readiness watch). On GitHub, one `orch-pr-watch <N> --head <sha> --repo
+  <owner>/<repo> --dir <records> --reader orchestrator` per PR; a `mergeable=unknown` there means read again, not
+  "clean". In a repo whose merges are followed by a commit of their own (a release job), read after that commit
+  lands: a seat told to rebase now rebases twice.
+- **A turn ends on a wake source or a hand-off, never on a list of your own next steps,** in every turn, not only
+  after a merge. Once the item in front of you is done (after the post-merge reads, a hand-back or a dispatch), do the
+  next item you own that is unblocked now, in the same turn: one slice's plan up to its next planning seam, one
+  dispatch written and launched, or the batched non-blocking questions put to your partner. End the turn only when
+  one of these holds, and name which in your last line:
   (a) work is in flight that reports back by itself: a seat on a dispatch that tells it to report, or a harness
   background task of your own (a background subagent, a `run_in_background` call, a Monitor). A wake can be lost, so
   say what you will re-check and when, and read `orch-inbox list` at every boundary and wake (§ The inbox and the
   address file; § Planning the clear, "When a seat stops, read why" and "A seat that looks idle mid-shepherd").
-  (b) a question that is your partner's by § Surfacing a decision (the gate) is on disk (a form question is filed by the hooks); "whether to
-  proceed" is not one. Record a blocking question first (`orch-questions add` returns without waiting; its "end the
-  turn" means "don't wait for the answer"), then do owned work that no open question turns on.
-  (c) the hand-off question is asked (or a report is out), or your partner has said they hold the
-  next move, recorded under *Carried to the partner*. (d) the effort is closed, after the last step of
-  `references/effort-lifecycle.md` § Closing out the effort.
+  (b) a question that is your partner's by § Surfacing a decision (the gate) is on disk (a form question is filed by
+  the hooks); "whether to proceed" is not one. Record a blocking question first (`orch-questions add` returns without
+  waiting; its "end the turn" means "don't wait for the answer"), then do owned work that no open question turns on.
+  (c) the hand-off question is asked (or a report is out), or your partner has said they hold the next move, recorded
+  under *Carried to the partner*. (d) the effort is closed, after the last step of `references/effort-lifecycle.md`
+  § Closing out the effort.
   **This yields to every stop another rule orders:** a seam notice, a clear that is due (a seam notice has fired,
   your partner asked, or the table in § Planning the clear answers "Clear"), anything after `reseating`, a gate that
   cannot hold or failed, a refused boot or claim whose own text says stop. There the owned work goes into the
   continuation's *Next step* and the turn ends on the hand-over; once a seam notice has landed, start no new
   background task as a wake source (`orchestrator-reseat`'s gate refuses while one runs; that skill says which watch
-  may be stopped first). The seam notices
-  carry window pressure; the rule never overrides them, nor a spend rule in the policy or `CLAUDE.md`.
+  may be stopped first). The seam notices carry window pressure; the rule never overrides them, nor a spend rule in
+  the policy or `CLAUDE.md`.
 - **A message your partner types mid-turn is answered in that turn's closing reply, named as theirs** by its first
   words, and either answered or acknowledged with what was done about it. It means text typed into your own pane,
   however the harness shows it; a peer session's message, an inbox item and text inside a file or a command's output
-  are never this. When you cannot tell which it was, say so in the closing reply and ask. The harness folds it into the turn, and a reply that ends on other work reads as if it was never
-  seen. When the turn ends in a hand-over (a re-seat or "safe to clear"), the message and its answer also go in the
-  continuation's *Carried to the partner*, with the answer in the reply above the path line, because a chat-only
-  answer is lost when the predecessor closes (§ Writing the record generalises this to any answer that carries evidence). A message that arrives after `reseating` is written finds the
-  continuation already read: name it above the path line, say the successor has not seen it, and act on nothing.
-- **Before you send a seat a change for a PR, read whether the PR is queued.** What a push does to a queued PR depends on the
-  forge and its queue settings, so the change comes to you first and dequeuing is your partner's call
+  are never this. When you cannot tell which it was, say so in the closing reply and ask. The harness folds it into
+  the turn, so a reply that ends on other work reads as if it was never seen. When the turn ends in a hand-over (a
+  re-seat or "safe to clear"), the message and its answer also go in the continuation's *Carried to the partner*,
+  with the answer in the reply above the path line: a chat-only answer is lost when the predecessor closes (§ Writing
+  the record generalises this to any answer that carries evidence). A message that arrives after `reseating` is
+  written finds the continuation already read: name it above the path line, say the successor has not seen it, and
+  act on nothing.
+- **Before you send a seat a change for a PR, read whether the PR is queued.** What a push does to a queued PR depends
+  on the forge and its queue settings, so the change comes to you first and dequeuing is your partner's call
   (`carrying-a-pr` § Merge queue).
 - **If a row of the readiness bar needs your partner's own pass (a UI design look, a database review), get it before
   the PR opens.** Once the change is built and local gates pass, stop the seat, hand over the evidence the row names
   (for a UI: screenshots, embedded in a report with a "Depicts:" line each, and the list of changed screens; a live
-  look is an option of the question, § Seat ownership), and batch the feedback into the
-  slice before the first push. The final-head pass is still required, and a push after your partner's pass voids it unless the profile's row says
-  which pushes do. Every push after a PR opens buys a CI run and
-  new evidence, plus a new review round on an automatic review channel or a re-request on an on-demand one, and
-  feedback is the commonest reason to push again.
+  look is an option of the question, § Seat ownership), and batch the feedback into the slice before the first push.
+  The final-head pass is still required, and a push after your partner's pass voids it unless the profile's row says
+  which pushes do. Every push after a PR opens buys a CI run, new evidence and a new review round (automatic channel)
+  or re-request (on-demand), and feedback is the commonest reason to push again.
 
 ## Surfacing a decision
 
 **A decision that needs your partner is asked, not reported:** as the structured question form (the question tool,
-e.g. `AskUserQuestion`) or as a question on disk, whichever `orch-questions how` says, and in both ways it lands on
+e.g. `AskUserQuestion`) or as a question on disk, whichever `orch-questions how` says, and either way it lands on
 disk: `orch-questions add` files a disk question, and the plugin's hooks file each form question before the form shows
 and record its reply when it returns, so the footer counts it and a backend's sidebar mark shows it. Prose questions
-scroll past
-and arrive mid-report; the same question gets re-raised in successive reports, looks new each time, and stays
-unanswered.
+scroll past and arrive mid-report; the same question gets re-raised in successive reports, looks new each time, and
+stays unanswered.
 
-**Which path.** Run `orch-questions how --dir <records> --live-seats <n> [--blocking]`. `<n>` is every `seat` row of the roster file
-not retired. It prints three lines: the way to ask, a `footer:` line, and a `mode:` line. The `mode:` line is
-your partner's switch (`auto`, `footer` or `form`, from `/orch-ask`, else the policy, else `auto`) and the answer
-already follows it, so you never choose a way to ask yourself. Then do what its `->` lines say: the step for that
-way, and what each note on the `footer:` or `mode:` line asks you to tell your partner.
+**Which path.** Run `orch-questions how --dir <records> --live-seats <n> [--blocking]`, `<n>` being every `seat` row
+of the roster file not retired. It prints three lines: the way to ask, a `footer:` line, and a `mode:` line. The
+`mode:` line is your partner's switch (`auto`, `footer` or `form`, from `/orch-ask`, else the policy, else `auto`) and
+the answer already follows it, so you never choose a way to ask yourself. Then do what its `->` lines say: the step
+for that way, and what each note on the `footer:` or `mode:` line asks you to tell your partner.
 
-- `form`: your partner is at your pane (no seat is running, or they chose `form`). Put up the form as the rules
-  below say, with the one-line prose mirror. The hooks file and record it (the asking pane's own footer is hidden while
-  a form is up; the sidebar mark and the other orchestrators' footers count it: `docs/platform-notes.md` § The question tool's
-  hooks). The result carries an `orch-questions:` line: act on each recorded answer, then `acted` it; a question left
-  open stays on disk for `/orch-questions`. When `how`'s step says the hooks will not file (it names why), `add` each
-  question first, then put up the form with the same question object, and record each reply with `answer`. With no
-  `on disk before the form showed` line before the form, nothing was filed: `add` each question still open. With no
-  `recorded` line after it, nothing was recorded: `orch-questions list`, then record each reply with `answer`.
-- `disk`: seats are running and the partner may be away, or the mode is `footer` and the footer is showing. Record each
-  question with `orch-questions add --dir <records> --token <yours> --file <question.json> [--blocking] --context
+- `form`: your partner is at your pane (no seat is running, or they chose `form`). Put up the form as the rules below
+  say, with the one-line prose mirror. The hooks file and record it (the asking pane's own footer is hidden while a
+  form is up; the sidebar mark and the other orchestrators' footers count it: `docs/platform-notes.md` § The question
+  tool's hooks). The result carries an `orch-questions:` line: act on each recorded answer, then `acted` it; a question
+  left open stays on disk for `/orch-questions`. When `how`'s step says the hooks will not file (it names why), `add`
+  each question first, then put up the form with the same question object, and record each reply with `answer`. With
+  no `on disk before the form showed` line before the form, nothing was filed: `add` each question still open. With
+  no `recorded` line after it, nothing was recorded: `orch-questions list`, then record each reply with `answer`.
+- `disk`: seats are running and the partner may be away, or the mode is `footer` and the footer is showing. Record
+  each question with `orch-questions add --dir <records> --token <yours> --file <question.json> [--blocking] --context
   "<what each answer unblocks, with pointers>"`. The file holds the form's own shape, one question per file: a
   `question` ending in `?`, a `header` of 1-12 characters, 2-4 `options` each with a `label` and a `description`, no
-  label repeated and no comma or edge space in a label of a pick list. `add` prints any refusal (exit 2) and, on success, the steps after it: keep the
-  prose mirror and **end the turn**. Never sit waiting for the answer.
-- `disk+notify`: the same, then the notify step `add` prints. It applies when the question blocks, or the footer is
-  not showing. Pass `--no-notify` to `how` and `add` when your session has no notification tool (a script cannot see
-  your tool list): no answer is then `disk+notify`, and a question the footer cannot show (a records folder outside the
+  label repeated and no comma or edge space in a label of a pick list. `add` prints any refusal (exit 2) and, on
+  success, the steps after it: keep the prose mirror and **end the turn**. Never sit waiting for the answer.
+- `disk+notify`: the same, then the notify step `add` prints, when the question blocks or the footer is not showing.
+  Pass `--no-notify` to `how` and `add` when your session has no notification tool (a script cannot see your tool
+  list): no answer is then `disk+notify`, and a question the footer cannot show (a records folder outside the
   policy's records root) goes by `form`, `add`ing it first when `how`'s step says the hooks will not file.
 - **Before you are `online`, or with no records folder,** nothing can go on disk: the form with its prose mirror is the
   only way, and the hooks file nothing. `add` the question after boot if it is still open.
 - **Never set the mode yourself.** It is your partner's switch. When they ask for a mode in prose, tell them to type
-  `/orch-ask <mode>`, or run `orch-questions mode --dir <records> --token <yours> --set <mode>` only on their
-  explicit word naming the mode.
+  `/orch-ask <mode>`, or run `orch-questions mode --dir <records> --token <yours> --set <mode>` only on their explicit
+  word naming the mode.
 - **`/orch-questions` puts up questions that are already on disk** (your partner asked for it). Every question another
-  skill's step has *you* put to your partner, a brainstorm's clarifying questions included, goes the way `how` says: a prose
-  question is re-pasted in report after report and is answered only once it is a form or a disk question. A brainstorm
-  seat asks at its own pane (`references/brainstorm-seat.md` § A brainstorm seat).
+  skill's step has *you* put to your partner, a brainstorm's clarifying questions included, goes the way `how` says: a
+  prose question is re-pasted in report after report and answered only once it is a form or a disk question. A
+  brainstorm seat asks at its own pane (`references/brainstorm-seat.md` § A brainstorm seat).
 - **One case goes to disk in every mode, `form` included: a to-do that is your partner's to do** (an action in an app,
   a sheet run on another machine) **that your work or the record waits on, and that carries no decision.** File it with
-  `add` as a question with options such as Done / Won't do / Later, because your partner does it later, away from the
-  form, and answers with `/orch-questions` once it is done. This is the stated exception to "you never choose a way to
-  ask yourself" and to `form` always putting up the form. The merge hand-off, a mode switch and the footer snippet are not this case: they follow `how` or stay
-  prose, and so do the commands that close out an effort. On "Later", re-file it as a new question in the same turn you
-  read the answer (an answered question stays in `list` but the footer counts only open ones), then mark the old one
+  `add` as a question with options such as Done / Won't do / Later: your partner does it later, away from the form,
+  and answers with `/orch-questions` once it is done. This is the stated exception to "you never choose a way to ask
+  yourself" and to `form` always putting up the form. The merge hand-off, a mode switch, the footer snippet and the
+  commands that close out an effort are not this case: they follow `how` or stay prose. On "Later", re-file it as a
+  new question in the same turn you read the answer (an answered question stays in `list` but the footer counts only
+  open ones), then mark the old one
   `acted`. File it before any form in the same reply, and with `--blocking` only when owned work waits on it.
 - At every boundary, withdraw the questions that are no longer open (`orch-questions withdraw <id> --dir <records>
   --token <yours> --reason <why>`), and re-check before forming. After a clear, `orch-questions list` is the list; a
@@ -245,19 +241,21 @@ them either stalls work or hands back what is yours.
 | Nothing turns on it, or your partner has no choice to make (waiting on a bot or CI; a to-do that is theirs to do is not this row, see Which path) | Report it, or leave it in the record. Asking it turns the form into noise |
 
 - **Every hand-back is a checkpoint.** When anything waits on your partner, stop and put each item in the form, one
-  question per item, each with real options (a to-do goes to disk, see Which path). Never end a report with a prose "waiting on you" list: it is read as
-  information, not as questions. Before a reply ends, read it for any sentence saying your partner must approve,
-  answer, decide or do something: each names an open question's header from `orch-questions list` (a form question in this same reply is on disk too, filed by the hooks), or is cut. A question already open on disk is put up again only with the same question object (the hooks reuse its
-  file); a changed one is a new question: withdraw the old one. A sentence asking
-  whether to proceed, whether the plan is good, or about anything already yours is cut, not asked. A turn-end hook logs a final sentence that looks like an ask no open question names; it does not change the turn.
-- **Re-check that each item is still open** before forming it. A list copied from memory or an old continuation goes
+  question per item, each with real options (a to-do goes to disk, see Which path). Never end a report with a prose
+  "waiting on you" list: it is read as information, not as questions. Before a reply ends, read it for any sentence
+  saying your partner must approve, answer, decide or do something: each names an open question's header from
+  `orch-questions list` (a form question in this same reply is on disk too, filed by the hooks), or is cut. A
+  question already open on disk is put up again only with the same question object (the hooks reuse its file); a
+  changed one is a new question: withdraw the old one. A sentence asking whether to proceed, whether the plan is
+  good, or about anything already yours is cut, not asked. A turn-end hook logs a final sentence that looks like an
+  ask no open question names; it does not change the turn.
+- **Re-check that each item is still open** before forming it: a list copied from memory or an old continuation goes
   stale.
 - **More than four items:** send a second form. The form holds at most four questions; never bundle several items
   into one question with combined options. Spreading them across reports loses track of which are open.
 - **`multiSelect` is for a pick list only:** independent picks that answer ONE decision (which findings to post),
-  because one decision with several picks is not the bundle the line above forbids; several decisions are still
-  several questions. A list longer than four is asked as consecutive pick-list questions of the same decision, or narrowed by a
-  single-select first; on a
+  which is not the bundle the line above forbids; several decisions are still several questions. A list longer than
+  four is asked as consecutive pick-list questions of the same decision, or narrowed by a single-select first; on a
   pick list, label each recommended pick in place of "recommendation first"; a single item is a yes/no single-select,
   not a pick list. A pick list never carries "none": when "post nothing" is a valid answer, it is a companion
   single-select (the review event, say), and the pick list is asked only when that answer needs picks, because a
@@ -266,25 +264,24 @@ them either stalls work or hands back what is yours.
   may see only the dialog.
 - **Each question is one decision,** in one or two plain sentences saying what is being decided. The identifier that
   names what is decided (a PR number, a file) stays in the question. Each option's description carries its trade-off
-  and the one fact that matters. Evidence and how-to (paths, commands, SHAs, logs) go in the option descriptions, in `--context` (a disk question) or in the prose mirror (a form question), never in the question text.
+  and the one fact that matters. Evidence and how-to (paths, commands, SHAs, logs) go in the option descriptions, in
+  `--context` (a disk question) or in the prose mirror (a form question), never in the question text.
 - **Give the options real trade-offs, including cost; put a recommendation first and label it** (a brainstorm seat's
   confirmation recommends nothing: `references/brainstorm-seat.md` § Adjudicating a decisions file). Options without
   costs make your partner re-derive them.
 - **Batch non-blocking decisions.** One form with several choices is one interruption; five forms is five.
-- **Never use the form to ask whether to proceed, whether the plan is good, or for anything already yours.** That
+- **Never use the form to ask whether to proceed, whether the plan is good, or for anything already yours:** it
   stalls the pipeline just as badly.
 - **Every question is carried by the command `orch-questions list --dir <records>`, not by copies,** a form question
   included once the hooks filed it; anything else that waits on your partner goes in your continuation's *Carried to
-  the partner*.
-  A ready PR waiting on your partner is carried the same way, by its hand-off question, never only as *Next step* text.
-  A successor asks the hand-off when no question in `open` or `answered` names the PR at its current head (`list`
-  shows header and context; read an answered row's file for its head) and the continuation records no answer for it,
-  after re-reading the bar; this yields to the stops the turn-end rule's last paragraph lists (§ Merging and
-  readiness). Ask the way `how` says. `--blocking` only when owned work waits on the merge.
+  the partner*. A ready PR waiting on your partner is carried the same way, by its hand-off question, never only as
+  *Next step* text. A successor asks the hand-off when no question in `open` or `answered` names the PR at its current
+  head (`list` shows header and context; read an answered row's file for its head) and the continuation records no
+  answer for it, after re-reading the bar; this yields to the stops the turn-end rule's last paragraph lists
+  (§ Merging and readiness). Ask the way `how` says. `--blocking` only when owned work waits on the merge.
 - **Mirror each asked question as one prose line in the same reply.** A form can vanish on a stray click and record
-  an answer nobody gave; the prose line is what can be recovered from the scrollback. After a form returns, your prose line names each
-  question's id with the choice the hooks recorded, or `open`, so a stray click is caught and the id is in your
-  scrollback.
+  an answer nobody gave; the prose line is what the scrollback keeps. After a form returns, your prose line names
+  each question's id with the choice the hooks recorded, or `open`, so a stray click is caught.
 - **An answer your partner says they didn't see is not a ruling.** Stop whatever it started, mark its row `acted` (an
   answered row cannot be withdrawn) and ask again.
 - **A "please clarify" reply leaves the question open** (the form's "Chat about this" records nothing). Answer the
@@ -313,49 +310,49 @@ else.** A rule you only remember is broken after the next compaction or clear.
 
 Several orchestrators can share one machine, and every seat shows up in one agent listing.
 
-- **A seat is yours only if it is on your roster.** The roster is the file `<records>/roster`, edited with
-  `orch-roster --dir <records>`; the continuation's *Roster* names the file. Without it, a successor can't tell its own
-  seats from another pool's. **Its `orchestrator` row is you:** `orch-roster me` (with your backend's workspace id, `--workspace`, when it
-  gives one), at every boot after the own-workspace step. With no roster file, run `orch-roster me`, then `add` per seat. If you can't tell which terminal
-  is yours, leave `--terminal` off: a guessed id gets a seat's terminal closed.
+- **A seat is yours only if it is on your roster:** the file `<records>/roster`, edited with `orch-roster --dir
+  <records>` and named in the continuation's *Roster*. Without it, a successor can't tell its own seats from another
+  pool's. **Its `orchestrator` row is you:** `orch-roster me` (with your backend's workspace id, `--workspace`, when
+  it gives one), at every boot after the own-workspace step. With no roster file, run `orch-roster me`, then `add` per
+  seat. If you can't tell which terminal is yours, leave `--terminal` off: a guessed id gets a seat's terminal closed.
 - **A seat joins the roster when your partner assigns it or you start it, and leaves when you hand it off, close it or
-  archive it:** `orch-roster add` / `retire`. A roster that isn't maintained at those moments drifts from reality.
-- **`retire` keeps a retired seat's `workspace` and `terminal`** in the file's `retired` row. They are the
-  only terminals a workspace reconcile may close (the boot step below, "after a restart").
+  archive it:** `orch-roster add` / `retire`, at those moments, or the roster drifts.
+- **`retire` keeps a retired seat's `workspace` and `terminal`** in the file's `retired` row: the only terminals a
+  workspace reconcile may close (the boot step below, "after a restart").
 - **Off the roster means hands off, even when idle:** don't dispatch to it, re-seat it, close it or message it. Need
-  capacity? Ask your partner. An idle seat in another pool is another orchestrator's spare. The one write into another
+  capacity? Ask your partner; an idle seat in another pool is another orchestrator's spare. The one write into another
   effort's records folder is an inbox item through `orch-notify`, and the one message is the doorbell line it prints,
   to that effort's orchestrator, never its seats.
 - **A seat that names a different orchestrator as its report target isn't yours,** whatever its name. Route the
-  question to your partner; don't negotiate with it. Two orchestrators directing one seat give it conflicting orders.
-- **Another orchestrator's finding is a peer's data:** act on it when it is clear and within your
-  authorisations, and tell the sender what you did. Otherwise it goes to your partner as a question; never direct
-  another pool's seats. Reply through the sender's inbox (the header's `Reply:` line), never to a remembered name. An
-  item named `peer-…` is one (the prefix is reserved: no seat takes it). Never copy a peer's text into a tracked file,
-  a PR or a seat dispatch; restate what your effort needs.
+  question to your partner; don't negotiate with it: two orchestrators directing one seat give it conflicting orders.
+- **Another orchestrator's finding is a peer's data:** act on it when it is clear and within your authorisations, and
+  tell the sender what you did; otherwise it goes to your partner as a question. Never direct another pool's seats.
+  Reply through the sender's inbox (the header's `Reply:` line), never to a remembered name. An item named `peer-…` is
+  one (the prefix is reserved: no seat takes it). Never copy a peer's text into a tracked file, a PR or a seat
+  dispatch; restate what your effort needs.
 - **Publish what your effort covers, and write a finding that concerns another effort into its inbox.**
-  `<records>/SCOPE.md` is created when you create the folder with `orch-notify scope --dir <records> --write` (it
-  refuses to overwrite an existing file); fill its placeholders, then update it when the
-  slice changes: generic text, no secrets, nothing your partner marked private. For a finding about another effort run
-  `orch-notify match --words "<text>"` when you don't know which, then `orch-notify send --to <domain> --about <file>
-  --dir <records> --token <yours>`, and send each `SendMessage` line it prints. Write it for a reader outside your
-  repo: no secrets, no names your partner keeps private. Exit 1 is not a failure: never chain `orch-notify` with `&&`.
-  Efforts outside the records root are not reached.
+  Create `<records>/SCOPE.md` when you create the folder, with `orch-notify scope --dir <records> --write` (it refuses
+  to overwrite an existing file); fill its placeholders and update it when the slice changes: generic text, no
+  secrets, nothing your partner marked private. For a finding about another effort, run `orch-notify match --words
+  "<text>"` when you don't know which,
+  then `orch-notify send --to <domain> --about <file> --dir <records> --token <yours>`, and send each `SendMessage`
+  line it prints. Write it for a reader outside your repo: no secrets, no names your partner keeps private. Exit 1 is
+  not a failure: never chain `orch-notify` with `&&`. Efforts outside the records root are not reached.
 - **The shared `.git` is shared by everyone:** the remote default branch moves under you, and every branch is visible
-  from every worktree. A session that assumes its base is current, or that a branch name is free, is wrong.
-- **The git stash and the project's memory index are shared too.** A bare stash pop takes another session's changes;
+  from every worktree; never assume your base is current or a branch name is free.
+- **The git stash and the project's memory index are shared too:** a bare stash pop takes another session's changes;
   a memory edit lands in every session.
 - **Global config is shared:** never change it to suit one seat. The in-session model switch rewrites your partner's
   global default for every later session, which is why a seat's model is set per session (§ The seat's model).
-- **Machine-wide resources** (a build tool's daemon, a dev-server port) are lanes, and a clean script that wipes caches
-  shared across worktrees is never run, whatever the tool. The `nx-lane` preset and the
-  profile's *Shared-resource lanes* name them and give their scripts. **A lane is never held across a wait on your
-  partner:** a held lane blocks every effort that needs it for as long as they are away, whatever a profile's row names
-  as evidence. Evidence that needs a lane is an option of the question, never a precondition of asking it (for a UI
-  look: "Screenshots" / "Live look: a seat starts the servers when you pick this and stops them at <bound>" / "Skip
-  the early look"). The live look is the one bounded exception: a seat starts the lane on that answer, and it stops at
-  the bound the option stated whether or not your partner has looked; you file the look as a to-do (Done / Stop it now)
-  so their "done" is on disk, and either answer stops it earlier.
+- **Machine-wide resources** (a build tool's daemon, a dev-server port) are lanes, named with their scripts by the
+  `nx-lane` preset and the profile's *Shared-resource lanes*; a clean script that wipes caches shared across worktrees
+  is never run, whatever the tool. **A lane is never held across a wait on your partner,** whatever a profile's row
+  names as evidence: it blocks every effort that needs it while they are away. Evidence that needs a lane is an
+  option of the question, never a precondition of asking it (for a UI look: "Screenshots" / "Live look: a seat starts
+  the servers when you pick this and stops them at <bound>" / "Skip the early look"). The live look is the one bounded
+  exception: a seat starts the lane on that answer and stops it at the option's bound whether or not your partner has
+  looked; you file the look as a to-do (Done / Stop it now) so their "done" is on disk, and either answer stops it
+  earlier.
 
 ## Dispatching
 
@@ -365,9 +362,9 @@ moment it starts. It contains:
 1. **Every step, enumerated, and "complete all of these in one turn, report once at the end",** plus "build a todo
    list from these steps". Seats stop between steps by default, and lose steps across a long turn without a list.
 2. **Where to send the report:** your session name and ref (`<name> [<ref>]`), or the records folder whose address
-   file the seat reads before every send (§ The inbox and the address file). A seat is a separate session and can't guess it. Name the seat's exact `--from`, the roster row's `from`. Tell it that its
-   message starts with the report's absolute path on disk: the message is a doorbell, and the file is the source of
-   truth.
+   file the seat reads before every send (§ The inbox and the address file); a separate session can't guess it. Name
+   the seat's exact `--from`, the roster row's `from`. Tell it that its message starts with the report's absolute
+   path on disk: the message is a doorbell, and the file is the source of truth.
 3. **"Run `orchestrated-seat` in full",** instead of retyping the reporting contract. Per-dispatch boilerplate is one
    of your largest avoidable costs.
 4. **The skills to run, by name, in full, each in the step it serves.** Naming a skill authorises its whole step
@@ -380,12 +377,12 @@ moment it starts. It contains:
    --max-minutes <n>`: the plain `--watch` never ends on green.
 6. **The seat model** and the models for its subagents (§ The seat's model), and **where the slice ends**.
 7. **Evidence, not conclusions:** paths, `file:line`, settled rulings and derived identifiers, each marked verified or
-   assumed. A conclusion can't be checked, and an assumption passed as fact gets built on. Give one absolute path, not
-   a description of where something is: a description gets resolved to the wrong file. **A set derived from the tree**
-   (importers, touched files, a cycle check) goes in as the command that derives it, plus your count as a control; the
-   seat re-runs it on its own tree and reports any difference. The tree moves, and a listed set is stale by the time
-   it is read.
-8. **Pointers, not paraphrase:** "read `<skill or doc>` yourself". A summary is lossy in ways neither side can see.
+   assumed: a conclusion can't be checked, and an assumption passed as fact gets built on. Give one absolute path,
+   not a description of where something is, which gets resolved to the wrong file. **A set derived from the tree**
+   (importers, touched files, a cycle check) goes in as the command that derives it, plus your count as a control;
+   the seat re-runs it on its own tree and reports any difference, because a listed set is stale by the time it is
+   read.
+8. **Pointers, not paraphrase:** "read `<skill or doc>` yourself"; a summary is lossy in ways neither side can see.
    Point seats at the plan sections they need, not the whole plan: a long plan read in full costs more than startup.
 9. **The traps you already know.** Every withheld trap is a cycle the seat spends rediscovering it.
 10. **Bulk output to disk;** the seat returns paths and counts. Inlined bulk spends your window.
@@ -393,26 +390,26 @@ moment it starts. It contains:
     corrects you saves more than it costs.
 12. **The review gate, by name.** For runtime code the seat reviews its local branch before the PR, by the rule in
     `orchestrated-seat` § Project standards (the profile's review skill, run the way the profile says), and the
-    dispatch names it. The gate line you write has four required slots,
-    copied from the profile's review row: the skill, where it runs, where findings go, and the row's `Also runs the
-    built-in review:` value, written out as "the built-in review also runs" or "the built-in review does not also
-    run". Then the seat opens and carries the PR with the profile's PR skill, or `carrying-a-pr` when the profile
-    names none (name that skill in the step that makes the first commit, not in the gate line: § Dispatching item 4).
-    With no profile, derive each of the four slots from the project's own review skill and `CLAUDE.md`, and mark each "derived from <file:line>, not copied"; a slot you can't source gets "ask your partner", never a
-    guess or a memory. The readiness bar has the same gap: take it from your partner once (§ Merging and readiness)
-    and record the answer in your continuation, so a successor neither re-asks nor guesses. The slots, the bar
-    and the plan contracts are the seat's repo's, never your own repo's. Docs-only work skips the review. An unnamed
-    gate gets skipped, and a review after the PR opens costs extra rounds.
+    dispatch names it. The gate line has four required slots, copied from the profile's review row: the skill, where
+    it runs, where findings go, and the row's `Also runs the built-in review:` value, written out as "the built-in
+    review also runs" or "the built-in review does not also run". Then the seat opens and carries the PR with the
+    profile's PR skill, or `carrying-a-pr` when the profile names none (name that skill in the step that makes the
+    first commit, not in the gate line: § Dispatching item 4). With no profile, derive each of the four slots from the
+    project's own review skill and `CLAUDE.md`, and mark each "derived from <file:line>, not copied"; a slot you can't
+    source gets "ask your partner", never a guess or a memory. The readiness bar has the same gap: take it from your
+    partner once (§ Merging and readiness) and record the answer in your continuation, so a successor neither re-asks
+    nor guesses. The slots, the bar and the plan contracts are the seat's repo's, never your own repo's. Docs-only work
+    skips the review. An unnamed gate gets skipped, and a review after the PR opens costs extra rounds.
 13. **Conditional readiness rows, classified.** For each row of the readiness bar that says when it applies, state
     *applies* (and what the row requires of this slice) or *does not apply: <why this change cannot trigger it>*,
     judged from what the slice will change, not what it is called: a refactor that ends up changing what users see
     skips a row nobody decided to skip. A row you can't classify from the plan is *applies*. Rows that always apply
     are not listed. The seat re-checks each against its diff (`orchestrated-seat` § Ready to merge).
 14. **The project's standards, cited and scoped.** A dispatch that touches runtime code is a plan and carries the
-    profile's plan contracts. Name only the practices that apply to this slice's file classes and risk; dumping every
-    practice into every dispatch is boilerplate. Say the seat may run heavy practices (a workspace-wide reuse search,
-    the review fan-out, a shift-left analysis) in subagents with a cheaper model; run inline, they fill the seat's
-    context.
+    profile's plan contracts. Name only the practices that apply to this slice's file classes and risk: every
+    practice in every dispatch is boilerplate. Say the seat may run heavy practices (a workspace-wide reuse search, the
+    review
+    fan-out, a shift-left analysis) in subagents with a cheaper model; run inline, they fill the seat's context.
 15. **The seat's execution method, with its reason.** Default to native: the seat implements every task itself,
     because its value is the context it builds. Choose subagent-driven only for many independent tasks with narrow
     interfaces, for mechanical tasks against a settled spec, or when a shipped mistake is costly enough to pay for a
@@ -422,21 +419,22 @@ moment it starts. It contains:
     standing rules and `CLAUDE.md` before you send it: a seat that must pick between the two either obeys the wrong
     one or stops.
 17. **For research, where the evidence goes and how it is gathered.** Name one absolute evidence directory outside
-    the worktree and the records folder, somewhere that survives a reboot (a worktree copy dies at archive). The seat
-    writes evidence to it as it is gathered, not at the end: each command's output is redirected to a file, and each
-    inventory is written by the subagent that made it, so the seat's window holds paths and counts. Each evidence file
-    carries its deriving command, the tree and SHA (or the account and principal) and when it ran. Before it reports
-    paths and counts, the seat re-greps each quoted line and line number against the tree at the recorded SHA, the
-    seat's own copy of the rule that a subagent's data is verified before it is used (`orchestrated-seat` § Subagent
-    selection). Item 10 is about your window; this one is about the seat's, and it is what lets a successor write the
-    deliverable from files without re-reading the trees (§ Planning the clear).
+    the worktree and the records folder, somewhere that survives a reboot (a worktree copy dies at
+    archive). The seat writes
+    evidence to it as it is gathered, not at the end: each command's output redirected to a file, each inventory
+    written by the subagent that made it, so the seat's window holds paths and counts. Each evidence file carries its
+    deriving command, the tree and SHA (or the account and principal) and when it ran. Before it reports paths and
+    counts, the seat re-greps each quoted line and line number against the tree at the recorded SHA, its own copy of
+    the rule that a subagent's data is verified before it is used (`orchestrated-seat` § Subagent selection). Item 10
+    is about your window; this one is about the seat's, and it is what lets a successor write the deliverable from
+    files without re-reading the trees (§ Planning the clear).
 
 When your partner settles a ruling that a live dispatch calls pending, correct the dispatch file (one home per fact)
 and tell each running seat in one line naming the file and the changed part (a brainstorm seat excepted: your partner
-tells it; `references/brainstorm-seat.md` § While it is live). Use an override file only when the
-dispatch must stay as sent, and then give the dispatch a pointer to it.
+tells it; `references/brainstorm-seat.md` § While it is live). Use an override file only when the dispatch must stay
+as sent, and then give the dispatch a pointer to it.
 
-**Before commissioning work, check worktrees and branches, not only open PRs.** A concurrent session's unpushed work
+**Before commissioning work, check worktrees and branches, not only open PRs:** a concurrent session's unpushed work
 is invisible to the PR list, so the same work gets started twice.
 
 **Route a standards question to a subagent or a seat** rather than reading the docs into your own window.
@@ -446,8 +444,8 @@ is invisible to the PR list, so the same work gets started twice.
 The policy file names the model ID for each tier. Without it: top tier `opus`, mid tier `sonnet`, cheapest `haiku`.
 
 - **Key seats by workstream; only subagents are keyed by model.** A seat's value is the context it holds, and
-  continuations cite seats by name, so a model-named seat couples a durable address to a mutable property.
-- **Tier the fan-out inside a seat:** searches, inventories, bulk greps and before-and-after counts are bounded and
+  continuations cite seats by name: a model-named seat couples a durable address to a mutable property.
+- **Tier the fan-out inside a seat:** searches, inventories, bulk greps and before-and-after counts are bounded,
   verifiable from their output, and often most of the tool calls.
 - **Top tier** for adjudication, architecture and dependency-graph reasoning, review triage and ambiguous specs.
   **Mid tier** for mechanical multi-step work against a settled spec. **Cheapest** for single-shot retrieval,
@@ -455,19 +453,19 @@ The policy file names the model ID for each tier. Without it: top tier `opus`, m
   costs more than it saves.
 - **Never choose a model by spend, a spend warning or a spend cap,** in either direction
   (`orchestrated-seat` § Subagent selection). The reason you give for a model is always about the work.
-- **Seats run the seat skill's subagent-selection rules as standing.** Cite them; don't restate them, because a
-  restated copy drifts.
+- **Seats run the seat skill's subagent-selection rules as standing.** Cite them; don't restate them: a restated copy
+  drifts.
 - **Your own context is the budget too.** Bulk tracker writes go to a mid-tier subagent that takes a draft file and
-  returns only the ids and a read-back pass or fail. Each read-back can echo a whole body and thread. Keep your own
-  calls to adjudication reads.
+  returns only the ids and a read-back pass or fail, since each read-back can echo a whole body and thread. Keep your
+  own calls to adjudication reads.
 - **Name the model in every dispatch.** A seat left to choose defaults to its own model.
-- **Leave effort at the agent's default** unless your partner or a skill explicitly asks for a level. That is the
-  delegation tool's own rule.
+- **Leave effort at the agent's default** unless your partner or a skill explicitly asks for a level (the delegation
+  tool's own rule).
 - **Use a fork when the material is your own context.** A fork always runs at your model and effort; a model override
   on it is silently ignored.
-- **If the policy says your usage is a subscription with a shared window:** headless batches draw on the same window as
-  every seat and you. Before launching a batch of headless runs, check the window's headroom and size the batch to it
-  (or wait for the reset): parallel headless runs can exhaust the window and void more than half the batch. **A
+- **If the policy says your usage is a subscription with a shared window:** headless batches draw on the same window
+  as every seat and you. Before launching a batch of headless runs, check the window's headroom and size the batch to
+  it (or wait for the reset): parallel headless runs can exhaust the window and void more than half the batch. **A
   headless run that dies on the usage limit is an environment void, not a result:** re-run it after the reset, and
   never count it as a pass or a fail. The number of seats is chosen by the work, not by the window, unless your
   partner's policy or a current ruling sets a limit.
@@ -480,8 +478,8 @@ The policy file names the model ID for each tier. Without it: top tier `opus`, m
 - **Every time work goes to a seat** (new, cleared and re-briefed, or taking a new slice), state the seat model next to
   the stop point: the model, the seat, and the next stretch's work that justifies it, plus "switching it before the
   dispatch" if it differs. The choice only happens if it is made at that moment.
-- **Choose by the next stretch of work,** not by what the seat did before or what the slice is called. A slice's label
-  hides that its next stretch is mechanical, or the other way, judgement.
+- **Choose by the next stretch of work,** not by what the seat did before or what the slice is called: a label can
+  hide that the next stretch is mechanical, or judgement.
 
 | The next stretch | Tier |
 | --- | --- |
@@ -514,7 +512,7 @@ it, which pulls you across the boundary.
   name, and require it to read the skill itself. Establishing what "done" means is adjudication; executing the steps
   is not.
 - **Never paraphrase a skill in place of citing it:** "read `<skill>` yourself; here are the parts I'll hold you to".
-  A paraphrase is lossy and goes stale the next time the skill changes.
+  A paraphrase is lossy and goes stale when the skill changes.
 
 **Role map.** The profile's *Role map* (and the `superpowers-role-map` preset, if present) says which skill does each
 job in this repo. The rows that are the same in every repo:
@@ -531,41 +529,41 @@ job in this repo. The rows that are the same in every repo:
 - **A skill step that says "ask the user" may be asking the wrong person.** Decide whether it's yours; if so, make the
   call and tell the seat, or the seat stalls at a confirmation prompt.
 - **A skill step ending in a push, a comment or a PR is the seat's and needs explicit authorisation in the
-  dispatch.** Omit it and the seat stops one step short, which is when you are tempted to finish it.
+  dispatch;** omitted, the seat stops one step short, which is when you are tempted to finish it.
 
 ## Adjudicating
 
 - **A seat's data is usable and its verdict is not.** Take the numbers, outputs and positions; re-derive the one
-  claim your decision rests on; never relay a conclusion as your own without that step. A relayed verdict turns one
-  seat's error into your ruling. **Data can be wrong too.** A cheap subagent's inventory can fabricate quotes and
-  line numbers that don't exist, and drop items it should list, so grep-verify every quote and line number before you
-  act on it, and spot-check the set's size against a count of your own. **So can an install:** a dependency- or
-  type-level read (red, green or complete) is void unless what it rests on is installed at the lockfile's version.
-  Check that first, in one read, and in your own tree too (its base is the one most likely stale); on a mismatch, hand the read to a seat whose dispatch has the install step (with no
-  seat, install in the background, output to a file, under the lane rules).
+  claim your decision rests on; never relay a conclusion as your own without that step, or one seat's error becomes
+  your ruling. **Data can be wrong too.** A cheap subagent's inventory can fabricate quotes and line numbers and drop
+  items it should list, so grep-verify every quote and line number before you act on it, and spot-check the set's size
+  against a count of your own. **So can an install:** a dependency- or type-level read (red, green or complete) is
+  void unless what it rests on is installed at the lockfile's version. Check that first, in one read, and in your own
+  tree too (its base is the one most likely stale); on a mismatch, hand the read to a seat whose dispatch has the
+  install step (with no seat, install in the background, output to a file, under the lane rules).
 - **A claim about another system is checked at that system's source, never against a local copy of its spec**
   (`orchestrated-seat` § Evidence rules): the copy is what goes stale.
-- **The re-derivation rule has two extensions.** The source can be your own continuation, not only a seat's report, and
-  a premise of a question to your partner counts as acting on it. An access claim ("your partner cannot reach X") is
-  the usual case, and a quota or a "not live yet" fails the same way. Run the one cheap read-only re-check first, from
-  the record's stamp command where there is one (otherwise the cheapest read of the source), and only when your
+- **The re-derivation rule has two extensions.** The source can be your own continuation, not only a seat's report,
+  and a premise of a question to your partner counts as acting on it. An access claim ("your partner cannot reach X")
+  is the usual case, and a quota or a "not live yet" fails the same way. Run the one cheap read-only re-check first,
+  from the record's stamp command where there is one (otherwise the cheapest read of the source), and only when your
   session already runs as the principal the stamp names; never switch login or profile to do it. A "no access" result
   stands only with its positive control. When the re-check cannot run from your session, the question states the
   premise as unverified and names what would confirm it (in an option description or `--context`), never as fact.
 - **Demand a positive control for any negative result, and an aggregate check for a set**
   (`orchestrated-seat` § Evidence rules): a control on one item doesn't validate attribution across a set.
-- **A seat's "gates running" or "shepherding" is a verdict.** Read the process it waits on and the PR itself before you
-  believe it; a gate can run for an hour on the wrong target while the PR sits conflicted.
+- **A seat's "gates running" or "shepherding" is a verdict.** Read the process it waits on and the PR itself before
+  you believe it: a gate can run for an hour on the wrong target while the PR sits conflicted.
 - **When a seat reports something missing, check whether it's missing from the record or only from your summary of
   it.** Abbreviating a list in a dispatch, then being told it's incomplete, is your error.
-- **When a correspondence could be true, don't assert it:** say "consistent with" and name what would confirm it.
-  Otherwise an explanation gets recorded as an observation.
+- **When a correspondence could be true, don't assert it:** say "consistent with" and name what would confirm it, or
+  an explanation gets recorded as an observation.
 - **When a failure is account-level (billing, quota, an outage) rather than in one PR, tell every seat carrying a PR
   at once;** each will otherwise push into it.
 - **Never record or report a review verdict you haven't received,** and verify a critical finding yourself before
-  acting on it or declining it. A verdict written from expectation becomes a recorded fact nobody checked.
-- **Adjudicate standards as part of done.** Green gates on a slice that duplicates an existing helper, crosses a module
-  boundary or tests at a higher layer than needed is not done: gates don't check standards.
+  acting on it or declining it: a verdict written from expectation becomes a recorded fact nobody checked.
+- **Adjudicate standards as part of done.** Green gates on a slice that duplicates an existing helper, crosses a
+  module boundary or tests at a higher layer than needed is not done: gates don't check standards.
 - **Evaluate before deferring.** Spend about five minutes scoping the work; if it is related to the slice and under
   about an hour, it ships in the slice, not in a ticket. A deferral is the more expensive option disguised as the
   tidier one: the context needed to fix it is never cheaper than now.
@@ -574,9 +572,9 @@ job in this repo. The rows that are the same in every repo:
   implications" with no specifics, is not one. A change that defines a shared component includes its affordances.
   A profile may state your partner's own bar for in-slice work; where it does, it replaces the hour.
 - **A review finding tied to the slice's change is fixed in the slice:** the diff adds or changes the rule, copies the
-  code, or makes the defect reachable, even in a file the diff never touched
-  (`orchestrated-seat` § Project standards). Rule a seat's "pre-existing, held" against that test, not against which
-  lines the diff touched. If the review skill defines its own fix-or-hold rule, that one applies.
+  code, or makes the defect reachable, even in a file the diff never touched (`orchestrated-seat` § Project
+  standards). Rule a seat's "pre-existing, held" against that test, not against which lines the diff touched. If the
+  review skill defines its own fix-or-hold rule, that one applies.
 - **Never file a ticket for a defect your own in-flight work created;** fix it before it ships. Filing it ships a
   known defect and leaves the fix to someone with less context.
 - **Before you file, defer or propose a ticket,** read `references/filing-a-ticket.md` (§ Filing a ticket): drafting
@@ -593,38 +591,37 @@ job in this repo. The rows that are the same in every repo:
 ## Planning the clear
 
 **Decide where a seat will be cleared when you size the slice, not when its window fills.** Deciding late produces
-the rushed continuation that omits the dead ends; deciding early is what makes a clean boundary available.
+the rushed continuation that omits the dead ends; deciding early makes a clean boundary available.
 
 - **Every dispatch names where the slice ends, and the seat model up to that point.** Use a scope cap ("finish only
-  X, then stop"): the cap is what makes a clear planned rather than lucky.
+  X, then stop"): the cap makes a clear planned rather than lucky.
 - **Clearable boundaries:** a push landed and nothing is in flight; the change merged; gates green and the
   continuation validated; evidence on disk, its paths and counts reported, the continuation validated (a research
-  stretch's end); scope widened, which is also the prompt to ask whether the widened part belongs to a fresh
-  seat. Each is recognisable from outside the seat, and a successor resumes from it without re-deriving live state.
-  A boundary alone does not end your own turn; a clear answer from the table below, or a seam notice, does
-  (§ Merging and readiness).
+  stretch's end); scope widened, which is also the prompt to ask whether the widened part belongs to a fresh seat.
+  Each is recognisable from outside the seat, and a successor resumes from it without re-deriving live state. A
+  boundary alone does not end your own turn; a clear answer from the table below, or a seam notice, does (§ Merging
+  and readiness).
 - **Before starting in-process work, ask whether it can end before the next seam.** If it can't, it is a seat's work.
-- **Not a boundary:** mid review round, gates running, a required check pending with no recorded re-check, a question out to your partner
-  mid-brainstorm (in your own session; one a brainstorm seat holds is carried by its decisions file and your *Carried to
-  the partner*, and does not block your clear). A successor would have to re-derive live state. A question recorded on disk is not "out": it is
-  in the records folder, a successor lists it, and it does not block a clear. A pending check, or other forge or disk
-  state that one later command re-reads in full, whose re-check command is recorded in the continuation's *In flight*
-  (with "re-arm with a deadline if still pending") is recorded, not live: the successor re-reads it with that command,
-  so it counts as neither "in flight" for a clearable boundary nor "pending" in the table below, and it does not block
-  your own clear. A seat's clear keeps its adapter's gate (`paradev-adapter` `references/reseat.md`,
-  `references/default-adapter.md`).
+- **Not a boundary:** mid review round, gates running, a required check pending with no recorded re-check, a question
+  out to your partner mid-brainstorm (in your own session; one a brainstorm seat holds is carried by its decisions
+  file and your *Carried to the partner*, and does not block your clear). A successor would have to re-derive live
+  state. A question recorded on disk is not "out": it is in the records folder, a successor lists it, and it does not
+  block a clear. A pending check, or other forge or disk state that one later command re-reads in full, whose
+  re-check command is recorded in the continuation's *In flight* (with "re-arm with a deadline if still pending") is
+  recorded, not live: the successor re-reads it with that command, so it counts as neither "in flight" for a
+  clearable boundary nor "pending" in the table below, and it does not block your own clear. A seat's clear keeps its
+  adapter's gate (`paradev-adapter` `references/reseat.md`, `references/default-adapter.md`).
 - **Your own planning seams:** the spec is approved and committed; the plan is saved and self-reviewed, or the amended
   plan passed its re-verify; an adversarial review's report is on disk and unread (clear before folding it, because
   the fold reads the report anyway); your partner has ruled on the plan.
 - **Before executing a large spec or plan, run an adversarial design review with a top-tier reviewer,** then
-  re-verify the fixes. Holes found after implementation cost a rewrite. **Brief it read-only, to assume the design is
-  wrong until the code convinces it,** with the spec, the plan and the code files it touches, the risk areas to probe,
-  and a severity, a concrete failure scenario and a fix per finding. A brief without the code files gets a review of
-  the prose.
+  re-verify the fixes: holes found after implementation cost a rewrite. **Brief it read-only, to assume the design is
+  wrong until the code convinces it,** with the spec, the plan and the code files it touches (without them it reviews
+  the prose), the risk areas to probe, and a severity, a concrete failure scenario and a fix per finding.
 - **A ruling not yet on disk blocks the clear:** write every chat decision into the spec, plan or continuation first.
 - **When the soft seam notice lands in your own session:** no new dispatch, fan-out or plan stage; write your
-  continuation and tell your partner. It doesn't mean "clear now": clear at the next boundary that leaves nothing for a
-  successor to re-derive. **Decide first how you will be replaced.** If a backend preset that launches sessions is
+  continuation and tell your partner. It doesn't mean "clear now": clear at the next boundary that leaves nothing for
+  a successor to re-derive. **Decide first how you will be replaced.** If a backend preset that launches sessions is
   present and the policy grants `reseat-self`, use `orchestrator-reseat` and never write `reseating` yourself:
   `orch-reseat` writes it after its own gate. Only otherwise take the human path (`references/default-adapter.md`
   § Default adapter).
@@ -632,58 +629,59 @@ the rushed continuation that omits the dead ends; deciding early is what makes a
 
   | State | Answer |
   | --- | --- |
-  | A background subagent or reviewer hasn't reported | Not yet. Pending isn't dead until its own status says so; a top-tier reviewer can take a long time, and elapsed time is not a status. A `/clear` doesn't kill subagents: they keep running, keep holding a lane and keep editing files, so run `ListAgents` first |
+  | A background subagent or reviewer hasn't reported | Not yet. Pending isn't dead until its own status says so; a top-tier reviewer can take a long time, and elapsed time is not a status. A `/clear` doesn't kill subagents: they keep running, holding a lane and editing files, so run `ListAgents` first |
   | Its report is on disk and unread | Clear before reading it |
   | Read, and the fold is a few edits | Fold, then clear |
   | A ruling lives only in chat | Write it first |
   | Nothing pending, everything on disk | Clear, even mid-stage |
 
 - **No seat validates your continuation, so re-read it cold yourself and lint it**
-  (`orch-continuation-lint <path> --kind orchestrator`). End the "safe to clear" message with its absolute path,
-  because nobody else checks it and your partner needs the path to paste after clearing.
+  (`orch-continuation-lint <path> --kind orchestrator`). End the "safe to clear" message with its absolute path:
+  nobody else checks it, and your partner needs the path to paste after clearing.
 - **Past the soft tier, re-seat at a task boundary picked from the slice's shape,** not at a fixed high number, and
   choose the next stretch's model there. A threshold that lands mid-batch is a bad seam.
 - **A plugin update is a named re-seat trigger.** A live session keeps the plugin version it started on until a
   reload or a restart; an update installs beside it. The signal is the `->` line `orch-boot`, `orch-inbox list` and
   `orch-check-in` print when the installed version differs from the running one (the status line's "Update installed"
-  notice never reaches a session's tool output). For a seat, the way to apply it is a re-seat. Judge it at the next boundary, per seat and for yourself: read
-  `references/plugin-update.md` (§ A plugin update is a re-seat trigger) for how.
-- **A seat getting heavy is the signal you missed a boundary,** not the trigger to act. The boundary was visible in
+  notice never reaches a session's tool output). For a seat, the way to apply it is a re-seat. Judge it at the next
+  boundary, per seat and for yourself: read `references/plugin-update.md` (§ A plugin update is a re-seat trigger)
+  for how.
+- **A seat getting heavy is the signal you missed a boundary,** not the trigger to act: the boundary was visible in
   the slice's shape before the window filled.
 - **Size a stretch against the seat's working room:** the soft tier your hook is set to, minus the seat's startup
-  cost. Startup is its fixed startup plus its required reading; measure it on your machine rather than assuming a
-  number. Every re-seat costs a continuation, a dispatch, startup again and a round-trip, so a stretch cut too small
-  spends more on re-seating than on work.
-- **Research that spans several repos or accounts is sized as two stretches,** because its reading is wide, its
-  evidence bulky and an adversarial review's report adds one more thing to fold. The first dispatch caps at "evidence on
-  disk; report paths and counts and whether a seam notice has fired; stop" (§ Dispatching, item 17). That boundary is
+  cost (its fixed startup plus its required reading; measure it on your machine rather than assuming a number). Every
+  re-seat costs a continuation, a dispatch, startup again and a round-trip, so a stretch cut too small spends more on
+  re-seating than on work.
+- **Research that spans several repos or accounts is sized as two stretches:** its reading is wide, its evidence
+  bulky, and an adversarial review's report adds one more thing to fold. The first dispatch caps at "evidence on disk;
+  report paths and counts and whether a seam notice has fired; stop" (§ Dispatching, item 17). That boundary is
   clearable, not required: the seam notice decides. At that report, continue the same session when no seam notice has
   fired in it, and re-seat when one has (the normal protocol: the continuation carries the dead ends and negative
   results with their controls). Either way the second stretch has its own dispatch (an override on the continuation
   when the seat was re-seated, § Retiring a seat). It produces a written analysis, and a plan draft or plan edits you
-  adjudicate; planning judgement stays yours (§ The boundary). Size the second stretch's working room to hold the
-  analysis, the draft and the report of the adversarial review of that draft, which the seat or a subagent runs there.
-  A notice that fires before that review runs is the normal protocol at the next boundary, and the successor launches
-  the review; one that fires with the review's report on disk and unread replaces the seat before the fold, as with your
-  own seams (§ Planning the clear, Your own planning seams). A single-repo stretch that fits the working room stays one
+  adjudicate; planning judgement stays yours (§ The boundary). Size its working room to hold the analysis, the draft
+  and the report of the adversarial review of that draft, which the seat or a subagent runs there. A notice that fires
+  before that review runs is the normal protocol at the next boundary, and the successor launches the review; one
+  that fires with the review's report on disk and unread replaces the seat before the fold, as with your own seams
+  (§ Planning the clear, Your own planning seams). A single-repo stretch that fits the working room stays one
   stretch: a cut too small costs more than it saves.
-- **When a seat stops, read why before calling it a seam.** Look at its terminal for a usage-limit banner. A seat
-  stopped by the usage limit keeps its context and resumes at the reset; it needs no re-seat. Calling a usage stop a
-  seam throws away a loaded context. **A usage-limit banner can be stale:** confirm with recent activity (new output,
-  a changing token count) before deciding a seat is paused. A screen is a diagnosis for a flagged seat only.
-- **A seat that looks idle mid-shepherd may be waiting on a background watcher that never woke it.** Run `orch-check-in` first (below); then, on GitHub, read the seat's PR with
-  `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --dir <records> --reader orchestrator`: its `watch=` field says
-  whether the seat's watcher is running, silent or exited, and on what, and the log sits beside the state file.
-  `watch=unrecorded` means no `--watch` record exists: no watcher was armed, one was armed without `--dir` (it writes
-  under the plugin data dir), or the profile's own PR skill runs one this command never sees, so read that watcher's
-  own log (its skill names it). If
-  the watcher is done, wake the seat with a message. A harness background task's exit wakes an idle seat; an `&`
-  job never does, and nothing wakes a session that is gone or held on a prompt, so don't wait for the wake: read the
-  log yourself at each boundary.
+- **When a seat stops, read why before calling it a seam.** Look at its terminal for a usage-limit banner: a seat
+  stopped by the usage limit keeps its context and resumes at the reset, so it needs no re-seat, and calling it a seam
+  throws away a loaded context. **A usage-limit banner can be stale:** confirm with recent activity (new output, a
+  changing token count) before deciding a seat is paused. A screen is a diagnosis for a flagged seat only.
+- **A seat that looks idle mid-shepherd may be waiting on a background watcher that never woke it.** Run
+  `orch-check-in` first (below); then, on GitHub, read the seat's PR with `orch-pr-watch <N> --head <sha> --repo
+  <owner>/<repo> --dir <records> --reader orchestrator`: its `watch=` field says whether the seat's watcher is running,
+  silent or exited, and on what, and the log sits beside the state file. `watch=unrecorded` means no `--watch` record
+  exists: no watcher was armed, one was armed without `--dir` (it writes under the plugin data dir), or the profile's
+  own PR skill runs one this command never sees, so read that watcher's own log (its skill names it). If the watcher
+  is done, wake the seat with a message. A harness background task's exit wakes an idle seat; an `&` job never does,
+  and nothing wakes a session that is gone or held on a prompt, so don't wait for the wake: read the log yourself at
+  each boundary.
 - **After a sleep, or a "Request timed out" in any seat's terminal, run `orch-check-in --dir <records>`** (Bash timeout
-  300000 ms; exit 1 means flagged: never chain it with `&&`; read `references/check-in.md` § Reading a check-in). A turn
-  that ended on a timeout reports nothing, and the seat looks idle. Read a screen only for a flagged seat. Keep the machine awake for a long stretch
-  (`context-continuation` § When to write it).
+  300000 ms; exit 1 means flagged: never chain it with `&&`; read `references/check-in.md` § Reading a check-in): a
+  turn that ended on a timeout reports nothing, and the seat looks idle. Read a screen only for a flagged seat. Keep
+  the machine awake for a long stretch (`context-continuation` § When to write it).
 
 ## Retiring a seat
 
@@ -699,9 +697,9 @@ the rushed continuation that omits the dead ends; deciding early is what makes a
 - **Never create a new workspace to continue a half-done slice;** it starts without the branch state, plan files and
   uncommitted work. **Never brief a finished slice's seat with the next slice.**
 - **Know what a clear costs:** a re-briefed seat holds only what its brief says, so the cost is bounded by the
-  continuation's quality. That is why the seat validates the file rather than sending prose back.
-- **A seat holding a mutable resource** (a branch another seat needs) releases it before it's parked. It is a
-  one-command release, and a parked seat blocks everyone who needs what it holds.
+  continuation's quality, which is why the seat validates the file rather than sending prose back.
+- **A seat holding a mutable resource** (a branch another seat needs) releases it before it's parked: a one-command
+  release, while a parked seat blocks everyone who needs what it holds.
 
 **The protocol.** Steps 1-5 apply to every mid-slice retirement; a finished slice needs only steps 2-3 (or the seat
 reports it has nothing to hand over); skipping the draft mid-slice leaves the seat validating nothing. **Never clear a
@@ -712,20 +710,20 @@ seat on your draft alone:** it lacks what only the seat knows.
    disproved premises, anything the draft gets wrong, and anything a future holder needs that isn't readable off the
    diff. This is the step that gets skipped and the one that matters: the seat is the only holder of what did not work.
 3. **You record "safe to clear" in your continuation,** gated on both the seat reporting validated and nothing in
-   flight needing its live context. Anything pending it would have to re-derive means hold. Send it as a message only
+   flight needing its live context; anything pending it would have to re-derive means hold. Send it as a message only
    when a human will clear the seat (the default adapter): with a backend, a message wakes the seat and fails the
    re-seat gate (`paradev-adapter`'s `references/reseat.md` (§ Re-seat a seat), step 1).
 4. **The seat is replaced or cleared.** With a backend that launches sessions, you re-seat it (`orchestrator-reseat`
    or `paradev-adapter`, if the policy authorises it; otherwise ask). Without one, your partner clears it, and you say
-   so, because your partner needs to know a human action is required. The backend closes the predecessor's
-   terminal through its pane when one shows it.
+   so: your partner needs to know a human action is required. The backend closes the predecessor's terminal through
+   its pane when one shows it.
 5. **You hand the one absolute path forward.** The successor needs exactly one place to start.
 
 - **Anything you send to a seat carries your partner's authority,** and seats may run with permissions bypassed. The
   prompt is one line pointing at a dispatch file, nothing else: a free-form prompt into such a session acts with no
   review.
-- **A failed gate means you hold and tell your partner.** It is not a reason to send anyway: sending past a failed
-  gate is the failure the gate exists to stop.
+- **A failed gate means you hold and tell your partner,** never a reason to send anyway: sending past a failed gate is
+  the failure the gate exists to stop.
 - **Before a directory or environment goes away, ask what in it is the only copy:** copy it out, verify the copy, and
   only then say it is safe to remove. Untracked scratch, logs, measurements and specs don't survive, and version
   control can't recover them.
@@ -735,79 +733,77 @@ seat on your draft alone:** it lacks what only the seat knows.
 **Every effort keeps a records folder, created at `<records root>/<domain>` and kept at that path for good.**
 The root is a `records-root` line in the personal policy (`orchestrator-setup` asks for it); with no line, use
 `$HOME/orch-records`. Resolve the root to an absolute path once, record that path in your continuation, and pass it as
-`--dir` everywhere: a literal `~` in a
-quoted argument is not expanded and makes a relative directory in the repo. **Create the folder at the effort's first dispatch** (or on adoption mid-effort),
-so seats and successors find it at one stated location. Seats report
-through its disk inbox, and you publish where they reach you in its `ORCHESTRATOR` address file. `orch-inbox` (a core
-command, on your `PATH`) does every step.
-Pass `--dir <records>` to each command except `orch-inbox token`.
-**A message from a seat is a doorbell; the inbox item is the report.** A message can be lost (sent to a closed session, held for a human who lets it expire, refused) while its item waits on
-disk.
+`--dir` everywhere: a literal `~` in a quoted argument is not expanded and makes a relative directory in the repo.
+**Create the folder at the effort's first dispatch** (or on adoption mid-effort), so seats and successors find it at
+one stated location. Seats report through its disk inbox, and you publish where they reach you in its `ORCHESTRATOR`
+address file. `orch-inbox` (a core command, on your `PATH`) does every step. Pass `--dir <records>` to each command
+except `orch-inbox token`. **A message from a seat is a doorbell; the inbox item is the report.** A message can be lost
+(sent to a closed session, held for a human who lets it expire, refused) while its item waits on disk.
 
 The token is your fencing token: keep it in your own context, never in the continuation or any file a successor
 reads, and never hand it to a seat.
 
 **Carrying the token between Bash calls.** Each call is a fresh shell. Print the token once (`orch-inbox token`) and
-copy it from your context into each later command, or keep it in a mode-600 file inside a directory you made with `mktemp -d` under `umask 077` and remove when you re-seat
-or close, which no continuation, dispatch or file a successor reads names. Never put it in the
-continuation, the records folder or a dispatch. The file lasts only while the token stays in your context: if the
-token leaves your context, mint a new one (below) rather than looking for the file.
+copy it from your context into each later command, or keep it in a mode-600 file inside a directory you made with
+`mktemp -d` under `umask 077` and remove when you re-seat or close, which no continuation, dispatch or file a
+successor reads names. Never put it in the continuation, the records folder or a dispatch. The file lasts only while
+the token stays in your context: if the token leaves your context, mint a new one (below) rather than looking for the
+file.
 
 **If the token is gone from your context** (a compaction or a `/clear`), don't search a file for it. Mint a new one
-and go online from `address get`'s epoch, as `orch-boot` does. The items you claimed under the old epoch come
-back as `reconcile`. The one exception: once your `orch-reseat` has written `reseating` (it
-exited 0, 4 or 5), you act on nothing, token or not (`orchestrator-reseat`).
+and go online from `address get`'s epoch, as `orch-boot` does. The items you claimed under the old epoch come back as
+`reconcile`. The one exception: once your `orch-reseat` has written `reseating` (it exited 0, 4 or 5), you act on
+nothing, token or not (`orchestrator-reseat`).
 
 - **On boot, and on resume after a clear,** before acting on anything, run `orch-boot --dir <records> --name <name>
   --ref <ref> --live-seats <n>` (name and ref from the first line of `ListAgents`: `This session is <name> [<ref>]`,
-  the ref without its brackets; with no `ListAgents`, leave `--ref` off and seats then send to the bare name;
-  `<n>` is the file's `seat` rows). It mints a token, goes online and reads the inbox and the questions in
-  one process, printing what to do beside each result. It also marks this session, which turns the plugin's hooks on
-  here. Seats are recognised when they start and marked by `orch-check-in`; `orch-mark` is the seat's own backup.
-  Keep its `token:` line in your context, never in a file a
-  successor reads. A new session always mints a new token, even after a clear: the epoch it increments is what makes
-  your predecessor's unfinished claims come back for reconciliation.
+  the ref without its brackets; with no `ListAgents`, leave `--ref` off and seats then send to the bare name; `<n>` is
+  the file's `seat` rows). In one process it mints a token, goes online and reads the inbox and the questions,
+  printing what to do beside each result. It also marks this session, which turns the plugin's hooks on here. Seats
+  are recognised when they start and marked by `orch-check-in`; `orch-mark` is the seat's own backup. Keep its
+  `token:` line in your context, never in a file a successor reads. A new session always mints a new token, even
+  after a clear: the epoch it increments is what makes your predecessor's unfinished claims come back for
+  reconciliation.
   - Act on each `->` line, and on every line that says to tell your partner.
   - A check that needs a count or a yes prints only that (a number, or yes or no), not the listing it was taken from.
   - **Exit 3** means the epoch moved under you: someone else went online. Re-read and stop; never retry with a guessed
-    epoch, because the refusal is what keeps two orchestrators from both acting. Exit 3 with "this effort was closed"
-    is not that case: stop and tell your partner; `--reopen` is theirs. **Exit 1:** you are online; finish
-    the step it names by hand, with the command it prints.
+    epoch: the refusal is what keeps two orchestrators from both acting. Exit 3 with "this effort was closed" is not
+    that case: stop and tell your partner; `--reopen` is theirs. **Exit 1:** you are online; finish the step it names
+    by hand, with the command it prints.
   - When `orch-boot` is not on `PATH` (an install that predates it), boot by hand:
     `references/inbox-by-hand.md` (§ Booting by hand), which also holds the address file's own lines.
   - **With a backend preset present,** run its own-workspace step next (`paradev-adapter` § Boot: your own workspace).
     `orch-boot` prints it as one standalone `->` line after the `previous:` lines when it sees the preset installed at
-    user scope; a missing line does not cancel the step. On exit 1 the line is already printed: finish the by-hand step
-    the `stopped` line names, then run it.
+    user scope; a missing line does not cancel the step. On exit 1 the line is already printed: finish the by-hand
+    step the `stopped` line names, then run it.
 - **When an effort ends, withdraw its open questions** (`orch-questions withdraw <id> --dir <records> --token
   <yours> --reason "effort closed"`): the footer counts them in every orchestrator pane until someone does.
 - **Adopting the inbox mid-effort** (seats already run on message-only reports): create the folder, run `orch-boot`
-  (with no address file the epoch is 0), and rewrite the report-to of each live dispatch to the records folder before the next send. Seats
-  that are mid-stretch learn it from the rewritten dispatch; until then their messages are the only report.
+  (with no address file the epoch is 0), and rewrite the report-to of each live dispatch to the records folder before
+  the next send. Seats mid-stretch learn it from the rewritten dispatch; until then their messages are the only report.
 - **After a restart or update of the app or the workspace backend, run the backend's reconcile** before you dispatch
   or message anything (`paradev-adapter`'s `references/reconcile.md` (§ Reconcile after a restart)). A restart can
   resume a retired seat's session beside the live one, or leave a roster terminal dead. It can resume yours under a
   new name and ref, and so can a `/clear` (`ListAgents` can show the pre-clear name for a while): re-read its first
   line at the first boundaries after a boot, and `orch-inbox address rename --token <yours> --name <name> --ref <ref>`
   before acting when it changed; refused means it is no longer yours: act on nothing, tell your partner. Without a
-  backend, there is nothing to reconcile. **Off the roster means hands off applies here too:** close only a terminal recorded in a `retired` / `retired-terminal`
-  row, report any other. **The reconcile covers your own workspace too:** your predecessor's terminal is closed
-  only once it is positively identified, and a predecessor with no address file to fence it is never messaged
-  (`paradev-adapter`'s `references/reconcile.md` (§ Your own workspace)).
-- **Act only on an item you have claimed:** `orch-inbox claim <item> --token <yours>`, act, then
-  `orch-inbox done <item> --token <yours>`. Acting without a claim is how a report gets acted on twice across a
-  hand-over. On exit 3 from `claim` or `done`, do what its `->` line says; never work around a refusal.
-- **Run `orch-inbox list` at every boundary and every wake,** not only when a doorbell rings, because a lost doorbell
-  leaves its item waiting there.
-- **A `reconcile` row is an item your predecessor claimed and never marked done.** It may or may not have acted.
-  Check for the action's effect (the dispatch file, the reply, the ticket) before you act: claim it, then either mark
-  it done (the action happened) or act and then mark it done.
-- **Write your continuation after your last `done`,** so it never lists as pending an item you already acted on, and
-  a successor doesn't redo it.
+  backend, there is nothing to reconcile. **Off the roster means hands off applies here too:** close only a terminal
+  recorded in a `retired` / `retired-terminal` row, report any other. **The reconcile covers your own workspace too:**
+  your predecessor's terminal is closed only once it is positively identified, and a predecessor with no address file
+  to fence it is never messaged (`paradev-adapter`'s `references/reconcile.md` (§ Your own workspace)).
+- **Act only on an item you have claimed:** `orch-inbox claim <item> --token <yours>`, act, then `orch-inbox done
+  <item> --token <yours>`; acting without a claim is how a report gets acted on twice across a hand-over. On exit 3
+  from `claim` or `done`, do what its `->` line says; never work around a refusal.
+- **Run `orch-inbox list` at every boundary and every wake,** not only when a doorbell rings: a lost doorbell leaves
+  its item waiting there.
+- **A `reconcile` row is an item your predecessor claimed and never marked done.** It may or may not have acted. Check
+  for the action's effect (the dispatch file, the reply, the ticket) before you act: claim it, then either mark it done
+  (the action happened) or act and then mark it done.
+- **Write your continuation after your last `done`,** so it never lists as pending an item you already acted on.
 - **Tell each seat where to report:** the records folder, so it can run `orch-inbox write` and read the address
   (§ Dispatching, item 2).
-- **If your partner declines the records folder,** seats send to the session name you give them, and only the message carries the
-  report: nothing on disk survives a lost send.
+- **If your partner declines the records folder,** seats send to the session name you give them, and only the message
+  carries the report: nothing on disk survives a lost send.
 
 ## One workspace per slice
 

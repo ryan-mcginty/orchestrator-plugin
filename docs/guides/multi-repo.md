@@ -32,8 +32,10 @@ repo, each under its own repo's rules."
 **Each seat runs under its own repo's rules.** A seat gets that repo's house rules by running in that repo's checkout:
 Claude Code loads its `CLAUDE.md`, and `orchestrated-seat` reads its reading list and profile (`orchestrated-seat`
 § Project standards). **[plugin]** The orchestrator reads each target repo's profile, from a checkout on the machine, before writing that
-repo's first dispatch and again after every clear (`orchestrator` § What this skill reads first); it records each repo and
-its checkout path in its continuation. It also checks that repo's readiness bar before a merge question; it does not apply its own repo's house rules to
+repo's first dispatch and again after every clear
+(`orchestrator`'s `references/sources.md` § An effort that spans repos); it records each repo and its checkout path in
+its continuation. It also checks that repo's readiness bar before a merge question; it does not apply its own repo's
+house rules to
 another repo's seat. A repo with no profile takes the core's no-profile path: the orchestrator derives each gate from
 that repo's own skills and `CLAUDE.md`, marked as derived, or asks you (`orchestrator` § Dispatching).
 
