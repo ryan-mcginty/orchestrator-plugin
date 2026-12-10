@@ -38,7 +38,7 @@ EXIT_STEP = 1
 EXIT_BAD = 2
 EXIT_REFUSED = 3
 
-NO_SESSION = "session: none: the footer shows only the cross-orchestrator count and no mode row; tell your partner once"
+NO_SESSION = "session: none: this pane's footer shows nothing (no count, no mode row); tell your partner once"
 PENDING_NEXT = "  -> claim it, act, then done"
 RECONCILE_NEXT = ("  -> an earlier holder claimed it: check whether its action happened, then claim and mark done, "
                   "or act and mark done")

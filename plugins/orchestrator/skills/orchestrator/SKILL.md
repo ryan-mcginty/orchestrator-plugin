@@ -188,7 +188,7 @@ way, and what each note on the `footer:` or `mode:` line asks you to tell your p
 
 - `form`: your partner is at your pane (no seat is running, or they chose `form`). Put up the form as the rules
   below say, with the one-line prose mirror. The hooks file and record it (the asking pane's own footer is hidden while
-  a form is up; the sidebar mark and the other panes' footers count it: `docs/platform-notes.md` § The question tool's
+  a form is up; the sidebar mark and the other orchestrators' footers count it: `docs/platform-notes.md` § The question tool's
   hooks). The result carries an `orch-questions:` line: act on each recorded answer, then `acted` it; a question left
   open stays on disk for `/orch-questions`. When `how`'s step says the hooks will not file (it names why), `add` each
   question first, then put up the form with the same question object, and record each reply with `answer`. With no
@@ -772,7 +772,7 @@ exited 0, 4 or 5), you act on nothing, token or not (`orchestrator-reseat`).
     user scope; a missing line does not cancel the step. On exit 1 the line is already printed: finish the by-hand step
     the `stopped` line names, then run it.
 - **When an effort ends, withdraw its open questions** (`orch-questions withdraw <id> --dir <records> --token
-  <yours> --reason "effort closed"`): the footer counts them in every pane until someone does.
+  <yours> --reason "effort closed"`): the footer counts them in every orchestrator pane until someone does.
 - **Adopting the inbox mid-effort** (seats already run on message-only reports): create the folder, run `orch-boot`
   (with no address file the epoch is 0), and rewrite the report-to of each live dispatch to the records folder before the next send. Seats
   that are mid-stretch learn it from the rewritten dispatch; until then their messages are the only report.

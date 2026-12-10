@@ -43,9 +43,10 @@ the footer said questions wait. Rules and commands only; `orchestrator` § Surfa
    `online` but whose session the partner says is gone. A withdrawal is not a deletion: a live holder sees it at its
    next `list`.
 6. **What the footer reads.** It reads the global policy's `records-root` and `ask-mode` only (never the per-repo
-   personal file), shows nothing in a `--plugin-dir` session, and shows only the cross-orchestrator count when the
-   orchestrator booted without `CLAUDE_CODE_SESSION_ID` (it is then never "here", so it shows neither the mode nor
-   the `/orch-ask` hint). In the orchestrator's own pane it shows a row that starts `ask:<mode> (/orch-ask)` (`ask:?` when two efforts share the
+   personal file), shows nothing in a `--plugin-dir` session, and shows nothing in a pane that is not an
+   orchestrator's: a plain session and a seat's session are in no address, so they never see a count. That includes
+   an orchestrator that booted without `CLAUDE_CODE_SESSION_ID` (it is then never "here", so its pane shows nothing,
+   neither the count nor the mode nor the `/orch-ask` hint). In the orchestrator's own pane it shows a row that starts `ask:<mode> (/orch-ask)` (`ask:?` when two efforts share the
    session and cannot be told apart):
    the partner switches the mode with `/orch-ask`. The mode is the partner's switch; you never set it yourself (run
    `orch-questions mode --set` only on their explicit word naming the mode).

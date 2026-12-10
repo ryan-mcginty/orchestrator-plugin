@@ -121,7 +121,7 @@ class BootCase(BootHelpers):
 
     def test_session_none_line(self):
         proc = self.boot()
-        self.assertIn("session: none: the footer shows only the cross-orchestrator count and no mode row; "
+        self.assertIn("session: none: this pane's footer shows nothing (no count, no mode row); "
                       "tell your partner once", self.lines(proc))
 
     def test_empty_session_flag_is_none(self):

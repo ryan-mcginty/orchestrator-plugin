@@ -55,7 +55,7 @@ state clean. Review bots are **[your tools]**.
 - **The merge hand-off.** **[plugin]** "Merge PR <n>: <one product line>?", with the pull request link and head in the
   context and the exact head-pinned merge command in the option you run. One head per question: if the head moves, the
   question is withdrawn and asked again (`orchestrator` § Merging and readiness).
-- **[plugin]** Questions left on disk show as a count in a status-line footer once you have added the footer to your
+- **[plugin]** Questions left on disk show as a count in the orchestrator's pane, in a status-line footer once you have added the footer to your
   status line, and `/orch-questions` answers them ([README](../../README.md#the-questions-footer)).
 
 ## How it ends

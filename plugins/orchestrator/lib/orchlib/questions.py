@@ -533,8 +533,8 @@ def add_steps(records, path, blocking, now=None, env=None, notify=True):
     if not due and not (reach and seen):
         steps.append(FORM_AFTER_ADD)
         return steps
-    steps.append("-> end the turn; never sit waiting for the answer: the footer shows the count in every pane that "
-                 "runs the snippet, and your partner answers with /orch-questions")
+    steps.append("-> end the turn; never sit waiting for the answer: the footer shows the count in an orchestrator's "
+                 "own pane (one that runs the snippet), and your partner answers with /orch-questions")
     return steps
 
 
@@ -875,7 +875,7 @@ def form_filed_line(records, rows):
     disk = [r for r in rows if r["status"] in ("filed", "on disk")]
     parts = []
     if disk:
-        parts.append("orch-questions: on disk before the form showed, so the sidebar mark and the other panes' footers "
+        parts.append("orch-questions: on disk before the form showed, so the sidebar mark and the other orchestrators' footers "
                      "count it: %s (the plugin records each reply when the form returns; if no form showed, withdraw "
                      "each with orch-questions withdraw <id> --dir %s --token <yours> --reason \"no form\"). After the "
                      "form, your prose line names each id with its recorded choice, or open."

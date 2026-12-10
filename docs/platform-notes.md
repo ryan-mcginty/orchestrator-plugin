@@ -512,7 +512,8 @@ and the payload on every render. These are the facts the open-questions footer r
   renders differed. `/clear` changes both together (the cleared orchestrator boots again and records the new id);
   `--resume` keeps the id. Not probed: `--continue`, `--fork-session`, an app restart, auto-compaction.
 - **`payload.cwd` and `workspace.current_dir` follow the Bash tool's `cd`;** `workspace.project_dir` does not. The
-  footer therefore keys "here" on the session id only, never on a directory.
+  footer therefore keys "here" on the session id only, never on a directory. A pane whose session no address names
+  (a plain session, a seat) prints nothing at all, so the segment is an orchestrator's own pane's alone.
 - **`session_name` is null at first, then an AI title;** it equals the session's name only after a rename, so it is
   never a key.
 - **A key binds a skill.** In the `Chat` context, `command:<plugin>:<skill>` and the bare `command:<skill>` both bound
@@ -608,7 +609,7 @@ not kept in this repo.
 - **A detached child outlives the hook.** A child started in a new session with its stdio on `/dev/null` kept running
   after the hook returned, and the hook did not wait for it.
 - **The status line is hidden while the form is up.** The footer rows were not on screen under the form and came back
-  after the reply, so the asking pane's own footer cannot count a question while its form is up; the other panes'
+  after the reply, so the asking pane's own footer cannot count a question while its form is up; the other orchestrators'
   footers and the sidebar mark do.
 - **The hook's environment** carries `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA` and, in a
   Superset terminal, `SUPERSET_WORKSPACE_ID` and `SUPERSET_TERMINAL_ID`; its working directory is the session's.
