@@ -512,7 +512,7 @@ it, which pulls you across the boundary.
   name, and require it to read the skill itself. Establishing what "done" means is adjudication; executing the steps
   is not.
 - **Never paraphrase a skill in place of citing it:** "read `<skill>` yourself; here are the parts I'll hold you to".
-  A paraphrase is lossy and goes stale the next time the skill changes.
+  A paraphrase is lossy and goes stale when the skill changes.
 
 **Role map.** The profile's *Role map* (and the `superpowers-role-map` preset, if present) says which skill does each
 job in this repo. The rows that are the same in every repo:
@@ -529,7 +529,7 @@ job in this repo. The rows that are the same in every repo:
 - **A skill step that says "ask the user" may be asking the wrong person.** Decide whether it's yours; if so, make the
   call and tell the seat, or the seat stalls at a confirmation prompt.
 - **A skill step ending in a push, a comment or a PR is the seat's and needs explicit authorisation in the
-  dispatch.** Omit it and the seat stops one step short, which is when you are tempted to finish it.
+  dispatch;** omitted, the seat stops one step short, which is when you are tempted to finish it.
 
 ## Adjudicating
 
