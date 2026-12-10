@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.0.1 (2026-12-10)
+
+### Fixes
+
+- show the questions footer only in an orchestrator's own pane ([77db89d](https://github.com/ryan-mcginty/orchestrator-plugin/commit/77db89de0d8fc83658e6e9d0146df66026e30f8b))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.0.0...v3.0.1
+
 ## 3.0.0 (2026-12-10)
 
 ### Breaking changes
