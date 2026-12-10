@@ -576,6 +576,9 @@ class BootCase(BootHelpers):
         self.assertIn(self.NAMED.rsplit("§ ", 1)[1], headings)
 
 
+ACTIVE_LINE = "active: sess-1 (hooks on; auto-compaction held after the soft seam notice)"
+
+
 class BootMarkTests(BootHelpers):
     """`orch-boot` marks its own session, after the header, and seeds its state."""
 
@@ -595,7 +598,7 @@ class BootMarkTests(BootHelpers):
     def test_boot_marks_session(self):
         proc = self.boot("--session", "sess-1", "--data-dir", self.data)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("active: sess-1 (hooks on)", self.lines(proc))
+        self.assertIn(ACTIVE_LINE, self.lines(proc))
         self.assertTrue(self.marked("sess-1"))
 
     def test_boot_warns_when_hooks_read_another_data_dir(self):
@@ -616,7 +619,7 @@ class BootMarkTests(BootHelpers):
 
     def test_boot_marks_after_token_line(self):
         out = self.lines(self.boot("--session", "sess-1", "--data-dir", self.data))
-        self.assertLess([i for i, l in enumerate(out) if l.startswith("token:")][0], out.index("active: sess-1 (hooks on)"))
+        self.assertLess([i for i, l in enumerate(out) if l.startswith("token:")][0], out.index(ACTIVE_LINE))
 
     def test_boot_unmarks_previous_holder_only_after_reseating(self):
         self.assertEqual(self.boot("--session", "A", "--data-dir", self.data, "--ref", "r").returncode, 0)
@@ -668,3 +671,40 @@ class BootMarkTests(BootHelpers):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BootMigrationTests(BootHelpers):
+    """`orch-boot` prints one `->` line while the global auto-compact value is false, and nothing once it is resolved."""
+
+    def settings(self, value):
+        cfg = self.env["CLAUDE_CONFIG_DIR"]
+        os.makedirs(cfg, exist_ok=True)
+        with open(os.path.join(cfg, "settings.json"), "w") as fh:
+            json.dump({"autoCompactEnabled": value}, fh)
+
+    def arrows(self, proc):
+        return [l for l in self.lines(proc) if "auto-compact is off in your user settings" in l]
+
+    def test_boot_prints_arrow_while_pending(self):
+        self.settings(False)
+        proc = self.boot("--session", "sess-1", "--data-dir", os.path.join(self.tmp, "data"))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        lines = self.arrows(proc)
+        self.assertEqual(len(lines), 1, proc.stdout)
+        self.assertTrue(lines[0].startswith("-> auto-compact is off in your user settings"), lines[0])
+        self.assertNotIn("every session", lines[0])
+        self.assertIn("project's own settings can still turn it on", lines[0])
+        self.assertIn("settings.json", lines[0])
+
+    def test_boot_silent_when_resolved(self):
+        self.settings(True)
+        proc = self.boot("--session", "sess-1", "--data-dir", os.path.join(self.tmp, "data"))
+        self.assertEqual(self.arrows(proc), [])
+
+    def test_boot_silent_after_keep(self):
+        self.settings(False)
+        data = os.path.join(self.tmp, "data")
+        kept = subprocess.run([sys.executable, os.path.join(CORE, "bin", "orch-migrate"), "keep", "autocompact-global",
+                               "--data-dir", data], capture_output=True, text=True, env=self.env, timeout=30)
+        self.assertEqual(kept.returncode, 0, kept.stderr)
+        self.assertEqual(self.arrows(self.boot("--session", "sess-1", "--data-dir", data)), [])

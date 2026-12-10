@@ -41,6 +41,8 @@ EXPECTED_ENTRIES = {
     ("orchestrator", "PostToolUse", None): [_gated("seam", "context_seam.py")],
     ("orchestrator", "PostToolUse", "AskUserQuestion"): [_gated("marked", "question_form.py", 15)],
     ("orchestrator", "PreToolUse", "AskUserQuestion"): [_gated("marked", "question_form.py", 15)],
+    ("orchestrator", "PreCompact", "auto"): [{"type": "command", "command": "sh", "args": [GATE, "block"],
+                                              "timeout": 5}],
     ("orchestrator", "SessionStart", None): [{"type": "command", "command": "python3",
                                               "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/session_start.py"],
                                               "timeout": 15}],
@@ -128,7 +130,8 @@ class ManifestTests(unittest.TestCase):
 
     def test_core_user_config(self):
         cfg = load(plugin_json("orchestrator"))["userConfig"]
-        self.assertEqual(sorted(cfg), ["prose_ask_check", "seam_all_sessions", "seam_hard", "seam_soft", "seam_warn_enabled"])
+        self.assertEqual(sorted(cfg), ["autocompact_hold", "prose_ask_check", "seam_all_sessions", "seam_hard", "seam_soft",
+                                    "seam_warn_enabled"])
         self.assertEqual((cfg["prose_ask_check"]["type"], cfg["prose_ask_check"]["default"]), ("boolean", True))
         self.assertEqual((cfg["seam_soft"]["type"], cfg["seam_soft"]["default"]), ("number", int(SOFT)))
         self.assertEqual((cfg["seam_hard"]["type"], cfg["seam_hard"]["default"]), ("number", int(HARD)))
@@ -177,6 +180,31 @@ class ManifestTests(unittest.TestCase):
         cfg = load(plugin_json("orchestrator"))["userConfig"]["seam_all_sessions"]
         self.assertEqual((cfg["type"], cfg["default"]), ("boolean", False))
 
+    @staticmethod
+    def hold_default_problems(root):
+        cfg = load(plugin_json("orchestrator", root))["userConfig"].get("autocompact_hold", {})
+        return [] if (cfg.get("type"), cfg.get("default")) == ("boolean", True) else ["autocompact_hold default"]
+
+    def test_manifest_hold_default_is_true(self):
+        self.assertEqual(self.hold_default_problems(ROOT), [])
+
+    def test_hold_default_guard_catches_false_default(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            path = plugin_json("orchestrator", tmp)
+            os.makedirs(os.path.dirname(path))
+            data = load(plugin_json("orchestrator"))
+            data["userConfig"]["autocompact_hold"]["default"] = False
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+            self.assertTrue(self.hold_default_problems(tmp))
+        finally:
+            shutil.rmtree(tmp)
+
+    def test_precompact_registered_auto_only(self):
+        groups = load(os.path.join(ROOT, "plugins", "orchestrator", "hooks", "hooks.json"))["hooks"]["PreCompact"]
+        self.assertEqual([g.get("matcher") for g in groups], ["auto"])
+
     def test_manifest_entries_match_table(self):
         problems = table_problems(ROOT, EXPECTED_ENTRIES)
         self.assertEqual(problems, [])
@@ -206,6 +234,8 @@ class ManifestTests(unittest.TestCase):
 
     def test_every_registered_script_exists(self):
         for name, event, _matcher, hook in iter_entries(ROOT):
+            if hook["args"][-1] == "block":  # the PreCompact hold runs no script
+                continue
             script = hook["args"][-1].replace("${CLAUDE_PLUGIN_ROOT}", os.path.join(ROOT, "plugins", name))
             self.assertTrue(os.path.isfile(script), "%s %s: %s" % (name, event, script))
             if hook["command"] == "sh":

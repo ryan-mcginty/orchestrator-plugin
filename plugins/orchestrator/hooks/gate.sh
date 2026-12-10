@@ -4,9 +4,14 @@
 #   marked  run when this session is marked      (<data dir>/active/<session id> exists)
 #   seam    run when marked, or when the option seam_all_sessions is true
 #   state   run when marked, or when the session is watched (<data dir>/watch/<session id>/ exists)
+#   block   no script: the PreCompact hold. Exit 2 (Claude Code then skips the auto-compaction) when this session is
+#           marked and its soft seam notice has fired (<data dir>/seam/<session id>.soft exists), the option
+#           autocompact_hold is not false, and the compaction is not a subagent's (its stdin names a string agent_id).
+#           It never starts python: it runs before every model call once past the compaction threshold.
 # The data dir is $CLAUDE_PLUGIN_DATA and the session id $CLAUDE_CODE_SESSION_ID, both in every hook's environment.
 # When either is missing, or the id is not one the markers can name, the script runs: a plain session then gets the
-# behaviour it had before the gate. An unknown mode exits 0. `exec` keeps python's parent the Claude process.
+# behaviour it had before the gate; block never holds on a guess and exits 0. An unknown mode exits 0. `exec` keeps
+# python's parent the Claude process.
 
 mode=$1
 script=$2
@@ -31,9 +36,22 @@ run() {
 }
 
 case $mode in
-    marked | seam | state) ;;
+    marked | seam | state | block) ;;
     *) exit 0 ;;
 esac
+
+if [ "$mode" = block ]; then
+    [ -n "$d" ] && [ -n "$s" ] || exit 0
+    case $s in *[!A-Za-z0-9-]*) exit 0 ;; esac
+    [ "${#s}" -le 64 ] || exit 0
+    [ -e "$d/active/$s" ] && [ -e "$d/seam/$s.soft" ] || exit 0
+    opt_is "$CLAUDE_PLUGIN_OPTION_AUTOCOMPACT_HOLD" false && exit 0
+    # A subagent's compaction carries the parent's session id and a string agent_id; a main session's has no such key.
+    input=$(cat)
+    printf '%s' "$input" | grep -q -E '"agent_id"[[:space:]]*:[[:space:]]*"' && exit 0
+    echo "orchestrator plugin: auto-compaction is held off in this session (option autocompact_hold)" >&2
+    exit 2
+fi
 
 [ -n "$d" ] && [ -n "$s" ] || run
 case $s in *[!A-Za-z0-9-]*) run ;; esac

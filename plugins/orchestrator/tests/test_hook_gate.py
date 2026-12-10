@@ -170,6 +170,97 @@ class CoreGateTests(GateCase):
                 self.assertEqual(self.ran(), want, "%r under %s" % (value, shell))
 
 
+class BlockModeTests(GateCase):
+    """`gate.sh block`: the PreCompact hold. Exit 2 with one stderr line only in a marked session whose soft seam
+    notice has fired, with the option not false, and not for a subagent's compaction."""
+
+    MAIN = '{"hook_event_name":"PreCompact","trigger":"auto","session_id":"%s"}' % SID
+
+    def arm(self, soft=True, mark=True):
+        if mark:
+            self.mark()
+        if soft:
+            os.makedirs(os.path.join(self.data, "seam"), exist_ok=True)
+            open(os.path.join(self.data, "seam", SID + ".soft"), "w").close()
+
+    def block(self, shell, stdin=None, env=None):
+        return self.run_gate(shell, CORE_GATE, "block", env=env if env is not None else self.env(),
+                             stdin=self.MAIN if stdin is None else stdin)
+
+    def test_block_marked_after_soft_exits_2_with_stderr_line(self):
+        self.arm()
+
+        def go(shell):
+            proc = self.block(shell)
+            self.assertEqual(proc.returncode, 2)
+            self.assertEqual(proc.stdout, "")
+            self.assertEqual(len(proc.stderr.strip().splitlines()), 1)
+            self.assertIn("auto-compaction", proc.stderr)
+        self.each(go)
+
+    def test_block_marked_before_soft_exits_0(self):
+        self.arm(soft=False)
+
+        def go(shell):
+            proc = self.block(shell)
+            self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+        self.each(go)
+
+    def test_block_unmarked_exits_0(self):
+        self.arm(mark=False)
+
+        def go(shell):
+            self.assertEqual(self.block(shell).returncode, 0)
+        self.each(go)
+
+    def test_block_option_off_exits_0(self):
+        self.arm()
+        for value in OPTION_CASES:
+            want_hold = config._bool(value) is not False
+            for shell in SHELLS:
+                proc = self.block(shell, env=self.env(CLAUDE_PLUGIN_OPTION_AUTOCOMPACT_HOLD=value))
+                self.assertEqual(proc.returncode, 2 if want_hold else 0, "%r under %s" % (value, shell))
+
+    def test_block_unset_option_holds(self):
+        self.arm()
+
+        def go(shell):
+            self.assertEqual(self.block(shell).returncode, 2)
+        self.each(go)
+
+    def test_block_without_env_never_holds(self):
+        self.arm()
+        cases = [{}, {"CLAUDE_PLUGIN_DATA": self.data}, {"CLAUDE_CODE_SESSION_ID": SID},
+                 {"CLAUDE_PLUGIN_DATA": self.data, "CLAUDE_CODE_SESSION_ID": "a/b"},
+                 {"CLAUDE_PLUGIN_DATA": self.data, "CLAUDE_CODE_SESSION_ID": "a" * 65}]
+        for env in cases:
+            for shell in SHELLS:
+                self.assertEqual(self.block(shell, env=env).returncode, 0, "%r under %s" % (env, shell))
+
+    def test_block_subagent_string_agent_id_exits_0(self):
+        self.arm()
+        for payload in ('{"session_id":"%s","agent_id":"ab12"}' % SID, '{"session_id":"%s", "agent_id": "ab12"}' % SID,
+                        '{"agent_id" :\t"ab12","session_id":"%s"}' % SID):
+            for shell in SHELLS:
+                self.assertEqual(self.block(shell, stdin=payload).returncode, 0, "%r under %s" % (payload, shell))
+
+    def test_block_null_agent_id_holds(self):
+        self.arm()
+
+        def go(shell):
+            self.assertEqual(self.block(shell, stdin='{"session_id":"x","agent_id": null}').returncode, 2)
+        self.each(go)
+
+    def test_block_never_starts_python(self):
+        self.arm()
+
+        def go(shell):
+            proc = self.run_gate(shell, CORE_GATE, "block", self.script, env=self.env(), stdin=self.MAIN)
+            self.assertEqual(proc.returncode, 2)
+            self.assertFalse(self.ran())
+        self.each(go)
+
+
 class ParadevGateTests(GateCase):
     def layout(self, core_name, paradev_name, mark=True, core_exists=True):
         base = os.path.join(self.tmp, "plugins", "data")

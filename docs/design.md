@@ -147,7 +147,9 @@ skill" table becomes the profile's role map.
 - **"The threshold lives in one place" = the plugin's `userConfig`.** The skills say "the soft tier your hook is set
   to", never a number. Changing it is `/plugin configure`.
 - **Auto-compact:** the hook words its warning from the actual auto-compact setting. It never claims "auto-compact is
-  off" unless it is.
+  off" unless it is. In a marked session whose soft or hard notice has fired, auto-compaction is held off by a
+  `PreCompact` hook (§ Which sessions the hooks act in): the notice that starts the hold says so, and the session
+  stops with `Prompt is too long` at its window instead of being summarised.
 
 ## Which sessions the hooks act in
 
@@ -223,8 +225,10 @@ block, no continuation. Its own failure exits 0 and prints nothing.
 - Detects a **hand-installed** context-seam hook in `settings.json` and offers to retire it, so two warnings never
   fire. It never removes it without a yes; any `settings.json` edit backs up first, merges, is idempotent and is
   validated. It then lists the hook scripts left on disk (the person's to keep, move or delete) and moves nothing.
-- Offers to turn auto-compact off, with consent and the same write rules. A value the legacy `~/.claude.json`
-  already holds counts as set while no settings file sets the key; that file is read, never written.
+- Does not turn auto-compact off: the plugin holds it off in orchestrator and seat sessions only. When the user
+  settings (or, while they are silent, the legacy `~/.claude.json`) hold `autoCompactEnabled: false`, it offers to
+  revert it (the same write rules) or to keep it (`orch-migrate keep`), and a one-line notice repeats at session
+  startup, `/clear` and `orch-boot` until one of those happens. The legacy file is read, never written.
 - Checks prerequisites and reports what is missing, installing nothing itself:
   - a workspace backend (Superset/Paradev or none);
   - `gh` signed in;
@@ -254,8 +258,8 @@ They are policy, so they become policy options or billing-conditional notes.
 
 ## Known gaps to resolve in the build
 
-- **200k-window models never see a soft warning at 250k.** With auto-compact off, they hit the wall with no
-  continuation. Hook stdin carries no window size, but transcript entries record the model. Ship a guard that picks a
+- **200k-window models never see a soft warning at 250k.** With the hold off or never engaged, they hit the wall (or
+  are auto-compacted) with no continuation. Hook stdin carries no window size, but transcript entries record the model. Ship a guard that picks a
   lower threshold for known 200k-window models, or document the gap. The builder decides, with a reason.
 - **Shared-resource lanes go in the profile as scripts, not prose.** The worked example is a build-tool lane, one task
   at a time across worktrees. Retyped from prose, its busy-probe failed four separate ways. Ship the lane as a script

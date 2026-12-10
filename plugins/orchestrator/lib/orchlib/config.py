@@ -16,6 +16,7 @@ HARD_VAR = "CLAUDE_PLUGIN_OPTION_SEAM_HARD"
 ENABLED_VAR = "CLAUDE_PLUGIN_OPTION_SEAM_WARN_ENABLED"
 POLICY_NAME = "orchestrator-policy.md"
 PROSE_ASK_VAR = "CLAUDE_PLUGIN_OPTION_PROSE_ASK_CHECK"
+HOLD_VAR = "CLAUDE_PLUGIN_OPTION_AUTOCOMPACT_HOLD"
 
 
 def config_dir(env):
@@ -135,6 +136,19 @@ def prose_ask_enabled(env, manifest_path):
         return value
     cfg = (_load_json(manifest_path) or {}).get("userConfig")
     opt = cfg.get("prose_ask_check") if isinstance(cfg, dict) else None
+    default = opt.get("default") if isinstance(opt, dict) else None
+    return default if isinstance(default, bool) else True
+
+
+def autocompact_hold(env, manifest_path):
+    """Whether the auto-compact hold is on: the option when it is set to a boolean, else the manifest default, else on
+    (an unreadable manifest must not turn a default-on hold off). `hooks/gate.sh block` reads the same option in sh and
+    treats only a `false` value as off, so the two agree on every value the shipped manifest can pair with."""
+    value = _bool(env.get(HOLD_VAR))
+    if value is not None:
+        return value
+    cfg = (_load_json(manifest_path) or {}).get("userConfig")
+    opt = cfg.get("autocompact_hold") if isinstance(cfg, dict) else None
     default = opt.get("default") if isinstance(opt, dict) else None
     return default if isinstance(default, bool) else True
 

@@ -451,7 +451,48 @@ highest to lowest precedence and takes the first that sets the key. Only when no
 settings files win and a legacy value never overrides one; `config.autocompact_enabled` encodes the same order for the
 hook; it no longer reads a stray `~/.claude/.claude.json` when `CLAUDE_CONFIG_DIR` is unset. `orch-settings-merge plan set-autocompact` follows it: it prints `no change` and a `where:` line when the legacy file
 already holds the value and the user `settings.json` sets none, and writes `settings.json` otherwise. Re-read the bundle
-after a major Claude Code upgrade: the fallback is a legacy path and may be dropped.
+after a major Claude Code upgrade: the fallback is a legacy path and may be dropped. Observed on 2.1.340 in headless
+child sessions: a project-layer `autoCompactEnabled: true` and a user-layer one (a scratch config dir with the key in
+its `settings.json` and `false` in its legacy `.claude.json`) each gave auto-compaction where the legacy `false` alone
+gave none (3 and 2 compactions against 0).
+
+## PreCompact hold (probed on 2.1.340)
+
+What the auto-compact hold relies on. Each row is Claude Code 2.1.340 in headless child sessions (n=1 per row unless
+stated), with the run that shows the opposite beside it.
+
+- A `PreCompact` hook registered for the matcher `auto` that exits 2 (stderr line), or prints `{"decision":"block"}`,
+  stops proactive auto-compaction and the turn finishes (0 compactions; an allowing hook: 2). Only the `auto`
+  registration runs for an automatic compaction, so a manual `/compact` is unaffected (1 manual compaction in the
+  same session).
+- `PreCompact` `auto` fires before every model call once the context is past the compaction threshold (four calls for
+  a three-tool turn, six for five), so the hold's hook must be cheap: it is `sh` with no python.
+- The threshold route is logged as `autocompact: routing through reactive`, and both block forms are honoured on it.
+- **The API-rejection route honours the block, in both forms.** With a real 200k window (`claude-haiku-4-5`; the
+  `haiku` alias had a 380k window), eight to twelve Reads of about 25k tokens each ended with the API's 400 `prompt is
+  too long: 200318 tokens > 200000 maximum`, then `Reactive compact blocked by PreCompact hook`, `Reactive compact
+  skipped`, and the result `Prompt is too long` with 0 `compact_boundary`. Run for the JSON form and for the shipped
+  exit-2 form; the same shape unheld compacted (1 `compact_boundary`). The binary also holds a string saying a reactive
+  compaction runs despite a block; no run reached it.
+- **A subagent's compaction fires `PreCompact` too**, with a string `agent_id` and the parent's `session_id`; a main
+  session's stdin has no `agent_id` key. `gate.sh block` therefore never holds a call whose stdin has a string
+  `agent_id`.
+- Not observed: idle (cache-expiry) compaction and precomputed compaction. Two interactive runs each (haiku, the
+  settings `idleCompaction` and `precomputeCompactionEnabled` on, about 7.5 minutes idle past a 5-minute cache
+  lifetime) showed no such compaction, and the unheld control compacted at its turns, so the harness could see one.
+  Whether either needs a one-hour cache, a larger context or a server flag is unknown, and so is whether a block stops
+  them. The proactive and reactive routes, which a session on a held window meets, are observed.
+- Where a message renders: a `SessionStart` `systemMessage` shows on `startup` and `clear`, not on `resume`; a
+  `PreCompact` block's `systemMessage` never shows. Interactively a blocked compaction shows only a transient
+  `Running PreCompact hooks…` and the status line `auto-compact next`. So the hold is announced by the context-seam
+  notice that starts it (a `PostToolUse` message, which renders), not by the block.
+- A `SessionStart` hook is awaited before the session's first prompt's hooks run (a 3-second hook, headless and
+  interactive), and one killed by its `timeout` loses its output, even output already printed.
+
+Recipe for the reactive row: a throwaway plugin registering only the `PreCompact` `auto` entry of `hooks/hooks.json`
+(`sh gate.sh block`); a first call that marks the session and writes `seam/<session id>.soft` in its data dir; then
+the Reads above, under `claude -p ... --model claude-haiku-4-5 --settings '{"autoCompactEnabled":true}'
+--output-format stream-json --verbose --debug-file <file>`, counting `compact_boundary` in the output.
 
 ## Status line (probed)
 

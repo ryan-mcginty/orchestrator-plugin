@@ -358,6 +358,124 @@ class RuleTests(DispatcherCase):
         self.assertIn(cont, self.out[0]["hookSpecificOutput"]["additionalContext"])
 
 
+class NoticeTests(DispatcherCase):
+    """The migration notice: one `systemMessage` on `startup` and `clear` while the global auto-compact value is false."""
+
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"autoCompactEnabled": False}, fh)
+        self.proj = os.path.join(self.tmp, "proj")
+        os.makedirs(self.proj)
+
+    def messages(self):
+        return [o.get("systemMessage") for o in self.out if o.get("systemMessage")]
+
+    def test_notice_on_startup_and_clear_only(self):
+        for source in ("startup", "clear"):
+            self.out = []
+            self.start(source=source)
+            self.assertEqual(len(self.messages()), 1, source)
+            self.assertIn("autoCompactEnabled is set to false", self.messages()[0])
+        for source in ("resume", "compact"):
+            self.out = []
+            self.start(source=source)
+            self.assertEqual(self.messages(), [], source)
+
+    def test_notice_skipped_for_sdk_and_child_sessions(self):
+        self.start(env=self.env(CLAUDE_CODE_ENTRYPOINT="sdk-cli"))
+        self.start(env=self.env(CLAUDE_CODE_CHILD_SESSION="1"))
+        self.assertEqual(self.messages(), [])
+        self.start(env=self.env(CLAUDE_CODE_ENTRYPOINT="cli"))  # control: an interactive entrypoint is told
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_notice_stops_when_resolved_or_kept(self):
+        from orchlib import migrations
+        migrations.keep(self.data, "autocompact-global", "x", 0)
+        self.start()
+        self.assertEqual(self.messages(), [])
+        migrations.unkeep(self.data, "autocompact-global")
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"autoCompactEnabled": True}, fh)
+        self.start()
+        self.assertEqual(self.messages(), [])
+
+    def test_notice_and_pointer_in_one_json_object(self):
+        target = os.path.join(self.proj, "CONT.md")
+        open(target, "w").close()
+        pointer.write(self.data, self.proj, target)
+        self.start(source="clear", cwd=self.proj)
+        self.assertEqual(len(self.out), 1)
+        self.assertIn(target, self.out[0]["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("autoCompactEnabled", self.out[0]["systemMessage"])
+
+    def test_notice_writes_nothing_in_a_plain_session(self):
+        self.start()
+        self.assertEqual(self.files(), [])
+        self.assertEqual(self.ps.calls, [])
+
+    def test_unreadable_notice_never_stops_the_pointer(self):
+        target = os.path.join(self.proj, "CONT.md")
+        open(target, "w").close()
+        pointer.write(self.data, self.proj, target)
+        with mock.patch("orchlib.migrations.notice", side_effect=RuntimeError("boom")):
+            self.start(source="clear", cwd=self.proj)
+        self.assertEqual(len(self.out), 1)
+        self.assertNotIn("systemMessage", self.out[0])
+
+
+class RearmTests(DispatcherCase):
+    """A compaction ends the hold: the soft record and the notice tiers of a marked session are removed, so the hold
+    is off until the next notice and the notices fire again on the way back up."""
+
+    def seam_files(self, names=("%s.soft", "%s.12", "%s.hard.20", "%s.config.manifest")):
+        directory = os.path.join(self.data, "seam")
+        os.makedirs(directory, exist_ok=True)
+        for name in names:
+            open(os.path.join(directory, name % SID), "w").close()
+        open(os.path.join(directory, "other-session.soft"), "w").close()
+        open(os.path.join(directory, "other-session.12"), "w").close()
+
+    def left(self):
+        return sorted(os.listdir(os.path.join(self.data, "seam")))
+
+    def test_compact_start_clears_soft_record_and_tiers(self):
+        activation.mark(self.data, SID)
+        self.seam_files()
+        self.start(source="compact")
+        self.assertEqual(self.left(), ["%s.config.manifest" % SID, "other-session.12", "other-session.soft"])
+
+    def test_compact_start_leaves_unmarked_tiers(self):
+        self.seam_files()
+        self.start(source="compact")
+        self.assertEqual(self.left(), ["%s.12" % SID, "%s.config.manifest" % SID, "%s.hard.20" % SID,
+                                       "other-session.12", "other-session.soft"])
+
+    def test_compaction_while_unmarked_still_ends_a_soft_record_written_before_it(self):
+        """marked, soft notice recorded, unmarked, compaction, re-marked: the record must not survive to hold again."""
+        activation.mark(self.data, SID)
+        self.seam_files()
+        os.remove(os.path.join(self.data, "active", SID))
+        self.start(source="compact")
+        activation.mark(self.data, SID)
+        self.assertNotIn("%s.soft" % SID, self.left())
+        self.assertIn("other-session.soft", self.left())
+
+    def test_other_sources_leave_the_record(self):
+        activation.mark(self.data, SID)
+        self.seam_files()
+        for source in ("startup", "resume", "clear"):
+            self.start(source=source)
+        self.assertEqual(len(self.left()), 6)
+
+    def test_compact_start_clears_the_record_when_the_deadline_skips_the_rest(self):
+        activation.mark(self.data, SID)
+        self.seam_files()
+        ticks = iter([0] + [activation.ENTRY_DEADLINE + 1] * 50)
+        self.start(source="compact", clock=lambda: next(ticks))
+        self.assertNotIn("%s.soft" % SID, self.left())
+
+
 class CandidacyTests(DispatcherCase):
     def watched_paths(self, sid=SID):
         return sorted(os.path.basename(o.path) for o in activation.watched(self.data, sid))
@@ -598,7 +716,7 @@ class SubprocessTests(DispatcherCase):
         sys.path.insert(0, HERE)
         import test_manifests
         return [(k, h) for k, hooks in test_manifests.EXPECTED_ENTRIES.items() if k[0] == "orchestrator"
-                for h in hooks if h["command"] == "sh"]
+                for h in hooks if h["command"] == "sh" and h["args"][-1] != "block"]  # block runs no script
 
     def entry_runs(self, hook, sid, extra_env=None):
         """True when the entry's gate starts python: a planted script stands in for the real one."""

@@ -13,6 +13,7 @@ PLUGIN = os.path.dirname(HERE)
 HOOK = os.path.join(PLUGIN, "hooks", "context_seam.py")
 FIXTURES = os.path.join(HERE, "fixtures", "transcripts")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
+sys.path.insert(0, HERE)
 
 from orchlib import config, handhook
 
@@ -351,6 +352,132 @@ class SoftHardTests(HookCase):
         markers = os.listdir(os.path.join(self.data, "seam"))
         self.assertEqual(len(markers), 1)
         self.assertFalse(os.path.exists(os.path.join(self.tmpdir, "claude-context-seam")))
+
+
+class HoldTests(HookCase):
+    """The auto-compact hold's announcement and its soft record: `seam/<session>.soft` is claimed by the first soft or
+    hard notice in a marked session, and that notice says the hold is on."""
+    HELD = "held off in this session"
+
+    def mark(self, session=None):
+        directory = os.path.join(self.data, "active")
+        os.makedirs(directory, exist_ok=True)
+        open(os.path.join(directory, session or self.session), "w").close()
+
+    def soft_record(self):
+        return os.path.exists(os.path.join(self.data, "seam", self.session + ".soft"))
+
+    def both(self, out):
+        data = json.loads(out)
+        return data["hookSpecificOutput"]["additionalContext"], data.get("systemMessage", "")
+
+    def test_marked_with_hold_says_held(self):
+        self.mark()
+        self.configure(soft=100000, hard=300000)
+        text, system = self.both(self.fire(100000))
+        self.assertIn("Auto-compact is now held off in this session", text)
+        self.assertIn("\"Prompt is too long\"", text)
+        self.assertNotIn("expected to", text)
+        self.assertTrue(system.endswith("; auto-compaction is now held off in this session (it will end at the "
+                                        "window instead of summarising)"), system)
+
+    def test_marked_with_hold_and_unset_key_says_held(self):
+        self.mark()  # no settings file anywhere: the key is unset, which is not off
+        self.configure(soft=100000, hard=300000)
+        self.assertIsNone(config.autocompact_enabled(self.env(), cwd=self.proj, managed_path=os.devnull))
+        self.assertIn(self.HELD, self.context(self.fire(100000)))
+
+    def test_marked_hold_off_says_on(self):
+        self.mark()
+        self.configure(soft=100000, hard=300000)
+        self.env_extra["CLAUDE_PLUGIN_OPTION_AUTOCOMPACT_HOLD"] = "false"
+        self.write_json(os.path.join(self.cfg_dir, "settings.json"), {"autoCompactEnabled": True})
+        text, system = self.both(self.fire(100000))
+        self.assertIn("Auto-compact is on", text)
+        self.assertNotIn(self.HELD, text + system)
+        self.assertFalse(self.soft_record())
+
+    def test_setting_off_says_off(self):
+        self.mark()
+        self.configure(soft=100000, hard=300000)
+        self.write_json(os.path.join(self.cfg_dir, "settings.json"), {"autoCompactEnabled": False})
+        text, system = self.both(self.fire(100000))
+        self.assertIn("Auto-compact is off", text)
+        self.assertNotIn(self.HELD, text + system)
+
+    def test_unmarked_seam_all_sessions_never_says_held(self):
+        self.configure(soft=100000, hard=300000)
+        self.env_extra["CLAUDE_PLUGIN_OPTION_SEAM_ALL_SESSIONS"] = "true"
+        text, system = self.both(self.fire(100000))
+        self.assertNotIn(self.HELD, text + system)
+        self.assertFalse(self.soft_record())
+        self.assertTrue(text.startswith(SOFT_PREFIX))
+
+    def test_soft_emission_claims_soft_record(self):
+        self.mark()
+        self.configure(soft=100000, hard=300000)
+        self.assertFalse(self.soft_record())
+        self.fire(100000)
+        self.assertTrue(self.soft_record())
+
+    def test_no_notice_no_soft_record(self):
+        self.mark()
+        self.configure(soft=100000, hard=300000)
+        self.fire(50000)
+        self.assertFalse(self.soft_record())
+
+    def test_hard_first_emission_claims_soft_record(self):
+        self.mark()
+        self.configure(soft=100000, hard=300000)
+        self.fire(320000)
+        self.assertTrue(self.soft_record())
+
+    def test_hard_first_message_names_hold(self):
+        self.mark()
+        self.configure(soft=100000, hard=300000)
+        text, _system = self.both(self.fire(320000))
+        self.assertTrue(text.startswith(HARD_PREFIX))
+        self.assertIn("Auto-compact is now held off in this session", text)
+
+    def test_hard_system_message_names_hold(self):
+        self.mark()
+        self.configure(soft=100000, hard=300000)
+        _text, system = self.both(self.fire(320000))
+        self.assertIn("auto-compaction is now held off in this session", system)
+
+    def test_later_notices_do_not_repeat_hold_suffix(self):
+        self.mark()
+        self.configure(soft=100000, hard=300000)
+        self.fire(100000)
+        text, system = self.both(self.fire(120000))  # the next tier's soft notice: the record already exists
+        self.assertNotIn("is now held off", system)
+        self.assertIn("held off", text)  # the model text stays truthful about compaction
+        text, system = self.both(self.fire(320000))
+        self.assertTrue(text.startswith(HARD_PREFIX))
+        self.assertNotIn("held off", text + system)
+
+    def test_subagent_tool_call_claims_nothing(self):
+        self.mark()
+        self.configure(soft=100000, hard=300000)
+        self.assertEqual(self.run_hook(self.payload(self.transcript(100000), agent_id="agent-7")), "")
+        self.assertFalse(self.soft_record())
+
+    def test_hold_option_matrix_matches_sh(self):
+        import test_hook_gate as gate_tests
+        manifest = os.path.join(PLUGIN, ".claude-plugin", "plugin.json")
+        for value in gate_tests.OPTION_CASES:
+            env = {config.HOLD_VAR: value}
+            want_hold = config.autocompact_hold(env, manifest)
+            gate = gate_tests.BlockModeTests("test_block_unset_option_holds")
+            gate.setUp()
+            self.addCleanup(gate.doCleanups)
+            gate.arm()
+            for shell in gate_tests.SHELLS:
+                code = gate.block(shell, env=gate.env(CLAUDE_PLUGIN_OPTION_AUTOCOMPACT_HOLD=value)).returncode
+                self.assertEqual(code == 2, want_hold, "%r under %s" % (value, shell))
+
+    def test_unset_and_unreadable_manifest_hold(self):
+        self.assertTrue(config.autocompact_hold({}, os.path.join(self.tmp, "no-such.json")))
 
 
 class HandHookTests(HookCase):

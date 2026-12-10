@@ -8,7 +8,8 @@ What that gives you:
 
 - **Work that survives a clear.** Every session hands over through a written, validated **continuation** file, and
   seats report through a **disk inbox**, so a replaced session or a lost message does not lose a report. A hook warns before a
-  session degrades, so the handover happens on your terms instead of through an auto-compact summary.
+  session degrades, and in an orchestrator or seat session it then holds auto-compact off, so the handover happens on
+  your terms instead of through an auto-compact summary.
 - **Decisions that wait for you on disk.** The orchestrator asks one question per decision, with options and a
   recommendation. A status-line footer counts what is waiting, and `/orch-questions` answers it, so you can leave the
   orchestrator alone and come back to a list.
@@ -161,6 +162,7 @@ The token defaults live in one place, the core manifest (`plugins/orchestrator/.
 | `seam_hard` | core | the manifest default | Context size at which the hard stop fires |
 | `seam_warn_enabled` | core | true | Turns the warning hook on or off |
 | `prose_ask_check` | core | true | Turns the prose-ask check on or off. On, a turn-end hook in an orchestrator session calls Haiku (a `claude -p` child process, about 1k tokens) on a final message that looks like it asks you for something no open question names, warns you in one line when the answer is yes (you see "running Stop hook" for the 2.5-5 s the call takes, 10 s at most), and logs the sentence (up to 200 characters) to `prose-ask/fires.jsonl` in the plugin data folder for 14 days |
+| `autocompact_hold` | core | true | Holds Claude Code's auto-compact off in an orchestrator or seat session once its soft context-seam notice has fired: the session stops with `Prompt is too long` at its window instead of being summarised. Off: auto-compact applies everywhere. A manual `/compact` is never held, and every other session keeps auto-compact |
 | `seam_all_sessions` | core | false | Shows the context-seam warning in every session. Off, it shows in orchestrator and seat sessions only |
 | `nx_wait_enabled` | nx | false | Turns the Nx wait hook on |
 | `nx_wait_seconds` | nx | 60 | How long the hook waits for the lane before blocking |
@@ -189,7 +191,8 @@ one place, the core's `plugin.json`; skills say "the soft tier your hook is set 
 
 The hook cannot tell a 200k-window model from a 1M-window one: no window size reaches a hook. With the defaults, a
 session on a 200k-window model hits the wall before the soft warning fires. **If you use a 200k-window model, lower
-`seam_soft` and `seam_hard`** (for example 120000 and 170000) with `/plugin configure`.
+`seam_soft` and `seam_hard`** (for example 120000 and 170000) with `/plugin configure`. The auto-compact hold engages
+only after the soft notice, so with the defaults it never engages on a 200k window either: lower the tiers to use it.
 
 ## Setup
 
@@ -202,8 +205,10 @@ same answers reports "no change". It:
    servers a repo profile names. It installs nothing;
 2. finds a hand-installed context-seam hook in your settings and offers to retire it, so two warnings never fire. It
    then lists the hook scripts that stay on disk and moves nothing;
-3. offers to turn auto-compact off (your call; "leave it" needs no write; a value already set in the legacy
-   `~/.claude.json` counts as set, and that file is read, never written);
+3. states the auto-compact hold (the plugin no longer turns auto-compact off for every session) and, when your user
+   settings or the legacy `~/.claude.json` still hold `autoCompactEnabled: false`, asks whether to revert it or keep
+   it (`orch-migrate keep autocompact-global`). The same value is also noted at session startup and `/clear`, and by
+   `orch-boot`, until you answer. "Leave it" needs no write, and the legacy file is read, never written;
 4. asks the policy questions and writes your answers to `$CLAUDE_CONFIG_DIR/orchestrator-policy.md` (default
    `~/.claude/orchestrator-policy.md`);
 5. asks for the soft seam threshold, suggesting 200000 with the trade-off, and gives you the `claude plugin configure`
