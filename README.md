@@ -87,6 +87,15 @@ never picks a model by what it costs: the reason for a model is always the work.
 
 Presets declare the core as a dependency, so installing one installs the core too.
 
+**Aliases.** Every `orch-*` command is also `orc-*` (`orc-boot`, `orc-pr-watch`, `orc-nx-lane`), and the slash commands
+`/orch-ask` and `/orch-questions` also answer to `/orc-ask` and `/orc-questions`. `orch-*` is the main name: output,
+usage lines and the docs say `orch-*` whichever name was typed. An allow rule for `orch-*` does not cover `orc-*`: add
+the `orc-*` rule too if you want the short names allowed. The orchestrator's Paradev workspace is named
+`[orc] <domain>` (`? [orc] <domain>` while questions wait). A `<domain>-orchestrator` workspace from an earlier version
+is renamed at the orchestrator's next boot; until then the close guard and the name check accept it. A session on an
+older plugin version refuses `orch-close --archive` for a workspace already named `[orc] <domain>`: rename it back to
+`<domain>-orchestrator` to get out.
+
 ## The two tiers
 
 **Tier 1: one session, no extras.** Works with no repo profile, no Superset and no second session.

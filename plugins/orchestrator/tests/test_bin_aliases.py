@@ -5,6 +5,8 @@ lives in a `bin/` folder.
 target or None), so the planted violations below are data rows, not a git index.
 """
 import os
+import subprocess
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,7 +41,6 @@ def check_aliases(rows):
 
 
 def tracked_rows(repo=REPO):
-    import subprocess
     out = subprocess.run(["git", "ls-files", "-s", "plugins/*/bin/*"], cwd=repo, stdout=subprocess.PIPE,
                          universal_newlines=True, check=True).stdout
     rows = []
@@ -93,8 +94,6 @@ class AliasRunTests(unittest.TestCase):
     """An alias runs and says what the main name says (`prog=` stays `orch-*`)."""
 
     def run_bin(self, plugin, name, *argv):
-        import subprocess
-        import sys
         path = os.path.join(REPO, "plugins", plugin, "bin", name)
         return subprocess.run([path] + list(argv), capture_output=True, text=True, cwd=REPO)
 
@@ -104,7 +103,6 @@ class AliasRunTests(unittest.TestCase):
         self.assertIn("orch-prereqs", a.stdout + a.stderr)
 
     def test_orc_questions_count_matches_orch_questions_count(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as d:
             a = self.run_bin("orchestrator", "orc-questions", "count", "--dir", d)
             b = self.run_bin("orchestrator", "orch-questions", "count", "--dir", d)
