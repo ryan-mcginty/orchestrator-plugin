@@ -422,7 +422,7 @@ def identity(env, payload, prior_state):
             cwds.append(prior_state["cwd"])
     entry = env.get("CLAUDE_CODE_ENTRYPOINT") or ""
     return {"terminals": terminals, "cwds": cwds, "backend": bool(own),
-            "headless": entry.startswith(sessionstate.PRINT_ENTRYPOINT_PREFIX)}
+            "headless": sessionstate.is_headless_entrypoint(entry)}
 
 
 def _epoch(text):
@@ -512,7 +512,7 @@ def _migration_notice(payload, env, data_dir):
     session still writes nothing. Any failure is no notice."""
     if payload.get("source") not in ("startup", "clear") or not data_dir:
         return None
-    if str(env.get("CLAUDE_CODE_ENTRYPOINT") or "").startswith(sessionstate.PRINT_ENTRYPOINT_PREFIX):
+    if sessionstate.is_headless_entrypoint(env.get("CLAUDE_CODE_ENTRYPOINT")):
         return None
     try:
         return migrations.notice(env, data_dir)

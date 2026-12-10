@@ -128,7 +128,7 @@ plugins loaded with `--plugin-dir`.
 | Case | Result |
 | --- | --- |
 | `CLAUDE_CODE_CHILD_SESSION` in a hook's env | `1` at `startup` and at `clear`, though nothing that launched the session set it. The env-vars reference says Claude Code sets it for every hook command it runs. It says "spawned by Claude Code", not "child session", so the migration notice does not test it |
-| `CLAUDE_CODE_ENTRYPOINT` in the same env | `cli` (headless is `sdk-cli`, above), so the notice skips a session by its `sdk-` entrypoint alone |
+| `CLAUDE_CODE_ENTRYPOINT` in the same env | `cli` (headless is `sdk-cli`, above), so the notice skips a session by its `sdk-` entrypoint alone, its only guard. One probe on one version (n=1): a future non-`sdk-` entrypoint for a session nobody reads would show the notice there |
 | SessionStart `systemMessage` | shown on the terminal at `startup` and after `/clear`, and recorded in the transcript as a `hook_system_message` attachment. A hook that prints nothing gets no transcript attachment at all |
 
 ### The session-state file
