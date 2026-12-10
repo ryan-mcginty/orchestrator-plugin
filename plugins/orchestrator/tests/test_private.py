@@ -63,6 +63,19 @@ class PrivateCase:
         with self.assertRaises(FileExistsError):
             self.mod.write_new(self.p("n"), b"y")
 
+    def test_open_new_is_0600_and_refuses_an_existing_name_and_a_symlink(self):
+        old = os.umask(0o022)
+        try:
+            os.close(self.mod.open_new(self.p("o")))
+        finally:
+            os.umask(old)
+        self.assertEqual(mode(self.p("o")), 0o600)
+        with self.assertRaises(FileExistsError):
+            self.mod.open_new(self.p("o"))
+        os.symlink(self.p("o"), self.p("olink"))
+        with self.assertRaises(OSError):
+            self.mod.open_new(self.p("olink"))
+
     def test_write_new_refuses_a_symlink(self):
         open(self.p("target"), "w").close()
         os.symlink(self.p("target"), self.p("link"))

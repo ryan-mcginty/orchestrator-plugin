@@ -34,14 +34,22 @@ ALLOWED = [
      "the backup of a user's own settings file, in a folder made 0700 and created 0600 by O_EXCL"),
     ("plugins/orchestrator/lib/orchlib/settingsmerge.py", "apply_edit",
      "the user's own settings folder keeps its mode, and the file keeps the mode it has"),
-    # Files that were owner-only before the helper existed: a temp name built from the pid, but created with
-    # O_EXCL (or O_NOFOLLOW) at 0600 in a folder `safe_dir` made 0700, so the name is predictable and nothing else.
-    ("plugins/orchestrator/lib/orchlib/activation.py", "watch", "a 0700 temp folder in a safe_dir folder"),
-    ("plugins/orchestrator/lib/orchlib/migrations.py", "keep", "0600 temp file in a safe_dir folder"),
-    ("plugins/orchestrator/lib/orchlib/proseask.py", "_prune_locked", "O_EXCL|O_NOFOLLOW 0600 temp file"),
-    ("plugins/orchestrator/lib/orchlib/proseask.py", "_write_pending", "O_NOFOLLOW 0600 temp file"),
-    ("plugins/orchestrator/lib/orchlib/sessionstate.py", "record", "O_EXCL|O_NOFOLLOW 0600 temp file"),
-    ("plugins/orchestrator/lib/orchlib/sessionstate.py", "drop_process", "O_NOFOLLOW 0600 temp file"),
+    # Files that were owner-only before the helper existed. Each builds a predictable `.tmp.<pid>` name, which is
+    # harmless because the folder passed `safe_dir` first (owner-only, a symlink or foreign uid refused), so no other
+    # uid can plant a file or link there. The open flags differ per site and are not the protection.
+    ("plugins/orchestrator/lib/orchlib/activation.py", "watch",
+     "folder: `os.mkdir(tmp, 0o700)` under a root that passed `safe_dir` (:160) before the name is built"),
+    ("plugins/orchestrator/lib/orchlib/migrations.py", "keep",
+     "0600 O_TRUNC temp file (no O_EXCL, no O_NOFOLLOW) in a folder that passed `safe_dir` (:101) before the name is built"),
+    ("plugins/orchestrator/lib/orchlib/proseask.py", "_prune_locked",
+     "temp file in the log folder that `prune_log` passed through `safe_dir` (:346) before this name is built"),
+    ("plugins/orchestrator/lib/orchlib/proseask.py", "_write_pending",
+     "O_TRUNC|NOFOLLOW 0600 temp file (no O_EXCL) in a folder both callers passed through `safe_dir` (:415, :369)"),
+    ("plugins/orchestrator/lib/orchlib/sessionstate.py", "record",
+     "0600 temp file in a folder that passed `safe_dir` (:279) before this name is built"),
+    ("plugins/orchestrator/lib/orchlib/sessionstate.py", "drop_process",
+     "O_TRUNC|NOFOLLOW 0600 temp file (no O_EXCL); it only rewrites a state file that `record` made in a folder it "
+     "had passed through `safe_dir`"),
 ]
 
 
