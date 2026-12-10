@@ -477,6 +477,11 @@ class QuestionMarkHookTests(HookCase):
         self.hook(self.bash("orch-questions add --dir x"))  # control: the filter lets this one through
         self.assertEqual(self.updates()[-1][5], "? dom-orchestrator")
 
+    def test_orc_questions_call_counts_as_a_questions_call(self):
+        self.ask()
+        self.hook(self.bash("orc-questions add --dir x"))
+        self.assertEqual(self.updates()[-1][5], "? dom-orchestrator")
+
     def test_turn_end_and_stop_failure_mark(self):
         for event in ("Stop", "StopFailure"):
             self.ask()

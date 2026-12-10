@@ -12,8 +12,10 @@ import re
 import shlex
 import subprocess
 
+import aliasname
+
 # a lane run at command position: optional `(`, optional VAR=value words, optional path, then `orch-nx-lane run`
-WRAPPED = re.compile(r"^\s*\(?\s*([A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(\S*/)?(orch-nx-lane|orch-lane)\s+run(\s|$)")
+WRAPPED = re.compile(r"^\s*\(?\s*([A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(\S*/)?(orch?-nx-lane|orch?-lane)\s+run(\s|$)")
 
 
 def split(command):
@@ -222,9 +224,10 @@ def is_data(toks):
     nxt = rest[0] if rest else ""
     if toks[0] == "gh":
         return nxt in GH_DATA
-    if toks[0] == "orch-notify":
+    head = aliasname.canonical(toks[0])
+    if head == "orch-notify":
         return nxt in NOTIFY_DATA
-    return toks[0] in DATA or (toks[0] == "command" and nxt in ("-v", "-V")) or (toks[0] == "git" and nxt in GIT_DATA)
+    return head in DATA or (toks[0] == "command" and nxt in ("-v", "-V")) or (toks[0] == "git" and nxt in GIT_DATA)
 
 
 def outside_single(piece, needle):

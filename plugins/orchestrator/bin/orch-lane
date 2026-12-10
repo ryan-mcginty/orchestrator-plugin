@@ -441,8 +441,8 @@ wait_free() {
 pid_alive() {
     case $1 in '' | *[!0-9]*) return 1 ;; esac
     kill -0 "$1" 2>/dev/null || return 1
-    # a reused pid that is not an orch-lane run does not hold the lane (-ww: see matches)
-    ps -ww -p "$1" -o args= 2>/dev/null | grep -q "orch-lane"
+    # a reused pid that is not an orch-lane run (or its orc-lane alias) does not hold the lane (-ww: see matches)
+    ps -ww -p "$1" -o args= 2>/dev/null | grep -Eq '(^|[ /])orch?-lane'
 }
 
 # True when pid $1 is this process or one of its ancestors: a command run under the lane that calls the lane again

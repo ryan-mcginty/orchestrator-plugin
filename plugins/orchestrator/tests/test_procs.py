@@ -236,6 +236,12 @@ class TestClassify(unittest.TestCase):
         self.assertEqual(out["watch"], [])
         self.assertEqual(out["infra"], 1)
 
+    def test_the_orc_alias_of_the_watcher_is_a_watcher(self):
+        out = classify([seat_row(), row(350, SEAT, 900, "python3 /opt/bin/orc-pr-watch --watch --pr 1")])
+        self.assertEqual(pids(out["watch"]), [350])
+        out = classify([seat_row(), row(351, SEAT, 900, "python3 /opt/bin/orc-pr-watch --once")])  # control
+        self.assertEqual(out["watch"], [])
+
     def test_zsh_c_is_tool_call_with_run_age(self):
         out = classify([seat_row(), row(350, SEAT, 720, WRAP % "while true; do sleep 60; done"),
                         row(351, 350, 40, "sleep 60")])

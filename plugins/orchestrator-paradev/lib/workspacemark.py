@@ -283,7 +283,7 @@ def wanted(data):
         return not data.get("agent_id")  # a subagent's form is not the orchestrator's question
     if tool == "Bash" and event == "PostToolUse":
         command = (data.get("tool_input") or {}).get("command") if isinstance(data.get("tool_input"), dict) else None
-        return isinstance(command, str) and "orch-questions" in command  # a subagent's call counts too
+        return isinstance(command, str) and re.search(r"orch?-questions", command)  # a subagent's call counts too
     return False
 
 
