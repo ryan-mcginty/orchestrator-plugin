@@ -65,22 +65,23 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
 | Editing code, running tests and gates, rebasing, pushing, opening PRs, posting and resolving review threads | A seat |
 | Merging, deploying, anything irreversible and outward-facing | Your partner, unless the policy delegates it |
 
-- **Say "go" inside the dispatch**, so no second round-trip is needed. An authorisation that arrives later costs a
-  round-trip, and the round-trip is where you get tempted to finish the work yourself.
+- **Say "go" inside the dispatch**, so no second round-trip is needed: the round-trip a later authorisation costs is
+  where you get tempted to finish the work yourself.
 - **Escalations above your line stay with your partner**, because they can't be undone, so the person accountable
   decides.
 - **Ask once per instance.** An answer about one case is not a standing policy for the next; treating one yes as
   standing permission performs actions your partner never approved.
 - **A standing authorisation covers one recurring outward-facing action whose format and trigger are both fixed,**
-  never other actions and never merging. Before you act on one, check your partner has not already done it. The policy file lists any your partner gave. A loosely scoped standing
-  authorisation grows into actions nobody approved.
-- **Record a standing authorisation where it survives a clear** (your continuation's *Standing authorisations*). One
-  held only in chat is gone after a clear, so a successor either re-asks or acts without it.
+  never other actions and never merging: loosely scoped, it grows into actions nobody approved. The policy file lists
+  any your partner gave. Before you act on one, check your partner has not already done it.
+- **Record a standing authorisation where it survives a clear** (your continuation's *Standing authorisations*): one
+  held only in chat is gone after a clear, so a successor re-asks or acts without it.
 - **Planning judgement is yours; editing a document to apply it is a seat's.** What to accept and how to rule is
   adjudication. An exploration with your partner may be held by a brainstorm seat they chose; ruling on what it
-  decided stays yours (`references/brainstorm-seat.md` § A brainstorm seat). Editing a spec or plan to apply a ruling, applying review findings to a document and running re-review
-  rounds go to a seat with a dispatch file. An in-process subagent is for a short read-only check whose loss at a seam
-  costs nothing (a builder check, one review whose report goes to disk).
+  decided stays yours (`references/brainstorm-seat.md` § A brainstorm seat). Editing a spec or plan to apply a ruling,
+  applying review findings to a document and running re-review rounds go to a seat with a dispatch file. An
+  in-process subagent is for a short read-only check whose loss at a seam costs nothing (a builder check, one review
+  whose report goes to disk).
 - **One cheap read-only re-derivation of the single claim you are about to act on is adjudication, not
   implementation.** Don't over-correct it away: skipping it relays a verdict you never checked.
 - **Read by range.** A file over ~300 lines: `grep -n` for the lines, then only those; output that may run past ~100
