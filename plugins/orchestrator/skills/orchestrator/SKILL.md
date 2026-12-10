@@ -591,38 +591,37 @@ job in this repo. The rows that are the same in every repo:
 ## Planning the clear
 
 **Decide where a seat will be cleared when you size the slice, not when its window fills.** Deciding late produces
-the rushed continuation that omits the dead ends; deciding early is what makes a clean boundary available.
+the rushed continuation that omits the dead ends; deciding early makes a clean boundary available.
 
 - **Every dispatch names where the slice ends, and the seat model up to that point.** Use a scope cap ("finish only
-  X, then stop"): the cap is what makes a clear planned rather than lucky.
+  X, then stop"): the cap makes a clear planned rather than lucky.
 - **Clearable boundaries:** a push landed and nothing is in flight; the change merged; gates green and the
   continuation validated; evidence on disk, its paths and counts reported, the continuation validated (a research
-  stretch's end); scope widened, which is also the prompt to ask whether the widened part belongs to a fresh
-  seat. Each is recognisable from outside the seat, and a successor resumes from it without re-deriving live state.
-  A boundary alone does not end your own turn; a clear answer from the table below, or a seam notice, does
-  (§ Merging and readiness).
+  stretch's end); scope widened, which is also the prompt to ask whether the widened part belongs to a fresh seat.
+  Each is recognisable from outside the seat, and a successor resumes from it without re-deriving live state. A
+  boundary alone does not end your own turn; a clear answer from the table below, or a seam notice, does (§ Merging
+  and readiness).
 - **Before starting in-process work, ask whether it can end before the next seam.** If it can't, it is a seat's work.
-- **Not a boundary:** mid review round, gates running, a required check pending with no recorded re-check, a question out to your partner
-  mid-brainstorm (in your own session; one a brainstorm seat holds is carried by its decisions file and your *Carried to
-  the partner*, and does not block your clear). A successor would have to re-derive live state. A question recorded on disk is not "out": it is
-  in the records folder, a successor lists it, and it does not block a clear. A pending check, or other forge or disk
-  state that one later command re-reads in full, whose re-check command is recorded in the continuation's *In flight*
-  (with "re-arm with a deadline if still pending") is recorded, not live: the successor re-reads it with that command,
-  so it counts as neither "in flight" for a clearable boundary nor "pending" in the table below, and it does not block
-  your own clear. A seat's clear keeps its adapter's gate (`paradev-adapter` `references/reseat.md`,
-  `references/default-adapter.md`).
+- **Not a boundary:** mid review round, gates running, a required check pending with no recorded re-check, a question
+  out to your partner mid-brainstorm (in your own session; one a brainstorm seat holds is carried by its decisions
+  file and your *Carried to the partner*, and does not block your clear). A successor would have to re-derive live
+  state. A question recorded on disk is not "out": it is in the records folder, a successor lists it, and it does not
+  block a clear. A pending check, or other forge or disk state that one later command re-reads in full, whose
+  re-check command is recorded in the continuation's *In flight* (with "re-arm with a deadline if still pending") is
+  recorded, not live: the successor re-reads it with that command, so it counts as neither "in flight" for a
+  clearable boundary nor "pending" in the table below, and it does not block your own clear. A seat's clear keeps its
+  adapter's gate (`paradev-adapter` `references/reseat.md`, `references/default-adapter.md`).
 - **Your own planning seams:** the spec is approved and committed; the plan is saved and self-reviewed, or the amended
   plan passed its re-verify; an adversarial review's report is on disk and unread (clear before folding it, because
   the fold reads the report anyway); your partner has ruled on the plan.
 - **Before executing a large spec or plan, run an adversarial design review with a top-tier reviewer,** then
-  re-verify the fixes. Holes found after implementation cost a rewrite. **Brief it read-only, to assume the design is
-  wrong until the code convinces it,** with the spec, the plan and the code files it touches, the risk areas to probe,
-  and a severity, a concrete failure scenario and a fix per finding. A brief without the code files gets a review of
-  the prose.
+  re-verify the fixes: holes found after implementation cost a rewrite. **Brief it read-only, to assume the design is
+  wrong until the code convinces it,** with the spec, the plan and the code files it touches (without them it reviews
+  the prose), the risk areas to probe, and a severity, a concrete failure scenario and a fix per finding.
 - **A ruling not yet on disk blocks the clear:** write every chat decision into the spec, plan or continuation first.
 - **When the soft seam notice lands in your own session:** no new dispatch, fan-out or plan stage; write your
-  continuation and tell your partner. It doesn't mean "clear now": clear at the next boundary that leaves nothing for a
-  successor to re-derive. **Decide first how you will be replaced.** If a backend preset that launches sessions is
+  continuation and tell your partner. It doesn't mean "clear now": clear at the next boundary that leaves nothing for
+  a successor to re-derive. **Decide first how you will be replaced.** If a backend preset that launches sessions is
   present and the policy grants `reseat-self`, use `orchestrator-reseat` and never write `reseating` yourself:
   `orch-reseat` writes it after its own gate. Only otherwise take the human path (`references/default-adapter.md`
   § Default adapter).
@@ -630,58 +629,59 @@ the rushed continuation that omits the dead ends; deciding early is what makes a
 
   | State | Answer |
   | --- | --- |
-  | A background subagent or reviewer hasn't reported | Not yet. Pending isn't dead until its own status says so; a top-tier reviewer can take a long time, and elapsed time is not a status. A `/clear` doesn't kill subagents: they keep running, keep holding a lane and keep editing files, so run `ListAgents` first |
+  | A background subagent or reviewer hasn't reported | Not yet. Pending isn't dead until its own status says so; a top-tier reviewer can take a long time, and elapsed time is not a status. A `/clear` doesn't kill subagents: they keep running, holding a lane and editing files, so run `ListAgents` first |
   | Its report is on disk and unread | Clear before reading it |
   | Read, and the fold is a few edits | Fold, then clear |
   | A ruling lives only in chat | Write it first |
   | Nothing pending, everything on disk | Clear, even mid-stage |
 
 - **No seat validates your continuation, so re-read it cold yourself and lint it**
-  (`orch-continuation-lint <path> --kind orchestrator`). End the "safe to clear" message with its absolute path,
-  because nobody else checks it and your partner needs the path to paste after clearing.
+  (`orch-continuation-lint <path> --kind orchestrator`). End the "safe to clear" message with its absolute path:
+  nobody else checks it, and your partner needs the path to paste after clearing.
 - **Past the soft tier, re-seat at a task boundary picked from the slice's shape,** not at a fixed high number, and
   choose the next stretch's model there. A threshold that lands mid-batch is a bad seam.
 - **A plugin update is a named re-seat trigger.** A live session keeps the plugin version it started on until a
   reload or a restart; an update installs beside it. The signal is the `->` line `orch-boot`, `orch-inbox list` and
   `orch-check-in` print when the installed version differs from the running one (the status line's "Update installed"
-  notice never reaches a session's tool output). For a seat, the way to apply it is a re-seat. Judge it at the next boundary, per seat and for yourself: read
-  `references/plugin-update.md` (§ A plugin update is a re-seat trigger) for how.
-- **A seat getting heavy is the signal you missed a boundary,** not the trigger to act. The boundary was visible in
+  notice never reaches a session's tool output). For a seat, the way to apply it is a re-seat. Judge it at the next
+  boundary, per seat and for yourself: read `references/plugin-update.md` (§ A plugin update is a re-seat trigger)
+  for how.
+- **A seat getting heavy is the signal you missed a boundary,** not the trigger to act: the boundary was visible in
   the slice's shape before the window filled.
 - **Size a stretch against the seat's working room:** the soft tier your hook is set to, minus the seat's startup
-  cost. Startup is its fixed startup plus its required reading; measure it on your machine rather than assuming a
-  number. Every re-seat costs a continuation, a dispatch, startup again and a round-trip, so a stretch cut too small
-  spends more on re-seating than on work.
-- **Research that spans several repos or accounts is sized as two stretches,** because its reading is wide, its
-  evidence bulky and an adversarial review's report adds one more thing to fold. The first dispatch caps at "evidence on
-  disk; report paths and counts and whether a seam notice has fired; stop" (§ Dispatching, item 17). That boundary is
+  cost (its fixed startup plus its required reading; measure it on your machine rather than assuming a number). Every
+  re-seat costs a continuation, a dispatch, startup again and a round-trip, so a stretch cut too small spends more on
+  re-seating than on work.
+- **Research that spans several repos or accounts is sized as two stretches:** its reading is wide, its evidence
+  bulky, and an adversarial review's report adds one more thing to fold. The first dispatch caps at "evidence on disk;
+  report paths and counts and whether a seam notice has fired; stop" (§ Dispatching, item 17). That boundary is
   clearable, not required: the seam notice decides. At that report, continue the same session when no seam notice has
   fired in it, and re-seat when one has (the normal protocol: the continuation carries the dead ends and negative
   results with their controls). Either way the second stretch has its own dispatch (an override on the continuation
   when the seat was re-seated, § Retiring a seat). It produces a written analysis, and a plan draft or plan edits you
-  adjudicate; planning judgement stays yours (§ The boundary). Size the second stretch's working room to hold the
-  analysis, the draft and the report of the adversarial review of that draft, which the seat or a subagent runs there.
-  A notice that fires before that review runs is the normal protocol at the next boundary, and the successor launches
-  the review; one that fires with the review's report on disk and unread replaces the seat before the fold, as with your
-  own seams (§ Planning the clear, Your own planning seams). A single-repo stretch that fits the working room stays one
+  adjudicate; planning judgement stays yours (§ The boundary). Size its working room to hold the analysis, the draft
+  and the report of the adversarial review of that draft, which the seat or a subagent runs there. A notice that fires
+  before that review runs is the normal protocol at the next boundary, and the successor launches the review; one
+  that fires with the review's report on disk and unread replaces the seat before the fold, as with your own seams
+  (§ Planning the clear, Your own planning seams). A single-repo stretch that fits the working room stays one
   stretch: a cut too small costs more than it saves.
-- **When a seat stops, read why before calling it a seam.** Look at its terminal for a usage-limit banner. A seat
-  stopped by the usage limit keeps its context and resumes at the reset; it needs no re-seat. Calling a usage stop a
-  seam throws away a loaded context. **A usage-limit banner can be stale:** confirm with recent activity (new output,
-  a changing token count) before deciding a seat is paused. A screen is a diagnosis for a flagged seat only.
-- **A seat that looks idle mid-shepherd may be waiting on a background watcher that never woke it.** Run `orch-check-in` first (below); then, on GitHub, read the seat's PR with
-  `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --dir <records> --reader orchestrator`: its `watch=` field says
-  whether the seat's watcher is running, silent or exited, and on what, and the log sits beside the state file.
-  `watch=unrecorded` means no `--watch` record exists: no watcher was armed, one was armed without `--dir` (it writes
-  under the plugin data dir), or the profile's own PR skill runs one this command never sees, so read that watcher's
-  own log (its skill names it). If
-  the watcher is done, wake the seat with a message. A harness background task's exit wakes an idle seat; an `&`
-  job never does, and nothing wakes a session that is gone or held on a prompt, so don't wait for the wake: read the
-  log yourself at each boundary.
+- **When a seat stops, read why before calling it a seam.** Look at its terminal for a usage-limit banner: a seat
+  stopped by the usage limit keeps its context and resumes at the reset, so it needs no re-seat, and calling it a seam
+  throws away a loaded context. **A usage-limit banner can be stale:** confirm with recent activity (new output, a
+  changing token count) before deciding a seat is paused. A screen is a diagnosis for a flagged seat only.
+- **A seat that looks idle mid-shepherd may be waiting on a background watcher that never woke it.** Run
+  `orch-check-in` first (below); then, on GitHub, read the seat's PR with `orch-pr-watch <N> --head <sha> --repo
+  <owner>/<repo> --dir <records> --reader orchestrator`: its `watch=` field says whether the seat's watcher is running,
+  silent or exited, and on what, and the log sits beside the state file. `watch=unrecorded` means no `--watch` record
+  exists: no watcher was armed, one was armed without `--dir` (it writes under the plugin data dir), or the profile's
+  own PR skill runs one this command never sees, so read that watcher's own log (its skill names it). If the watcher
+  is done, wake the seat with a message. A harness background task's exit wakes an idle seat; an `&` job never does,
+  and nothing wakes a session that is gone or held on a prompt, so don't wait for the wake: read the log yourself at
+  each boundary.
 - **After a sleep, or a "Request timed out" in any seat's terminal, run `orch-check-in --dir <records>`** (Bash timeout
-  300000 ms; exit 1 means flagged: never chain it with `&&`; read `references/check-in.md` § Reading a check-in). A turn
-  that ended on a timeout reports nothing, and the seat looks idle. Read a screen only for a flagged seat. Keep the machine awake for a long stretch
-  (`context-continuation` § When to write it).
+  300000 ms; exit 1 means flagged: never chain it with `&&`; read `references/check-in.md` § Reading a check-in): a
+  turn that ended on a timeout reports nothing, and the seat looks idle. Read a screen only for a flagged seat. Keep
+  the machine awake for a long stretch (`context-continuation` § When to write it).
 
 ## Retiring a seat
 
