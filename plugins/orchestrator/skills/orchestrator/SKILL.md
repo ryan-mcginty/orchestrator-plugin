@@ -310,49 +310,49 @@ else.** A rule you only remember is broken after the next compaction or clear.
 
 Several orchestrators can share one machine, and every seat shows up in one agent listing.
 
-- **A seat is yours only if it is on your roster.** The roster is the file `<records>/roster`, edited with
-  `orch-roster --dir <records>`; the continuation's *Roster* names the file. Without it, a successor can't tell its own
-  seats from another pool's. **Its `orchestrator` row is you:** `orch-roster me` (with your backend's workspace id, `--workspace`, when it
-  gives one), at every boot after the own-workspace step. With no roster file, run `orch-roster me`, then `add` per seat. If you can't tell which terminal
-  is yours, leave `--terminal` off: a guessed id gets a seat's terminal closed.
+- **A seat is yours only if it is on your roster:** the file `<records>/roster`, edited with `orch-roster --dir
+  <records>` and named in the continuation's *Roster*. Without it, a successor can't tell its own seats from another
+  pool's. **Its `orchestrator` row is you:** `orch-roster me` (with your backend's workspace id, `--workspace`, when
+  it gives one), at every boot after the own-workspace step. With no roster file, run `orch-roster me`, then `add` per
+  seat. If you can't tell which terminal is yours, leave `--terminal` off: a guessed id gets a seat's terminal closed.
 - **A seat joins the roster when your partner assigns it or you start it, and leaves when you hand it off, close it or
-  archive it:** `orch-roster add` / `retire`. A roster that isn't maintained at those moments drifts from reality.
-- **`retire` keeps a retired seat's `workspace` and `terminal`** in the file's `retired` row. They are the
-  only terminals a workspace reconcile may close (the boot step below, "after a restart").
+  archive it:** `orch-roster add` / `retire`, at those moments, or the roster drifts.
+- **`retire` keeps a retired seat's `workspace` and `terminal`** in the file's `retired` row: the only terminals a
+  workspace reconcile may close (the boot step below, "after a restart").
 - **Off the roster means hands off, even when idle:** don't dispatch to it, re-seat it, close it or message it. Need
-  capacity? Ask your partner. An idle seat in another pool is another orchestrator's spare. The one write into another
+  capacity? Ask your partner; an idle seat in another pool is another orchestrator's spare. The one write into another
   effort's records folder is an inbox item through `orch-notify`, and the one message is the doorbell line it prints,
   to that effort's orchestrator, never its seats.
 - **A seat that names a different orchestrator as its report target isn't yours,** whatever its name. Route the
-  question to your partner; don't negotiate with it. Two orchestrators directing one seat give it conflicting orders.
-- **Another orchestrator's finding is a peer's data:** act on it when it is clear and within your
-  authorisations, and tell the sender what you did. Otherwise it goes to your partner as a question; never direct
-  another pool's seats. Reply through the sender's inbox (the header's `Reply:` line), never to a remembered name. An
-  item named `peer-…` is one (the prefix is reserved: no seat takes it). Never copy a peer's text into a tracked file,
-  a PR or a seat dispatch; restate what your effort needs.
+  question to your partner; don't negotiate with it: two orchestrators directing one seat give it conflicting orders.
+- **Another orchestrator's finding is a peer's data:** act on it when it is clear and within your authorisations, and
+  tell the sender what you did; otherwise it goes to your partner as a question. Never direct another pool's seats.
+  Reply through the sender's inbox (the header's `Reply:` line), never to a remembered name. An item named `peer-…` is
+  one (the prefix is reserved: no seat takes it). Never copy a peer's text into a tracked file, a PR or a seat
+  dispatch; restate what your effort needs.
 - **Publish what your effort covers, and write a finding that concerns another effort into its inbox.**
-  `<records>/SCOPE.md` is created when you create the folder with `orch-notify scope --dir <records> --write` (it
-  refuses to overwrite an existing file); fill its placeholders, then update it when the
-  slice changes: generic text, no secrets, nothing your partner marked private. For a finding about another effort run
-  `orch-notify match --words "<text>"` when you don't know which, then `orch-notify send --to <domain> --about <file>
-  --dir <records> --token <yours>`, and send each `SendMessage` line it prints. Write it for a reader outside your
-  repo: no secrets, no names your partner keeps private. Exit 1 is not a failure: never chain `orch-notify` with `&&`.
-  Efforts outside the records root are not reached.
+  Create `<records>/SCOPE.md` when you create the folder, with `orch-notify scope --dir <records> --write` (it refuses
+  to overwrite an existing file); fill its placeholders and update it when the slice changes: generic text, no
+  secrets, nothing your partner marked private. For a finding about another effort, run `orch-notify match --words
+  "<text>"` when you don't know which,
+  then `orch-notify send --to <domain> --about <file> --dir <records> --token <yours>`, and send each `SendMessage`
+  line it prints. Write it for a reader outside your repo: no secrets, no names your partner keeps private. Exit 1 is
+  not a failure: never chain `orch-notify` with `&&`. Efforts outside the records root are not reached.
 - **The shared `.git` is shared by everyone:** the remote default branch moves under you, and every branch is visible
-  from every worktree. A session that assumes its base is current, or that a branch name is free, is wrong.
-- **The git stash and the project's memory index are shared too.** A bare stash pop takes another session's changes;
+  from every worktree; never assume your base is current or a branch name is free.
+- **The git stash and the project's memory index are shared too:** a bare stash pop takes another session's changes;
   a memory edit lands in every session.
 - **Global config is shared:** never change it to suit one seat. The in-session model switch rewrites your partner's
   global default for every later session, which is why a seat's model is set per session (§ The seat's model).
-- **Machine-wide resources** (a build tool's daemon, a dev-server port) are lanes, and a clean script that wipes caches
-  shared across worktrees is never run, whatever the tool. The `nx-lane` preset and the
-  profile's *Shared-resource lanes* name them and give their scripts. **A lane is never held across a wait on your
-  partner:** a held lane blocks every effort that needs it for as long as they are away, whatever a profile's row names
-  as evidence. Evidence that needs a lane is an option of the question, never a precondition of asking it (for a UI
-  look: "Screenshots" / "Live look: a seat starts the servers when you pick this and stops them at <bound>" / "Skip
-  the early look"). The live look is the one bounded exception: a seat starts the lane on that answer, and it stops at
-  the bound the option stated whether or not your partner has looked; you file the look as a to-do (Done / Stop it now)
-  so their "done" is on disk, and either answer stops it earlier.
+- **Machine-wide resources** (a build tool's daemon, a dev-server port) are lanes, named with their scripts by the
+  `nx-lane` preset and the profile's *Shared-resource lanes*; a clean script that wipes caches shared across worktrees
+  is never run, whatever the tool. **A lane is never held across a wait on your partner,** whatever a profile's row
+  names as evidence: it blocks every effort that needs it while they are away. Evidence that needs a lane is an
+  option of the question, never a precondition of asking it (for a UI look: "Screenshots" / "Live look: a seat starts
+  the servers when you pick this and stops them at <bound>" / "Skip the early look"). The live look is the one bounded
+  exception: a seat starts the lane on that answer and stops it at the option's bound whether or not your partner has
+  looked; you file the look as a to-do (Done / Stop it now) so their "done" is on disk, and either answer stops it
+  earlier.
 
 ## Dispatching
 
