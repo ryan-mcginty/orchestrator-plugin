@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 
+import privatefs
 from paradevws import EXIT_FAILED, EXIT_REFUSED, Stop, entries, find, run
 
 PREFIX = "? "
@@ -50,6 +51,8 @@ def count_by_hand(records, timeout=60):
 
 
 def rename(entry, name, timeout=60):
+    if name.startswith("-"):  # the unmark path renames `? -x` to `-x`; superset would read it as an option
+        raise Stop(EXIT_REFUSED, "a workspace name starting with '-' is not passed to superset")
     proc = run(["superset", "workspaces", "update", str(entry.get("id")), "--local", "--name", name, "--json"],
                timeout=timeout)
     if proc.returncode != 0:
@@ -113,8 +116,13 @@ def data_dir(script_path, env):
     has no `CLAUDE_PLUGIN_DATA`, a hook's does); then `CLAUDE_PLUGIN_DATA`; then a per-user folder under the temp dir.
     Never a records folder. A plugin loaded in place has no install layout, so there the hook and the bin can hold
     different retry locks and two retriers can run; each re-checks the holder and writes the same name."""
-    return (derive_data_dir(script_path) or env.get("CLAUDE_PLUGIN_DATA")
-            or os.path.join(tempfile.gettempdir(), "orchestrator-paradev-%d" % os.getuid()))
+    found = derive_data_dir(script_path) or env.get("CLAUDE_PLUGIN_DATA")
+    if found:
+        return found
+    fallback = os.path.join(tempfile.gettempdir(), "orchestrator-paradev-%d" % os.getuid())
+    if not privatefs.safe_dir(fallback):  # an OSError, not None from take_lock: that one reads as "another holder"
+        raise OSError("%s is a link or another user's folder; not written through" % fallback)
+    return fallback
 
 
 def retry_lock_path(script_path, env, records, session, workspace=None):
@@ -131,8 +139,8 @@ def retry_lock_path(script_path, env, records, session, workspace=None):
 
 def take_lock(path):
     """An open file holding an exclusive lock on `path`, or None when another process holds it."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    fh = open(path, "a")
+    privatefs.make_dirs(os.path.dirname(path))
+    fh = os.fdopen(privatefs.open_lock(path), "r+")
     try:
         fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -281,7 +289,7 @@ def report_once(folder_root, session, channel, reason, now=None):
     """True the first time this session reports this reason on this channel (an O_EXCL marker); prunes markers older
     than 14 days."""
     folder = os.path.join(folder_root, "mark-reported")
-    os.makedirs(folder, exist_ok=True)
+    privatefs.make_dirs(folder)
     now = time.time() if now is None else now
     for name in os.listdir(folder):
         try:
@@ -291,7 +299,7 @@ def report_once(folder_root, session, channel, reason, now=None):
             pass
     key = hashlib.sha1(("%s\0%s\0%s" % (session, channel, reason)).encode("utf-8")).hexdigest()
     try:
-        os.close(os.open(os.path.join(folder, key), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        os.close(privatefs.open_new(os.path.join(folder, key)))
     except FileExistsError:
         return False
     return True
@@ -356,7 +364,10 @@ def run_retrier(records, hook_script, plugin_root, env, sleep=time.sleep):
     if not session or not core:
         return
     workspace = env.get(WORKSPACE_ENV) or None
-    lock = take_lock(retry_lock_path(hook_script, env, records, session, workspace))
+    try:
+        lock = take_lock(retry_lock_path(hook_script, env, records, session, workspace))
+    except OSError:
+        return  # the lock folder is not ours or not writable: no retrier, as on any other lock failure
     if lock is None:
         return  # one retrier per records folder, session and row
     attempt = retry_attempt(core, json.dumps({"session_id": session, "hook_event_name": "Retry"}), records, env,

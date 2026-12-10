@@ -20,6 +20,7 @@ import os
 import subprocess
 
 GIT_TIMEOUT = 120
+OPTION_SHAPED = "an option-shaped branch or remote name is never passed to git"
 PR_NAMESPACE = "refs/remotes/orch-pr"  # outside refs/remotes/<remote>/, so the pruning fetch never deletes it
 
 
@@ -136,6 +137,8 @@ def assess(repo, branch, pr_numbers=None, own_worktree=None):
     `pr_numbers`: a callable returning the pull request numbers of the branch, called only when the plain check finds a
     commit on no remote ref. `own_worktree`: the one worktree allowed to hold the branch (the caller's own, which it
     detaches before the delete); any other checkout keeps the branch."""
+    if branch.startswith("-"):
+        return Verdict(False, OPTION_SHAPED)
     if git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch).returncode != 0:
         return Verdict(False, "no such branch in the repository")
     own = os.path.realpath(own_worktree) if own_worktree else None
@@ -147,6 +150,8 @@ def assess(repo, branch, pr_numbers=None, own_worktree=None):
                                   " then delete the branch" % path)
         return Verdict(False, "checked out in the worktree at %s" % path)
     remote = remote_of(repo, branch)
+    if remote.startswith("-"):
+        return Verdict(False, OPTION_SHAPED)
     if branch in (default_branch(repo, remote), "main", "master"):
         return Verdict(False, "the default branch is never deleted")
     drop_pr_heads(repo)  # a ref a killed run left would vouch for commits no remote holds
@@ -173,11 +178,13 @@ def assess(repo, branch, pr_numbers=None, own_worktree=None):
 def delete(repo, branch, detach_in=None):
     """Delete `branch`; None when done, else one line saying why git refused. `detach_in`: a worktree that has the
     branch checked out, detached first (the caller's own, since git will not delete a checked-out branch)."""
+    if branch.startswith("-"):
+        return OPTION_SHAPED
     if detach_in:
         proc = git(detach_in, "switch", "--detach")
         if proc.returncode != 0:
             return "could not detach %s: %s" % (detach_in, one_line(proc.stderr, proc.returncode))
-    proc = git(repo, "branch", "-D", branch)
+    proc = git(repo, "branch", "-D", "--", branch)
     if proc.returncode != 0:
         if detach_in:
             git(detach_in, "switch", "--ignore-other-worktrees", branch)  # leave the worktree where it was

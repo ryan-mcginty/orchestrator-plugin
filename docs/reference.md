@@ -25,6 +25,14 @@ file under `${CLAUDE_PLUGIN_DATA}/pointers`, named by a hash of the project dire
 path, the project directory and a creation time. Continuation files are written where the session is told to put them,
 by default outside the worktree under the plugin data directory, and are never committed.
 
+**File modes.** Everything the plugins create in the records folder and the data directory is created `0600` in
+`0700` folders, with an explicit mode at each write (never the process umask, which every child process would inherit).
+A file the plugin rewrites becomes `0600` at its next write: the address file, the roster, the mode file, the resume
+pointers and the questions. Append-only files (the continuation history, `pr-<n>.log`), lock files and folders that
+already exist keep the mode they have. To tighten an existing records folder run `chmod -R go-rwx <records folder>`
+once. A link or another user's folder at a fixed path under the temp directory is never written through: the seam
+warning, the close-guard log and the workspace mark's retry lock are skipped there.
+
 ### Which sessions the hooks run in
 
 The hooks run their Python only in the sessions they act in. Each hook's command is a small `sh` gate

@@ -12,11 +12,13 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.dirname(HERE)
@@ -207,6 +209,17 @@ class MarkTests(MarkCase):
         self.ask()
         self.set_name("my own name")
         self.assertRan(self.mark(), 0, "marked: ? my own name")
+
+
+class OptionShapedNameTests(MarkCase):
+    def test_unmarking_to_a_name_that_starts_with_a_dash_is_refused_and_superset_is_not_called(self):
+        self.set_name("? -x")
+        proc = self.mark()
+        self.assertRan(proc, 3)
+        self.assertIn("starting with '-'", proc.stderr)
+        self.assertEqual(self.updates(), [])
+        self.set_name("? dom-orchestrator")  # control: the same row with an ordinary name unmarks
+        self.assertRan(self.mark(), 0, "unmarked: dom-orchestrator")
 
 
 class FindTests(MarkCase):
@@ -507,6 +520,31 @@ class QuestionMarkHookTests(HookCase):
     def test_temp_fallback_is_per_user(self):
         path = workspacemark.data_dir(os.path.join(self.tmp, "hooks", "question_mark.py"), {})
         self.assertTrue(path.endswith("orchestrator-paradev-%d" % os.getuid()), path)
+
+    def test_a_symlinked_temp_fallback_is_refused_not_read_as_another_holder(self):
+        shared = os.path.join(self.tmp, "shared-tmp")
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(shared)
+        os.makedirs(elsewhere)
+        os.symlink(elsewhere, os.path.join(shared, "orchestrator-paradev-%d" % os.getuid()))
+        script = os.path.join(self.tmp, "hooks", "question_mark.py")
+        with mock.patch("tempfile.gettempdir", return_value=shared):
+            with self.assertRaises(OSError):
+                workspacemark.data_dir(script, {})
+            got = workspacemark.start_retrier(script, self.records, SESSION, {})
+        self.assertTrue(got.startswith("unavailable"), got)  # not "running": no retrier exists
+        self.assertEqual(os.listdir(elsewhere), [])
+
+    def test_a_missing_temp_fallback_is_made_0700_and_a_group_writable_one_is_tightened(self):
+        shared = os.path.join(self.tmp, "shared-tmp")
+        os.makedirs(shared)
+        script = os.path.join(self.tmp, "hooks", "question_mark.py")
+        with mock.patch("tempfile.gettempdir", return_value=shared):
+            path = workspacemark.data_dir(script, {})
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o700)
+            os.chmod(path, 0o775)
+            self.assertEqual(workspacemark.data_dir(script, {}), path)
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o700)
 
     def test_retry_entry_exits_at_once_when_the_lock_is_held(self):
         self.hold_retry_lock()

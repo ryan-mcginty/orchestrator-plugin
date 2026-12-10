@@ -157,7 +157,7 @@ class ParadevPrivate(PrivateCase, unittest.TestCase):
 
 class SameSurface(unittest.TestCase):
     def test_both_copies_hold_the_same_names(self):
-        names = {"make_dirs", "safe_dir", "write_new", "write_replace", "open_append", "open_lock", "NOFOLLOW"}
+        names = {"make_dirs", "safe_dir", "open_new", "write_new", "write_replace", "open_append", "open_lock", "NOFOLLOW"}
         for modname in ("orchlib.private", "privatefs"):
             mod = importlib.import_module(modname)
             self.assertTrue(names <= set(dir(mod)), modname)

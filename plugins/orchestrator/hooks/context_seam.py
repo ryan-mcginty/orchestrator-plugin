@@ -30,7 +30,7 @@ PLUGIN_ROOT = os.environ.get("CLAUDE_PLUGIN_ROOT") or os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "lib"))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
 
-from orchlib import config, handhook
+from orchlib import config, handhook, private
 
 TIER_TOKENS = 20_000
 # Only the tail of the transcript is read: this runs after every tool call and a long session's JSONL reaches many
@@ -99,9 +99,11 @@ def context_tokens(transcript_path):
 
 def claim_marker(state_dir, name):
     """True if this call is the first to claim the marker (O_EXCL, so parallel tool calls emit one warning)."""
+    if state_dir is None:
+        return False  # the fallback folder is not ours: no marker, as on any other OSError
     try:
-        os.makedirs(state_dir, exist_ok=True)
-        os.close(os.open(os.path.join(state_dir, name), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        private.make_dirs(state_dir)
+        private.write_new(os.path.join(state_dir, name), b"")
         return True
     except OSError:
         return False
@@ -185,6 +187,8 @@ def main():
 
     data_dir = env.get("CLAUDE_PLUGIN_DATA")
     state_dir = os.path.join(data_dir, "seam") if data_dir else os.path.join(env.get("TMPDIR", "/tmp"), "orchestrator-seam")
+    if not data_dir and not private.safe_dir(state_dir):
+        state_dir = None  # a fixed path in a shared temp dir: a symlink or another user's folder there is never written through
 
     # Never run two warnings: a hand-installed seam hook in any settings file means this one stays quiet.
     existing = handhook.find(handhook.settings_paths(env, cwd), base=cwd)

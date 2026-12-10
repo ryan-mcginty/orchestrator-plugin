@@ -14,7 +14,7 @@ import os
 import tempfile
 from contextlib import contextmanager
 
-from . import address, pointer
+from . import address, pointer, private
 
 
 def iso(ts):
@@ -71,8 +71,8 @@ def state_home(args_dir, args_state_dir, data_dir, env, script):
 
 @contextmanager
 def _flock(path):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    private.make_dirs(os.path.dirname(path))
+    fd = private.open_lock(path)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
@@ -116,7 +116,7 @@ class Store:
         with self._lock():
             state = self.load()
             result = change(state)
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            private.make_dirs(os.path.dirname(self.path))
             fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.path), prefix="pr-", suffix=".tmp")
             try:
                 with os.fdopen(fd, "w") as fh:
@@ -175,8 +175,8 @@ class Store:
 
     def log(self, lines, now):
         with self._lock():
-            os.makedirs(os.path.dirname(self.log_path), exist_ok=True)
-            with open(self.log_path, "a") as fh:
+            private.make_dirs(os.path.dirname(self.log_path))
+            with os.fdopen(private.open_append(self.log_path), "a") as fh:
                 for line in lines:
                     fh.write("%s %s\n" % (iso(now), line))
 

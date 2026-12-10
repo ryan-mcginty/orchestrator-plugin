@@ -55,9 +55,14 @@ def _write_all(fd, data):
         os.fsync(fh.fileno())
 
 
+def open_new(path):
+    """An fd on a new file `path`, 0600; `FileExistsError` when the name exists, and a symlink is never followed."""
+    return os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | NOFOLLOW, 0o600)
+
+
 def write_new(path, data):
     """Create `path` 0600 holding `data`; `FileExistsError` when the name exists, and a symlink is never followed."""
-    _write_all(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | NOFOLLOW, 0o600), data)
+    _write_all(open_new(path), data)
 
 
 def write_replace(path, data, stage_dir=None):

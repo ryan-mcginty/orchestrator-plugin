@@ -22,7 +22,7 @@ import os
 import re
 import time
 
-from orchlib import address, inbox, pluginskills
+from orchlib import address, inbox, pluginskills, private
 from orchlib import questioncount
 from orchlib.questioncount import ID_RE, MODE_FILE, MODES, format_age, questions_dir
 
@@ -373,20 +373,8 @@ def mark_notified(records, qid, token, now=None):
         if data.get("notified_at"):
             raise Refused("%s was already notified at %s" % (name, data["notified_at"]), cause="already-notified")
         data["notified_at"] = _iso(ts)
-        staged = os.path.join(_tmp(records), "notified.%d.%s" % (os.getpid(), name))
-        os.makedirs(_tmp(records), exist_ok=True)
-        try:
-            with open(staged, "wb") as fh:
-                fh.write(_dump(data))
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(staged, path)
-        except BaseException:
-            try:
-                os.unlink(staged)
-            except OSError:
-                pass
-            raise
+        private.make_dirs(_tmp(records))
+        private.write_replace(path, _dump(data), stage_dir=_tmp(records))
 
 
 def footer_state(records, now=None):
@@ -569,19 +557,7 @@ def _mode_holder(records, token):
 
 def _write_mode(records, mode):
     path = os.path.join(records, MODE_FILE)
-    tmp = "%s.tmp.%d" % (path, os.getpid())
-    try:
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(mode + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    private.write_replace(path, (mode + "\n").encode("utf-8"))
 
 
 def set_mode(records, token, mode):
@@ -652,21 +628,9 @@ def _prune_bindings(records, ts):
 
 
 def _write_binding(records, path, data):
-    os.makedirs(_tmp(records), exist_ok=True)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    staged = os.path.join(_tmp(records), "bind.%d.%s" % (os.getpid(), os.path.basename(path)))
-    try:
-        with open(staged, "wb") as fh:
-            fh.write(_dump(data))
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(staged, path)
-    except BaseException:
-        try:
-            os.unlink(staged)
-        except OSError:
-            pass
-        raise
+    private.make_dirs(_tmp(records))
+    private.make_dirs(os.path.dirname(path))
+    private.write_replace(path, _dump(data), stage_dir=_tmp(records))
 
 
 def form_item_problem(item):
@@ -1004,8 +968,7 @@ def _stamp(records, name, session):
     try:
         with address.locked(records):
             _session_holder(records, session)
-            with open(os.path.join(records, name), "w") as fh:
-                fh.write(session)
+            private.write_replace(os.path.join(records, name), session.encode("utf-8"))
     except Refused:
         return False
     except OSError:
@@ -1093,7 +1056,7 @@ def _claim_line(records, call, event):
     it)."""
     marker = _bind_path(records, call)[:-len(".json")] + ".%s.said" % event
     try:
-        os.makedirs(os.path.dirname(marker), exist_ok=True)
+        private.make_dirs(os.path.dirname(marker))
         os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
     except FileExistsError:
         return False

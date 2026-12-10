@@ -13,6 +13,8 @@ import os
 import re
 import time
 
+from orchlib import private
+
 MAX_AGE_SECONDS = 24 * 3600
 
 
@@ -68,15 +70,12 @@ def data_dir_for(explicit, env, script):
 
 
 def write(data_dir, cwd, target, now=None, marked=False):
-    os.makedirs(pointer_dir(data_dir), exist_ok=True)
+    private.make_dirs(pointer_dir(data_dir))
     path = pointer_path(data_dir, cwd)
     record = {"path": target, "cwd": os.path.realpath(cwd), "created": time.time() if now is None else now}
     if marked:
         record["marked"] = True
-    tmp = path + ".tmp.%d" % os.getpid()
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(record, fh)
-    os.replace(tmp, path)
+    private.write_replace(path, json.dumps(record).encode("utf-8"))
     return path
 
 

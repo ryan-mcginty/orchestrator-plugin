@@ -11,11 +11,10 @@ import fcntl
 import json
 import os
 import re
-import stat
 import subprocess
 import time
 
-from . import config
+from . import config, private
 
 VERSION = 1
 SESSION_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
@@ -26,7 +25,7 @@ PRINT_ENTRYPOINT_PREFIX = "sdk-"
 LOCK_TRIES = 200
 LOCK_WAIT = 0.01  # about 2 s in all: a dropped stop or prompt leaves the turn wrong until the next event
 MAX_COUNT = 10 ** 6
-NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+NOFOLLOW = private.NOFOLLOW
 
 START_EVENTS = {"startup": "start", "resume": "resume", "clear": "clear", "compact": "compact", "fork": "fork"}
 HOOK_EVENTS = {
@@ -328,17 +327,7 @@ def locked(directory, sid, tries=LOCK_TRIES):
         os.close(lock_fd)
 
 
-def safe_dir(directory):
-    """Create a state dir (sessions, the prose-ask log) 0700, or accept ours; refuse a symlink or a directory another user owns."""
-    try:
-        os.makedirs(directory, mode=0o700, exist_ok=True)
-        info = os.lstat(directory)
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
-            return False
-        os.chmod(directory, 0o700)
-    except OSError:
-        return False
-    return True
+safe_dir = private.safe_dir  # one home and one semantic: a symlink or another user's folder is refused, ours is made 0700
 
 
 def load(data_dir, session):

@@ -11,6 +11,8 @@ import json
 import os
 import re
 
+from orchlib import private
+
 # Bytes. These two sections rot into a diary fastest, so each has its own limit; the whole file has one too.
 SECTION_LIMITS = {"State": 8192, "Next step": 3072}
 FILE_LIMIT = 32768
@@ -240,7 +242,7 @@ def snapshot(path, by, now, sections=None):
     elif not existing.endswith("\n"):
         block = "\n" + block
     try:
-        with open(hist, "ab") as fh:
+        with os.fdopen(private.open_append(hist), "ab") as fh:
             fh.write(block.encode("utf-8"))
             fh.flush()
             os.fsync(fh.fileno())
