@@ -816,8 +816,8 @@ sh "$LANE" run held --timeout 1 -- sh -c 'echo should-not-run' >"$TMP/held.out" 
 expect "a live lock holder blocks the run" 124 $?
 lacks "blocked run did not run" "$(cat "$TMP/held.out")" "should-not-run"
 
-# a run started as orc-lane (the alias link) holds the lane: its pid is alive to the liveness probe, so a second run
-# waits (it used to recover the "dead" lock and run beside it)
+# a run started as orc-lane (the alias link) holds the lane: the liveness probe must accept that name, or a second run
+# would take the lock as a dead run's and run beside it
 mkdir -p "$TMP/alias-bin"
 ln -s "$LANE" "$TMP/alias-bin/orc-lane"
 sh "$TMP/alias-bin/orc-lane" run viaalias --timeout 20 -- sleep 6 >/dev/null 2>&1 &

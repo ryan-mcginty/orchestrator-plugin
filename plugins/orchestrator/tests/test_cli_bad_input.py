@@ -57,9 +57,9 @@ SECONDS_FLAGS = {
 ARGPARSE_USAGE_CALLS = ("print_usage", "print_help", "format_usage", "format_help")
 
 
-def bin_files():
+def bin_files(repo=REPO):
     # a tracked symlink (an `orc-*` alias) is the program it points to, covered once under its `orch-*` name
-    out = subprocess.run(["git", "ls-files", "-s", "plugins/*/bin/*"], cwd=REPO, stdout=subprocess.PIPE,
+    out = subprocess.run(["git", "ls-files", "-s", "plugins/*/bin/*"], cwd=repo, stdout=subprocess.PIPE,
                          universal_newlines=True, check=True).stdout
     return sorted(line.split("\t", 1)[1] for line in out.splitlines() if line and not line.startswith("120000"))
 
@@ -236,6 +236,18 @@ class RealBinsTests(unittest.TestCase):
         rel = self.named()["orch-session-alive"]
         with open(os.path.join(REPO, rel), "rb") as fh:
             self.assertTrue(argparse_problems(fh.read().decode("utf-8"), rel))
+
+
+class BinFileSetTests(unittest.TestCase):
+    def test_a_tracked_symlink_is_not_a_bin_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "plugins", "p", "bin"))
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            with open(os.path.join(tmp, "plugins", "p", "bin", "orch-x"), "w") as fh:
+                fh.write("#!/usr/bin/env python3\n")
+            os.symlink("orch-x", os.path.join(tmp, "plugins", "p", "bin", "orc-x"))
+            subprocess.run(["git", "-C", tmp, "add", "-A"], check=True)
+            self.assertEqual(bin_files(tmp), ["plugins/p/bin/orch-x"])
 
 
 class PlantedViolationTests(unittest.TestCase):

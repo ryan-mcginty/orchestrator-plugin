@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(PARADEV, "lib"))
 import orcname
 
 # The legacy suffix spelled as a string literal's end or as a format string: the two ways code builds or tests it.
-LEGACY_LITERAL = re.compile(r'-orchestrator"|"%s-orchestrator')
+LEGACY_LITERAL = re.compile(r'''-orchestrator["']|["']%s-orchestrator|["']\[orc\] ''')
 
 
 def scan(root):
@@ -65,7 +65,8 @@ class NoSecondRuleTests(unittest.TestCase):
     def test_the_scan_fails_on_a_planted_copy(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, "lib"))
-            for body in ('x = "%s-orchestrator" % t\n', 'if name.endswith("-orchestrator"):\n    pass\n'):
+            for body in ('x = "%s-orchestrator" % t\n', 'if name.endswith("-orchestrator"):\n    pass\n',
+                         "msg = '<tag>-orchestrator'\n", "msg = '[orc] <tag>'\n"):
                 with open(os.path.join(tmp, "lib", "planted.py"), "w") as fh:
                     fh.write(body)
                 self.assertEqual(len(scan(tmp)), 1, body)

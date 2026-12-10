@@ -271,8 +271,8 @@ def domain_tag(live, own):
     tags = entry.get("tags") or []
     found = sorted(set(t for t in tags if parsed and parsed[0] == t))
     if len(found) != 1:
-        return None, ("your own workspace %s (name %r, tags %s) carries no single tag it is named for ('[orc] <tag>' "
-                      "or '<tag>-orchestrator')" % (own.workspace, name, ", ".join(tags) or "none"))
+        return None, ("your own workspace %s (name %r, tags %s) carries no single tag it is named for (%r or %r)" % (
+            own.workspace, name, ", ".join(tags) or "none", orcname.workspace_name("<tag>"), orcname.legacy_name("<tag>")))
     return found[0], None
 
 

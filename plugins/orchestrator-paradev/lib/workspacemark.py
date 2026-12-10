@@ -15,10 +15,11 @@ import sys
 import tempfile
 import time
 
+import orcname
 import privatefs
 from paradevws import EXIT_FAILED, EXIT_REFUSED, Stop, entries, find, run
 
-PREFIX = "? "
+PREFIX = orcname.MARK
 HOOK_TIMEOUT = 8
 RETRY_INTERVAL = 60
 RETRY_ATTEMPTS = 240
@@ -283,7 +284,7 @@ def wanted(data):
         return not data.get("agent_id")  # a subagent's form is not the orchestrator's question
     if tool == "Bash" and event == "PostToolUse":
         command = (data.get("tool_input") or {}).get("command") if isinstance(data.get("tool_input"), dict) else None
-        return isinstance(command, str) and re.search(r"orch?-questions", command)  # a subagent's call counts too
+        return isinstance(command, str) and re.search(r"orch?-questions", command) is not None  # a subagent's call counts too
     return False
 
 

@@ -87,7 +87,11 @@ class TrackedTreeTests(unittest.TestCase):
         self.assertEqual(check_aliases(tracked_rows()), [])
 
     def test_the_tracked_set_is_not_empty(self):  # control: the check above reads real rows
-        self.assertGreaterEqual(len([r for r in tracked_rows() if r[0] == LINK]), 23)
+        rows = tracked_rows()
+        mains = [r for r in rows if os.path.basename(r[1]).startswith("orch-")]
+        links = [r for r in rows if r[0] == LINK]
+        self.assertTrue(mains)
+        self.assertEqual(len(links), len(mains))
 
 
 class AliasRunTests(unittest.TestCase):
