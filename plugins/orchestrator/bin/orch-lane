@@ -74,15 +74,21 @@
 # exists when ORCH_LANE_TEST_SEAMS names the point.
 set -u
 
+# Bad input is one line on stderr and exit 2; the header block is printed only for -h or --help.
 usage() {
-    sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2
+    echo "orch-lane: $1" >&2
     exit 2
+}
+help() {
+    sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+    exit 0
 }
 
 SUB=${1:-}
-[ -n "$SUB" ] || usage
+case $SUB in -h | --help) help ;; esac
+[ -n "$SUB" ] || usage "needs a subcommand: busy, wait or run"
 shift
-case $SUB in busy | wait | run) ;; *) usage ;; esac
+case $SUB in busy | wait | run) ;; *) usage "unknown subcommand: $SUB (busy, wait or run)" ;; esac
 
 LANE_NAME=""
 MATCH=""
@@ -99,17 +105,18 @@ NL='
 '
 while [ $# -gt 0 ]; do
     case $1 in
-        --match) [ $# -ge 2 ] || usage; MATCH=$2; shift ;;
-        --exclude) [ $# -ge 2 ] || usage; EXCLUDES="$EXCLUDES$2$NL"; shift ;;
-        --exclude-word) [ $# -ge 2 ] || usage; WORDS="$WORDS$2$NL"; shift ;;
-        --exclude-regex | --match-regex) [ $# -ge 2 ] || usage
+        -h | --help) help ;;
+        --match) [ $# -ge 2 ] || usage "--match needs a value"; MATCH=$2; shift ;;
+        --exclude) [ $# -ge 2 ] || usage "--exclude needs a value"; EXCLUDES="$EXCLUDES$2$NL"; shift ;;
+        --exclude-word) [ $# -ge 2 ] || usage "--exclude-word needs a value"; WORDS="$WORDS$2$NL"; shift ;;
+        --exclude-regex | --match-regex) [ $# -ge 2 ] || usage "$1 needs a value"
             # checked now: an invalid one would fail every check, and a failed check reads as busy
             LANE_RE=$2 LC_ALL=C awk 'BEGIN { if ("" ~ ENVIRON["LANE_RE"]) n = 1 }' >/dev/null 2>&1 ||
                 { echo "orch-lane: $1 is not a valid regular expression: $2" >&2; exit 2; }
             if [ "$1" = --match-regex ]; then POSITIVES="$POSITIVES$2$NL"; HAVE_POSITIVE=1; else REGEXES="$REGEXES$2$NL"; fi
             shift ;;
-        --timeout) [ $# -ge 2 ] || usage; TIMEOUT=$2; HAVE_TIMEOUT=1; shift ;;
-        --port) [ $# -ge 2 ] || { echo "orch-lane: --port needs a TCP port from 1 to 65535" >&2; usage; }
+        --timeout) [ $# -ge 2 ] || usage "--timeout needs whole seconds"; TIMEOUT=$2; HAVE_TIMEOUT=1; shift ;;
+        --port) [ $# -ge 2 ] || usage "--port needs a TCP port from 1 to 65535"
             port=$2
             case $port in '' | *[!0-9]*) echo "orch-lane: --port needs a TCP port from 1 to 65535, got '$port'" >&2; exit 2 ;; esac
             # the zeros go first: shell arithmetic reads a leading 0 as octal
@@ -118,10 +125,10 @@ while [ $# -gt 0 ]; do
                 { echo "orch-lane: --port needs a TCP port from 1 to 65535, got '$2'" >&2; exit 2; }
             case "$NL$PORTS" in *"$NL$port$NL"*) ;; *) PORTS="$PORTS$port$NL" ;; esac
             shift ;;
-        --slots) [ $# -ge 2 ] || { echo "orch-lane: --slots needs a whole number from 1 to 64" >&2; usage; }; SLOTS=$2; shift ;;
+        --slots) [ $# -ge 2 ] || usage "--slots needs a whole number from 1 to 64"; SLOTS=$2; shift ;;
         --) shift; break ;;
-        -*) echo "orch-lane: unknown option: $1" >&2; usage ;;
-        *) if [ -z "$LANE_NAME" ]; then LANE_NAME=$1; else echo "orch-lane: unexpected argument: $1" >&2; usage; fi ;;
+        -*) usage "unknown option: $1" ;;
+        *) if [ -z "$LANE_NAME" ]; then LANE_NAME=$1; else usage "unexpected argument: $1"; fi ;;
     esac
     shift
 done
@@ -156,8 +163,8 @@ esac
 awk -v p="$POLL" 'BEGIN { exit !(p + 0 > 0) }' || { echo "orch-lane: ORCH_LANE_POLL needs a positive number, got '$POLL'" >&2; exit 2; }
 
 if [ "$SUB" = run ]; then
-    [ -n "$LANE_NAME" ] || { echo "orch-lane: run needs a lane name" >&2; usage; }
-    [ $# -gt 0 ] || { echo "orch-lane: run needs a command after --" >&2; usage; }
+    [ -n "$LANE_NAME" ] || usage "run needs a lane name"
+    [ $# -gt 0 ] || usage "run needs a command after --"
     case $LANE_NAME in */* | .*) echo "orch-lane: bad lane name: $LANE_NAME" >&2; exit 2 ;; esac
 fi
 

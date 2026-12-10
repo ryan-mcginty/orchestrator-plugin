@@ -70,7 +70,9 @@ set -u
 SUB=${1:-}
 case $SUB in
     busy | wait | run | names-nx) shift ;;
-    *) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+    -h | --help) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+    '') echo "orch-nx-lane: needs a subcommand: busy, wait, run or names-nx" >&2; exit 2 ;;
+    *) echo "orch-nx-lane: unknown subcommand: $SUB (busy, wait, run or names-nx)" >&2; exit 2 ;;
 esac
 # The match and the excludes, as extended regexes over the argv that ps prints (its words joined by spaces). S is a
 # space or a tab, W any other character, E the end of a word, NX a word nx, nx.js or nx@<version> (a version has no
