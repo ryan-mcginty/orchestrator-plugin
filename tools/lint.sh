@@ -44,7 +44,9 @@ want_sc=${want_pkg%.*}   # the pip package adds one packaging digit to the relea
 # The file sets. Python: the one owner, tools/pyfiles.py. Shell: tools, test and hook scripts, plus bin files with a sh shebang.
 python3 -B "$HERE/pyfiles.py" --root "$ROOT" > "$WORK/py.txt" 2> "$WORK/py.err" || die "file list: $(head -n 1 "$WORK/py.err")"
 git ls-files -- 'tools/*.sh' 'plugins/*/tests/*.sh' 'plugins/*/hooks/*.sh' > "$WORK/sh.txt" 2> "$WORK/sh.err" || die "file list: $(head -n 1 "$WORK/sh.err")"
-git ls-files -- 'plugins/*/bin/*' 2> "$WORK/bin.err" > "$WORK/bin.txt" || die "file list: $(head -n 1 "$WORK/bin.err")"
+# a tracked symlink (an orc-* alias) is the file it points to, so it is not listed a second time
+git ls-files -s -- 'plugins/*/bin/*' 2> "$WORK/bin.err" > "$WORK/bin.all" || die "file list: $(head -n 1 "$WORK/bin.err")"
+awk -F'\t' '$1 !~ /^120000/ { print $2 }' "$WORK/bin.all" > "$WORK/bin.txt"
 while IFS= read -r f; do
     if head -n 1 "$f" 2>/dev/null | grep -E -q '^#![[:space:]]*([^[:space:]]*/)?(env[[:space:]]+)?(sh|dash)([[:space:]]|$)'; then
         printf '%s\n' "$f" >> "$WORK/sh.txt"

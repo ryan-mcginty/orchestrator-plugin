@@ -150,6 +150,14 @@ class PlantedTree(unittest.TestCase):
         self.plant("plugins/p/bin/orch-x", "#!/usr/bin/env python3\nimport requests\n")
         self.assertEqual(check_tree(self.root), ["plugins/p/bin/orch-x:2 imports requests"])
 
+    def test_a_tracked_symlink_to_a_python_bin_is_not_in_the_file_set(self):
+        self.plant("plugins/p/bin/orch-x", "#!/usr/bin/env python3\nimport os\n")
+        os.symlink("orch-x", os.path.join(self.root, "plugins/p/bin/orc-x"))
+        subprocess.run(["git", "-C", self.root, "add", "plugins/p/bin/orc-x"], check=True)
+        got = subprocess.run([sys.executable, PYFILES, "--root", self.root], capture_output=True, text=True,
+                             check=True).stdout.split()
+        self.assertEqual(got, ["plugins/p/bin/orch-x"])  # the regular file is in, its link is not
+
     def test_a_stdlib_and_a_repo_local_import_pass(self):
         self.plant("plugins/p/lib/pkg/__init__.py", "")
         self.plant("plugins/p/lib/pkg/core.py", "from __future__ import annotations\nimport os\nfrom . import sibling\n")

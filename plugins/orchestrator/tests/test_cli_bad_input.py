@@ -58,9 +58,10 @@ ARGPARSE_USAGE_CALLS = ("print_usage", "print_help", "format_usage", "format_hel
 
 
 def bin_files():
-    out = subprocess.run(["git", "ls-files", "plugins/*/bin/*"], cwd=REPO, stdout=subprocess.PIPE,
+    # a tracked symlink (an `orc-*` alias) is the program it points to, covered once under its `orch-*` name
+    out = subprocess.run(["git", "ls-files", "-s", "plugins/*/bin/*"], cwd=REPO, stdout=subprocess.PIPE,
                          universal_newlines=True, check=True).stdout
-    return sorted(line for line in out.splitlines() if line)
+    return sorted(line.split("\t", 1)[1] for line in out.splitlines() if line and not line.startswith("120000"))
 
 
 def _shebang_has(rel, word):
