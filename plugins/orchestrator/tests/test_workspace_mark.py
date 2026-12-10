@@ -160,6 +160,26 @@ class MarkTests(MarkCase):
                                            "? dom-orchestrator", "--json"]])
         self.assertNotIn("--tag", self.updates()[0])
 
+    def test_marks_the_label_name(self):
+        self.set_name("[orc] dom")
+        self.ask()
+        self.assertRan(self.mark(), 0, "marked: ? [orc] dom")
+        self.assertEqual(self.updates()[-1][4:6], ["--name", "? [orc] dom"])
+        self.assertEqual(len(self.updates()[-1]), 7)  # workspaces update <id> --local --name <n> --json
+
+    def test_unmarks_the_label_name_and_leaves_the_unmarked_one(self):
+        self.set_name("? [orc] dom")
+        self.assertRan(self.mark(), 0, "unmarked: [orc] dom")
+        self.assertEqual(self.updates()[-1][4:6], ["--name", "[orc] dom"])
+        self.set_name("[orc] dom")
+        self.assertRan(self.mark(), 0, "unchanged: [orc] dom")
+
+    def test_a_legacy_name_is_marked_as_it_is_and_not_renamed(self):
+        self.set_name("dom-orchestrator")
+        self.ask()
+        self.assertRan(self.mark(), 0, "marked: ? dom-orchestrator")
+        self.assertEqual(self.updates()[-1][4:6], ["--name", "? dom-orchestrator"])
+
     def test_unmarks_when_none_open(self):
         self.set_name("? dom-orchestrator")
         proc = self.mark()
