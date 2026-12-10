@@ -4,7 +4,8 @@ plugins/orchestrator/tests/test_release.py. Python 3.9, standard library only.
 
 Commands:
   check-title --title T [--body-file F]   print major|minor|patch|nothing for a PR title and body; exit 1 when the
-                                          title is not a conventional-commit subject with a known type
+                                          title is not a conventional-commit subject with a known type, or holds a
+                                          backtick, $, double quote, backslash or control character
   plan --root D --range R --repo-url U --date YYYY-MM-DD
                                           print the release plan for the commits in R as JSON
   apply --root D --range R --repo-url U --date YYYY-MM-DD --version V
@@ -324,14 +325,25 @@ def hand_release_edits(root, base, head="HEAD"):
     return out
 
 
+# What a shell evaluates inside the double quotes a retyped merge command puts a title in, plus every control character
+# (a newline would end the title's line, a tab hides in it).
+SHELL_CHARS = re.compile(r"[`$\"\\\x00-\x1f\x7f]")
+SHELL_NOTE = ("the title holds a backtick, $, double quote, backslash or control character, which a command that "
+              "retypes it could evaluate: retitle it without them")
+
+
 def check_title(title, body):
     """The word `release.py check-title` prints for a title and body; raises ReleaseError for an unusable title."""
     if parse_subject(title) is None:
         hint = ""
         if title.lstrip().lower().startswith("revert"):
             hint = " GitHub's default revert title is not accepted: retitle it `revert: <the reverted title>`."
+        if SHELL_CHARS.search(title) and not hint:
+            hint = " Also: " + SHELL_NOTE + "."
         raise ReleaseError("not a conventional-commit title with a known type (%s): %r.%s"
                            % (", ".join(TYPES), title, hint))
+    if SHELL_CHARS.search(title):
+        raise ReleaseError("%s: %r" % (SHELL_NOTE, title))
     c = parse_subject(title)
     if c.type == "chore" and (c.scope or "").lower() == "release":
         raise ReleaseError("`chore(release)` is reserved for the release workflow's own commits and blocks every later "

@@ -133,3 +133,7 @@ stays your own safeguard.
 
 The PR title and description become the squash commit message on `main`. Write them in plain words, with no secrets and
 no personal details.
+
+`pr-meta` refuses a title that holds a backtick, `$`, a double quote, a backslash or a control character (a newline or
+a tab, for example): exit 1, one line on stderr saying to retitle. A command that retypes a title inside double quotes
+would otherwise evaluate it. Parentheses and single quotes stay allowed.
