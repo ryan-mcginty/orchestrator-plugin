@@ -104,8 +104,13 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
   § Surfacing a decision says. The first option's description holds the head SHA and the count of human approvals
   that predate it (by submission time, never by the commit the forge names for the approval; the commits and files
   changed since go in `--context` or the mirror; whether such an approval still counts is your partner's call, never
-  yours), and the paste-ready merge command pinned to the head and naming its squash message (the profile gives its
-  form; with none, `carrying-a-pr` § GitHub commands) sits in the description of the option your partner runs; the PR
+  yours), and the paste-ready merge command sits in the description of the option your partner runs. It is pinned to the head,
+  reads the title and body itself and merges only when their digests match the ones you computed from what you read for
+  the question and recorded with the head (`carrying-a-pr` § GitHub commands); never one with the title or body typed
+  in. A profile command that types a title or body is replaced by that form, and you tell your partner the profile line
+  is stale. When the default branch requires an approval your partner gives on the forge, the question asks for it, and
+  the merge runs only after an approval of this head reads back (`gh pr view <N> --json reviewDecision,headRefOid`
+  reads `APPROVED` at the question's head; not the reviews list). Your own "Merge it" run checks the same digests; the PR
   link and head go in `--context` (disk) or the prose mirror (form), and no SHA in the question text. An unpinned
   merge can take a commit nobody reviewed. The options follow the policy's `merge` key. Delegated (b): "Merge it
   (recommended)" (you run the pinned merge and verify) / "I'll merge it myself" / "Hold". Otherwise (a, or no
