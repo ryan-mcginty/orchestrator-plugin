@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.0.6 (2026-12-10)
+
+### Fixes
+
+- tighten the orchestrator skill ([d9325a1](https://github.com/ryan-mcginty/orchestrator-plugin/commit/d9325a16778b97f60f3ccab5f9d0645babddead3))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.0.5...v3.0.6
+
 ## 3.0.5 (2026-12-10)
 
 ### Fixes
