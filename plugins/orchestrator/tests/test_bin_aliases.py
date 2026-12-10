@@ -81,5 +81,35 @@ class CheckAliasesTests(unittest.TestCase):
         self.assertEqual(len(check_aliases(rows)), 1)
 
 
+class TrackedTreeTests(unittest.TestCase):
+    def test_every_tracked_bin_has_its_alias(self):
+        self.assertEqual(check_aliases(tracked_rows()), [])
+
+    def test_the_tracked_set_is_not_empty(self):  # control: the check above reads real rows
+        self.assertGreaterEqual(len([r for r in tracked_rows() if r[0] == LINK]), 23)
+
+
+class AliasRunTests(unittest.TestCase):
+    """An alias runs and says what the main name says (`prog=` stays `orch-*`)."""
+
+    def run_bin(self, plugin, name, *argv):
+        import subprocess
+        import sys
+        path = os.path.join(REPO, "plugins", plugin, "bin", name)
+        return subprocess.run([path] + list(argv), capture_output=True, text=True, cwd=REPO)
+
+    def test_orc_prereqs_help_matches_orch_prereqs(self):
+        a, b = self.run_bin("orchestrator", "orc-prereqs", "--help"), self.run_bin("orchestrator", "orch-prereqs", "--help")
+        self.assertEqual((a.returncode, a.stdout, a.stderr), (b.returncode, b.stdout, b.stderr))
+        self.assertIn("orch-prereqs", a.stdout + a.stderr)
+
+    def test_orc_questions_count_matches_orch_questions_count(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            a = self.run_bin("orchestrator", "orc-questions", "count", "--dir", d)
+            b = self.run_bin("orchestrator", "orch-questions", "count", "--dir", d)
+        self.assertEqual((a.returncode, a.stdout, a.stderr), (b.returncode, b.stdout, b.stderr))
+
+
 if __name__ == "__main__":
     unittest.main()

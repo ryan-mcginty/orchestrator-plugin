@@ -242,6 +242,13 @@ BTOK=$(sed -n 's/^token: //p' "$WORK/boot.out" | head -1)
 env PATH="$CORE/bin:$PATH" orch-inbox address get --dir "$BREC" --token "$BTOK" > "$WORK/boot-addr.out" 2>&1
 contains "the token orch-boot printed holds the address" "$WORK/boot-addr.out" "holder: yes"
 check "orch-own-workspace --help runs from the cache (exit 0)" 0 env PATH="$CORE/bin:$PDX/bin:$PATH" orch-own-workspace --help
+# The orc-* aliases run from the cache, one per plugin that has a bin/. The condition is that the alias RUNS: an install
+# may keep the symlink or copy what it points to, and either passes, so nothing here asserts a link.
+check "orc-prereqs (core alias) runs from the cache and exits 0" 0 env PATH="$CORE/bin:$PATH" orc-prereqs
+env PATH="$CORE/bin:$NX/bin:$PATH" orc-nx-lane busy > "$WORK/orc-nxbusy.out" 2>&1
+rc=$?
+if [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; then pass "orc-nx-lane busy (nx alias) runs from the cache (exit $rc)"; else fail "orc-nx-lane busy (nx alias) runs from the cache" "exit $rc: $(head -c 200 "$WORK/orc-nxbusy.out")"; fi
+check "orc-own-workspace --help (paradev alias) runs from the cache (exit 0)" 0 env PATH="$CORE/bin:$PDX/bin:$PATH" orc-own-workspace --help
 # The boot text names the two commands: a skill that stops naming them sends a reader back to the long by-hand steps.
 contains "the orchestrator skill's boot list runs orch-boot" "$CORE/skills/orchestrator/SKILL.md" 'run `orch-boot --dir'
 contains "orchestrator-reseat's successor boot runs orch-boot" "$PDX/skills/orchestrator-reseat/SKILL.md" 'orch-boot --dir'
