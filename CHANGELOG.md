@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.0.9 (2026-12-10)
+
+### Fixes
+
+- stop orch-pr-watch on a signal without leaking its state lock ([2edcede](https://github.com/ryan-mcginty/orchestrator-plugin/commit/2edcedee7bec27a8345cdd8983728c4126bb181d))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.0.8...v3.0.9
+
 ## 3.0.8 (2026-12-10)
 
 ### Fixes
