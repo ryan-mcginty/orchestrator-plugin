@@ -422,7 +422,7 @@ def identity(env, payload, prior_state):
             cwds.append(prior_state["cwd"])
     entry = env.get("CLAUDE_CODE_ENTRYPOINT") or ""
     return {"terminals": terminals, "cwds": cwds, "backend": bool(own),
-            "headless": entry.startswith(sessionstate.PRINT_ENTRYPOINT_PREFIX)}
+            "headless": sessionstate.is_headless_entrypoint(entry)}
 
 
 def _epoch(text):
@@ -506,11 +506,13 @@ def pointer_text(record):
 
 def _migration_notice(payload, env, data_dir):
     """The migration notice for a session that renders it: `startup` and `clear` (a `resume` shows no SessionStart
-    message) in an interactive session (not an SDK or child one, which nobody reads). A read only, so a plain session
-    still writes nothing. Any failure is no notice."""
+    message) in an interactive session (not a headless `claude -p` or SDK one, which nobody reads). The entrypoint is the
+    test: `CLAUDE_CODE_CHILD_SESSION` cannot be, because Claude Code sets it for every hook it runs, interactive
+    sessions included (docs/platform-notes.md § Hook environment and the SessionStart notice). A read only, so a plain
+    session still writes nothing. Any failure is no notice."""
     if payload.get("source") not in ("startup", "clear") or not data_dir:
         return None
-    if str(env.get("CLAUDE_CODE_ENTRYPOINT") or "").startswith("sdk-") or env.get("CLAUDE_CODE_CHILD_SESSION"):
+    if sessionstate.is_headless_entrypoint(env.get("CLAUDE_CODE_ENTRYPOINT")):
         return None
     try:
         return migrations.notice(env, data_dir)

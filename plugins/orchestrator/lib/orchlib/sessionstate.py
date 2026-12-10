@@ -39,6 +39,12 @@ _CONTROL = re.compile("[\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2
 _PS_ROW = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\w{3} \w{3} +\d{1,2} \d\d:\d\d:\d\d \d{4})\s+(.*)$")
 
 
+def is_headless_entrypoint(entry):
+    """Whether a `CLAUDE_CODE_ENTRYPOINT` value names a headless (print or SDK) session. The one place the prefix
+    is tested, so the seat detection and the migration notice cannot disagree."""
+    return isinstance(entry, str) and entry.startswith(PRINT_ENTRYPOINT_PREFIX)
+
+
 def sessions_dir(data_dir):
     return os.path.join(data_dir, "sessions")
 
@@ -249,7 +255,7 @@ def _build(prior, payload, env, at, event, found):
     entry = env.get("CLAUDE_CODE_ENTRYPOINT") or old_marker.get("entrypoint") or None
     if payload.get("scratchpad_dir") or old_marker.get("scratchpad") is True:
         scratchpad = True
-    elif entry and entry.startswith(PRINT_ENTRYPOINT_PREFIX):
+    elif is_headless_entrypoint(entry):
         scratchpad = False
     else:
         # An absent key proves nothing: later Claude Code versions omit it for interactive sessions. A `false` stored

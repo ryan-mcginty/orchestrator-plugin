@@ -368,6 +368,14 @@ class NoticeTests(DispatcherCase):
         self.proj = os.path.join(self.tmp, "proj")
         os.makedirs(self.proj)
 
+    def env(self, **extra):
+        """A real interactive session's hook env. Claude Code sets `CLAUDE_CODE_CHILD_SESSION=1` for every hook
+        command it spawns, top-level interactive sessions included (its environment-variable reference,
+        code.claude.com/docs/en/env-vars), so a fixture without it models no session that exists."""
+        hook = {"CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"}
+        hook.update(extra)
+        return super().env(**hook)
+
     def messages(self):
         return [o.get("systemMessage") for o in self.out if o.get("systemMessage")]
 
@@ -382,11 +390,15 @@ class NoticeTests(DispatcherCase):
             self.start(source=source)
             self.assertEqual(self.messages(), [], source)
 
-    def test_notice_skipped_for_sdk_and_child_sessions(self):
-        self.start(env=self.env(CLAUDE_CODE_ENTRYPOINT="sdk-cli"))
-        self.start(env=self.env(CLAUDE_CODE_CHILD_SESSION="1"))
+    def test_notice_shown_in_an_interactive_hook_env(self):
+        self.start(env=self.env(CLAUDE_CODE_CHILD_SESSION="1", CLAUDE_CODE_ENTRYPOINT="cli"))
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_notice_skipped_for_headless_sessions(self):
+        for entry in ("sdk-cli", "sdk-ts", "sdk-py"):  # the whole `sdk-` prefix, not print mode alone; only `sdk-cli` is probed, the others are assumed names
+            self.start(env=self.env(CLAUDE_CODE_ENTRYPOINT=entry))
         self.assertEqual(self.messages(), [])
-        self.start(env=self.env(CLAUDE_CODE_ENTRYPOINT="cli"))  # control: an interactive entrypoint is told
+        self.start()  # control: the same env with the interactive entrypoint is told
         self.assertEqual(len(self.messages()), 1)
 
     def test_notice_stops_when_resolved_or_kept(self):
