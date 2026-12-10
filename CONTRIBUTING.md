@@ -45,6 +45,16 @@ only, with the pinned
 ruff and shellcheck installed from `tools/lint-requirements.txt` and `CI_REQUIRE_LINT=1`, so a missing tool fails there; on a machine
 without them `sh tools/ci-suites.sh` prints `suite: lint skipped (...)`, which is not a pass.
 
+Dependabot (`.github/dependabot.yml`) opens a monthly pull request for the GitHub Actions the workflows use. Treat it as
+a notification, not a pull request to merge: a squash merge would author the commit as `dependabot[bot]`, which only the
+release workflow's own commits may be, and its body carries upstream `#N` and `pull/N` references that the leak check's
+`--message` pass refuses, so `pr-meta` fails it by design. Re-apply its diff on your own branch under your own identity,
+with a conventional title (`ci(deps): ...`) and a plain body, open that pull request, and close Dependabot's with a link
+to it before you hand the new one off. Closing deletes Dependabot's branch; run `git fetch --prune` (or `git remote
+prune origin`) afterwards, because a clone that fetched `dependabot/...` keeps its remote-tracking ref until pruned, and
+`--history` scans it. Dependabot's commit messages end with a sign-off carrying GitHub's public bot address, which
+`tools/leak-allowlist.txt` absorbs (and only that address) so that branch never turns the `leak` check red.
+
 ## Releases
 
 Releases are automatic and the pull request title decides them: it becomes the squash commit subject, and the release
@@ -96,7 +106,7 @@ fails when one is broken, and where nothing does.
 | CLI bad input: one line on stderr, exit 2 | `test_cli_bad_input` | `test_cli_bad_input` `PlantedViolationTests` (a plain `ArgumentParser(`, a `parser_class=` keyword, an own subclass, a `print_usage` call, an aliased `from argparse import`, a shell usage of several lines, a bin that prints argparse's block, an exception naming no bin) | The runs cover an unknown flag, no arguments and a subcommand's own error, per bin, not every flag. A bad value a handler rejects after parsing, and "every other failure is one line", are review. `orch-questions count` is exempt by contract and is not run. The shell check reads only a function named `usage` (a script that prints from an inline `case`, as `orch-nx-lane` does, is covered by its runs and `test_lane.sh`); the static walk reads a call by its name, so a `getattr` call, or a `print_help` on an unrelated object, is not told apart. |
 | Hook behaviour: fail open on malformed input | `test_hook_inputs` (every script a `hooks.json` runs, seven inputs, two states) | `test_hook_inputs` `PlantedTests` (no wrapper; a hook catching only `JSONDecodeError`; one that fails on invalid bytes alone; a traceback with exit 0; an entry shape with no runner) | A well-formed payload's behaviour is each hook's own test. That the hooks rule names every blocking hook is review. |
 | A behaviour change updates its `docs/reference.md` or `README.md` line in the same PR (`CLAUDE.md` § Workflow) | review | none | Judgement only. |
-| Workflow rules: pinned actions, triggers, read-only permissions, `set -eu`, no PR text in `run:` | `test_workflows` (`WorkflowRuleTests`, `PrMetaTests`) | none | Each test reads the real workflow files; nothing plants a bad workflow. The parser is line-based; a pinned SHA is not compared with the tag in its comment. |
+| Workflow rules: pinned actions, container images pinned by digest, triggers, read-only permissions, `set -eu`, no PR text in `run:` | `test_workflows` (`WorkflowRuleTests`, `PrMetaTests`) | `test_workflows` (`test_a_tag_only_container_fails`, `test_a_mapping_image_by_tag_fails`, `test_a_dependabot_config_with_another_prefix_is_reported`) | The other rules are read from the real workflow files; nothing plants a bad workflow for them. The parser is line-based; a pinned SHA or digest is not compared with the tag in its comment or with the registry, and a digest refresh is a hand edit (Dependabot does not read `container:`). |
 | CI suite verdicts | `tools/ci-suites.sh` | `test_workflows` `CiSuitesTests` (a failing count line, a zero count, a good line with a non-zero exit) | A suite passes on its exit status and the pattern of its last line; what it ran is not checked. |
 | The docs-only fast path | `tools/ci-classify.py`, the `changes` step of `.github/workflows/ci.yml` | none | `ClassifyTests` and `ClassifyStepTests` plant bad inputs, but no mutation of the classifier has been shown to fail them. |
 | Hook registrations and seam thresholds | `test_manifests` | `test_manifests` (`test_table_check_catches_*`, `test_thresholds_check_fails_on_planted_literal`) | The hook table reads every `plugins/*/hooks/hooks.json` (the superpowers preset has none). The threshold scan skips `docs/` and `CHANGELOG.md`. The shared version and changelog-heading checks have no planted case. |
@@ -123,3 +133,7 @@ stays your own safeguard.
 
 The PR title and description become the squash commit message on `main`. Write them in plain words, with no secrets and
 no personal details.
+
+`pr-meta` refuses a title that holds a backtick, `$`, a double quote, a backslash or a control character (a newline or
+a tab, for example): exit 1, one line on stderr saying to retitle. A command that retypes a title inside double quotes
+would otherwise evaluate it. Parentheses and single quotes stay allowed.

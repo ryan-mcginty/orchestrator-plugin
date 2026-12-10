@@ -127,6 +127,20 @@ claude plugin install orchestrator-superpowers@orchestrator-marketplace  # optio
 Each plugin carries a `version` (all four share it), and `claude plugin update` picks up a new release when the version moves; see Versions and releases below.
 Installing writes only Claude Code's own plugin records (the enabled plugin and the marketplace entry in `settings.json`) and edits no other config file. Enabling the plugin is the opt-in: it turns on the warning hook. It also turns on the question hooks, which file each form question on disk and record its reply (`docs/reference.md` § What each hook reads and stores).
 
+### Pinning to a release
+
+The command above follows `main`, which can hold commits made after the last release. To install a reviewed release,
+add the marketplace at a tag or at a full commit SHA instead (the ref goes after a `#`):
+
+```sh
+claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugin.git#v<x.y.z>
+claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugin.git#<full 40-character commit SHA>
+```
+
+Both forms install that release (checked with Claude Code 2.1.341), and `claude plugin marketplace update` keeps the
+ref you added rather than moving to `main`. A tag can still be moved by the repository owner until a tag ruleset
+protects it; a full commit SHA cannot move. Pin to the SHA when that matters.
+
 ### Updating
 
 The plugins are user-scope. Either use `/plugin` → Marketplaces → Update marketplace, which updates the plugins, or

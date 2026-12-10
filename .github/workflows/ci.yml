@@ -5,6 +5,7 @@
 # - top-level permissions are read-only, and no secret or write permission reaches a job that can run on a pull
 #   request: only the `release` job names the environment `release` and reads its secret;
 # - every `uses:` is pinned to a full commit SHA, with its tag in a trailing comment;
+# - every `container:` image is pinned by its multi-arch index digest (name:tag@sha256:...), the tag in a trailing comment;
 # - every `run:` step starts with `set -eu`;
 # - a pull request into the default branch that changes only top-level or docs/ Markdown skips the macOS and acceptance
 #   jobs (`changes` decides, tools/ci-classify.py holds the rule); the Linux jobs, leak and pr-meta always run.
@@ -78,7 +79,7 @@ jobs:
   unit-linux:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    container: python:3.9-slim
+    container: python:3.9-slim@sha256:2d97f6910b16bd338d3060f261f53f144965f755599aab1acda1e13cf1731b1b # 3.9-slim
     steps:
       # git must exist before checkout (otherwise checkout falls back to a download and leaves no .git).
       - name: Install git and procps
@@ -145,7 +146,7 @@ jobs:
   lane-linux:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    container: python:3.9-slim
+    container: python:3.9-slim@sha256:2d97f6910b16bd338d3060f261f53f144965f755599aab1acda1e13cf1731b1b # 3.9-slim
     steps:
       # git must exist before checkout (otherwise checkout falls back to a download and leaves no .git).
       - name: Install git and procps
@@ -222,7 +223,7 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    container: python:3.9-slim
+    container: python:3.9-slim@sha256:2d97f6910b16bd338d3060f261f53f144965f755599aab1acda1e13cf1731b1b # 3.9-slim
     steps:
       - name: Install git, procps and node
         run: |

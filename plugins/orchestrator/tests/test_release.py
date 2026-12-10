@@ -342,6 +342,25 @@ class CheckTitleTests(unittest.TestCase):
             r = cli("check-title", "--title", title)
             self.assertEqual((r.returncode, r.stdout.strip()), (0, want), title + r.stderr)
 
+    def test_a_title_with_a_shell_character_is_refused(self):
+        # one case per refused character: a backtick, $, a double quote, a backslash, a newline, a tab, DEL
+        for title in ("fix: x `id`", "fix: x $(id)", 'fix: x "a"', "fix: x \\n", "fix: x\nfeat: y", "fix:\tx",
+                      "fix: x\x7f", "fix: x\x85y", "fix: x\u2028feat: y"):
+            r = cli("check-title", "--title", title)
+            self.assertEqual(r.returncode, 1, repr(title))
+            self.assertEqual(r.stdout.strip(), "", repr(title))
+            self.assertIn("retitle", r.stderr, repr(title))
+            with self.assertRaises(release.ReleaseError, msg=repr(title)):
+                release.check_title(title, "")
+
+    def test_the_audits_title_is_refused(self):
+        r = cli("check-title", "--title", "fix: x $(touch /nonexistent/pwn) `id`")
+        self.assertEqual((r.returncode, r.stdout.strip()), (1, ""))
+
+    def test_parentheses_and_single_quotes_stay_allowed(self):
+        r = cli("check-title", "--title", "fix: handle the (scope) and 'quotes'")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "patch"), r.stderr)
+
     def test_body_file_can_make_it_major(self):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)

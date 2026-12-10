@@ -1,8 +1,8 @@
 """Checks on .github/workflows/*.yml (line-based; no YAML library) and on tools/ci-suites.sh.
 
-The rules these hold are the repo's CI rules: every `uses:` pinned to a full commit SHA, no `pull_request_target`, no
-`workflow_run`, read-only top-level permissions, no secret or environment outside the `release` job, `set -eu` in every
-`run:` step, and a PR's title or body never interpolated into a script. `tools/ci-suites.sh` must fail on a suite whose
+The rules these hold are the repo's CI rules: every `uses:` pinned to a full commit SHA, every `container:` image
+pinned by digest, no `pull_request_target`, no `workflow_run`, read-only top-level permissions, no secret or environment
+outside the `release` job, `set -eu` in every `run:` step, and a PR's title or body never interpolated into a script. `tools/ci-suites.sh` must fail on a suite whose
 exit is 0 but whose own pass line is missing or says a failure (a suite once shipped `1 failed` beside `EXIT=0`).
 """
 import glob
@@ -14,6 +14,7 @@ import tempfile
 import unittest
 
 from gitfix import GitCase, git
+from test_release import release  # tools/release.py, loaded once, by the module that tests it
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
@@ -22,6 +23,7 @@ CI = os.path.join(WORKFLOWS, "ci.yml")
 PR_META = os.path.join(WORKFLOWS, "pr-meta.yml")
 SUITES = os.path.join(REPO, "tools", "ci-suites.sh")
 CLASSIFY = os.path.join(REPO, "tools", "ci-classify.py")
+DEPENDABOT = os.path.join(REPO, ".github", "dependabot.yml")
 # the heavy jobs a Markdown-only pull request skips; the Linux unit and lane jobs, leak and pr-meta always run
 HEAVY_JOBS = ("unit-macos", "lane-macos", "acceptance")
 # !cancelled() and not always(): a failed `changes` leaves docs_only empty, which is not 'true', so the heavy jobs run
@@ -67,6 +69,47 @@ def job_blocks(lines):
             elif current is not None:
                 jobs[current].append(line)
     return jobs
+
+
+def dependabot_problems(lines):
+    """What is wrong with a dependabot.yml (line-parsed): it must update github-actions monthly and prefix its commits
+    `ci`, the one prefix whose `ci(deps): ...` title `check-title` accepts as a non-releasing change."""
+    problems = []
+    for key, want in (("package-ecosystem", "github-actions"), ("interval", "monthly"), ("prefix", "ci")):
+        values = [strip_comment(m.group(1)).strip("\"'") for m in
+                  (re.match(r"^\s*(?:- )?%s:\s*(.*)$" % key, l) for l in lines) if m]
+        if values != [want]:
+            problems.append("%s: want only %r, found %r" % (key, want, values))
+    return problems
+
+
+def container_pin_problems(lines, name):
+    """Every `container:` value (a scalar, or the `image:` key under a mapping) must be an image pinned by digest."""
+    pin = re.compile(r"^[\w./-]+(:[\w.-]+)?@sha256:[0-9a-f]{64}$")
+    problems, in_mapping, count = [], False, 0
+    for i, line in enumerate(lines, 1):
+        m = re.match(r"^(\s*)container:\s*(.*)$", line)
+        if m:
+            value = strip_comment(re.sub(r"^#.*$", "", m.group(2)))
+            if value:
+                in_mapping = False
+            else:
+                in_mapping = len(m.group(1))
+                continue
+        elif in_mapping is not False:
+            m = re.match(r"^(\s*)image:\s*(.*)$", line)
+            if not m or len(m.group(1)) <= in_mapping:
+                if line.strip() and len(line) - len(line.lstrip()) <= in_mapping:
+                    in_mapping = False
+                continue
+            value = strip_comment(m.group(2))
+            in_mapping = False
+        else:
+            continue
+        count += 1
+        if not pin.match(value.strip("\"'")):
+            problems.append("%s:%d: container %r is not pinned by digest (name@sha256:<64 hex>)" % (name, i, value))
+    return problems, count
 
 
 class WorkflowRuleTests(unittest.TestCase):
@@ -122,6 +165,47 @@ class WorkflowRuleTests(unittest.TestCase):
     def test_only_yml_or_yaml_files_exist(self):
         for name in os.listdir(WORKFLOWS):
             self.assertRegex(name, r"\.ya?ml$", "unexpected file in .github/workflows: " + name)
+
+    def test_dependabot_config_shape(self):
+        self.assertTrue(os.path.isfile(DEPENDABOT), "no .github/dependabot.yml")
+        self.assertEqual(dependabot_problems(read(DEPENDABOT)), [])
+        # the title its prefix produces is one pr-meta accepts, and it releases nothing
+        self.assertEqual(release.check_title("ci(deps): bump the actions group with 3 updates", ""), "nothing")
+
+    def test_a_dependabot_config_with_another_prefix_is_reported(self):
+        good = read(DEPENDABOT)
+        for prefix in ("chore", "build"):
+            planted = [re.sub(r"prefix: ci\b", "prefix: " + prefix, l) for l in good]
+            self.assertEqual(len(dependabot_problems(planted)), 1, prefix)
+        self.assertEqual(len(dependabot_problems([])), 3)
+
+    def test_every_container_is_pinned_to_a_digest(self):
+        seen = 0
+        for path in workflow_files():
+            problems, count = container_pin_problems(read(path), os.path.basename(path))
+            self.assertEqual(problems, [])
+            seen += count
+        self.assertEqual(seen, 3, "the scan must see the three Linux jobs' containers, or it checked nothing")
+
+    def test_a_tag_only_container_fails(self):
+        problems, count = container_pin_problems(["    container: python:3.9-slim"], "x.yml")
+        self.assertEqual((len(problems), count), (1, 1))
+
+    def test_a_mapping_image_by_tag_fails(self):
+        problems, count = container_pin_problems(["    container:", "      image: python:3.9-slim"], "x.yml")
+        self.assertEqual((len(problems), count), (1, 1))
+
+    def test_a_digest_pinned_container_passes(self):
+        digest = "sha256:" + "0" * 64
+        scalar = ["    container: python:3.9-slim@%s # 3.9-slim" % digest]
+        mapping = ["    container:", "      image: python:3.9-slim@" + digest, "      options: --user 1000"]
+        self.assertEqual(container_pin_problems(scalar, "x.yml"), ([], 1))
+        self.assertEqual(container_pin_problems(mapping, "x.yml"), ([], 1))
+        self.assertEqual(len(container_pin_problems(["    container: python@sha256:abc"], "x.yml")[0]), 1)
+        # a comment after the key is not a value: the image: line under it is the one checked
+        commented = ["    container: # needs git", "      image: python:3.9-slim"]
+        self.assertEqual(container_pin_problems(commented, "x.yml")[1], 1)
+        self.assertEqual(len(container_pin_problems(commented, "x.yml")[0]), 1)
 
     def test_write_appears_only_as_the_app_token_permission_in_the_release_job(self):
         for path in workflow_files():
@@ -237,7 +321,7 @@ class WorkflowRuleTests(unittest.TestCase):
     def test_lane_jobs_keep_the_setup_the_lane_suite_needs(self):
         jobs = job_blocks(read(CI))
         linux = "\n".join(jobs["lane-linux"])
-        self.assertRegex(linux, r"(?m)^    container: python:3\.9-slim\s*$")
+        self.assertRegex(linux, r"(?m)^    container: python:3\.9-slim@sha256:[0-9a-f]{64} # 3\.9-slim\s*$")
         self.assertIn("apt-get install -y procps git", linux)
         self.assertIn('git config --global --add safe.directory "$GITHUB_WORKSPACE"', linux)
         macos = "\n".join(jobs["lane-macos"])
