@@ -66,7 +66,7 @@ Read these before editing a path of the class; a path takes every class it match
 
 | Class | Paths | Read first |
 | --- | --- | --- |
-| `code` | `plugins/*/lib/**`, `plugins/*/bin/*`, `plugins/*/hooks/**` | § Code standards, § Testing; `REVIEW.md` § Code lens |
+| `code` | `plugins/*/lib/**`, `plugins/*/bin/*`, `plugins/*/hooks/**` | § Code standards, § Testing, § Workflow; `REVIEW.md` § Code lens |
 | `skill` | `plugins/*/skills/**`, `plugins/*/examples/**` | § Workflow; `REVIEW.md` § Skill lens; `docs/rule-placement.md` |
 | `test` | `plugins/*/tests/**`, `tools/test_*.sh` | § Testing; `REVIEW.md` § Test lens |
 | `tooling` | `tools/**`, `.github/**`, `ruff.toml`, `plugins/*/.claude-plugin/**`, `.claude-plugin/**` | § Leak check, § Code standards; `REVIEW.md` § Tooling lens |

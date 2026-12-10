@@ -69,7 +69,8 @@ it notifies nobody.
 
 ## What enforces each standard
 
-The rules are in `CLAUDE.md` § Code standards. This table says what fails when one is broken, and where nothing does.
+The code rules are in `CLAUDE.md` § Code standards; the other rows are the repo's other guards. This table says what
+fails when one is broken, and where nothing does.
 *Proven by* names the test whose planted violation fails; a row with none is never skipped in review (`REVIEW.md`
 § Register).
 
@@ -84,6 +85,7 @@ The rules are in `CLAUDE.md` § Code standards. This table says what fails when 
 | Tests in the cheapest layer; a guard ships with a planted violation | review | none | Judgement only. |
 | Comments say why | review | none | Judgement only. |
 | CLI errors and hook behaviour | review | none | Judgement only. |
+| A behaviour change updates its `docs/reference.md` or `README.md` line in the same PR (`CLAUDE.md` § Workflow) | review | none | Judgement only. |
 | Workflow rules: pinned actions, triggers, read-only permissions, `set -eu`, no PR text in `run:` | `test_workflows` (`WorkflowRuleTests`, `PrMetaTests`) | none | Each test reads the real workflow files; nothing plants a bad workflow. The parser is line-based; a pinned SHA is not compared with the tag in its comment. |
 | CI suite verdicts | `tools/ci-suites.sh` | `test_workflows` `CiSuitesTests` (a failing count line, a zero count, a good line with a non-zero exit) | A suite passes on its exit status and the pattern of its last line; what it ran is not checked. |
 | The docs-only fast path | `tools/ci-classify.py`, the `changes` step of `.github/workflows/ci.yml` | none | `ClassifyTests` and `ClassifyStepTests` plant bad inputs, but no mutation of the classifier has been shown to fail them. |
