@@ -697,9 +697,9 @@ the rushed continuation that omits the dead ends; deciding early makes a clean b
 - **Never create a new workspace to continue a half-done slice;** it starts without the branch state, plan files and
   uncommitted work. **Never brief a finished slice's seat with the next slice.**
 - **Know what a clear costs:** a re-briefed seat holds only what its brief says, so the cost is bounded by the
-  continuation's quality. That is why the seat validates the file rather than sending prose back.
-- **A seat holding a mutable resource** (a branch another seat needs) releases it before it's parked. It is a
-  one-command release, and a parked seat blocks everyone who needs what it holds.
+  continuation's quality, which is why the seat validates the file rather than sending prose back.
+- **A seat holding a mutable resource** (a branch another seat needs) releases it before it's parked: a one-command
+  release, while a parked seat blocks everyone who needs what it holds.
 
 **The protocol.** Steps 1-5 apply to every mid-slice retirement; a finished slice needs only steps 2-3 (or the seat
 reports it has nothing to hand over); skipping the draft mid-slice leaves the seat validating nothing. **Never clear a
@@ -710,20 +710,20 @@ seat on your draft alone:** it lacks what only the seat knows.
    disproved premises, anything the draft gets wrong, and anything a future holder needs that isn't readable off the
    diff. This is the step that gets skipped and the one that matters: the seat is the only holder of what did not work.
 3. **You record "safe to clear" in your continuation,** gated on both the seat reporting validated and nothing in
-   flight needing its live context. Anything pending it would have to re-derive means hold. Send it as a message only
+   flight needing its live context; anything pending it would have to re-derive means hold. Send it as a message only
    when a human will clear the seat (the default adapter): with a backend, a message wakes the seat and fails the
    re-seat gate (`paradev-adapter`'s `references/reseat.md` (§ Re-seat a seat), step 1).
 4. **The seat is replaced or cleared.** With a backend that launches sessions, you re-seat it (`orchestrator-reseat`
    or `paradev-adapter`, if the policy authorises it; otherwise ask). Without one, your partner clears it, and you say
-   so, because your partner needs to know a human action is required. The backend closes the predecessor's
-   terminal through its pane when one shows it.
+   so: your partner needs to know a human action is required. The backend closes the predecessor's terminal through
+   its pane when one shows it.
 5. **You hand the one absolute path forward.** The successor needs exactly one place to start.
 
 - **Anything you send to a seat carries your partner's authority,** and seats may run with permissions bypassed. The
   prompt is one line pointing at a dispatch file, nothing else: a free-form prompt into such a session acts with no
   review.
-- **A failed gate means you hold and tell your partner.** It is not a reason to send anyway: sending past a failed
-  gate is the failure the gate exists to stop.
+- **A failed gate means you hold and tell your partner,** never a reason to send anyway: sending past a failed gate is
+  the failure the gate exists to stop.
 - **Before a directory or environment goes away, ask what in it is the only copy:** copy it out, verify the copy, and
   only then say it is safe to remove. Untracked scratch, logs, measurements and specs don't survive, and version
   control can't recover them.
