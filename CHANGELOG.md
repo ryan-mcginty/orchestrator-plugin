@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.0.5 (2026-12-10)
+
+### Fixes
+
+- tighten context-continuation ([78e71eb](https://github.com/ryan-mcginty/orchestrator-plugin/commit/78e71eb13a3a6e29c47eeecd7e90e293efdb7cad))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.0.4...v3.0.5
+
 ## 3.0.4 (2026-12-10)
 
 ### Fixes
