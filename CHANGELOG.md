@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.0.8 (2026-12-10)
+
+### Fixes
+
+- write plugin state owner-only and refuse option-shaped branch and workspace names ([1fbd33a](https://github.com/ryan-mcginty/orchestrator-plugin/commit/1fbd33a82990ad73b977ac49543b96fbd5bafae3))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.0.7...v3.0.8
+
 ## 3.0.7 (2026-12-10)
 
 ### Fixes
