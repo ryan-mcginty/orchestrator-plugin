@@ -27,12 +27,8 @@ def config_dir(env):
 def installed_plugins(directory):
     """The `plugins` map of `<directory>/plugins/installed_plugins.json` (`<name>@<marketplace>` to a list of
     entries), or {} when the file is missing, unreadable or not that shape. `directory` is a Claude config dir."""
-    try:
-        with open(os.path.join(directory, "plugins", "installed_plugins.json"), encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return {}
-    plugins = data.get("plugins") if isinstance(data, dict) else None
+    data = load_json_object(os.path.join(directory, "plugins", "installed_plugins.json"))
+    plugins = data.get("plugins") if data else None
     return plugins if isinstance(plugins, dict) else {}
 
 
@@ -50,12 +46,13 @@ def global_config_path(env):
 def global_autocompact(env):
     """(path, value) of the global config's autoCompactEnabled; value is None unless the key is a boolean."""
     path = global_config_path(env)
-    data = _load_json(path)
+    data = load_json_object(path)
     value = data.get("autoCompactEnabled") if data is not None else None
     return path, value if isinstance(value, bool) else None
 
 
-def _load_json(path):
+def load_json_object(path):
+    """The JSON object in `path`, or None when it is unreadable, not JSON, or not an object."""
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
@@ -66,7 +63,7 @@ def _load_json(path):
 
 def manifest_defaults(manifest_path):
     """{'soft': int, 'hard': int, 'enabled': bool} from userConfig defaults; missing keys are absent. None if unreadable."""
-    data = _load_json(manifest_path)
+    data = load_json_object(manifest_path)
     if data is None:
         return None
     cfg = data.get("userConfig")
@@ -134,7 +131,7 @@ def prose_ask_enabled(env, manifest_path):
     value = _bool(env.get(PROSE_ASK_VAR))
     if value is not None:
         return value
-    cfg = (_load_json(manifest_path) or {}).get("userConfig")
+    cfg = (load_json_object(manifest_path) or {}).get("userConfig")
     opt = cfg.get("prose_ask_check") if isinstance(cfg, dict) else None
     default = opt.get("default") if isinstance(opt, dict) else None
     return default if isinstance(default, bool) else True
@@ -147,7 +144,7 @@ def autocompact_hold(env, manifest_path):
     value = _bool(env.get(HOLD_VAR))
     if value is not None:
         return value
-    cfg = (_load_json(manifest_path) or {}).get("userConfig")
+    cfg = (load_json_object(manifest_path) or {}).get("userConfig")
     opt = cfg.get("autocompact_hold") if isinstance(cfg, dict) else None
     default = opt.get("default") if isinstance(opt, dict) else None
     return default if isinstance(default, bool) else True
@@ -206,7 +203,7 @@ def autocompact_enabled(env, cwd=None, managed_path=None, legacy_path=None):
         legacy_path = global_config_path(env)
     sources.append(legacy_path)
     for path in sources:
-        data = _load_json(path)
+        data = load_json_object(path)
         if data is not None and isinstance(data.get("autoCompactEnabled"), bool):
             return data["autoCompactEnabled"]
     return None

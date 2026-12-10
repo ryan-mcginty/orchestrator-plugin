@@ -425,13 +425,6 @@ def identity(env, payload, prior_state):
             "headless": sessionstate.is_headless_entrypoint(entry)}
 
 
-def _epoch(text):
-    try:
-        return prwatchstate.epoch(text)
-    except (ValueError, TypeError):
-        return None
-
-
 def _match(ident, row, now):
     """The criterion by which `row` could be this session's seat, or None. C1: a terminal equals the row's. C3: a
     cwd is inside the row's worktree. C4: the row was dispatched within the launch window and the session runs in
@@ -440,7 +433,7 @@ def _match(ident, row, now):
         return "c1", None
     if row.get("worktree") and any(procs.in_tree(cwd, row["worktree"]) for cwd in ident["cwds"]):
         return "c3", None
-    dispatched = _epoch(row["dispatched"]) if row.get("dispatched") else None
+    dispatched = prwatchstate.epoch_or_none(row["dispatched"]) if row.get("dispatched") else None
     if dispatched is not None and ident["backend"] and now - dispatched <= LAUNCH_WINDOW:
         return "c4", dispatched
     return None

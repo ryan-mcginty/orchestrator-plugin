@@ -648,12 +648,12 @@ class CliTests(CountCase):
         with mock.patch.object(questioncount, "segment", side_effect=RuntimeError("boom")), \
                 mock.patch("sys.stdin", mock.Mock(isatty=lambda: False, read=lambda: "{}")), \
                 mock.patch("sys.stdout") as out:
-            self.assertEqual(questioncount.main([]), 0)
+            self.assertEqual(questioncount.print_segment(None), 0)
         out.write.assert_not_called()
         with mock.patch.object(questioncount, "segment", return_value="x"), \
                 mock.patch("sys.stdin", mock.Mock(isatty=lambda: False, read=lambda: "{}")), \
                 mock.patch("sys.stdout") as out:  # control: without the fault it writes
-            questioncount.main([])
+            questioncount.print_segment(None)
         out.write.assert_called_once_with("x\n")
 
     def test_payload_file(self):
@@ -663,6 +663,26 @@ class CliTests(CountCase):
             json.dump({"session_id": "s1"}, fh)
         proc = self.run_count(None, "--payload-file", path)
         self.assertIn("1 here", proc.stdout)
+
+    def test_payload_file_with_no_value_is_silent_exit_zero(self):
+        self.domain("a", 1, session="s1")
+        proc = self.run_count(json.dumps({"session_id": "s1"}), "--payload-file")
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
+        # control: the same stdin without the flag prints the segment
+        self.assertIn("1 here", self.run_count(json.dumps({"session_id": "s1"})).stdout)
+
+    def test_payload_file_with_an_empty_value_reads_stdin(self):
+        self.domain("a", 1, session="s1")
+        proc = self.run_count(json.dumps({"session_id": "s1"}), "--payload-file", "")
+        self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+        self.assertIn("1 here", proc.stdout)
+
+    def test_payload_file_that_does_not_exist_is_the_empty_payload(self):
+        self.domain("a", 1, session="s1")
+        proc = self.run_count(json.dumps({"session_id": "s1"}), "--payload-file", os.path.join(self.tmp, "nope.json"))
+        self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+        self.assertEqual(proc.stdout, "")  # no session id in an empty payload: not an orchestrator's pane
+        self.assertEqual(proc.stdout, self.run_count("{}").stdout)
 
     def test_tty_stdin_is_not_read(self):
         self.domain("a", 1, session="s1")

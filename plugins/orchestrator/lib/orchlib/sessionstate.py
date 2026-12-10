@@ -15,6 +15,8 @@ import stat
 import subprocess
 import time
 
+from . import config
+
 VERSION = 1
 SESSION_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 PRUNE_AFTER = 14 * 86400
@@ -125,15 +127,6 @@ def _prune(directory, now):
                 os.remove(path)  # an orphan: its file is gone; a lock beside a live file is never pruned alone
         except OSError:
             continue
-
-
-def _read(path):
-    try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
 
 
 def _count(value):
@@ -296,7 +289,7 @@ def record(data_dir, payload, env, now, ps=default_ps, ppid=None):
             return
         path = os.path.join(directory, sid + ".json")
         try:
-            state = _build(_read(path) or {}, payload, env, _iso(now), event, found)
+            state = _build(config.load_json_object(path) or {}, payload, env, _iso(now), event, found)
             tmp = "%s.tmp.%d" % (path, os.getpid())
             try:
                 os.unlink(tmp)
@@ -352,7 +345,7 @@ def load(data_dir, session):
     """The session's state file as a dict, or None: no file, an unsafe session id, or a file that does not parse."""
     if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
         return None
-    return _read(os.path.join(sessions_dir(data_dir), session + ".json"))
+    return config.load_json_object(os.path.join(sessions_dir(data_dir), session + ".json"))
 
 
 def drop_process(data_dir, session, tries=20):
@@ -364,7 +357,7 @@ def drop_process(data_dir, session, tries=20):
     if not os.path.exists(path):
         return
     with locked(directory, session, tries=tries) as held:
-        state = _read(path) if held else None
+        state = config.load_json_object(path) if held else None
         if state is None or ("pid" not in state and "pid_start" not in state):
             return
         state.pop("pid", None)
@@ -381,7 +374,7 @@ def prompt_at(data_dir, session):
     file, an unsafe session id, or a value that is not text."""
     if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
         return None
-    state = _read(os.path.join(sessions_dir(data_dir), session + ".json"))
+    state = config.load_json_object(os.path.join(sessions_dir(data_dir), session + ".json"))
     value = state.get("prompt_at") if state else None
     return value if isinstance(value, str) else None
 
@@ -397,7 +390,7 @@ def load_all(data_dir):
     for name in names:
         if not name.endswith(".json"):
             continue
-        data = _read(os.path.join(directory, name))
+        data = config.load_json_object(os.path.join(directory, name))
         if data is None:
             unreadable += 1
         else:

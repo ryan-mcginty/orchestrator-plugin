@@ -23,6 +23,13 @@ def sha(token):
     return "sha256:" + hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+class NewTokenCase(unittest.TestCase):
+    def test_is_32_hex_characters_and_fresh(self):
+        a, b = address.new_token(), address.new_token()
+        self.assertRegex(a, r"^[0-9a-f]{32}$")
+        self.assertNotEqual(a, b)
+
+
 class TokenHashCase(unittest.TestCase):
     def setUp(self):
         self.records = os.path.realpath(tempfile.mkdtemp())

@@ -89,10 +89,11 @@ Each rule names what enforces it; "review" means judgement only. The table in `C
 
 - **Reuse before you write.** Search for an existing helper first. A helper copied into a second file of the same
   plugin moves to that plugin's `lib/` in the same PR. A copy across two plugins is allowed: plugins install
-  separately. (review)
+  separately. (`test_duplicate_bodies` for an exact copy inside a plugin; review for the rest)
 - **Layering.** New logic goes in `lib/`. A bin script or hook that already holds logic is moved when it is next
   changed for another reason. `lib/` has no argument parsing and no `sys.exit`, except each plugin's own args module,
-  which holds the parser and the argument helpers that plugin's bin scripts share. (review)
+  which holds the parser and the argument helpers that plugin's bin scripts share. A preset's `lib/` never imports the
+  core's `orchlib`: plugins install separately. (`test_lib_layering` for `lib/`; review for logic left in a bin or hook)
 - **One `gh` runner.** In the core plugin only `lib/orchlib/ghrun.py` looks up or starts `gh`; everything else calls it.
   (`test_gh_runner`)
 - **Tests.** A claim is tested in the cheapest layer that can fail: a unit test of a `lib/` function, then a bin
@@ -109,7 +110,8 @@ Each rule names what enforces it; "review" means judgement only. The table in `C
   subcommand's own error and a parser built another way; review for the rest)
 - **Hooks.** A plugin hook's own failure never blocks or breaks the session (exit 0); a hook blocks only as its documented
   function (`nx_wait` exit 2, `close_guard` exit 2 in its `refuse` mode, the `PreCompact` hold's `gate.sh block` exit 2). The pre-push hook (§ Leak check) is not a
-  plugin hook: it fails closed by design, refusing the push when its check cannot run. (review)
+  plugin hook: it fails closed by design, refusing the push when its check cannot run. (`test_hook_inputs` for fail-open
+  on malformed input; review for the rest)
 
 ## Specs, plans and local files
 

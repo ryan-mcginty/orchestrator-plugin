@@ -52,10 +52,7 @@ def say(message):
     sys.stderr.flush()
 
 
-def verdict(line):
-    """A verdict line: stdout, flushed at once for the same reason."""
-    sys.stdout.write(line + "\n")
-    sys.stdout.flush()
+verdict = paradevws.out_line  # a verdict line: stdout, flushed at once
 
 
 def utc_now():

@@ -8,7 +8,6 @@ and the re-list disagrees.
 import os
 import shlex
 import subprocess
-import sys
 
 import branchdelete
 import closeguard
@@ -18,9 +17,7 @@ from closeguard import EXIT_BAD, EXIT_FAILED, EXIT_NOT_CLOSED, EXIT_REFUSED
 from paradevws import Stop
 
 
-def say(line):
-    sys.stdout.write(line + "\n")
-    sys.stdout.flush()
+say = paradevws.out_line
 
 
 def quoted(cmd):

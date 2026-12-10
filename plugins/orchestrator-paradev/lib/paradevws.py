@@ -4,10 +4,17 @@ the terminals and panes, and parse the address. `Stop` carries the exit code.
 import json
 import os
 import subprocess
+import sys
 
 EXIT_FAILED = 1
 EXIT_BAD = 2
 EXIT_REFUSED = 3
+
+
+def out_line(line):
+    """A line on stdout, flushed at once, so a run cut off mid-way has said how far it got."""
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
 
 
 class Stop(Exception):

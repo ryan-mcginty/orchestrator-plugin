@@ -1,4 +1,5 @@
 """Manifest and marketplace shape checks, plus the single-place rule for seam thresholds."""
+import glob
 import json
 import os
 import re
@@ -63,8 +64,9 @@ EXPECTED_ENTRIES = {
 
 
 def iter_entries(root):
-    for name in ("orchestrator", "orchestrator-paradev", "orchestrator-nx"):
-        path = os.path.join(root, "plugins", name, "hooks", "hooks.json")
+    """Every hook entry of every `plugins/*/hooks/hooks.json`, so a new plugin's manifest is seen without an edit."""
+    for path in sorted(glob.glob(os.path.join(root, "plugins", "*", "hooks", "hooks.json"))):
+        name = os.path.basename(os.path.dirname(os.path.dirname(path)))
         for event, groups in load(path)["hooks"].items():
             for group in groups:
                 for hook in group["hooks"]:

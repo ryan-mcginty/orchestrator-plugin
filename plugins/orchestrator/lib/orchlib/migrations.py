@@ -27,7 +27,7 @@ def _check(ident):
 
 
 def _bool_key(path):
-    data = config._load_json(path)
+    data = config.load_json_object(path)
     value = data.get("autoCompactEnabled") if data is not None else None
     return value if isinstance(value, bool) else None
 

@@ -12,7 +12,6 @@ reads as `other-scope` until its shape has been.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 
@@ -24,18 +23,9 @@ _TICKS = re.compile(r"`([^`\n]+)`")
 _MARKET = re.compile(r"^([a-z0-9][a-z0-9-]*)@([a-z0-9][a-z0-9._-]*)$")
 
 
-def _load(path):
-    try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
-
-
 def _installs(env):
     """{`<plugin>@<marketplace>`: [entry, ...]} from installed_plugins.json ({} when unreadable)."""
-    data = _load(os.path.join(config.config_dir(env), "plugins", "installed_plugins.json"))
+    data = config.load_json_object(os.path.join(config.config_dir(env), "plugins", "installed_plugins.json"))
     plugins = data.get("plugins") if data else None
     if not isinstance(plugins, dict):
         return {}
@@ -45,12 +35,12 @@ def _installs(env):
 def installs_readable(env):
     """True when `installed_plugins.json` is there and holds a plugins object: without it nothing can be said about
     which plugin skills are installed."""
-    data = _load(os.path.join(config.config_dir(env), "plugins", "installed_plugins.json"))
+    data = config.load_json_object(os.path.join(config.config_dir(env), "plugins", "installed_plugins.json"))
     return bool(data) and isinstance(data.get("plugins"), dict)
 
 
 def _enabled(env):
-    data = _load(os.path.join(config.config_dir(env), "settings.json"))
+    data = config.load_json_object(os.path.join(config.config_dir(env), "settings.json"))
     value = data.get("enabledPlugins") if data else None
     return value if isinstance(value, dict) else {}
 
