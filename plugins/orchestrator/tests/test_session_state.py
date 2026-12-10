@@ -82,6 +82,10 @@ class RecordTests(StateCase):
         self.assertEqual(state["last"], "done")
         self.assertEqual(state["v"], 1)
 
+    def test_session_start_with_a_list_source_records_start(self):
+        self.rec("SessionStart", 0, source=["x"])
+        self.assertEqual(self.state()["event"], "start")
+
     def test_counts_accept_ints(self):
         self.rec("Stop", background_tasks=3, session_crons=2)
         self.assertEqual((self.state()["background_tasks"], self.state()["session_crons"]), (3, 2))
