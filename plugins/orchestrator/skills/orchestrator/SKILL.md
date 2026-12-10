@@ -478,8 +478,8 @@ The policy file names the model ID for each tier. Without it: top tier `opus`, m
 - **Every time work goes to a seat** (new, cleared and re-briefed, or taking a new slice), state the seat model next to
   the stop point: the model, the seat, and the next stretch's work that justifies it, plus "switching it before the
   dispatch" if it differs. The choice only happens if it is made at that moment.
-- **Choose by the next stretch of work,** not by what the seat did before or what the slice is called. A slice's label
-  hides that its next stretch is mechanical, or the other way, judgement.
+- **Choose by the next stretch of work,** not by what the seat did before or what the slice is called: a label can
+  hide that the next stretch is mechanical, or judgement.
 
 | The next stretch | Tier |
 | --- | --- |
