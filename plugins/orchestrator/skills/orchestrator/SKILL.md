@@ -534,36 +534,36 @@ job in this repo. The rows that are the same in every repo:
 ## Adjudicating
 
 - **A seat's data is usable and its verdict is not.** Take the numbers, outputs and positions; re-derive the one
-  claim your decision rests on; never relay a conclusion as your own without that step. A relayed verdict turns one
-  seat's error into your ruling. **Data can be wrong too.** A cheap subagent's inventory can fabricate quotes and
-  line numbers that don't exist, and drop items it should list, so grep-verify every quote and line number before you
-  act on it, and spot-check the set's size against a count of your own. **So can an install:** a dependency- or
-  type-level read (red, green or complete) is void unless what it rests on is installed at the lockfile's version.
-  Check that first, in one read, and in your own tree too (its base is the one most likely stale); on a mismatch, hand the read to a seat whose dispatch has the install step (with no
-  seat, install in the background, output to a file, under the lane rules).
+  claim your decision rests on; never relay a conclusion as your own without that step, or one seat's error becomes
+  your ruling. **Data can be wrong too.** A cheap subagent's inventory can fabricate quotes and line numbers and drop
+  items it should list, so grep-verify every quote and line number before you act on it, and spot-check the set's size
+  against a count of your own. **So can an install:** a dependency- or type-level read (red, green or complete) is
+  void unless what it rests on is installed at the lockfile's version. Check that first, in one read, and in your own
+  tree too (its base is the one most likely stale); on a mismatch, hand the read to a seat whose dispatch has the
+  install step (with no seat, install in the background, output to a file, under the lane rules).
 - **A claim about another system is checked at that system's source, never against a local copy of its spec**
   (`orchestrated-seat` § Evidence rules): the copy is what goes stale.
-- **The re-derivation rule has two extensions.** The source can be your own continuation, not only a seat's report, and
-  a premise of a question to your partner counts as acting on it. An access claim ("your partner cannot reach X") is
-  the usual case, and a quota or a "not live yet" fails the same way. Run the one cheap read-only re-check first, from
-  the record's stamp command where there is one (otherwise the cheapest read of the source), and only when your
+- **The re-derivation rule has two extensions.** The source can be your own continuation, not only a seat's report,
+  and a premise of a question to your partner counts as acting on it. An access claim ("your partner cannot reach X")
+  is the usual case, and a quota or a "not live yet" fails the same way. Run the one cheap read-only re-check first,
+  from the record's stamp command where there is one (otherwise the cheapest read of the source), and only when your
   session already runs as the principal the stamp names; never switch login or profile to do it. A "no access" result
   stands only with its positive control. When the re-check cannot run from your session, the question states the
   premise as unverified and names what would confirm it (in an option description or `--context`), never as fact.
 - **Demand a positive control for any negative result, and an aggregate check for a set**
   (`orchestrated-seat` § Evidence rules): a control on one item doesn't validate attribution across a set.
-- **A seat's "gates running" or "shepherding" is a verdict.** Read the process it waits on and the PR itself before you
-  believe it; a gate can run for an hour on the wrong target while the PR sits conflicted.
+- **A seat's "gates running" or "shepherding" is a verdict.** Read the process it waits on and the PR itself before
+  you believe it: a gate can run for an hour on the wrong target while the PR sits conflicted.
 - **When a seat reports something missing, check whether it's missing from the record or only from your summary of
   it.** Abbreviating a list in a dispatch, then being told it's incomplete, is your error.
-- **When a correspondence could be true, don't assert it:** say "consistent with" and name what would confirm it.
-  Otherwise an explanation gets recorded as an observation.
+- **When a correspondence could be true, don't assert it:** say "consistent with" and name what would confirm it, or
+  an explanation gets recorded as an observation.
 - **When a failure is account-level (billing, quota, an outage) rather than in one PR, tell every seat carrying a PR
   at once;** each will otherwise push into it.
 - **Never record or report a review verdict you haven't received,** and verify a critical finding yourself before
-  acting on it or declining it. A verdict written from expectation becomes a recorded fact nobody checked.
-- **Adjudicate standards as part of done.** Green gates on a slice that duplicates an existing helper, crosses a module
-  boundary or tests at a higher layer than needed is not done: gates don't check standards.
+  acting on it or declining it: a verdict written from expectation becomes a recorded fact nobody checked.
+- **Adjudicate standards as part of done.** Green gates on a slice that duplicates an existing helper, crosses a
+  module boundary or tests at a higher layer than needed is not done: gates don't check standards.
 - **Evaluate before deferring.** Spend about five minutes scoping the work; if it is related to the slice and under
   about an hour, it ships in the slice, not in a ticket. A deferral is the more expensive option disguised as the
   tidier one: the context needed to fix it is never cheaper than now.
@@ -572,9 +572,9 @@ job in this repo. The rows that are the same in every repo:
   implications" with no specifics, is not one. A change that defines a shared component includes its affordances.
   A profile may state your partner's own bar for in-slice work; where it does, it replaces the hour.
 - **A review finding tied to the slice's change is fixed in the slice:** the diff adds or changes the rule, copies the
-  code, or makes the defect reachable, even in a file the diff never touched
-  (`orchestrated-seat` § Project standards). Rule a seat's "pre-existing, held" against that test, not against which
-  lines the diff touched. If the review skill defines its own fix-or-hold rule, that one applies.
+  code, or makes the defect reachable, even in a file the diff never touched (`orchestrated-seat` § Project
+  standards). Rule a seat's "pre-existing, held" against that test, not against which lines the diff touched. If the
+  review skill defines its own fix-or-hold rule, that one applies.
 - **Never file a ticket for a defect your own in-flight work created;** fix it before it ships. Filing it ships a
   known defect and leaves the fix to someone with less context.
 - **Before you file, defer or propose a ticket,** read `references/filing-a-ticket.md` (§ Filing a ticket): drafting
