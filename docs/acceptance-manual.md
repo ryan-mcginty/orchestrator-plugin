@@ -18,8 +18,9 @@ Use a clean machine or a fresh `CLAUDE_CONFIG_DIR`. Never test against a config 
 
 ## 2. The warning is on after a plain enable
 
-- [ ] With no option set, start a session and work until it passes the soft tier, or lower `seam_soft` with
-      `/plugin configure` and make one tool call. The `[context-seam]` notice appears once.
+- [ ] With no other option set, start a marked session (`orch-mark`, or an orchestrator or seat session), or set
+      `seam_all_sessions` to true: an unmarked session shows no notice otherwise (README, options table). Work until
+      it passes the soft tier, or lower `seam_soft` with `/plugin configure` and make one tool call. The `[context-seam]` notice appears once.
 - [ ] Set `seam_warn_enabled` to false: the next session prints no notice.
 - [ ] If you use a 200k-window model, lower `seam_soft` and `seam_hard` as the README says, and confirm the notice
       arrives before the window fills.
