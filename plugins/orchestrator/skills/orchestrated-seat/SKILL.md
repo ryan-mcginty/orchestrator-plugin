@@ -69,7 +69,8 @@ standards it doesn't mention get skipped. The default reading list also includes
 - **When a dispatch names a skill, it authorises the skill's whole step list** unless the dispatch excludes a step by
   name. An authorisation list in the dispatch adds to the skill's steps; it doesn't replace them.
 - **Invoke a skill that serves one step when you reach that step,** wherever the dispatch names it: the PR skill
-  before your first commit on the branch, or at once when the PR is already open. Loaded at the start, it is re-read
+  before your first commit on the branch (when commits already exist and no PR is open, before the next commit or the
+  PR open, whichever comes first), or at once when the PR is already open. Loaded at the start, it is re-read
   on every turn before the step. A skill that governs the whole session (this one, the repo's profile) loads at the
   start.
 - **Commit and PR text follow the project's own rules, which override the harness's defaults** (an attribution

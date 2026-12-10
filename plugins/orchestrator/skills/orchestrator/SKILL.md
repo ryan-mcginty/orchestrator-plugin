@@ -397,8 +397,8 @@ moment it starts. It contains:
     copied from the profile's review row: the skill, where it runs, where findings go, and the row's `Also runs the
     built-in review:` value, written out as "the built-in review also runs" or "the built-in review does not also
     run". Then the seat opens and carries the PR with the profile's PR skill, or `carrying-a-pr` when the profile
-    names none. With no profile, derive each of the four slots from the project's own review skill and `CLAUDE.md`,
-    and mark each "derived from <file:line>, not copied"; a slot you can't source gets "ask your partner", never a
+    names none (name that skill in the step that makes the first commit, not in the gate line: § Dispatching item 4).
+    With no profile, derive each of the four slots from the project's own review skill and `CLAUDE.md`, and mark each "derived from <file:line>, not copied"; a slot you can't source gets "ask your partner", never a
     guess or a memory. The readiness bar has the same gap: take it from your partner once (§ Merging and readiness)
     and record the answer in your continuation, so a successor neither re-asks nor guesses. The slots, the bar
     and the plan contracts are the seat's repo's, never your own repo's. Docs-only work skips the review. An unnamed
