@@ -302,6 +302,8 @@ if [ "$rc" -eq 1 ] && [ "$other" -eq 0 ] && [ "$seen" -eq 1 ]; then pass "contro
 check "every § reference resolves to a heading" 0 python3 -I "$ROOT/tools/check-section-refs.py"
 REFROOT="$WORK/refroot"; mkdir -p "$REFROOT"
 cp -R "$ROOT/plugins" "$ROOT/docs" "$ROOT/README.md" "$ROOT/CLAUDE.md" "$REFROOT/"
+for f in CONTRIBUTING.md REVIEW.md; do if [ -f "$ROOT/$f" ]; then cp "$ROOT/$f" "$REFROOT/"; fi; done  # the checker scans both
+check "control: the unplanted copy resolves (exit 0)" 0 python3 -I "$ROOT/tools/check-section-refs.py" --root "$REFROOT"
 printf '\nA planted reference: `orchestrator` § No Such Heading Anywhere.\n' >> "$REFROOT/plugins/orchestrator/skills/orchestrated-seat/SKILL.md"
 check "control: a planted dangling § reference is caught (exit 1)" 1 python3 -I "$ROOT/tools/check-section-refs.py" --root "$REFROOT"
 contains "control: the planted reference is the one named" "$WORK/last.out" "No Such Heading Anywhere"

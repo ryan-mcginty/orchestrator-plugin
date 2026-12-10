@@ -18,7 +18,7 @@ is read from what stands just before the sign:
     characters is also accepted, for a list such as "`skill` § A, § B".
 A reference resolves when its text, with backticks and asterisks removed, starts with the text of a heading (any level)
 in that file, ignoring case. Headings inside fenced code blocks are not headings. Scanned: every skill and its references/*.md, README.md,
-CLAUDE.md and docs/**/*.md. The example profile describes a fictional repo and is not scanned. Python 3.9, standard library only.
+CLAUDE.md, CONTRIBUTING.md, REVIEW.md and docs/**/*.md. The example profile describes a fictional repo and is not scanned. Python 3.9, standard library only.
 """
 import glob
 import os
@@ -70,7 +70,7 @@ def scan_files(root):
     files += glob.glob(os.path.join(root, "plugins", "*", "skills", "*", "references", "*.md"))
     files += glob.glob(os.path.join(root, "docs", "**", "*.md"), recursive=True)
     files = [f for f in files if os.sep + os.path.join("docs", "superpowers", "plans") + os.sep not in f]  # not committed
-    files += [os.path.join(root, "README.md"), os.path.join(root, "CLAUDE.md")]
+    files += [os.path.join(root, f) for f in ("README.md", "CLAUDE.md", "CONTRIBUTING.md", "REVIEW.md")]
     return sorted(f for f in files if os.path.isfile(f))
 
 
