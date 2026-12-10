@@ -1649,7 +1649,7 @@ class WatchStopWaitTests(WatchCase):
         self.addCleanup(lambda: (proc.poll() is None and (proc.kill(), proc.wait())))
         give_up = time.monotonic() + 20
         while not any(c.startswith("core ") for c in self.calls()) and time.monotonic() < give_up:
-            time.sleep(0.05)
+            time.sleep(0.05)  # polls the fake gh's call log: no event to wait on across the process boundary
         self.assertTrue(any(c.startswith("core ") for c in self.calls()), "the first read never started")
         proc.send_signal(signal.SIGTERM)
         self.assertEqual(self.stopped_within(proc, 10), (143, True, "STOPPED"))

@@ -16,7 +16,8 @@ post-readiness watcher and never ends on green. One watcher per PR at a time. It
 `PR-WATCH <repo>#<N> <TRIGGER> <detail> at=<time>` and its exit code names the trigger: MERGED 10, CONFLICT 11,
 REVIEW 12, CHECK 13, EJECTED 14, CLOSED 15, HEAD 16, GREEN 17, NO-CHECKS 18, BASE 19, TIMEOUT 20, PARSE-FAIL 30, GH-FAIL 31,
 usage or refusal 2; stopped by a signal 143/130/129. The default deadline is 720 minutes (60 for green).
-A signal ends a wait at once; one that lands while a `gh` call runs takes effect when that call returns (30 s at most).
+A signal ends a wait at once; one that lands during a read takes effect when that read returns (each `gh` call ends
+within 30 s).
 A permanent `gh` failure (bad credentials, no access) ends the watch at once with `GH-FAIL permanent: ...`; other `gh`
 failures are retried with backoff (capped at 300 s) up to `--max-gh-fails`; past the deadline a failing `gh` ends TIMEOUT.
 
@@ -192,7 +193,8 @@ def watch(ctx):
             emit(ctx, [watch_line(ctx, "PARSE-FAIL", prwatch.clean(exc.detail, 200), clock())], clock())
             trigger, code = "PARSE-FAIL", EXIT["PARSE-FAIL"]
             break
-        if stop.code is not None:
+        if stop.code is not None:  # the read finished and wrote its state: show what it found before stopping
+            emit(ctx, out["lines"], out["now"])
             break
         fails = 0
         confirming = False

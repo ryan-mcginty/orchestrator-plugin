@@ -21,7 +21,8 @@ class Stopped(Exception):
 
 class StopFlag:
     """`code` is None until the first stop signal, then that signal's exit code (128 + its number). Install it in the
-    main thread: Python runs signal handlers and owns the wakeup fd there."""
+    main thread: Python runs signal handlers and owns the wakeup fd there. One flag serves one stop: make a new one to
+    run again, since `code` and the pipe are not reset."""
 
     def __init__(self):
         self.code = None

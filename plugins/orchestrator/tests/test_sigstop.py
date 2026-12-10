@@ -41,10 +41,18 @@ class StopFlagTests(unittest.TestCase):
         self.addCleanup(__import__("shutil").rmtree, home, True)
         store = prwatchstate.Store(home, None, "o/r", 1)
         store.watch_started(os.getpid(), "a" * 40, 0, 1)
-        real_close, sent = os.close, []
+        real_close, sent, locked = os.close, [], set()
+        real_flock = fcntl.flock
+
+        def flock(fd, op):  # the lock fd is the one taken with LOCK_EX
+            if op & fcntl.LOCK_EX:
+                locked.add(fd)
+            return real_flock(fd, op)
+
+        prwatchstate.fcntl.flock = flock
 
         def close(fd):
-            if not sent:
+            if not sent and fd in locked:
                 sent.append(fd)
                 os.kill(os.getpid(), signal.SIGTERM)  # its handler runs at the next bytecode: before the real close
             return real_close(fd)
@@ -57,6 +65,7 @@ class StopFlagTests(unittest.TestCase):
             raised = exc
         finally:
             prwatchstate.os.close = real_close
+            prwatchstate.fcntl.flock = real_flock
         self.assertTrue(sent, "the signal was never sent: the lock fd was not closed through os.close")
         self.assertTrue(lock_is_free(os.path.join(home, "pr-watch.lock")), "the lock fd leaked while held")
         self.assertIsNone(raised)
@@ -70,7 +79,7 @@ class StopFlagTests(unittest.TestCase):
 
         def kill_soon():
             go.wait(5)
-            time.sleep(0.2)
+            time.sleep(0.2)  # a signal cannot be waited for: the main thread must be inside its sleep before it lands
             os.kill(os.getpid(), signal.SIGTERM)
 
         helper = threading.Thread(target=kill_soon, daemon=True)

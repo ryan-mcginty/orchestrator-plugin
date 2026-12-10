@@ -54,6 +54,7 @@ def cycle(ctx, arm_mode, reader, script_path, prior_age=None, prev_watch=None, s
     read's own waits (mergeability, the merge queue) call it, before any state is written."""
     args, store = ctx.args, ctx.store
     now = clock()
+    # Every state write is below this call: a `Stopped` raised from `sleep` inside it leaves the state file unchanged.
     facts = prwatch.read_pr(ctx.repo, ctx.n, subprocess.run, sleep=sleep, reviewer=args.reviewer,
                             prior_mergeable_age=prior_age, spacing=hook("SPACING"), queue_wait=hook("QUEUE_WAIT"))
     state = store.load()
