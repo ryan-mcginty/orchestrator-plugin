@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Questions waiting for you
 
-The partner typed `/orch-questions` (or `/orchestrator:orch-questions`) in this pane. You are the orchestrator, and
+The partner typed `/orch-questions` (or `/orc-questions`, or `/orchestrator:orch-questions`) in this pane. You are the orchestrator, and
 the footer said questions wait. Rules and commands only; `orchestrator` § Surfacing a decision holds the why.
 
 1. **Find the records folder** (your continuation's records path). Refuse unless
