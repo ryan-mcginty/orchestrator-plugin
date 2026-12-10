@@ -103,7 +103,7 @@ git remote set-url --push origin no-push://
 mkdir <tmp>-gh                                                                  # an empty gh config
 env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u SSH_AUTH_SOCK GH_CONFIG_DIR=<tmp>-gh \
     GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-  claude -p '/code-review high <head ref>' --model <TIER> --no-session-persistence \
+  claude -p '/code-review high <head ref>' --model sonnet --no-session-persistence \
     --output-format stream-json --verbose --setting-sources project --strict-mcp-config --tools 'Bash,Read,Grep,Glob' \
     --disallowedTools 'Bash(gh:*)' Write Edit \
     < /dev/null > <findings file>.jsonl 2> <findings file>.err
