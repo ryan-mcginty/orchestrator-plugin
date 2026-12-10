@@ -139,7 +139,9 @@ pane only (always with how it asks, `ask:<mode> (/orch-ask)`). A plain session a
 what it reads: the policy's `records-root` (the folder you just wrote, or `$HOME/orch-records`). Check it:
 `orch-questions list --all` exits 2 with `no records root found` when that folder does not exist (and prints nothing
 when it does and no question is open); if it exits 2, say so and offer to create the folder. The segment itself prints
-nothing outside an orchestrator's pane, so `orch-questions count </dev/null` cannot show the folder is missing.
+nothing outside an orchestrator's pane, so `orch-questions count </dev/null` cannot show the folder is missing. To
+confirm a pasted snippet works, look for the `ask:<mode> (/orch-ask)` row in a booted orchestrator's pane: a plain
+pane staying empty is the correct state, and so cannot prove it.
 
 Then print the snippet and where it goes; **never edit the script or `settings.json`**. Read the person's status-line
 script (the command in their `statusLine` setting) and fit the output of `orch-questions snippet` to it: add

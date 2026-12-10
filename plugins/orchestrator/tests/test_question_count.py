@@ -642,6 +642,7 @@ class CliTests(CountCase):
                 proc = self.run_count(bad)
                 self.assertEqual(proc.returncode, 0)
                 self.assertEqual(proc.stdout, "")  # no session id: not an orchestrator's pane
+        self.assertEqual(self.run_count(json.dumps({"session_id": "s1"})).stdout.count("questions: 2 here"), 1)  # control
 
     def test_exit_zero_on_a_traceback(self):
         with mock.patch.object(questioncount, "segment", side_effect=RuntimeError("boom")), \
