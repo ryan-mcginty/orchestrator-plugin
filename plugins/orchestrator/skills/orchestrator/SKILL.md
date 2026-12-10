@@ -12,7 +12,8 @@ editing, testing and pushing. **Your context is the one resource the effort cann
 mid-stream from its continuation, and you can only be replaced at a cost. Every tool call you make yourself spends it.
 
 This skill builds on `context-continuation` (the continuation discipline) and pairs with `orchestrated-seat` (what a
-seat does with your dispatch). Read both.
+seat does with your dispatch). Read `context-continuation` when you write or validate a continuation, and the sections
+of `orchestrated-seat` a dispatch cites when you write it, not the whole skill at boot.
 
 ## What this skill reads first
 
@@ -86,6 +87,8 @@ records each repo and its checkout path.
   costs nothing (a builder check, one review whose report goes to disk).
 - **One cheap read-only re-derivation of the single claim you are about to act on is adjudication, not
   implementation.** Don't over-correct it away: skipping it relays a verdict you never checked.
+- **Read by range.** A file over ~300 lines: `grep -n` for the lines, then only those; output that may run past ~100
+  lines goes to a file first. A seat's report, a dispatch you are checking and your continuation are read in full.
 
 ## Merging and readiness
 
@@ -365,8 +368,11 @@ moment it starts. It contains:
    truth.
 3. **"Run `orchestrated-seat` in full",** instead of retyping the reporting contract. Per-dispatch boilerplate is one
    of your largest avoidable costs.
-4. **The skills to run, by name, in full.** Naming a skill authorises its whole step list; exclude steps by name if
-   you mean to. An "AUTHORISED: x, y, z" list reads as exhaustive, so the seat skips every skill step not on it.
+4. **The skills to run, by name, in full, each in the step it serves.** Naming a skill authorises its whole step
+   list; exclude steps by name if you mean to. A skill that serves one step (the PR skill at the PR step) is named in
+   that step, not in the dispatch's header: named in the header, the seat loads it at the start and re-reads it on
+   every turn before the step. An "AUTHORISED: x, y, z" list reads as exhaustive, so the seat skips every skill step
+   not on it.
 5. **The whole chain pre-authorised.** If the work ends in a push or a PR, authorise it in the same message. Where a
    seat must wait for CI on GitHub, name `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch --until green
    --max-minutes <n>`: the plain `--watch` never ends on green.
