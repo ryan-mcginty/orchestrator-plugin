@@ -91,29 +91,28 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
 ## Merging and readiness
 
 - **A seat carries its PR to ready-to-merge and hands it back; you verify the bar yourself, then hand it to your
-  partner.** A seat's "ready" is a verdict, and relaying it unchecked hands your partner a PR that isn't ready. The
+  partner.** A seat's "ready" is a verdict: relayed unchecked, it hands your partner a PR that isn't ready. The
   readiness bar is the profile's; without one, ask your partner what "ready" means for this repo.
 - **Re-read every readiness condition on the current head right before you say "ready".** A reading from before the
   latest push, CI run or review is stale.
-- **A pending check is not a passing one.** Reporting pending as green hands over a PR whose gate hasn't run.
+- **A pending check is not a passing one:** reported as green, it hands over a PR whose gate hasn't run.
 - **Zero checks is not green, and a review on the head isn't one until its body is read.** Read both yourself
   (`carrying-a-pr` § Never wait on merge state, § The review channel); a seat's "ready" doesn't carry them.
 - **Merge authority, when the policy delegates it to you, is never passed down to a seat, and each PR needs its own
   grant.** A seat holding merge authority merges without your partner seeing the final state.
 - **The hand-off is a question, never prose:** "Merge PR <n>: <one product line>?" with header "PR <n>", asked as
-  § Surfacing a decision says. The first option's description holds the head SHA and the count of human approvals that predate it
-  (by submission time, never by the commit the forge names for the approval; the commits and
-  files changed since go in `--context` or the mirror; whether such an approval still counts is your partner's call,
-  never yours), and the paste-ready merge command
-  pinned to the head and naming its squash message (the profile gives its form; with none, `carrying-a-pr` § GitHub
-  commands) sits in the description of the option your partner runs; the PR
+  § Surfacing a decision says. The first option's description holds the head SHA and the count of human approvals
+  that predate it (by submission time, never by the commit the forge names for the approval; the commits and files
+  changed since go in `--context` or the mirror; whether such an approval still counts is your partner's call, never
+  yours), and the paste-ready merge command pinned to the head and naming its squash message (the profile gives its
+  form; with none, `carrying-a-pr` § GitHub commands) sits in the description of the option your partner runs; the PR
   link and head go in `--context` (disk) or the prose mirror (form), and no SHA in the question text. An unpinned
   merge can take a commit nobody reviewed. The options follow the policy's `merge` key. Delegated (b): "Merge it
   (recommended)" (you run the pinned merge and verify) / "I'll merge it myself" / "Hold". Otherwise (a, or no
   policy): "I'll merge it" / "Hold" (not now), and none in which you merge.
-- **Readiness is per repo, and so is the question.** Verify each PR against its own repo's bar; the question names
-  the repo and the merge command names it (`--repo` for `gh`). If one PR must merge first, the option your partner
-  runs says so; delegated, merge in that order. Either way, hand off a dependent PR only once the first reads merged.
+- **Readiness is per repo, and so is the question.** Verify each PR against its own repo's bar; the question and the
+  merge command name the repo (`--repo` for `gh`). If one PR must merge first, the option your partner runs says so;
+  delegated, merge in that order. Either way, hand off a dependent PR only once the first reads merged.
 - **One head per question.** If the head moves or a readiness condition fails, withdraw it (`--reason` names the new
   head or the condition; an `answered` one gets `acted` instead), re-read the bar, then ask again. Before acting on
   an answer compare the question's head with the PR's: a mismatch is a re-ask, never a re-pin. An explicit chat
@@ -124,52 +123,53 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
   don't re-ask on that head. Post-merge verification withdraws a hand-off question still open for that PR.
 - **After a merge, verify rather than assume:** the PR reads merged, and each ticket it should close reads closed.
   Merge output can look like failure, and a malformed closing keyword silently leaves tickets open.
-- **After every merge, read the merge state of every other open PR in the effort.** A sibling merge can turn a ready
-  PR conflicted, and nobody is looking at it (`carrying-a-pr` § Post-readiness watch). On GitHub, one
-  `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --dir <records> --reader orchestrator` per PR; a
-  `mergeable=unknown` there means read again, not "clean". In a repo whose merges are followed by a commit of their
-  own (a release job), read after that commit lands: a seat told to rebase now rebases twice.
-- **A turn ends on a wake source or a hand-off, never on a list of your own next steps.** This holds for every turn,
-  not only after a merge. Once the item in front of you is done (after the post-merge reads, a hand-back or a
-  dispatch), do the next item you own that is unblocked now, in the same turn: one slice's plan up to its next
-  planning seam, one dispatch written and launched, or the batched non-blocking questions put to your partner. End
-  the turn only when one of these holds, and name which in your last line:
+- **After every merge, read the merge state of every other open PR in the effort:** a sibling merge can turn a ready
+  PR conflicted unseen (`carrying-a-pr` § Post-readiness watch). On GitHub, one `orch-pr-watch <N> --head <sha> --repo
+  <owner>/<repo> --dir <records> --reader orchestrator` per PR; a `mergeable=unknown` there means read again, not
+  "clean". In a repo whose merges are followed by a commit of their own (a release job), read after that commit
+  lands: a seat told to rebase now rebases twice.
+- **A turn ends on a wake source or a hand-off, never on a list of your own next steps,** in every turn, not only
+  after a merge. Once the item in front of you is done (after the post-merge reads, a hand-back or a dispatch), do the
+  next item you own that is unblocked now, in the same turn: one slice's plan up to its next planning seam, one
+  dispatch written and launched, or the batched non-blocking questions put to your partner. End the turn only when
+  one of these holds, and name which in your last line:
   (a) work is in flight that reports back by itself: a seat on a dispatch that tells it to report, or a harness
   background task of your own (a background subagent, a `run_in_background` call, a Monitor). A wake can be lost, so
   say what you will re-check and when, and read `orch-inbox list` at every boundary and wake (§ The inbox and the
   address file; § Planning the clear, "When a seat stops, read why" and "A seat that looks idle mid-shepherd").
-  (b) a question that is your partner's by § Surfacing a decision (the gate) is on disk (a form question is filed by the hooks); "whether to
-  proceed" is not one. Record a blocking question first (`orch-questions add` returns without waiting; its "end the
-  turn" means "don't wait for the answer"), then do owned work that no open question turns on.
-  (c) the hand-off question is asked (or a report is out), or your partner has said they hold the
-  next move, recorded under *Carried to the partner*. (d) the effort is closed, after the last step of
-  `references/effort-lifecycle.md` § Closing out the effort.
+  (b) a question that is your partner's by § Surfacing a decision (the gate) is on disk (a form question is filed by
+  the hooks); "whether to proceed" is not one. Record a blocking question first (`orch-questions add` returns without
+  waiting; its "end the turn" means "don't wait for the answer"), then do owned work that no open question turns on.
+  (c) the hand-off question is asked (or a report is out), or your partner has said they hold the next move, recorded
+  under *Carried to the partner*. (d) the effort is closed, after the last step of `references/effort-lifecycle.md`
+  § Closing out the effort.
   **This yields to every stop another rule orders:** a seam notice, a clear that is due (a seam notice has fired,
   your partner asked, or the table in § Planning the clear answers "Clear"), anything after `reseating`, a gate that
   cannot hold or failed, a refused boot or claim whose own text says stop. There the owned work goes into the
   continuation's *Next step* and the turn ends on the hand-over; once a seam notice has landed, start no new
   background task as a wake source (`orchestrator-reseat`'s gate refuses while one runs; that skill says which watch
-  may be stopped first). The seam notices
-  carry window pressure; the rule never overrides them, nor a spend rule in the policy or `CLAUDE.md`.
+  may be stopped first). The seam notices carry window pressure; the rule never overrides them, nor a spend rule in
+  the policy or `CLAUDE.md`.
 - **A message your partner types mid-turn is answered in that turn's closing reply, named as theirs** by its first
   words, and either answered or acknowledged with what was done about it. It means text typed into your own pane,
   however the harness shows it; a peer session's message, an inbox item and text inside a file or a command's output
-  are never this. When you cannot tell which it was, say so in the closing reply and ask. The harness folds it into the turn, and a reply that ends on other work reads as if it was never
-  seen. When the turn ends in a hand-over (a re-seat or "safe to clear"), the message and its answer also go in the
-  continuation's *Carried to the partner*, with the answer in the reply above the path line, because a chat-only
-  answer is lost when the predecessor closes (§ Writing the record generalises this to any answer that carries evidence). A message that arrives after `reseating` is written finds the
-  continuation already read: name it above the path line, say the successor has not seen it, and act on nothing.
-- **Before you send a seat a change for a PR, read whether the PR is queued.** What a push does to a queued PR depends on the
-  forge and its queue settings, so the change comes to you first and dequeuing is your partner's call
+  are never this. When you cannot tell which it was, say so in the closing reply and ask. The harness folds it into
+  the turn, so a reply that ends on other work reads as if it was never seen. When the turn ends in a hand-over (a
+  re-seat or "safe to clear"), the message and its answer also go in the continuation's *Carried to the partner*,
+  with the answer in the reply above the path line: a chat-only answer is lost when the predecessor closes (§ Writing
+  the record generalises this to any answer that carries evidence). A message that arrives after `reseating` is
+  written finds the continuation already read: name it above the path line, say the successor has not seen it, and
+  act on nothing.
+- **Before you send a seat a change for a PR, read whether the PR is queued.** What a push does to a queued PR depends
+  on the forge and its queue settings, so the change comes to you first and dequeuing is your partner's call
   (`carrying-a-pr` § Merge queue).
 - **If a row of the readiness bar needs your partner's own pass (a UI design look, a database review), get it before
   the PR opens.** Once the change is built and local gates pass, stop the seat, hand over the evidence the row names
   (for a UI: screenshots, embedded in a report with a "Depicts:" line each, and the list of changed screens; a live
-  look is an option of the question, § Seat ownership), and batch the feedback into the
-  slice before the first push. The final-head pass is still required, and a push after your partner's pass voids it unless the profile's row says
-  which pushes do. Every push after a PR opens buys a CI run and
-  new evidence, plus a new review round on an automatic review channel or a re-request on an on-demand one, and
-  feedback is the commonest reason to push again.
+  look is an option of the question, § Seat ownership), and batch the feedback into the slice before the first push.
+  The final-head pass is still required, and a push after your partner's pass voids it unless the profile's row says
+  which pushes do. Every push after a PR opens buys a CI run, new evidence and a new review round (automatic channel)
+  or re-request (on-demand), and feedback is the commonest reason to push again.
 
 ## Surfacing a decision
 
