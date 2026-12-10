@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.0.3 (2026-12-10)
+
+### Fixes
+
+- argparse and shell usage errors are one line on stderr, bar two contract exceptions ([dc1b7d0](https://github.com/ryan-mcginty/orchestrator-plugin/commit/dc1b7d0b6f04592b5a018c3fa934e7222ce160b9))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.0.2...v3.0.3
+
 ## 3.0.2 (2026-12-10)
 
 ### Fixes
