@@ -154,8 +154,11 @@ class ParserCases:
         self.assertEqual(err.getvalue(), "tool: the following arguments are required: {x,y}\n")
 
     def test_an_unknown_subcommand_is_one_line_naming_the_choices(self):
-        self.one_line(tool_with_subcommands, ["zz"],
-                      "tool: argument {alpha,beta-two}: invalid choice: 'zz' (choose from 'alpha', 'beta-two')")
+        # argparse's own "(choose from ...)" tail changes between Python versions, so only the stable head is pinned.
+        status, out, err = run_parser(self.module, tool_with_subcommands, ["zz"])
+        self.assertEqual((status, out), (2, ""))
+        self.assertEqual(err.count("\n"), 1)
+        self.assertTrue(err.startswith("tool: argument {alpha,beta-two}: invalid choice: 'zz'"), err)
 
     def test_a_given_metavar_is_kept(self):
         def build(parser_class):

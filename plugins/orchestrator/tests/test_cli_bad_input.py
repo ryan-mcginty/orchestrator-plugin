@@ -120,6 +120,16 @@ def run_bin(rel, args):
     return proc.returncode, proc.stdout, proc.stderr
 
 
+def choices_problems(name, help_out, err):
+    """A missing subcommand's line must name every choice `--help` lists (empty when it does)."""
+    m = re.search(r"\{([\w,-]+)\}", help_out)
+    if m is None:
+        return ["%s: --help lists no subcommands" % name]
+    if "{%s}" % m.group(1) not in err:
+        return ["%s: the line does not name the choices {%s}: %r" % (name, m.group(1), err[:200])]
+    return []
+
+
 def line_problems(name, args, status, out, err):
     """What is wrong with one run's bad-input output, as strings; empty when it is one `<name>[ sub]: ...` line, exit 2."""
     label = "%s %s" % (name, " ".join(args))
@@ -169,10 +179,7 @@ class RealBinsTests(unittest.TestCase):
             bad += line_problems(name, [], status, out, err)
             # a missing subcommand names every choice --help lists, so no second call is needed
             if name in SUBCOMMAND_ROWS:
-                help_out = run_bin(rel, ["--help"])[1]
-                m = re.search(r"\{([\w,-]+)\}", help_out)
-                self.assertIsNotNone(m, "%s --help lists no subcommands" % name)
-                self.assertIn("{%s}" % m.group(1), err, "%s: the line does not name the choices" % name)
+                bad += choices_problems(name, run_bin(rel, ["--help"])[1], err)
         self.assertEqual(bad, [])
 
     def test_a_subcommands_own_error_is_one_line_exit_2(self):
@@ -282,6 +289,28 @@ class PlantedViolationTests(unittest.TestCase):
         self.assertTrue(line_problems("t", [], 2, "", "bad\n"))                        # no prog prefix
         self.assertTrue(line_problems("t", [], 2, "", ""))                             # nothing on stderr
         self.assertTrue(line_problems("t", [], 2, "", "Traceback (most recent call last):\n"))
+
+    def test_the_choices_check_reports_a_line_that_omits_them(self):
+        self.assertEqual(choices_problems("t", "usage: t {a,b}\n", "t: the following arguments are required: {a,b}\n"), [])
+        self.assertTrue(choices_problems("t", "usage: t {a,b}\n", "t: the following arguments are required: cmd\n"))
+        self.assertTrue(choices_problems("t", "usage: t\n", "t: x\n"))
+
+    def test_a_planted_bin_with_a_plain_subparser_is_reported_on_a_subcommands_own_error(self):
+        # the runtime row for a subcommand's own error is what tells a plain subparser from the plugin's `Parser`: the
+        # root reports an unknown flag itself, but the subparser prints its own two-line block for a missing option.
+        with tempfile.TemporaryDirectory() as tmp:
+            script = os.path.join(tmp, "orch-planted")
+            with open(script, "w") as fh:
+                fh.write("#!/usr/bin/env python3\nimport argparse\n"
+                         "top = argparse.ArgumentParser(prog='orch-planted')\n"
+                         "sub = top.add_subparsers(dest='cmd', required=True)\n"
+                         "sub.add_parser('go').add_argument('--need', required=True)\n"
+                         "top.parse_args()\n")
+            os.chmod(script, 0o755)
+            rel = os.path.relpath(script, REPO)
+            status, out, err = run_bin(rel, ["go"])
+            self.assertEqual(status, 2)
+            self.assertTrue(line_problems("orch-planted", ["go"], status, out, err))
 
     def test_a_planted_bin_is_run_and_reported(self):
         # the run harness against a bin that prints argparse's two-line block: it must be reported.
