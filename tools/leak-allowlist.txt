@@ -7,5 +7,6 @@ SHA-1
 SHA-256
 SHA-512
 HTTP-2
-# GitHub's public bot address: every Dependabot commit message ends with a sign-off carrying it.
+# GitHub's public bot address: every Dependabot commit message ends with a sign-off carrying it. The exemption is by
+# matched text, so it holds in every file and message, not only in that sign-off.
 support@github\.com

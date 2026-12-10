@@ -326,8 +326,8 @@ def hand_release_edits(root, base, head="HEAD"):
 
 
 # What a shell evaluates inside the double quotes a retyped merge command puts a title in, plus every control character
-# (a newline would end the title's line, a tab hides in it).
-SHELL_CHARS = re.compile(r"[`$\"\\\x00-\x1f\x7f]")
+# (a newline would end the title's line, a tab hides in it), the C1 controls and the Unicode line separators.
+SHELL_CHARS = re.compile(r"[`$\"\\\x00-\x1f\x7f-\x9f\u2028\u2029]")
 SHELL_NOTE = ("the title holds a backtick, $, double quote, backslash or control character, which a command that "
               "retypes it could evaluate: retitle it without them")
 

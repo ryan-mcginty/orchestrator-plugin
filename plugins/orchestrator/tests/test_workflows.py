@@ -6,7 +6,6 @@ outside the `release` job, `set -eu` in every `run:` step, and a PR's title or b
 exit is 0 but whose own pass line is missing or says a failure (a suite once shipped `1 failed` beside `EXIT=0`).
 """
 import glob
-import importlib.util
 import os
 import re
 import shutil
@@ -15,6 +14,7 @@ import tempfile
 import unittest
 
 from gitfix import GitCase, git
+from test_release import release  # tools/release.py, loaded once, by the module that tests it
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
@@ -24,7 +24,6 @@ PR_META = os.path.join(WORKFLOWS, "pr-meta.yml")
 SUITES = os.path.join(REPO, "tools", "ci-suites.sh")
 CLASSIFY = os.path.join(REPO, "tools", "ci-classify.py")
 DEPENDABOT = os.path.join(REPO, ".github", "dependabot.yml")
-RELEASE = os.path.join(REPO, "tools", "release.py")
 # the heavy jobs a Markdown-only pull request skips; the Linux unit and lane jobs, leak and pr-meta always run
 HEAVY_JOBS = ("unit-macos", "lane-macos", "acceptance")
 # !cancelled() and not always(): a failed `changes` leaves docs_only empty, which is not 'true', so the heavy jobs run
@@ -72,13 +71,6 @@ def job_blocks(lines):
     return jobs
 
 
-def load_release():
-    spec = importlib.util.spec_from_file_location("release_under_test", RELEASE)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def dependabot_problems(lines):
     """What is wrong with a dependabot.yml (line-parsed): it must update github-actions monthly and prefix its commits
     `ci`, the one prefix whose `ci(deps): ...` title `check-title` accepts as a non-releasing change."""
@@ -98,7 +90,7 @@ def container_pin_problems(lines, name):
     for i, line in enumerate(lines, 1):
         m = re.match(r"^(\s*)container:\s*(.*)$", line)
         if m:
-            value = strip_comment(m.group(2))
+            value = strip_comment(re.sub(r"^#.*$", "", m.group(2)))
             if value:
                 in_mapping = False
             else:
@@ -178,7 +170,7 @@ class WorkflowRuleTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(DEPENDABOT), "no .github/dependabot.yml")
         self.assertEqual(dependabot_problems(read(DEPENDABOT)), [])
         # the title its prefix produces is one pr-meta accepts, and it releases nothing
-        self.assertEqual(load_release().check_title("ci(deps): bump the actions group with 3 updates", ""), "nothing")
+        self.assertEqual(release.check_title("ci(deps): bump the actions group with 3 updates", ""), "nothing")
 
     def test_a_dependabot_config_with_another_prefix_is_reported(self):
         good = read(DEPENDABOT)
@@ -210,6 +202,10 @@ class WorkflowRuleTests(unittest.TestCase):
         self.assertEqual(container_pin_problems(scalar, "x.yml"), ([], 1))
         self.assertEqual(container_pin_problems(mapping, "x.yml"), ([], 1))
         self.assertEqual(len(container_pin_problems(["    container: python@sha256:abc"], "x.yml")[0]), 1)
+        # a comment after the key is not a value: the image: line under it is the one checked
+        commented = ["    container: # needs git", "      image: python:3.9-slim"]
+        self.assertEqual(container_pin_problems(commented, "x.yml")[1], 1)
+        self.assertEqual(len(container_pin_problems(commented, "x.yml")[0]), 1)
 
     def test_write_appears_only_as_the_app_token_permission_in_the_release_job(self):
         for path in workflow_files():

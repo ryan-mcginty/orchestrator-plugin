@@ -345,7 +345,7 @@ class CheckTitleTests(unittest.TestCase):
     def test_a_title_with_a_shell_character_is_refused(self):
         # one case per refused character: a backtick, $, a double quote, a backslash, a newline, a tab, DEL
         for title in ("fix: x `id`", "fix: x $(id)", 'fix: x "a"', "fix: x \\n", "fix: x\nfeat: y", "fix:\tx",
-                      "fix: x\x7f"):
+                      "fix: x\x7f", "fix: x\x85y", "fix: x\u2028feat: y"):
             r = cli("check-title", "--title", title)
             self.assertEqual(r.returncode, 1, repr(title))
             self.assertEqual(r.stdout.strip(), "", repr(title))
