@@ -40,7 +40,6 @@
 Exit codes: 0 done; 1 no address file (get); 2 bad input, or wait-online past its bound or with nobody to wait
 for; 3 refused (stale epoch, a token that isn't the holder's, not online, closed, or an item that can't move).
 """
-import argparse
 import binascii
 import os
 import sys
@@ -53,7 +52,6 @@ from orchlib import address, bootrows, cliargs, inbox, pluginupdate
 EXIT_MISSING = 1
 EXIT_BAD = 2
 EXIT_REFUSED = 3
-MAX_POLL_SECONDS = 86400
 
 
 def cmd_write(args):
@@ -165,28 +163,8 @@ def cmd_token(args):
     return 0
 
 
-def positive_int(text):
-    value = int(text)
-    if value <= 0:
-        raise argparse.ArgumentTypeError("must be a positive integer")
-    return value
-
-
-def poll_seconds(text):
-    """A poll interval: a positive number of seconds, at most a day. Zero would spin, and a negative, non-finite or
-    larger one makes the sleep itself fail."""
-    try:
-        value = float(text)
-    except ValueError:
-        value = None
-    if value is None or not (0 < value <= MAX_POLL_SECONDS):
-        raise argparse.ArgumentTypeError("must be a number of seconds above 0 and at most %d, got %r"
-                                         % (MAX_POLL_SECONDS, text))
-    return value
-
-
 def parser():
-    top = argparse.ArgumentParser(prog="orch-inbox", description="The disk inbox and the orchestrator's address.")
+    top = cliargs.Parser(prog="orch-inbox", description="The disk inbox and the orchestrator's address.")
     sub = top.add_subparsers(dest="cmd", required=True)
 
     def add(name, func, parent=sub, needs_dir=True):
@@ -216,7 +194,7 @@ def parser():
     p.add_argument("--name")
     p.add_argument("--ref", help="your session's ref, from ListAgents line 1: `<name> [<ref>]`, without brackets")
     p.add_argument("--session", help="the Claude Code session id ($CLAUDE_CODE_SESSION_ID), one token")
-    p.add_argument("--bound-minutes", type=positive_int)
+    p.add_argument("--bound-minutes", type=cliargs.positive_int)
     p.add_argument("--prev-terminal")
     p.add_argument("--reopen", action="store_true",
                    help="go online over a closed address (a new token, the epoch +1): the partner's call only")
@@ -229,9 +207,9 @@ def parser():
     p.add_argument("--ref", help="the new ref, without brackets; leave off to drop the old one")
     p.add_argument("--session", help="the new Claude Code session id; leave off to keep the one on file")
     p = add("wait-online", cmd_wait, parent=addr)
-    p.add_argument("--interval", type=poll_seconds, default=10.0,
+    p.add_argument("--interval", type=cliargs.poll_seconds, default=10.0,
                    help="seconds between reads, above 0 and at most a day (default 10)")
-    p.add_argument("--bound-minutes", type=positive_int, help="used only when the file carries no bound")
+    p.add_argument("--bound-minutes", type=cliargs.positive_int, help="used only when the file carries no bound")
     return top
 
 

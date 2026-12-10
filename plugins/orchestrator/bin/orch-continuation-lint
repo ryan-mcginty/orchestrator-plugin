@@ -5,7 +5,7 @@ orch-continuation-lint <path> --limit HEADING=BYTES [--limit ...]
 orch-continuation-lint --archive <path> [--section HEADING ...] [--by <writer>]
 
 Check a continuation file: every required heading for its kind is present and has a body, and every absolute path it
-cites exists. Exit 0 and print OK, or exit 1 and print one problem per line. --print-template prints the headings to
+cites exists. Exit 0 and print OK, or exit 1 and print one problem per line; exit 2 is bad input, one line on stderr. --print-template prints the headings to
 start from. The kind defaults to seat; an orchestrator's continuation adds a roster and its standing authorisations.
 
 A State or Next step body over its size limit (defaults 8192 and 3072 bytes), or the whole file over its budget
@@ -18,7 +18,6 @@ problem must not do that.
 rewriting those sections as what is true now. A run with no change since the last snapshot of the same sections appends
 nothing. The history file is read on demand, not at boot.
 """
-import argparse
 import datetime
 import os
 import sys
@@ -26,11 +25,11 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import continuation
+from orchlib import cliargs, continuation
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(prog="orch-continuation-lint")
+    parser = cliargs.Parser(prog="orch-continuation-lint")
     parser.add_argument("path", nargs="?")
     parser.add_argument("--kind", choices=continuation.KINDS, default=None)
     parser.add_argument("--print-template", action="store_true")
@@ -64,8 +63,7 @@ def main(argv):
         print(continuation.template(args.kind))
         return 0
     if not args.path:
-        parser.print_usage(sys.stderr)
-        return 2
+        parser.error("a path is required (or --print-template)")
     if os.path.isdir(args.path):
         print("FAIL %s\nnot a file: %s" % (args.path, args.path))
         return 1

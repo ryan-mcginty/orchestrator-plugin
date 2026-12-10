@@ -31,7 +31,6 @@ The roster file (`<records>/roster`): which seat is where. Every write runs unde
 `dispatched` and `archived` accept the word `now`. Exit 0 ok, 2 usage or a roster that does not parse (the message
 names the line), 3 a refused edit (an unknown name, a duplicate, a row something still names).
 """
-import argparse
 import os
 import sys
 
@@ -56,7 +55,7 @@ def kv(tokens):
 
 
 def build_parser():
-    ap = argparse.ArgumentParser(prog="orch-roster", allow_abbrev=False)
+    ap = cliargs.Parser(prog="orch-roster", allow_abbrev=False)
     ap.add_argument("--dir", help="the records folder (every command but find)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check")

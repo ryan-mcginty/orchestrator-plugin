@@ -20,13 +20,13 @@ same row, that tries every 60 s up to 240 times; any other failure needs a fix
 first. The preset's hooks run the same mark at the question tool, after `orch-questions` calls and at every turn end.
 Exit codes: 0 done; 1 failed (nothing renamed, or the rename was not confirmed); 2 bad input; 3 the gate refused.
 """
-import argparse
 import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
+import paradev_cliargs
 import workspacemark
 from paradevws import EXIT_BAD, EXIT_FAILED, EXIT_REFUSED, Stop
 
@@ -46,7 +46,7 @@ def mark(args):
 
 
 def main(argv):
-    p = argparse.ArgumentParser(prog="orch-workspace-mark", description=(__doc__ or "").split("\n")[0])
+    p = paradev_cliargs.Parser(prog="orch-workspace-mark", description=(__doc__ or "").split("\n")[0])
     p.add_argument("--dir", required=True, help="the records dir")
     p.add_argument("--token", required=True, help="your token (it must hold the address)")
     p.add_argument("--workspace", help="this orchestrator's workspace id (default: $SUPERSET_WORKSPACE_ID)")

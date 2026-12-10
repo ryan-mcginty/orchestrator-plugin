@@ -587,7 +587,17 @@ class UnknownAndFirstTurnTests(World):
         proc = subprocess.run([sys.executable, CLI, "--dir", self.records], capture_output=True, text=True, env=env,
                               cwd=self.tmp, timeout=60)
         self.assertEqual(proc.returncode, 2)
-        self.assertIn("pass --data-dir", proc.stdout + proc.stderr)
+        self.assertEqual(proc.stdout, "")
+        self.assertEqual(proc.stderr.count("\n"), 1)
+        self.assertIn("pass --data-dir", proc.stderr)
+
+    def test_a_dir_that_is_not_a_directory_exits_2_on_stderr(self):
+        proc = subprocess.run([sys.executable, CLI, "--dir", os.path.join(self.tmp, "nope"), "--data-dir", self.data],
+                              capture_output=True, text=True, cwd=self.tmp, timeout=60)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stdout, "")
+        self.assertEqual(proc.stderr.count("\n"), 1)
+        self.assertIn("--dir is not a directory", proc.stderr)
 
     def test_line1_names_data_dir_and_count(self):
         self.basic("a")

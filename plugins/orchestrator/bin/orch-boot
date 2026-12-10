@@ -22,7 +22,6 @@ Exit codes: 0 done; 1 a step after `online` failed (the line `stopped at <step>:
 2 bad input, nothing written; 3 the epoch moved: someone else went online, so stop and never retry with a guessed epoch;
 or the effort is closed, so stop and tell your partner (not the moved-epoch case).
 """
-import argparse
 import binascii
 import os
 import re
@@ -59,7 +58,7 @@ def stem(name):
 
 
 def parser():
-    p = argparse.ArgumentParser(prog="orch-boot", description="An orchestrator's inbox boot in one call.")
+    p = cliargs.Parser(prog="orch-boot", description="An orchestrator's inbox boot in one call.")
     p.add_argument("--dir", required=True, help="the records dir")
     p.add_argument("--name", required=True, help="this session's name (ListAgents line 1)")
     p.add_argument("--ref", help="this session's ref, without brackets (ListAgents line 1); leave off with no ListAgents")

@@ -51,27 +51,19 @@ Exit codes:
      ids, what changed and each close command; close neither until the orchestrator has looked.
   7  re-seated, and showing the successor or the roster write failed: the line names the command to finish by hand.
 """
-import argparse
 import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
+import paradev_cliargs
 import seatreseat
 from paradevws import Stop
 
 
-class Parser(argparse.ArgumentParser):
-    """Usage errors are one line and exit 2, as every other bad input is."""
-
-    def error(self, message):
-        seatreseat.say(message)
-        sys.exit(seatreseat.EXIT_BAD)
-
-
 def parser():
-    p = Parser(prog="orch-seat-reseat", description="Replace a roster seat's session with a fresh one.")
+    p = paradev_cliargs.Parser(prog="orch-seat-reseat", description="Replace a roster seat's session with a fresh one.")
     p.add_argument("--dir", required=True, help="the records folder (the roster and the address)")
     p.add_argument("--seat", required=True, help="the seat's roster name")
     p.add_argument("--model", required=True, help="a model name the launcher accepts (not a provider-prefixed id)")

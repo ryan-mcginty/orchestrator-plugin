@@ -22,7 +22,6 @@ failures are retried with backoff (capped at 300 s) up to `--max-gh-fails`; past
 State (baseline, each reader's last read, the watcher's record) and a log of every printed line live under
 `<--dir>/watch/`, else `--state-dir`, else the plugin data dir's `pr-watch/` (see `orch-resume-pointer` for the order).
 """
-import argparse
 import os
 import re
 import signal
@@ -33,11 +32,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 SCRIPT = os.path.realpath(__file__)
 
-from orchlib import prwatch, prwatchstate, repoid
+from orchlib import cliargs, prwatch, prwatchstate, repoid
 from orchlib.prwatchcycle import clock, cycle, hook
 
 def build_parser():
-    p = argparse.ArgumentParser(prog="orch-pr-watch", description=(__doc__ or "").split("\n\n")[0])
+    p = cliargs.Parser(prog="orch-pr-watch", description=(__doc__ or "").split("\n\n")[0])
     p.add_argument("number", type=int)
     p.add_argument("--head", required=True, help="the head you judged (7 to 40 hex characters)")
     p.add_argument("--repo")
