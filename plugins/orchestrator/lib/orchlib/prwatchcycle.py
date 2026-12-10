@@ -48,12 +48,14 @@ def other_home_note(ctx, script_path):
     return "; a state file for this PR exists in the plugin data dir" if os.path.exists(other.path) else ""
 
 
-def cycle(ctx, arm_mode, reader, script_path, prior_age=None, prev_watch=None):
+def cycle(ctx, arm_mode, reader, script_path, prior_age=None, prev_watch=None, sleep=time.sleep):
     """One read, evaluated and rendered. Returns {"lines", "ev", "facts", "refused", "armed", "now"}.
-    Raises prwatch.GhFail / prwatch.ParseFail / ValueError (an unreadable state file)."""
+    Raises prwatch.GhFail / prwatch.ParseFail / ValueError (an unreadable state file), and whatever `sleep` raises: the
+    read's own waits (mergeability, the merge queue) call it, before any state is written."""
     args, store = ctx.args, ctx.store
     now = clock()
-    facts = prwatch.read_pr(ctx.repo, ctx.n, subprocess.run, sleep=time.sleep, reviewer=args.reviewer,
+    # Every state write is below this call: a `Stopped` raised from `sleep` inside it leaves the state file unchanged.
+    facts = prwatch.read_pr(ctx.repo, ctx.n, subprocess.run, sleep=sleep, reviewer=args.reviewer,
                             prior_mergeable_age=prior_age, spacing=hook("SPACING"), queue_wait=hook("QUEUE_WAIT"))
     state = store.load()
     ev = prwatch.evaluate(facts, ctx.head, state["baseline"], now)
