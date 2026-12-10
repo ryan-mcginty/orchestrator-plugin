@@ -1,7 +1,8 @@
 #!/bin/sh
 # Automated acceptance for the marketplace: a git-based install into an isolated Claude Code config dir, the commands
 # that install puts on PATH, the manifest validate gate, the check that every § reference resolves, and (when the config dir is logged in) a real headless
-# session showing the seam warning fire, stay off when switched off, and what reaches the Bash tool's environment.
+# session showing the seam warning fire, stay off when switched off, and what reaches the Bash tool's environment. That
+# session is unmarked, so the checks set seam_all_sessions to open the hook's gate (README, options table).
 # It never touches your own config: --config-dir is required and must not be ~/.claude.
 #
 # Usage: tools/acceptance.sh --config-dir <dir> [--skip-session] [--suites] [--out <file>]
@@ -397,11 +398,12 @@ if [ "$RUN_SESSION" -eq 1 ]; then
         ( cd "$WORK/session-cwd" && cfgrun claude -p "$1" --model claude-sonnet-5-5 --allowedTools Bash \
             --output-format stream-json --verbose --include-hook-events </dev/null > "$2" 2>"$2.err" )
     }
-    echo '{"seam_soft":"1000","seam_hard":"900000","seam_warn_enabled":"true"}' | cfgrun claude plugin configure "orchestrator@$MP" --values-stdin >/dev/null 2>&1
+    echo '{"seam_soft":"1000","seam_hard":"900000","seam_warn_enabled":"true","seam_all_sessions":"true"}' | cfgrun claude plugin configure "orchestrator@$MP" --values-stdin >/dev/null 2>&1
     session "Run this exact Bash command, then reply DONE: echo hi" "$WORK/on.jsonl"
     contains "soft warning fires with thresholds lowered (configured value reached the hook)" "$WORK/on.jsonl" "warn threshold 1,000"
     contains "the warning names the hard tier it was configured with" "$WORK/on.jsonl" "At 900,000 this becomes a hard stop"
-    echo '{"seam_warn_enabled":"false"}' | cfgrun claude plugin configure "orchestrator@$MP" --values-stdin >/dev/null 2>&1
+    # seam_all_sessions is restated so the control does not depend on whether configure merges or replaces values.
+    echo '{"seam_warn_enabled":"false","seam_all_sessions":"true"}' | cfgrun claude plugin configure "orchestrator@$MP" --values-stdin >/dev/null 2>&1
     session "Run this exact Bash command, then reply DONE: echo hi" "$WORK/off.jsonl"
     # Control: the hook still ran (a PostToolUse hook_response exists), it just printed no seam text.
     contains "the hook ran with the warning switched off (control)" "$WORK/off.jsonl" '"subtype":"hook_response","hook_id":'
