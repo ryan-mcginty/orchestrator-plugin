@@ -2,6 +2,18 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.5.0 (2026-12-11)
+
+### Features
+
+- offer to let sessions read the records folder without asking ([b9d5759](https://github.com/ryan-mcginty/orchestrator-plugin/commit/b9d575992964bfcd219614579178b27b0fc980a9))
+
+### Fixes
+
+- drop a predecessor's terminal and pane from the orchestrator row at a re-seat ([24caa29](https://github.com/ryan-mcginty/orchestrator-plugin/commit/24caa29cfe549d73b1b15a964de826beb344ad62))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.4.0...v3.5.0
+
 ## 3.4.0 (2026-12-11)
 
 ### Features
