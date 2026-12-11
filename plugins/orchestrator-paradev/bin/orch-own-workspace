@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """orch-own-workspace: read this session's own workspace after a boot, classify the predecessor's terminal, and print
-(never run) the close command where the rules allow one. It only reads: it closes, sends, creates and updates nothing.
+(never run) the close command where the rules allow one, and the `orch-roster me` line for the own terminal
+(`roster:`, with `--pane` when one pane shows it; fill in `--name`). It only reads: it closes, sends, creates and
+updates nothing.
 
   orch-own-workspace --dir <records> [--continuation <path>] [--workspace <id>] [--terminal <own id>]
                      [--domain <domain>] [--wait <seconds>] [--wait-interval <seconds>] [--session <id>]

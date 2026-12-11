@@ -318,9 +318,9 @@ Several orchestrators can share one machine, and every seat shows up in one agen
 
 - **A seat is yours only if it is on your roster:** the file `<records>/roster`, edited with `orch-roster --dir
   <records>` and named in the continuation's *Roster*. Without it, a successor can't tell its own seats from another
-  pool's. **Its `orchestrator` row is you:** `orch-roster me` (with your backend's workspace id, `--workspace`, when
-  it gives one), at every boot after the own-workspace step. With no roster file, run `orch-roster me`, then `add` per
-  seat. If you can't tell which terminal is yours, leave `--terminal` off: a guessed id gets a seat's terminal closed.
+  pool's. **Its `orchestrator` row is you:** `orch-roster me --name <name>` (with your backend's workspace id, `--workspace`, when
+  it gives one), at every boot after the own-workspace step. With no roster file, run `orch-roster me --name <name>`, then `add` per
+  seat. If you can't tell which terminal is yours, leave `--terminal` off: a guessed id gets a seat's terminal closed (on a re-seat the paradev preset prints your own terminal in a `roster:` line; if the stored terminal is the address's `prev_terminal`, an omitted `--terminal` drops it).
 - **A seat joins the roster when your partner assigns it or you start it, and leaves when you hand it off, close it or
   archive it:** `orch-roster add` / `retire`, at those moments, or the roster drifts.
 - **`retire` keeps a retired seat's `workspace` and `terminal`** in the file's `retired` row: the only terminals a

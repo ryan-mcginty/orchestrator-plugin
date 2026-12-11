@@ -155,8 +155,11 @@ needs no `paradev-adapter` text for it:
    no other roster row or records folder naming it; it has no age bound, and its `close:` line goes through `orch-close`
    like the others. An address
    with a `prev_terminal` and no `handover_since` (written before the field) gets the screen path only.
-3. `orch-roster --dir <records> me --name <name> --workspace "$SUPERSET_WORKSPACE_ID" [--terminal ...]`, after step 2 has read the predecessor's terminal, so the
-   `retired-terminal` row it writes keeps the predecessor a candidate. The continuation's *Roster* has a `Roster file:` line naming
+3. `orch-roster --dir <records> me --name <name> --workspace "$SUPERSET_WORKSPACE_ID" --terminal <own terminal>`, after step 2 has read the predecessor's terminal, so the
+   `retired-terminal` row it writes keeps the predecessor a candidate. `orch-own-workspace` prints the whole line
+   (`roster:`), with your own terminal and, when one pane shows it, `--pane`; pass `--pane` yourself only for that pane.
+   A changed terminal without `--pane` drops the old pane. With `--terminal` left off while the stored one is the
+   address's `prev_terminal`, `me` drops the predecessor's `terminal=` and `pane=` and writes its `handed=` row. The continuation's *Roster* has a `Roster file:` line naming
    the file, which the lint reads.
 4. `orch-workspace-mark --dir <records> --token <yours>`, after applying any name or tag fix it printed.
 

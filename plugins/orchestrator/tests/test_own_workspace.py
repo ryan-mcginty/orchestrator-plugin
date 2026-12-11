@@ -763,6 +763,10 @@ class OwnCase(unittest.TestCase):
                 lines = self.out(self.run_own())
                 head = [l for l in lines if l.startswith("own terminal:")][0]
                 self.assertEqual(head, "own terminal: %s ($SUPERSET_TERMINAL_ID) shown in %d pane(s)" % (OWN, count))
+                roster_line = [l for l in lines if l.startswith("  roster: ")]
+                self.assertEqual(len(roster_line), 1, lines)
+                self.assertIn("me --name <name> --workspace %s --terminal %s" % (WS, OWN), roster_line[0])
+                self.assertEqual(roster_line[0].endswith(" --pane %s" % PANE_OWN), count == 1, roster_line[0])
                 after = lines[lines.index(head) + 1]
                 if count == 0:
                     self.assertTrue(after.startswith("  show it: superset panes new-tab --workspace %s --terminal %s "
