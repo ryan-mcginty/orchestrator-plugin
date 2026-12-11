@@ -23,7 +23,10 @@ DECO="@py""test.mark.skip"
 FILL36="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 TOK_CLASSIC="gh""p_$FILL36"
 TOK_CLASSIC_USER="gh""u_$FILL36"
+MIXED="aB3_x9Zq"
+MIXED_CLASSIC="aB3x9Zq"
 TOK_FINE="github""_pat_${FILL36}${FILL36}_aaaaaaaaaa"
+FINE82="${FILL36}${FILL36}aaaaaaaaaa"
 
 ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
@@ -107,7 +110,14 @@ unset LEAK_PATTERNS_PRIVATE
 for pair in "macOS home path|$MAC_HOME" "Linux home path|$LIN_HOME" "email|$MAIL" \
     "dollar figure|$MONEY" "ticket key|$TICKET" "PR number|$PRNUM" \
     "classic GitHub token|$TOK_CLASSIC" "classic GitHub user token|$TOK_CLASSIC_USER" \
-    "fine-grained GitHub token|$TOK_FINE"; do
+    "fine-grained GitHub token|$TOK_FINE" \
+    "GitHub gho_ token|gh""o_$FILL36" "GitHub ghs_ token|gh""s_$FILL36" "GitHub ghr_ token|gh""r_$FILL36" \
+    "classic token, exactly 36 characters|gh""p_$FILL36" \
+    "classic token, mixed-case and digit body|gh""p_$(printf '%s' "${FILL36}" | cut -c8-)${MIXED_CLASSIC}" \
+    "classic token glued to an underscore word|GH_TOKEN_gh""p_$FILL36" \
+    "classic token glued to a letter|token""gh""p_$FILL36" \
+    "fine-grained token, exactly 82 characters|github""_pat_$FINE82" \
+    "fine-grained token, mixed body with underscore|github""_pat_$(printf '%s' "$FINE82" | cut -c9-)${MIXED}"; do
     label=${pair%%|*}
     text=${pair#*|}
     new_repo shape
@@ -123,7 +133,7 @@ new_repo placeholders
     printf '%s\n' "path: /Use""rs/<partner>/x and /ho""me/\$USER/y and ~/.claude"
     printf '%s\n' "enc UTF""-8 and SHA""-256 and a shell \$1 \$0 and PORT=8080"
     printf '%s\n' "prefixes only: gh""p_ and gh""o_... and github""_pat_<token> and github""_pat_..."
-    printf '%s\n' "short bodies: gh""p_${FILL36%aaaa} and github""_pat_${FILL36}"
+    printf '%s\n' "short bodies: gh""p_${FILL36%a} and github""_pat_${FINE82%a} and gh""p_${FILL36%aaaa}"
 } > "$TMP/placeholders/f.txt"
 run "$TMP/placeholders"
 expect "placeholders and allowlisted names are clean" 0
