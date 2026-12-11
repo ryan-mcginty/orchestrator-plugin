@@ -24,6 +24,8 @@ The roster file (`<records>/roster`): which seat is where. Every write runs unde
                                  else `none` first. --except leaves the caller's own folder out (by realpath).
                                  Exit 0 a match; 1 none (and no root); 2 bad input
   retire <name> [archived=<iso|now>]
+                                 the seat row becomes a retired row; the seat's waiting entry (`waiting/<from>`,
+                                 `orch-mark --dir --from`) goes in the same locked edit
   purge <name>                   remove a retired row (refused while a pr row names it)
   pr add <number> repo=<r> [seat=<name>] [ready=yes|no]
   pr set <number> key=value ...  (repo=<r> picks the row when the number is under more than one repo)
@@ -38,7 +40,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, cliargs, notify, roster
+from orchlib import address, cliargs, notify, roster, seatwait
 
 
 class Usage(Exception):
@@ -95,6 +97,7 @@ def edit(records, args):
     with address.locked(records):
         r = roster.read(records) or roster.Roster()
         peer_from = ""
+        retired_from = None
         cmd = args.cmd
         if cmd == "me":
             if args.workspace == "":
@@ -116,6 +119,7 @@ def edit(records, args):
             extra = set(fields) - {"archived"}
             if extra:
                 raise Usage("retire takes only archived=<iso>, found %s" % ", ".join(sorted(extra)))
+            retired_from = (r.seat(args.name) or {}).get("from")  # read first: the retired row keeps no `from`
             roster.retire(r, args.name, fields.get("archived"))
         elif cmd == "purge":
             roster.purge(r, args.name)
@@ -134,6 +138,8 @@ def edit(records, args):
                 roster.pr_remove(r, args.number, fields.get("repo"))
         roster.check_edit(r)
         roster.write_locked(records, r)
+        if retired_from:
+            seatwait.remove(records, retired_from)  # a `from` that is no seat name has no entry: nothing goes
     if peer_from and notify.is_peer_label(peer_from):
         sys.stderr.write("orch-roster: warning: from=%s starts with `%s`, the label of a peer finding in the inbox; a "
                          "seat's reports would read as a peer's. Pick another name\n" % (peer_from, notify.PEER_PREFIX))

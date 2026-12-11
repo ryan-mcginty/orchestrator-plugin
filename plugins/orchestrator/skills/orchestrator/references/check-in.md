@@ -26,6 +26,10 @@ A seat row: `<name> activity=<..> proc=<..> session=<..> report=<age> running=<.
 - `session=`: the backend's own answer (`alive agent=<state>`, `alive-unshown`, `no-session <why>`, `unknown <why>`) or
   `n/a` with no backend command.
 - `report=`: age of the newest inbox item from the row's `from`, `none`, or `unknown`.
+- `partner=waiting <age>`: the seat waits on your partner in its own pane (a form, a prose question it marked, or a
+  brainstorm seat's finished turn), shown only then. A text field, not a flag: it never reprints a quiet row. The
+  check-in also clears the entry of a seat whose session ended or whose process is gone, and drops one whose `from`
+  has no live seat row.
 - `running=`: the longest tool call or detached job in the seat's worktree, `(+n)` for more; `none`; `unknown`.
 
 What to do on each flag:

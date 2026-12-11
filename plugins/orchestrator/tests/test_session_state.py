@@ -16,7 +16,7 @@ HOOK = os.path.join(PLUGIN, "hooks", "session_state.py")
 FIXTURES = os.path.join(HERE, "fixtures", "hook", "2.1.335")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import sessionstate
+from orchlib import seatwait, sessionstate
 
 T0 = float(int(time.time()))  # the real clock: file mtimes are real and the prune compares them with `now`
 SID = "sess-1"
@@ -487,6 +487,34 @@ class ReviewFixTests(StateCase):
         for key in ("background_tasks", "session_crons", "last"):
             self.assertNotIn(key, state)
 
+    def test_stop_keeps_a_digest_of_each_cron_prompt(self):
+        crons = [{"id": "a", "prompt": "Reply TICK."}, {"id": "b", "prompt": 7}, "x", {"id": "c"}]
+        self.rec("Stop", 0, session_crons=crons)
+        state = self.state()
+        self.assertEqual(state["session_crons"], 4)
+        self.assertEqual(state["cron_prompts"], [seatwait.prompt_hash("Reply TICK.")])
+        self.assertNotIn("Reply TICK.", json.dumps(state))  # a digest, never the prompt's text
+
+    def test_cron_prompts_follow_the_latest_stop_and_are_capped(self):
+        self.rec("Stop", 0, session_crons=[{"prompt": "p%d" % i} for i in range(50)])
+        self.assertEqual(len(self.state()["cron_prompts"]), sessionstate.CRON_PROMPTS_KEPT)
+        self.rec("UserPromptSubmit", 1)
+        self.assertEqual(len(self.state()["cron_prompts"]), sessionstate.CRON_PROMPTS_KEPT)
+        self.rec("Stop", 2, session_crons=[])
+        self.assertNotIn("cron_prompts", self.state())
+        self.rec("Stop", 3, session_crons=2)
+        self.assertNotIn("cron_prompts", self.state())
+
+    def test_a_corrupt_cron_prompts_field_is_dropped(self):
+        good = seatwait.prompt_hash("x")
+        for bad, kept in (("abc", None), ([good, "nothex", 3], [good]), ([good] * 50, [good] * 20)):
+            path = os.path.join(sessionstate.sessions_dir(self.dir), SID + ".json")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"session": SID, "cron_prompts": bad}, fh)
+            self.rec("UserPromptSubmit", 0)
+            self.assertEqual(self.state().get("cron_prompts"), kept)
+
     def test_end_while_closed_leaves_prompt_at_unchanged(self):
         self.rec("UserPromptSubmit", 5)
         self.rec("Stop", 10)
@@ -563,6 +591,26 @@ class HookProcessTests(unittest.TestCase):
         with open(os.path.join(data, "sessions", SID + ".json"), encoding="utf-8") as fh:
             state = json.load(fh)
         self.assertIsNot(sessionstate.interactive(state), False, state["marker"])
+
+    def test_hook_moves_only_this_sessions_waiting_entry(self):
+        tmp = os.path.realpath(tempfile.mkdtemp(prefix="sessstate-wait-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        rec = os.path.join(tmp, "orch-records", "effort")
+        os.makedirs(rec)
+        open(os.path.join(rec, "ORCHESTRATOR"), "w").close()
+        seatwait.register(rec, "seat-a", SID, "every-turn")
+        seatwait.register(rec, "seat-b", "sess-2", "every-turn")
+        seatwait.move(rec, "seat-b", "waiting")
+        env = {"CLAUDE_PLUGIN_DATA": os.path.join(tmp, "data"), "HOME": tmp,
+               "CLAUDE_CONFIG_DIR": os.path.join(tmp, "cfg")}
+        proc = self.run_hook(json.dumps(payload("Stop", session_crons=[{"prompt": "tick"}])), env)
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
+        self.assertEqual(seatwait.read(rec, "seat-a")[0], "waiting")
+        self.run_hook(json.dumps(payload("UserPromptSubmit", prompt="tick")), env)
+        self.assertEqual(seatwait.read(rec, "seat-a")[0], "waiting")
+        self.run_hook(json.dumps(payload("UserPromptSubmit", prompt="yes, go")), env)
+        self.assertEqual(seatwait.read(rec, "seat-a")[0], "idle")
+        self.assertEqual(seatwait.read(rec, "seat-b")[0], "waiting")
 
     def test_hook_prints_nothing_and_exits_0(self):
         data = tempfile.mkdtemp(prefix="sessstate-hook-")

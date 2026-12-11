@@ -6,6 +6,9 @@ It acts only for the records folder whose address names this session and is onli
 and every write re-checks that under the records lock (`questions._session_holder`). It prints one JSON object with
 `additionalContext` for the model (what was filed or recorded, what to do next), or nothing. It never denies the tool
 and always exits 0: a failure is a line for the model, and a failure to print is swallowed.
+
+In a registered seat's session it also moves the seat's waiting entry (`seatreg.sync`): waiting while the form is open,
+idle once it returns. That part prints nothing.
 """
 from __future__ import annotations
 
@@ -32,6 +35,12 @@ def main():
         data = json.loads(raw or "{}")
     except ValueError:
         return 0
+    try:
+        from orchlib import seatreg
+
+        seatreg.sync(os.environ, data)
+    except Exception:  # the waiting entry is a signal; its failure never stops the form's filing
+        pass
     _records, line = questions.form_hook(os.environ, data)
     if line:
         sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": data.get("hook_event_name"),

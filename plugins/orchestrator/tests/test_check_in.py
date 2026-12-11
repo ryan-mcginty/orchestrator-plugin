@@ -29,7 +29,7 @@ HOOK_FIX = os.path.join(HERE, "fixtures", "hook", "2.1.335")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
-from orchlib import activation, address, checkin, inbox, prwatchstate
+from orchlib import activation, address, checkin, inbox, prwatchstate, seatwait
 import prwatchfix as fx
 from prwatchfix import core, check_run, core_lite
 from test_pr_watch_runs import ruleset, script as runs_script
@@ -765,6 +765,52 @@ class IdleNoReportTests(World):
         self.state("S1", terminal="T-a", at=5 * MIN, prompt_at=60 * MIN, bg=0, crons=0)
         lines, _ = self.run_check()
         self.assertNotIn("idle-no-report", flags_of(self.line(lines, "a")))
+
+
+class SeatWaitingTests(World):
+    def wait(self, from_, session, ago, state="waiting"):
+        seatwait.register(self.records, from_, session, "ask", now=self.now - ago)
+        if state == "waiting":
+            seatwait.move(self.records, from_, "waiting", now=self.now - ago)
+
+    def test_a_waiting_seat_says_so_outside_the_key(self):
+        self.basic("a")
+        self.wait("a", "S-a", 5 * MIN)
+        lines, code = self.run_check(full=False)
+        line = self.line(lines, "a")
+        self.assertIn(" partner=waiting 5m", line)
+        self.assertNotIn("partner", " ".join(flags_of(line)))
+        self.assertEqual(code, 0)  # a text field, not a flag
+        self.advance(MIN)
+        lines, _ = self.run_check(full=False)
+        self.assertEqual(len(lines), 1, lines)  # the age moved, the key did not: a quiet run prints only its head
+
+    def test_an_idle_entry_prints_nothing(self):
+        self.basic("a")
+        self.wait("a", "S-a", 5 * MIN, state="idle")
+        self.assertNotIn("partner=", self.line(self.run_check()[0], "a"))
+
+    def test_a_dead_session_moves_to_idle_and_a_cleared_one_stays(self):
+        for name, sid, kw in (("a", "S-a", {"event": "end", "reason": "logout"}), ("b", "S-b", {"proc": "gone"}),
+                              ("c", "S-c", {"event": "end", "reason": "clear"}), ("d", "S-d", {})):
+            self.seat(name)
+            self.state(sid, terminal="T-" + name, **kw)
+            self.wait(name, sid, 5 * MIN)
+        self.wait("e", "S-none", 5 * MIN)  # no live seat row: deleted
+        self.seat("f")
+        self.wait("f", "S-nostate", 5 * MIN)  # no state file: kept
+        self.run_check()
+        got = {e[0]: e[1] for e in seatwait.entries(self.records)}
+        self.assertEqual(got, {"a": "idle", "b": "idle", "c": "waiting", "d": "waiting", "f": "waiting"})
+
+    def test_a_broken_waiting_folder_never_changes_the_result(self):
+        self.basic("a")
+        os.makedirs(os.path.join(self.records, "waiting"))
+        os.chmod(os.path.join(self.records, "waiting"), 0)
+        self.addCleanup(os.chmod, os.path.join(self.records, "waiting"), 0o700)
+        lines, code = self.run_check()
+        self.assertEqual(code, 0, lines)
+        self.assertNotIn("partner=", self.line(lines, "a"))
 
 
 class LivenessTests(World):

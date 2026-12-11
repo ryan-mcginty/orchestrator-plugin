@@ -1,8 +1,10 @@
 """The footer's view of the open questions. Light on purpose: it runs on every status-line render.
 
 It reads the policy's `records-root` and `ask-mode` (one read), lists each domain's `questions/open/` and reads
-each `ORCHESTRATOR` address file, and it opens no question file and takes no lock. It imports only `calendar`, `json`, `os`, `re`, `stat`, `sys`, `time`
-and `orchlib.config`, so a status line never pays for (or breaks on) the lock, the inbox or the policy writer. Its
+each `ORCHESTRATOR` address file, and in the orchestrator's own pane lists its `waiting/` (the seats waiting on the
+partner); it opens no question file and takes no lock. It imports only `calendar`, `json`, `os`, `re`, `stat`, `sys`,
+`time`, `orchlib.config`, `orchlib.private` and `orchlib.seatwait`, so a status line never pays for (or breaks on) the
+lock, the inbox, the roster or the policy writer. Its
 address reader is its own and small; `tests/test_question_count.py` holds it to `address.parse` on shared fixtures.
 """
 from __future__ import annotations
@@ -15,7 +17,7 @@ import stat
 import sys
 import time
 
-from . import config, private
+from . import config, private, seatwait
 
 ID_RE = re.compile(r"^q-\d{8}T\d{6}\.\d{6}Z-\d+-[0-9a-f]{8}\.json$")
 FOLDERS = ("open", "answered", "acted", "withdrawn")
@@ -355,6 +357,13 @@ def segment(env, payload, now=None):
         text = "questions: %d across %d" % (total, with_questions)
     if unreadable:
         text = text + SEP + "%d unreadable" % unreadable if text else "questions: %d unreadable" % unreadable
+    if here is not None:
+        try:
+            waiting = seatwait.count_waiting(here.path)
+        except OSError:
+            waiting = "?"
+        if waiting:
+            text = text + SEP + "seats waiting on you: %s" % waiting if text else "seats waiting on you: %s" % waiting
     row = "ask:%s (/orch-ask)" % ask_mode(env, here.path, policy)[0] if here is not None else "ask:?"
     return row + SEP + text if text else row
 

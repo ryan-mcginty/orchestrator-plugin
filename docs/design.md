@@ -165,6 +165,9 @@ orchestrator's nor a seat's. The hooks therefore start their Python only where t
 - **The marker** is `active/<session id>`. The orchestrator's own session is marked by `orch-boot`. A seat's session
   is marked when it is recognised at its start (an `online` address names it, or the resume pointer it consumed was
   set by a marked session), when `orch-check-in` matches it to a roster row, or by `orch-mark`, the seat's own backup.
+  A seat's `orch-mark --dir --from` also registers it, so the session-state and question-form hooks keep its
+  waiting-on-the-partner entry in the orchestrator's records folder: a seat's hooks rename that one file, and the
+  orchestrator's footer only lists its folder.
 - **The watch** covers the gap before a seat can be marked. A seat's session starts before its roster row carries
   its terminal, so the one SessionStart dispatcher (`hooks/session_start.py`, ungated and synchronous: Claude Code
   waits for it before the first prompt's hooks) tests each `online` or `reseating` effort's roster for a row that

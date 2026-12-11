@@ -26,8 +26,8 @@ import time
 
 from orchlib import address, private
 from orchlib.questioncount import questions_dir
+from orchlib.seatwait import SEAT_RE
 
-SEAT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 ITEM_RE = re.compile(r"^(?P<seat>.+)-(?P<stamp>\d{8}T\d{6}\.\d{6}Z)-(?P<pid>\d+)-(?P<nonce>[0-9a-f]+)\.md$")
 STAMP_FORMAT = "%Y%m%dT%H%M%S.%fZ"
 PUBLISH_ATTEMPTS = 100

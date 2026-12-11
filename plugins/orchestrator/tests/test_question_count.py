@@ -125,6 +125,38 @@ class TableTests(CountCase):
         self.domain("a", 0, session="s1")  # control: the orchestrator's own pane sees it
         self.assertEqual(self.seg("s1"), ROW + SEP + "questions: 1 unreadable")
 
+    def waiting(self, d, *names):
+        for name in names:
+            folder = os.path.join(d, "waiting", os.path.dirname(name))
+            os.makedirs(folder, exist_ok=True)
+            open(os.path.join(d, "waiting", name), "w").close()
+
+    def test_seats_waiting_here(self):
+        d = self.domain("a", 2, session="s1")
+        self.waiting(d, "seat-a", "seat-b", ".idle/seat-c", ".tmp/x", ".hidden", "bad name")
+        self.assertEqual(self.seg("s1"), ROW + SEP + "questions: 2 here (/orch-questions)" + SEP + "2 across 1"
+                         + SEP + "seats waiting on you: 2")
+
+    def test_seats_waiting_with_nothing_else_to_show(self):
+        self.waiting(self.domain("a", 0, session="s1"), "seat-a")
+        self.assertEqual(self.seg("s1"), ROW + SEP + "seats waiting on you: 1")
+
+    def test_seats_waiting_count_here_only_and_never_in_another_pane(self):
+        self.domain("a", 0, session="s1")
+        self.waiting(self.domain("b", 0, session="s2"), "seat-a")
+        self.assertEqual(self.seg("s1"), ROW)
+        self.assertEqual(self.seg("seat-session"), "")  # a seat's own pane is in no address
+        self.assertEqual(self.seg("s2"), ROW + SEP + "seats waiting on you: 1")  # control
+
+    @unittest.skipIf(os.geteuid() == 0, "chmod 000 does not stop root")
+    def test_unlistable_waiting_is_a_question_mark_and_leaves_the_rest(self):
+        d = self.domain("a", 1, session="s1")
+        self.waiting(d, "seat-a")
+        os.chmod(os.path.join(d, "waiting"), 0)
+        self.addCleanup(os.chmod, os.path.join(d, "waiting"), 0o700)
+        self.assertEqual(self.seg("s1"), ROW + SEP + "questions: 1 here (/orch-questions)" + SEP + "1 across 1"
+                         + SEP + "seats waiting on you: ?")
+
     @unittest.skipIf(os.geteuid() == 0, "chmod 000 does not stop root")
     def test_unlistable_open_is_unreadable_not_zero(self):
         d = self.domain("a", 1, session="s1")
@@ -699,12 +731,15 @@ class CliTests(CountCase):
 
     def test_imports(self):
         self.domain("a", 1, session="s1")
-        heavy = ("orchlib.address", "orchlib.inbox", "orchlib.profilelines", "orchlib.settingsmerge", "orchlib.questions")
-        proc = subprocess.run([sys.executable, "-X", "importtime", CLI, "count"], input="{}", capture_output=True,
-                              text=True, timeout=60, env=dict(os.environ, **self.env))
+        heavy = ("orchlib.address", "orchlib.inbox", "orchlib.profilelines", "orchlib.settingsmerge", "orchlib.questions",
+                 "orchlib.roster", "orchlib.seatreg")
+        proc = subprocess.run([sys.executable, "-X", "importtime", CLI, "count"], input='{"session_id": "s1"}',
+                              capture_output=True, text=True, timeout=60, env=dict(os.environ, **self.env))
         self.assertEqual(proc.returncode, 0)
+        self.assertTrue(proc.stdout.startswith("ask:"), proc.stdout)  # the orchestrator's pane: the whole path ran
         self.assertIn("orchlib.questioncount", proc.stderr)  # control: the probe sees imports
         self.assertIn("orchlib.config", proc.stderr)
+        self.assertIn("orchlib.seatwait", proc.stderr)
         for name in heavy:
             self.assertNotIn(" " + name + "\n", proc.stderr, name)
         listing = subprocess.run([sys.executable, "-X", "importtime", CLI, "list", "--dir", os.path.join(self.root, "a")],
