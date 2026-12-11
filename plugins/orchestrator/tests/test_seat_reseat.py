@@ -1135,6 +1135,21 @@ class ScreensTests(unittest.TestCase):
             self.assertIsNone(screens.done_line_reason(lines, [self.PATH], top, recap=True), lead)
             self.assertFalse(screens.is_running_wide(lines))
 
+    def test_the_path_only_in_the_compaction_listing_is_not_the_turns_mention(self):
+        """With the continuation named only as a referenced file below the done line, no turn named it: `other`."""
+        text = screen_text("finished.txt", self.PATH).replace(self.PATH, "docs/other.md")
+        lines = screens.lines_of(text.replace(
+            "done 6:39 AM", "done 6:39 AM\n\n" + self.compaction("  ⎿ " + self.NB + "Referenced file " + self.PATH)))
+        self.assertIn("no continuation path line", screens.done_line_reason(lines, [self.PATH], self.top(lines)))
+
+    def test_a_later_finished_turn_after_an_earlier_compaction_is_finished(self):
+        """Turn one, a compaction block, then turn two that names the path and finishes: the anchor is turn two's."""
+        done = "✻ Worked for 2m 24s · done 6:39 AM"
+        first = "✻ Baked for 1m 1s · done 6:10 AM\n\n" + self.compaction("  ⎿  Referenced file docs/a.md") + "\n\n"
+        text = screen_text("finished.txt", self.PATH)
+        lines = screens.lines_of(text.replace(done, first + "⏺ The next turn: " + self.PATH + "\n\n" + done))
+        self.assertIsNone(screens.done_line_reason(lines, [self.PATH], self.top(lines)))
+
     def test_idle_compaction_bullet_with_an_ellipsis_is_not_a_spinner(self):
         lines = self.with_line(self.compaction("  ⎿  Referenced file /a/b/…/c.md", "  ⎿  Skills restored (a:b, …)"))
         self.assertTrue(screens.SPINNER_WIDE.match("  ⎿  Skills restored (a:b, …)"), "control: spinner-shaped")

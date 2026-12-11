@@ -226,8 +226,9 @@ def above_box(lines):
 def is_running_wide(lines):
     """`is_running`, plus any spinner-shaped line above the input box within the last 15 lines (the hand-over path's
     liveness test; `above_box` says why the footer is left out)."""
-    return is_running(lines) or any(SPINNER_WIDE.match(line) and not is_harness_line(line) and not COMPACT_BULLET.match(line)
-                               for line in above_box(lines))
+    return is_running(lines) or any(
+        SPINNER_WIDE.match(line) and not is_harness_line(line) and not COMPACT_BULLET.match(line)
+        for line in above_box(lines))
 
 
 def hint_in_footer(lines):
@@ -317,14 +318,15 @@ def skip_harness(lines, i, end):
     return i
 
 
-# The block Claude Code draws when it compacts an idle session: `⎿ Referenced file <path>` lines (a long path wraps onto
-# indented lines), an optional `⎿ Skills restored (...)` line, blank lines, then the `∷ Compacted while idle ...` line.
-# Matched by the fixed prefixes only, never the wording after them. The bullet is `⎿` then a normal or a non-breaking
-# space (the harness draws the latter). The strings come from a peer's report of an idle seat's screen, not a capture
-# held here.
-COMPACT_BULLET = re.compile(r"^ {2}⎿[ \u00a0]+(?P<what>Referenced file\b|Skills restored\b)")
+# The block Claude Code draws when it compacts an idle session: `⎿ Referenced file <path>` lines (a long path wraps
+# onto indented lines), an optional `⎿ Skills restored (...)` line, blank lines, then the `∷ Compacted while idle ...`
+# line. Matched by the fixed prefixes only, never the wording after them. The bullet is `⎿` then two characters, each a
+# normal or a non-breaking space (the harness draws the latter). The strings come from a peer's report of an idle
+# seat's screen, not a capture held here.
+COMPACT_BULLET = re.compile(r"^ {2}⎿[ \u00a0]{2}(?P<what>Referenced file\b|Skills restored\b)")
 COMPACT_NOTICE = re.compile(r"^\s*∷ Compacted while idle\b")
-COMPACT_TEXT_COLUMN = 5  # `  ⎿ ` plus the (non-breaking) space: where a bullet's text starts, and where its wrap lines do
+# Where a bullet's text starts (`  ⎿`, then the two-character separator) and where its wrap lines do.
+COMPACT_TEXT_COLUMN = 5
 COMPACT_WRAP_MAX = 6
 COMPACT_SKILLS_WRAP_MAX = 30  # a skills list is long
 
@@ -362,9 +364,10 @@ def skip_idle_compaction(lines, i, end):
 
 
 def skip_survey_and_notice(lines, i, end):
-    """The index after an optional idle-compaction block (`skip_idle_compaction`), the optional feedback-survey pair and the optional notice line and usage-credits line (each at
-    most once, in either order) that may follow the done line (and a recap block), with the blank lines around them, and
-    any number of `HARNESS_IDLE_NOTICE` lines between them; `classify` and `done_line_reason` share it, so the strict and
+    """The index after an optional idle-compaction block (`skip_idle_compaction`), the optional feedback-survey pair
+    and the optional notice line and usage-credits line (each at most once, in either order) that may follow the done
+    line (and a recap block), with the blank lines around them, and any number of `HARNESS_IDLE_NOTICE` lines between
+    them; `classify` and `done_line_reason` share it, so the strict and
     the degraded path accept the same tail."""
     i = skip_harness(lines, i, end)
     i = skip_idle_compaction(lines, i, end)
@@ -497,17 +500,18 @@ def path_line(lines, paths):
 
 
 def turn_path_line(lines, paths, end):
-    """`path_line` over the lines above `end`, except that a path line below the last `✻ ... · done <time>` line which
-    follows a `COMPACT_BULLET` line there (or is one) is read as the compaction block's listing of the continuation as a
-    referenced file, not the turn's mention: then the search stops above the done line. Any other path below the done
-    line (a recap quoting it) stays the anchor."""
+    """`path_line` over the lines above `end`, except that a path line which is the last turn's last line holding it
+    and sits below that turn's `✻ ... · done <time>` line, after a `COMPACT_BULLET` line, is read as the compaction
+    block's listing of the continuation as a referenced file, not the turn's mention: then the search stops above the
+    done line. Any other path below the done line (a recap quoting it) stays the anchor, and so does a path above a
+    later done line (a turn that finished after an earlier compaction)."""
     p = path_line(lines[:end], paths)
     if p is None:
         return None
-    for d in range(p - 1, -1, -1):
+    for d in range(end - 1, -1, -1):
         found = FINISHED_LINE.match(lines[d])
         if found and found.group("time") is not None:
-            if any(COMPACT_BULLET.match(l) for l in lines[d + 1:p + 1]):
+            if d < p and any(COMPACT_BULLET.match(l) for l in lines[d + 1:p + 1]):
                 return path_line(lines[:d], paths)
             break
     return p

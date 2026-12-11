@@ -141,7 +141,7 @@ needs no `paradev-adapter` text for it:
    and its screen is not running and ends idle at the input box on two reads a few seconds apart; the text above the
    box is ignored. A read that lost the box's rules (a hidden terminal's buffer) still closes by `hand-over` when the pane
    listing reports the predecessor's agent `idle` before the first read and again after the second, two reads match, the
-   continuation path and its `done` line are on the screen with nothing after it but a survey pair and a notice line (a
+   continuation path and its `done` line are on the screen with nothing after it but an idle-compaction block, a survey pair and a notice line (a
    recap block reads `other`), and the footer names no shell, task or monitor and never says `esc to interrupt`;
    otherwise its `hand-over:` line says `input box rules missing from the read`, and one run after the pane is focused
    may close it. An exit 4 or 5 predecessor is closed this way once you are online, which is what it was waiting
