@@ -411,6 +411,24 @@ throwaway PR for the mergeability sequence; the raw runs are not kept in this re
   for 600 s ends NO-CHECKS. The `gh` retry wait is capped at 300 s, so at the default interval a watcher survives about
   43 minutes of outage; past the deadline a retrying watcher ends TIMEOUT, while a permanent failure or the
   allowed number of failures still ends GH-FAIL.
+- **Checks refused to a token** (probed 2026-12-10 and 2026-12-11 UTC, read-only: a fine-grained token on a private
+  repository, the owner's login on this repository as control). The token is refused the rollup's contexts: the core
+  query exits 1 with the PR in `data`, the context nodes null and one error per node, each `FORBIDDEN` with the message
+  `Resource not accessible by personal access token` and a path under `statusCheckRollup.contexts.nodes`; REST check
+  runs and annotations answer 403. The rollup's own `state` and `contexts.totalCount`, the PR's merge facts,
+  `actions/runs?head_sha=`, `runs/<id>/jobs?filter=latest`, `commits/<sha>/status`, `rules/branches/<b>`,
+  `branches/<b>`, `apps/github-actions` and the activity and reviews reads all answer. `mergeStateStatus` read the same
+  with the token as with the owner's login on five PRs (none UNSTABLE). A job's id, name and check suite are its check
+  run's, and `jobs?filter=latest` over every run of a head plus its statuses count what the rollup lists, on 12 of 13
+  heads of this repository with superseded runs and re-run attempts; the 13th held a check from another app. Runs
+  whose `event` is `dynamic` (a review bot, dependency updates, the dependency graph) were in no rollup (9 runs on 8
+  heads), so they are not read (`runsread.is_read`). `orch-pr-watch` detects the refusal structurally
+  (`prwatch.checks_refused`), confirms it once, and reads Actions (`src=runs`, `runsread`), with required checks from
+  the base branch's rules (`branchrules.required_checks`). The rollup's `state` read `FAILURE` on a green head beside a
+  superseded cancelled run, so a FAILURE never ends the wait CHECK. **Not probed:** a head with a commit status (the
+  status leg rests on the schema), a check from another app on the private repository, reusable-workflow job names,
+  what the jobs read lists in a re-run's first seconds. Residual: when only `mergeStateStatus` can vouch, whether CLEAN
+  excludes a pending non-required check is GitHub's documented wording, not probed.
 - **A review's `commit_id` is not always the commit it was given on** (probed 2026-12-08, read-only REST and GraphQL).
   In this repo, 35 of 35 `COMMENTED` reviews followed by a force-push kept the pre-push commit. On public repositories,
   11 of 13 approvals followed by a force-push kept theirs, and 2 named a commit first pushed after the approval was

@@ -138,7 +138,9 @@ class ReadCoreTests(unittest.TestCase):
     def test_rollup_null_is_none(self):
         c, _ = read_core({"core": [core(contexts=None)]})
         self.assertEqual({k: v for k, v in c["checks"].items() if not k.startswith("all_")},
-                         {"kind": "none", "total": 0, "passing": 0, "pending": 0, "failing": 0, "red": [], "red_keys": []})
+                         {"kind": "none", "total": 0, "passing": 0, "pending": 0, "failing": 0, "red": [], "red_keys": [],
+                          "src": "rollup", "invisible": 0, "unseen": [], "missing": [], "required_known": True,
+                          "statuses_known": True, "rollup_state": None})
         self.assertEqual(c["checks"]["all_total"], 0)
 
     def test_zero_contexts_is_none(self):
@@ -1018,7 +1020,7 @@ class CliOneShotTests(CliCase):
         self.assertEqual(code, 0, err)
         lines = out.splitlines()
         self.assertEqual(lines[0], "PR example-org/example-repo#1 head=aaaaaaa state=OPEN merged=- mergeable=MERGEABLE mss=CLEAN "
-                         "base=ccccccc checks=all total=2 passing=1 pending=0 failing=1 red=lint all-total=2 all-pending=0 all-failing=1 unresolved=1 queue=none "
+                         "base=ccccccc checks=all src=rollup unseen=0 total=2 passing=1 pending=0 failing=1 red=lint all-total=2 all-pending=0 all-failing=1 unresolved=1 queue=none "
                          "baseline=3h read=2m watch=unrecorded")
         self.assertEqual(lines[1], "review=copilot-pull-request-reviewer[bot]:COMMENTED@aaaaaaa submitted=2026-11-23T10:00:00Z "
                          "requested=2026-11-23T09:30:00Z head-arrived=2026-11-23T09:00:00Z commits-after=0 body=100 "

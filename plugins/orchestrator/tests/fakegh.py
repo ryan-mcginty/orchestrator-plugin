@@ -5,21 +5,41 @@ import os
 import subprocess
 import sys
 
-KINDS = ("core", "ctx", "threads", "activity", "reviews", "other")
+KINDS = ("core", "lite", "bare", "ctx", "threads", "activity", "reviews", "runs", "jobs", "status", "rules", "branch",
+         "app", "other")
 
 
 def classify(argv):
+    """The kind of a call. GraphQL: the core query by what it reads of the head's checks (`core` every context, `lite`
+    the rollup's state and count, `bare` none), a contexts page, a threads page. REST: the fallback's Actions,
+    status, rules, branch and app reads, the branch activity, the reviews."""
     text = " ".join(argv)
     if "graphql" in argv:
         if "object(oid" in text:
             return "ctx"
         if "reviewThreads(first:100,after" in text:
             return "threads"
+        if "contexts{totalCount}" in text:
+            return "lite"
+        if "head:commits(last:1){nodes{commit{oid}}}" in text:
+            return "bare"
         return "core"
     if "/activity" in text:
         return "activity"
     if text.rstrip().endswith("/reviews"):
         return "reviews"
+    if "/actions/runs?head_sha=" in text:
+        return "runs"
+    if "/actions/runs/" in text and "/jobs" in text:
+        return "jobs"
+    if "/commits/" in text and "/status" in text:
+        return "status"
+    if "/rules/branches/" in text:
+        return "rules"
+    if "/branches/" in text:
+        return "branch"
+    if text.rstrip().endswith("apps/github-actions"):
+        return "app"
     return "other"
 
 

@@ -4,16 +4,20 @@ Three calls per read (core GraphQL, branch activity, reviews), strict parsing, a
 for that is absent is a ParseFail, a failed `gh` call is a GhFail, and neither is ever read as a state. Only `mergedAt`
 means merged. `gh` stdout is the data. On a failing call stdout (parsed, never searched as text), stderr and the exit code
 classify the failure: a permanent one (`GhPermanentFail`: bad credentials, no access) ends a watch, any other is retried.
+
+When the token may read the PR but not its check runs (`ChecksRefused`), the checks are read from Actions workflow runs,
+their jobs and the commit's statuses instead (`runs_checks`, mapped by `runsread`), and the read says so (`src`).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import time
 from urllib.parse import quote
 
-from . import ghrun
+from . import branchrules, ghrun, runsread
 from .prwatchstate import age as age_text, epoch as _epoch
 
 GH_TIMEOUT = 30
@@ -21,9 +25,9 @@ REREAD_SPACING = 15
 REREAD_CAP = 60
 QUEUE_WAIT = 20
 MAX_PAGES = 10
-RED = ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR", "STALE")
-PASSING = ("SUCCESS", "NEUTRAL", "SKIPPED")
-STATUS_RED = ("FAILURE", "ERROR")
+RED, PASSING, STATUS_RED = runsread.RED, runsread.PASSING, runsread.STATUS_RED
+MAX_RUNS = 50  # runs on one head the fallback reads: keeps a cold read under 60 calls
+RULES_TTL = 600  # seconds a base branch's required checks are reused within one process
 
 
 class GhFail(Exception):
@@ -41,6 +45,12 @@ class GhFail(Exception):
 class GhPermanentFail(GhFail):
     """A `gh` call failed in a way retrying won't fix: the credentials can't read this repo (401, 403 without a rate
     limit, missing scopes, SAML enforcement, REST 404, gh's authentication-required exit 4)."""
+
+
+class ChecksRefused(GhFail):
+    """The PR read, but the token may not read its check runs: every error of the answer is a refusal on the rollup's
+    contexts (`checks_refused`). `read_pr` confirms it once and reads the checks from Actions instead; it never ends a
+    watch."""
 
 
 class ParseFail(Exception):
@@ -84,10 +94,35 @@ def _permanent(rc, stderr, body):
     return "hard" if hard else "soft" if soft else None
 
 
+_REFUSED_PREFIX = "Resource not accessible by"  # GitHub's wording for a token's permission gap ("by personal access token")
+
+
+def checks_refused(body):
+    """True when a failing GraphQL answer refused only the check rollup: the PR (or the contexts page's commit) is in
+    `data`, and every error is on a path through `statusCheckRollup`, typed FORBIDDEN or worded as a token's permission
+    gap. A refusal of the PR itself, a mixed error list, or no body at all is not one."""
+    data = body.get("data") if isinstance(body, dict) else None
+    repo = data.get("repository") if isinstance(data, dict) else None
+    if not isinstance(repo, dict) or not (isinstance(repo.get("pullRequest"), dict) or isinstance(repo.get("object"), dict)):
+        return False
+    errors = body.get("errors")
+    if not isinstance(errors, list) or not errors:
+        return False
+    for e in errors:
+        path = e.get("path") if isinstance(e, dict) else None
+        if not isinstance(path, list) or "statusCheckRollup" not in path:
+            return False
+        message = e.get("message")
+        if e.get("type") != "FORBIDDEN" and not (isinstance(message, str) and message.startswith(_REFUSED_PREFIX)):
+            return False
+    return True
+
+
 def gh_json(argv, run, env=None):
     """One `gh` call; stdout parsed as JSON. On a failing exit, in this order: NOT_FOUND is a ParseFail; a rate limit is
-    a plain GhFail (retry); a permanent failure (see `_permanent`) is a GhPermanentFail; anything else, a timeout, a
-    missing `gh` and unparsable output are plain GhFails (retry). Classified on the raw text, before `clean()`."""
+    a plain GhFail (retry); a refusal of the check rollup alone is a ChecksRefused (see `checks_refused`); a permanent
+    failure (see `_permanent`) is a GhPermanentFail; anything else, a timeout, a missing `gh` and unparsable output are
+    plain GhFails (retry). Classified on the raw text, before `clean()`."""
     proc, why = ghrun.run_gh(run, os.environ if env is None else env, argv, GH_TIMEOUT)
     if proc is None:
         exc = GhFail(why)
@@ -104,7 +139,10 @@ def gh_json(argv, run, env=None):
             raise ParseFail("no such PR")
         raw = (proc.stderr or "").strip()
         detail = clean(raw, 200) or "gh exit %d" % proc.returncode
-        kind = None if ghrun.rate_limited(raw, body) else _permanent(proc.returncode, raw, body)
+        rate = ghrun.rate_limited(raw, body)
+        if not rate and checks_refused(body):
+            raise ChecksRefused(detail, out)
+        kind = None if rate else _permanent(proc.returncode, raw, body)
         if kind:
             exc = GhPermanentFail(detail, out)
             exc.needs_confirm = kind == "soft"
@@ -134,15 +172,22 @@ _CORE = (
     " headRepository{nameWithOwner} author{login __typename}"
     " baseRefName baseRefOid baseRef{target{oid}} mergeQueueEntry{state}"
     " commits(last:100){totalCount nodes{commit{oid}}}"
-    " head:commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:100){totalCount"
-    " pageInfo{hasNextPage endCursor} " + _NODE + "}}}}}"
+    " %(head)s"
     " reviewThreads(first:100){pageInfo{hasNextPage endCursor} nodes{isResolved}}"
     " comments(last:100){nodes{databaseId body author{__typename login}}}"
     " rr:timelineItems(itemTypes:[REVIEW_REQUESTED_EVENT],last:50){nodes{__typename ... on ReviewRequestedEvent{"
     "createdAt requestedReviewer{__typename ... on User{login} ... on Bot{login} ... on Team{slug name} ... on Mannequin{login}}}}}"
-    " %s }}}")
-CORE_QUERY = _CORE % _QUEUE
-CORE_QUERY_NO_QUEUE = _CORE % _NO_QUEUE
+    " %(queue)s }}}")
+# What the core query reads of the head commit's checks: every context ("full"), the rollup's state and count only
+# ("lite", when the contexts are refused), or nothing ("bare", when even those are).
+_HEADS = {"full": ("head:commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:100){totalCount"
+                   " pageInfo{hasNextPage endCursor} " + _NODE + "}}}}}"),
+          "lite": "head:commits(last:1){nodes{commit{oid statusCheckRollup{state contexts{totalCount}}}}}",
+          "bare": "head:commits(last:1){nodes{commit{oid}}}"}
+CORE_QUERIES = {(mode, q): _CORE % {"head": head, "queue": queue} for mode, head in _HEADS.items()
+                for q, queue in ((True, _QUEUE), (False, _NO_QUEUE))}
+CORE_QUERY = CORE_QUERIES[("full", True)]
+CORE_QUERY_NO_QUEUE = CORE_QUERIES[("full", False)]
 CONTEXTS_QUERY = (
     "query($owner:String!,$repo:String!,$oid:GitObjectID!,$n:Int!,$after:String!){repository(owner:$owner,name:$repo){"
     "object(oid:$oid){... on Commit{statusCheckRollup{contexts(first:100,after:$after){totalCount "
@@ -188,8 +233,7 @@ def _context(node, path):
     if typename == "CheckRun":
         for key in ("name", "status", "conclusion", "isRequired", "startedAt", "checkSuite"):
             need(node, key, path)
-        concl = node["conclusion"]
-        state = "red" if concl in RED else "pass" if concl in PASSING else "pend"
+        state = runsread.check_state(node["conclusion"])
         suite_path = path + ".checkSuite"
         suite = node["checkSuite"]
         app = need(suite, "app", suite_path)  # null for a check posted without an app
@@ -211,19 +255,13 @@ def _context(node, path):
     if typename == "StatusContext":
         for key in ("context", "state", "isRequired", "createdAt"):
             need(node, key, path)
-        st = node["state"]
-        state = "red" if st in STATUS_RED else "pass" if st == "SUCCESS" else "pend"
+        state = runsread.status_state(node["state"])
         return {"name": node["context"], "state": state, "required": bool(node["isRequired"]),
                 "key": ("status", node["context"]), "ts": _ts(node["createdAt"], state), "suite": None}
     raise ParseFail("%s.__typename=%s" % (path, typename))
 
 
-def _ts(started, state):
-    """Sort key of a run's age. A queued run has no start time yet and is the newest; a settled run with no start time (one
-    cancelled before it started) is the oldest, so it can't outrank the run that replaced it."""
-    if started:
-        return started
-    return "9999" if state == "pend" else ""
+_ts = runsread.ts
 
 
 _WORST = ("pass", "red", "pend")
@@ -279,8 +317,16 @@ def _page_info(conn, path):
     return need(info, "hasNextPage", path + ".pageInfo"), need(info, "endCursor", path + ".pageInfo")
 
 
-def _read_once(repo, n, run, env, with_queue):
-    pr = _pull_request(_graphql(repo, n, run, env, CORE_QUERY if with_queue else CORE_QUERY_NO_QUEUE))
+def _rollup_fields(roll):
+    """The rollup's own `state` and context count, read off any mode but "bare" (a head with no rollup: count 0)."""
+    if roll is None:
+        return 0, None
+    return need(need(roll, "contexts", "statusCheckRollup"), "totalCount", "statusCheckRollup.contexts"), \
+        need(roll, "state", "statusCheckRollup")
+
+
+def _read_once(repo, n, run, env, with_queue, mode="full"):
+    pr = _pull_request(_graphql(repo, n, run, env, CORE_QUERIES[(mode, with_queue)]))
     p = "pullRequest"
     for key in ("state", "mergedAt", "mergeable", "mergeStateStatus", "reviewDecision", "headRefOid", "headRefName",
                 "headRepository", "author", "baseRefName", "baseRefOid", "baseRef", "mergeQueueEntry", "commits", "head",
@@ -304,11 +350,12 @@ def _read_once(repo, n, run, env, with_queue):
     if not hn:
         raise ParseFail("pullRequest.head.nodes[0]")
     commit = need(hn[0], "commit", p + ".head.nodes[0]")
-    roll = need(commit, "statusCheckRollup", p + ".head.nodes[0].commit")
+    roll = None if mode == "bare" else need(commit, "statusCheckRollup", p + ".head.nodes[0].commit")
     if need(commit, "oid", p + ".head.nodes[0].commit") != head:
         raise _Moved("head commit is not the PR head yet")  # another commit's rollup would read as this head's checks
     contexts = []
-    if roll is not None:
+    rollup_count, rollup_state = (None, None) if mode == "bare" else _rollup_fields(roll)
+    if mode == "full" and roll is not None:
         conn = need(roll, "contexts", p + ".statusCheckRollup")
         path = p + ".statusCheckRollup.contexts"
         contexts += [_context(x, path + ".nodes") for x in need(conn, "nodes", path)]
@@ -366,17 +413,26 @@ def _read_once(repo, n, run, env, with_queue):
     return {"state": state, "merged_at": merged_at, "mergeable": pr["mergeable"], "merge_state": pr["mergeStateStatus"],
             "review_decision": pr["reviewDecision"], "head": head, "head_ref": pr["headRefName"], "head_repo": head_repo,
             "author": author, "base_ref": pr["baseRefName"], "base_oid": pr["baseRefOid"], "base_tip": base_tip,
-            "checks": _checks(contexts), "unresolved": unresolved, "queue_entry": entry, "queue_last": queue_last,
+            "checks": _rollup_checks(contexts, rollup_state) if mode == "full" else None,
+            "rollup_count": rollup_count, "rollup_state": rollup_state, "unresolved": unresolved, "queue_entry": entry, "queue_last": queue_last,
             "commits": oids, "commits_total": total, "comments": comments, "requests": requests}
 
 
-def read_core(repo, n, run, env=None, with_queue=True):
-    """The PR's facts from one GraphQL query (plus follow-up pages). A page whose head moved restarts the read once."""
+def _rollup_checks(contexts, rollup_state):
+    """`_checks` of a full rollup read, with the fields a fallback read also carries: every context is visible."""
+    return dict(_checks(contexts), src="rollup", invisible=0, unseen=[], missing=[], required_known=True,
+                statuses_known=True, rollup_state=rollup_state)
+
+
+def read_core(repo, n, run, env=None, with_queue=True, mode="full"):
+    """The PR's facts from one GraphQL query (plus follow-up pages). A page whose head moved restarts the read once.
+    `mode` is what it reads of the head's checks (see `_HEADS`): in "lite" and "bare" `checks` is None, and
+    `rollup_count`/`rollup_state` are the rollup's own (None in "bare")."""
     try:
-        return _read_once(repo, n, run, env, with_queue)
+        return _read_once(repo, n, run, env, with_queue, mode)
     except _Moved:
         try:
-            return _read_once(repo, n, run, env, with_queue)
+            return _read_once(repo, n, run, env, with_queue, mode)
         except _Moved as again:
             raise GhFail(again.detail)
 
@@ -429,12 +485,10 @@ def _newest_request(requests, want, prefix=False):
 def review_facts(repo, n, core, run, env=None, reviewer=None):
     """Facts about the newest review by someone other than the PR's author (the author's thread replies are reviews
     too, and are not the review of anything). `review_ids` lists every submitted review, the author's included."""
-    data = gh_json(["api", "--paginate", "--slurp", "repos/%s/pulls/%d/reviews" % (repo, n)], run, env)
-    if not isinstance(data, list):
+    items = branchrules.flatten_pages(gh_json(["api", "--paginate", "--slurp", "repos/%s/pulls/%d/reviews" % (repo, n)],
+                                              run, env))
+    if items is None:
         raise ParseFail("reviews")
-    items = []
-    for page in data:
-        items += page if isinstance(page, list) else [page]
     reviews = []
     for r in items:
         if not isinstance(r, dict):
@@ -484,15 +538,153 @@ def review_is_of_head(core, rf, arrived):
 
 # --- the whole read: mergeability by confirm-reads, the queue ---------------------------------------------------------
 
-def _core_with_queue(repo, n, run, env):
+def _core_with_queue(repo, n, run, env, mode="full"):
     """(core, queue_unknown). An older server that doesn't know the merge-queue item types fails the whole query: the
     read is retried without them and the queue part says unknown."""
     try:
-        return read_core(repo, n, run, env), False
+        return read_core(repo, n, run, env, mode=mode), False
+    except ChecksRefused:
+        raise
     except GhFail as exc:
         if "MERGE_QUEUE_EVENT" in ((exc.stdout or "") + exc.detail):
-            return read_core(repo, n, run, env, with_queue=False), True
+            return read_core(repo, n, run, env, with_queue=False, mode=mode), True
         raise
+
+
+# Per-process state of the fallback, keyed by the `run` seam (a watch loop passes one for its whole life, each test its
+# own) and never holding a failure: a refusal confirmed in this process, per repo; jobs of a completed run attempt (immutable);
+# a base branch's required checks (RULES_TTL); the Actions app's id.
+_CONFIRMED, _JOBS, _RULES, _APP = {}, {}, {}, {}
+
+
+def reset_caches():
+    for cache in (_CONFIRMED, _JOBS, _RULES, _APP):
+        cache.clear()
+
+
+def _core_or_lite(repo, n, run, env, rollup):
+    confirmed = (run, repo)
+    """(core, queue_unknown, refused). With `rollup`, the full read; a refusal is confirmed by one more full read the
+    first time in a process (a just-opened PR can refuse for a moment), and a confirmed one reads "lite" instead. Not
+    latched across processes, and a full read that succeeds clears it: a token that gains the permission reads full."""
+    if rollup:
+        try:
+            core, unknown = _core_with_queue(repo, n, run, env)
+            _CONFIRMED.pop(confirmed, None)
+            return core, unknown, False
+        except ChecksRefused:
+            if not _CONFIRMED.get(confirmed):
+                try:
+                    core, unknown = _core_with_queue(repo, n, run, env)
+                    return core, unknown, False
+                except ChecksRefused:
+                    _CONFIRMED[confirmed] = True
+    try:
+        core, unknown = _core_with_queue(repo, n, run, env, mode="lite")
+    except ChecksRefused:  # the rollup's state and count refused too: nothing can say what the read misses
+        core, unknown = _core_with_queue(repo, n, run, env, mode="bare")
+    return core, unknown, True
+
+
+def _runs_call(argv, run, env):
+    """A fallback `gh` call. A failure keeps its exception object (class, `needs_confirm`, `not_installed`, stdout) and
+    gains a `runs: ` prefix, so a GH-FAIL names the fallback read."""
+    try:
+        return gh_json(argv, run, env)
+    except (GhFail, ParseFail) as exc:
+        exc.detail = "runs: " + exc.detail
+        raise
+
+
+def _optional(argv, run, env):
+    """A read the fallback can do without (statuses, rules, the app id): None when the token is refused it for good (a
+    soft refusal is read once more first); any other failure propagates and is retried, so a 502 or a rate limit never
+    turns into "unknown"."""
+    try:
+        return _runs_call(argv, run, env)
+    except GhPermanentFail as exc:
+        if not exc.needs_confirm:
+            return None
+    try:
+        return _runs_call(argv, run, env)
+    except GhPermanentFail:
+        return None
+
+
+def _shape(fn, *args):
+    try:
+        return fn(*args)
+    except runsread.Malformed as exc:
+        raise ParseFail("runs: " + exc.detail)
+
+
+def _required(repo, base, run, env):
+    """`branchrules.required_checks` of the base branch, or None when the token may not read its rules or the branch."""
+    key = (run, repo, base)
+    hit = _RULES.get(key)
+    if hit is not None and time.monotonic() - hit[0] < RULES_TTL:
+        return hit[1]
+    ref = quote(base, safe="")
+    rules = _optional(["api", "--paginate", "--slurp", "repos/%s/rules/branches/%s" % (repo, ref)], run, env)
+    if rules is None:
+        return None
+    branch = _optional(["api", "repos/%s/branches/%s" % (repo, ref)], run, env)
+    if branch is None:
+        return None
+    flat = branchrules.flatten_pages(rules)
+    if flat is None or not isinstance(branch, dict):
+        raise ParseFail("runs: rules of %s" % base)
+    req = branchrules.required_checks(branch, flat)
+    _RULES[key] = (time.monotonic(), req)
+    return req
+
+
+def _actions_id(run, env):
+    if run in _APP:
+        return _APP[run]
+    body = _optional(["api", "apps/github-actions"], run, env)
+    if body is None:
+        return None
+    aid = body.get("id") if isinstance(body, dict) else None
+    if not isinstance(aid, int) or isinstance(aid, bool):
+        raise ParseFail("runs: apps/github-actions.id")
+    _APP[run] = aid
+    return aid
+
+
+def runs_checks(repo, head, base_ref, rollup_count, rollup_state, run, env=None):
+    """The checks of `head` read from Actions: `_checks` over its runs' latest jobs and its statuses, with the base
+    branch's required checks matched (`runsread.mark_required`), plus `src` "runs", `invisible` (the rollup's count less
+    what this read sees; "?" when the count is unknown), `unseen` and `missing` (required check names), and whether the
+    required set and the statuses could be read (`required_known`, `statuses_known`)."""
+    pages = _runs_call(["api", "--paginate", "--slurp", "repos/%s/actions/runs?head_sha=%s&per_page=100" % (repo, head)],
+                       run, env)
+    runs = _shape(runsread.read_runs, pages)
+    if len(runs) > MAX_RUNS:
+        raise ParseFail("runs: more than %d runs" % MAX_RUNS)
+    jobs_by_run = {}
+    for r in runs:
+        key = (run, repo, r["id"], r["run_attempt"])
+        if key not in _JOBS:
+            got = _runs_call(["api", "--paginate", "--slurp",
+                              "repos/%s/actions/runs/%s/jobs?filter=latest&per_page=100" % (repo, r["id"])], run, env)
+            _shape(runsread.job_total, {r["id"]: got})
+            if r["status"] != "completed":
+                jobs_by_run[r["id"]] = got
+                continue
+            _JOBS[key] = got
+        jobs_by_run[r["id"]] = _JOBS[key]
+    body = _optional(["api", "repos/%s/commits/%s/status?per_page=100" % (repo, head)], run, env)
+    statuses = [] if body is None else _shape(runsread.status_contexts, body)
+    required = _required(repo, base_ref, run, env)
+    pinned = required is not None and any(app is not None for _name, app in required["checks"])
+    actions_id = _actions_id(run, env) if pinned else None
+    contexts = _shape(runsread.run_contexts, pages, jobs_by_run) + statuses
+    seen = _shape(runsread.job_total, jobs_by_run) + len(statuses)
+    contexts, missing, unseen = runsread.mark_required(contexts, required, actions_id)
+    return dict(_checks(contexts), src="runs", invisible=runsread.invisible(rollup_count, seen), unseen=unseen,
+                missing=missing, required_known=bool(required and required["known"]), statuses_known=body is not None,
+                rollup_state=rollup_state)
 
 
 def _verdict(core):
@@ -527,27 +719,39 @@ def _trust_mergeable(core, reread, sleep, spacing, cap, prior_age):
 
 
 def read_pr(repo, n, run, sleep=time.sleep, env=None, reviewer=None, prior_mergeable_age=None, spacing=None, cap=None,
-            queue_wait=None):
-    """Every fact about the PR: the core read, the queue, trusted mergeability, when the head arrived, the review."""
+            queue_wait=None, checks_from="auto"):
+    """Every fact about the PR: the core read, the queue, trusted mergeability, when the head arrived, the review.
+    `checks_from` "runs" skips the rollup and reads the checks from Actions (a seat comparing both reads); "auto" reads
+    the rollup, and Actions only when the rollup is refused. Once refused, this read's re-reads skip the rollup."""
     spacing = REREAD_SPACING if spacing is None else spacing
     cap = REREAD_CAP if cap is None else cap
     queue_wait = QUEUE_WAIT if queue_wait is None else queue_wait
-    core, queue_unknown = _core_with_queue(repo, n, run, env)
+    refused = [checks_from == "runs"]
+
+    def core_read():
+        got, unknown, was = _core_or_lite(repo, n, run, env, not refused[0])
+        refused[0] = refused[0] or was
+        return got, unknown
+
+    core, queue_unknown = core_read()
     last = core["queue_last"]
     left = False
     if (core["state"] == "OPEN" and not queue_unknown and last and last["type"] == "removed"
             and core["queue_entry"] is None):
         sleep(queue_wait)
-        again, queue_unknown = _core_with_queue(repo, n, run, env)
+        again, queue_unknown = core_read()
         core, last = again, again["queue_last"]
         left = (core["state"] == "OPEN" and core["queue_entry"] is None and bool(last) and last["type"] == "removed")
     if core["state"] in ("MERGED", "CLOSED"):
         mergeable = "-"
     else:
         def reread():
-            return _core_with_queue(repo, n, run, env)[0]
+            return core_read()[0]
         core, mergeable = _trust_mergeable(core, reread, sleep, spacing, cap, prior_mergeable_age)
         last = core["queue_last"] if mergeable != "-" else last
+    if core["checks"] is None:
+        core = dict(core, checks=runs_checks(repo, core["head"], core["base_ref"], core["rollup_count"],
+                                             core["rollup_state"], run, env))
     arrived = head_arrived(repo, core, run, env)
     rf = review_facts(repo, n, core, run, env, reviewer)
     out = dict(core)
@@ -573,6 +777,65 @@ def same_head(a, b):
 
 def human_comments(facts, after):
     return [c for c in facts["comments"] if not c["bot"] and not c["slash"] and c["id"] > after]
+
+
+def _src(k):
+    """Where the checks were read: "rollup", or "runs" (Actions jobs and statuses). A checks dict built without the
+    fallback's keys is a rollup read."""
+    return k.get("src", "rollup")
+
+
+def _invisible(k):
+    return k.get("invisible", 0)
+
+
+def _vouch_needs(k):
+    """What a `src=runs` read cannot see, as `name=value` parts; empty when every context is visible (always empty in a
+    rollup read). A non-empty list is why a GREEN needs a voucher (`green_end`)."""
+    if _src(k) != "runs":
+        return []
+    needs = []
+    inv = _invisible(k)
+    if inv == "?" or inv > 0:
+        needs.append("unseen=%s" % inv)
+    if k.get("unseen"):
+        needs.append("required-unseen=%s" % _names(k["unseen"]))
+    if not k.get("required_known", True):
+        needs.append("required=unknown")
+    if not k.get("statuses_known", True):
+        needs.append("statuses=unknown")
+    return needs
+
+
+def _runs_gap(k):
+    needs = _vouch_needs(k)
+    return "src=runs: " + ", ".join(needs) if needs else "src=runs"
+
+
+_UNSEEN_WHY = {"?": "the rollup's context count is refused too: what this read misses is unknown"}
+
+
+def _runs_flags(k):
+    """The `src=runs` flags. Each first token is distinct and at most 60 characters, so `orch-check-in`'s key (a flag's
+    first token, its text cut to 60) tells them apart and changes when what is unseen changes."""
+    if _src(k) != "runs":
+        return []
+    out = ["src=runs check runs not read; read from Actions jobs and statuses"]
+    inv = _invisible(k)
+    if inv != 0:
+        why = _UNSEEN_WHY.get(inv) or ("a job appeared between the reads: not settled" if inv < 0
+                                       else "check contexts that are not Actions jobs or statuses")
+        out.append("src=runs/unseen=%s %s" % (inv, why))
+    if k.get("unseen"):
+        token = "src=runs/required-unseen=" + ",".join(clean(x) for x in k["unseen"])
+        if len(token) > 60:  # two lists that share the first 60 characters still give two tokens
+            token = token[:51] + "~" + hashlib.sha1(token.encode("utf-8")).hexdigest()[:8]
+        out.append(token + " required checks this read cannot see")
+    if not k.get("required_known", True):
+        out.append("src=runs/required=unknown the base branch's required checks could not be read")
+    if not k.get("statuses_known", True):
+        out.append("src=runs/statuses=unknown the head's commit statuses could not be read")
+    return out
 
 
 def evaluate(facts, want_head, baseline, now=None):
@@ -634,7 +897,8 @@ def evaluate(facts, want_head, baseline, now=None):
         since_parts.append(detail)
     trig.sort(key=lambda t: TRIGGER_ORDER.index(t[0]))
     if k["kind"] == "none":
-        flags.append("checks=none")
+        flags.append("checks=none" + (" (%s)" % _runs_gap(k) if _src(k) == "runs" else ""))
+    flags += _runs_flags(k)
     if facts["head_arrived"] is None:
         flags.append("head-arrived=unknown")
     if facts["mergeable_read"] == "unknown":
@@ -663,7 +927,8 @@ def render(repo, n, facts, ev, want_head, view):
     queue = (q["entry"] or ("left" if q["left"] else "unknown" if q["unknown"] else "none"))
     fields = [("head", facts["head"][:7]), ("state", facts["state"]), ("merged", _t(facts["merged_at"])),
               ("mergeable", facts["mergeable_read"]), ("mss", facts["merge_state"]),
-              ("base", (facts["base_tip"] or "gone")[:7]), ("checks", k["kind"]), ("total", k["total"]),
+              ("base", (facts["base_tip"] or "gone")[:7]), ("checks", k["kind"]), ("src", _src(k)),
+              ("unseen", _invisible(k)), ("total", k["total"]),
               ("passing", k["passing"]), ("pending", k["pending"]), ("failing", k["failing"]), ("red", red_text),
               ("all-total", k["all_total"]), ("all-pending", k["all_pending"]), ("all-failing", k["all_failing"]),
               ("unresolved", facts["unresolved"]), ("queue", queue)]
@@ -751,8 +1016,19 @@ def any_start_note(mode, facts):
     return None
 
 
+_SETTLE_KEYS = ("seen_key", "seen_since", "blocked_since", "vouch_since", "clean_since", "unvouched_since")
+
+
 def new_wait_state():
-    return {"seen_key": None, "seen_since": None, "blocked_since": None, "zero_since": None, "absent": 0}
+    """The CI wait's carried state: the settled context set and since when, the BLOCKED hold, the zero-checks clock,
+    reads without the wanted head, and in `src=runs` the voucher's hold (`vouch_since` for the rollup's state,
+    `clean_since` for mss) and how long no voucher held (`unvouched_since`)."""
+    return dict({key: None for key in _SETTLE_KEYS}, zero_since=None, absent=0)
+
+
+def _unsettle(st):
+    for key in _SETTLE_KEYS:
+        st[key] = None
 
 
 def _names(names, cap=RED_CAP):
@@ -783,21 +1059,27 @@ def green_end(facts, ev, want_head, st, now, cfg):
         if not catching_up:
             return ends[0]
         st["absent"] += 1  # the checks belong to another head
-        st["seen_key"] = st["seen_since"] = st["blocked_since"] = None
+        _unsettle(st)
         return None
     st["absent"] = 0
     if k["kind"] == "none":
-        st["seen_key"] = st["seen_since"] = st["blocked_since"] = None  # a context set that vanished is not settled
+        held = st["unvouched_since"]
+        _unsettle(st)  # a context set that vanished is not settled
+        if _counted_unseen(k):  # the rollup counts contexts this read cannot see: not "none ran"
+            st["zero_since"] = None
+            return _unseen_only_end(facts, k, st, now, cfg, held)
         st["zero_since"] = now if st["zero_since"] is None else st["zero_since"]
         if now - st["zero_since"] >= cfg["no_checks_wait"]:
-            return ("NO-CHECKS", "no check context on %s for %s" % (want_head[:7], age_text(now - st["zero_since"])))
+            gap = " (%s)" % _runs_gap(k) if _src(k) == "runs" else ""
+            return ("NO-CHECKS", "no check context on %s for %s%s" % (want_head[:7], age_text(now - st["zero_since"]), gap))
         return None
     st["zero_since"] = None
     if k["all_pending"] > 0:
-        st["seen_key"] = st["seen_since"] = st["blocked_since"] = None
+        _unsettle(st)
         return None
     if st["seen_key"] != k["all_names"]:
-        st["seen_key"], st["seen_since"], st["blocked_since"] = k["all_names"], now, None
+        _unsettle(st)
+        st["seen_key"], st["seen_since"] = k["all_names"], now
         return None
     if now - st["seen_since"] < cfg["settle"]:
         return None
@@ -807,18 +1089,90 @@ def green_end(facts, ev, want_head, st, now, cfg):
         return None
     blocked = (facts["merge_state"] == "BLOCKED" and facts["unresolved"] == 0
                and facts["review_decision"] not in ("REVIEW_REQUIRED", "CHANGES_REQUESTED"))
+    runs = _src(k) == "runs"
+    if runs:
+        inv = _invisible(k)
+        if inv != "?" and inv < 0:  # a job appeared between the reads: this read is not settled
+            return None
+        needs = _vouch_needs(k)
+        if needs:
+            return _vouched_end(facts, k, st, now, cfg, needs, blocked)
     if not blocked:
         st["blocked_since"] = None
     else:
         st["blocked_since"] = now if st["blocked_since"] is None else st["blocked_since"]
         if now - st["blocked_since"] < cfg["blocked_hold"]:
             return None
-    detail = ("checks=%s all-total=%d all-passing=%d mss=%s mergeable=%s names=%s"
-              % (k["kind"], k["all_total"], k["all_passing"], facts["merge_state"], facts["mergeable_read"],
-                 _names([n for n, _ in k["all_names"]])))
+    detail = _green_detail(facts, k)
     if blocked:
         detail += " (BLOCKED with no red check, no unresolved thread: a required check may not have reported)"
-    return ("GREEN", detail)
+    return ("GREEN", ("src=runs " if runs else "") + detail)
+
+
+def _green_detail(facts, k):
+    return ("checks=%s all-total=%d all-passing=%d mss=%s mergeable=%s names=%s"
+            % (k["kind"], k["all_total"], k["all_passing"], facts["merge_state"], facts["mergeable_read"],
+               _names([n for n, _ in k["all_names"]])))
+
+
+def _voucher(facts, k, blocked):
+    """(name, holds now) of what can stand for the contexts a `src=runs` read cannot see. The rollup's own `state`
+    covers every context, the invisible ones included, so it is the voucher whenever it reads; a BLOCKED that no review
+    or thread explains (a required check may not have reported) stops it. Only when the rollup is unreadable does
+    `mergeStateStatus` vouch: CLEAN or HAS_HOOKS with trusted mergeability. UNSTABLE never does."""
+    if k.get("rollup_state") is not None:
+        return "rollup", k["rollup_state"] == "SUCCESS" and not blocked
+    return "mss", facts["merge_state"] in ("CLEAN", "HAS_HOOKS") and facts["mergeable_read"] == "MERGEABLE"
+
+
+def _unvouched_reason(facts, k):
+    if k.get("rollup_state") is not None:
+        voucher = "rollup state=%s mss=%s" % (k["rollup_state"], facts["merge_state"])
+    else:
+        voucher = "mss=%s mergeable=%s" % (facts["merge_state"], facts["mergeable_read"])
+    return "%s; %s" % (" ".join(_vouch_needs(k)), voucher)
+
+
+_PENDING_ROLLUP = ("PENDING", "EXPECTED")
+
+
+def _counted_unseen(k):
+    inv = _invisible(k)
+    return _src(k) == "runs" and inv != "?" and inv > 0
+
+
+def _unseen_only_end(facts, k, st, now, cfg, held):
+    """The end of a `src=runs` wait that sees no Actions job or status while the rollup counts contexts (all CI is
+    another app's): never NO-CHECKS and never GREEN (nothing visible to settle on). While the rollup reads pending it
+    waits; otherwise, after `no_checks_wait`, TIMEOUT naming what is unseen and the rollup's state."""
+    if k.get("rollup_state") in _PENDING_ROLLUP:
+        return None
+    st["unvouched_since"] = now if held is None else held
+    if now - st["unvouched_since"] >= cfg["no_checks_wait"]:
+        return ("TIMEOUT", "src=runs unvouched: %s; no Actions job or status" % _unvouched_reason(facts, k))
+    return None
+
+
+def _vouched_end(facts, k, st, now, cfg, needs, blocked):
+    """The end of a settled, passing `src=runs` wait that cannot see every context (`needs`): GREEN once a voucher has
+    held for `settle`; TIMEOUT once none has held for `blocked_hold`, naming what is unseen and why nothing vouched (an
+    answer in minutes, not at the deadline); else None. The BLOCKED hold never ends GREEN here."""
+    if k.get("rollup_state") in _PENDING_ROLLUP:  # an unseen check is still running: wait for it as for any pending
+        st["vouch_since"] = st["unvouched_since"] = None
+        return None
+    name, holds = _voucher(facts, k, blocked)
+    since = "vouch_since" if name == "rollup" else "clean_since"
+    if holds:
+        st["unvouched_since"] = None
+        st[since] = now if st[since] is None else st[since]
+        if now - st[since] >= cfg["settle"]:
+            return ("GREEN", "src=runs vouched-by=%s %s" % (name, _green_detail(facts, k)))
+        return None
+    st[since] = None
+    st["unvouched_since"] = now if st["unvouched_since"] is None else st["unvouched_since"]
+    if now - st["unvouched_since"] >= cfg["blocked_hold"]:
+        return ("TIMEOUT", "src=runs unvouched: " + _unvouched_reason(facts, k))
+    return None
 
 
 def watch_end(mode, facts, ev, want_head, st, now, cfg):
@@ -840,12 +1194,27 @@ def timeout_detail(mode, facts, st, want_head, reads, min_checks=1):
     if mode != "green":
         return "no trigger in %d reads" % reads
     k = facts["checks"]
+    detail = _green_timeout(facts, k, st, want_head, reads, min_checks)
+    return "src=runs " + detail if _src(k) == "runs" else detail
+
+
+def _green_timeout(facts, k, st, want_head, reads, min_checks):
     if not _wanted_listed(facts, want_head) and not same_head(facts["head"], want_head):
         return "waiting for head %s (the PR lists %s)" % (want_head[:7], facts["head"][:7])
+    if (k["all_pending"] == 0 and _vouch_needs(k) and k.get("rollup_state") in _PENDING_ROLLUP
+            and (k["kind"] != "none" or _counted_unseen(k))):
+        return "pending unseen: " + _unvouched_reason(facts, k)
+    if k["kind"] == "none" and _counted_unseen(k) and st.get("unvouched_since") is not None:
+        return "unvouched: %s; no Actions job or status" % _unvouched_reason(facts, k)
     if k["kind"] == "none":
         return "no check context yet (%d reads)" % reads
     if k["all_pending"] > 0:
-        return "pending: %s" % _names(k["all_pend"])
+        missing = k.get("missing") or []
+        others = [x for x in k["all_pend"] if x not in missing]
+        parts = (["missing: %s" % _names(missing)] if missing else []) + (["pending: %s" % _names(others)] if others else [])
+        return "; ".join(parts)
+    if st.get("unvouched_since") is not None:
+        return "unvouched: " + _unvouched_reason(facts, k)
     if st.get("blocked_since") is not None:
         return "mss=BLOCKED held (no red check, no unresolved thread)"
     if k["all_total"] < min_checks:

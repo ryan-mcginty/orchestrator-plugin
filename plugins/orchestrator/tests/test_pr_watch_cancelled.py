@@ -71,7 +71,7 @@ class SupersededWatchTests(WatchCase):
         rc, out, err = self.watch("--max-minutes", "0")
         self.assertEqual(rc, 20, out + err)
         self.assertFalse([l for l in out.splitlines() if l.startswith("TRIGGER CHECK")])
-        self.assertIn("checks=required total=6 passing=6 pending=0 failing=0 red=- all-total=9 all-pending=0 all-failing=0",
+        self.assertIn("checks=required src=rollup unseen=0 total=6 passing=6 pending=0 failing=0 red=- all-total=9 all-pending=0 all-failing=0",
                       out)
 
 
