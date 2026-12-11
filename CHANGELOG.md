@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.2.0 (2026-12-11)
+
+### Features
+
+- read CI from workflow runs when a token cannot read check runs ([02c04a7](https://github.com/ryan-mcginty/orchestrator-plugin/commit/02c04a7ee1e4d1ab3997224a6b69f23183846a1b))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.1.2...v3.2.0
+
 ## 3.1.2 (2026-12-11)
 
 ### Fixes
