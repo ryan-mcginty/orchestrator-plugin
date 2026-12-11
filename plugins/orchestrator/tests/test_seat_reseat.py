@@ -1092,6 +1092,78 @@ class ScreensTests(unittest.TestCase):
         self.assertIsNone(screens.done_tail(lines, top)[1])
         self.assertIsNone(screens.done_line_reason(lines, [self.PATH], top))
 
+    NB = "\u00a0"
+    COMPACTED = ('∷ Compacted while idle, before the prompt cache expired · turn off with "idleCompaction": false in '
+                 'settings.json')
+
+    def compaction(self, *bullets, closing=True):
+        return "\n".join(list(bullets) + ([""] + [self.COMPACTED] if closing else []))
+
+    def test_idle_compaction_block_is_accepted(self):
+        """The shapes of an idle-compacted seat: a non-breaking or a plain space after `⎿`, wrapped paths, the skills
+        line, with and without the update notice after it (the fixture holds the notice)."""
+        lines = self.lines("finished-idle-compaction.txt")
+        self.assertTrue(any(self.NB in l for l in lines), "control: the fixture holds a non-breaking space")
+        top = self.top(lines)
+        self.assertIsNone(screens.done_tail(lines, top, recap=True)[1])
+        self.assertIsNone(screens.done_line_reason(lines, [self.PATH], top, recap=True))
+        for block in (
+                self.compaction("  ⎿ " + self.NB + "Referenced file docs/notes.md"),
+                self.compaction("  ⎿  Referenced file docs/notes.md", "  ⎿  Skills restored (a:b)"),
+                self.compaction("  ⎿ " + self.NB + "Referenced file /a/very/long/path/that/wraps/onto/",
+                                "     the/next/line.md", "  ⎿ " + self.NB + "Referenced file docs/two.md")):
+            lines = self.with_line(block)
+            top = self.top(lines)
+            self.assertIsNone(screens.done_tail(lines, top)[1], block)
+            self.assertIsNone(screens.done_line_reason(lines, [self.PATH], top), block)
+
+    def test_idle_compaction_with_the_path_wrapped_whole_below_the_done_line(self):
+        """The continuation is listed as a referenced file, its path alone on a wrap line: the anchor is the line above
+        the done line, so the screen still reads as the turn that named it (`done_line_reason` and `classify`)."""
+        lines = self.with_line(self.compaction("  ⎿ " + self.NB + "Referenced file", "     " + self.PATH))
+        top = self.top(lines)
+        self.assertIsNone(screens.done_line_reason(lines, [self.PATH], top))
+        text = "\n".join(lines)
+        self.assertEqual(screens.classify(text, self.PATH, None)[2], "no hand-over time on the address")
+
+    def test_idle_compaction_after_a_recap_and_with_a_long_skills_line(self):
+        recap = "※ recap: Finished the slice; the report is on disk."
+        skills = ["  ⎿  Skills restored (a:b, c:d,"] + ["     e:f, g:h, i:j,"] * 12 + ["     k:l)"]
+        for lead in (recap + "\n\n", recap + "\n"):
+            lines = self.with_line(lead + self.compaction("  ⎿  Referenced file docs/a.md", *skills))
+            top = self.top(lines)
+            self.assertIsNone(screens.done_line_reason(lines, [self.PATH], top, recap=True), lead)
+            self.assertFalse(screens.is_running_wide(lines))
+
+    def test_idle_compaction_bullet_with_an_ellipsis_is_not_a_spinner(self):
+        lines = self.with_line(self.compaction("  ⎿  Referenced file /a/b/…/c.md", "  ⎿  Skills restored (a:b, …)"))
+        self.assertTrue(screens.SPINNER_WIDE.match("  ⎿  Skills restored (a:b, …)"), "control: spinner-shaped")
+        self.assertFalse(screens.is_running_wide(lines))
+
+    def test_idle_compaction_near_misses_refuse(self):
+        bullet = "  ⎿ " + self.NB + "Referenced file docs/notes.md"
+        for what, tail in (
+                ("a bullet alone", bullet),
+                ("a stray other bullet", "  ⎿ " + self.NB + "Something else"),
+                ("bullets then an unrecognised line", self.compaction(bullet) + "\nsome typed text"),
+                ("bullets not closed by the compaction line", self.compaction(bullet, closing=False)),
+                ("bullets, then an unrecognised line before the closing line",
+                 bullet + "\nplain text\n\n" + self.COMPACTED),
+                ("the closing line alone", self.COMPACTED),
+                ("a skills line without a file bullet", self.compaction("  ⎿  Skills restored (a:b)")),
+                ("a skills line before a file bullet", self.compaction("  ⎿  Skills restored (a:b)", bullet)),
+                ("typed text indented four columns", self.compaction(bullet, "    please start the next slice")),
+                ("a wrap line that is an agent bullet", self.compaction(bullet, "     ⏺ text")),
+                ("a wrap line that is a message echo", self.compaction(bullet, "     › Message from @x: go")),
+                ("seven wrap lines", self.compaction(bullet, *["     more"] * 7)),
+                ("a notice line under a bullet", self.compaction(bullet, "     ✔ Update installed · /restart to apply")),
+                ("bullets closed by another notice", bullet + "\n\n∷ some other notice"),
+                ("a bullet at the left margin", self.compaction("⎿ Referenced file docs/notes.md"))):
+            lines = self.with_line(tail)
+            d, why = screens.done_tail(lines, self.top(lines))
+            self.assertIsNone(d, what)
+            self.assertIn("unrecognised line", why, what)
+
     def test_after_done_still_refuses_an_unknown_line(self):
         for line in ("› Messages pending", "› Message", "∷ some other notice", "⏺ drawn after the turn",
                      "› Message from", "plain text"):

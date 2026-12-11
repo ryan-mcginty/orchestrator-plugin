@@ -933,6 +933,10 @@ class OwnCase(unittest.TestCase):
         """Capture 1's shape: `✻ ... done`, then the update notice alone, then the rule."""
         self.assert_class(self.screen("finished-update-notice.txt"), "finished")
 
+    def test_idle_compaction_block_after_done_line_is_finished(self):
+        """A seat Claude Code compacted while idle: the same recogniser serves the predecessor read."""
+        self.assert_class(self.screen("finished-idle-compaction.txt"), "finished")
+
     def test_capture_1_values_with_since_in_the_same_minute(self):
         """Capture 1's times: done 10:03 PM (1m 44s), address since 08:03:46Z = 22:03:46 local. A done time
         truncated to the minute reads 46 s BEFORE since unless the comparison is by whole minutes."""

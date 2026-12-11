@@ -134,7 +134,7 @@ needs no `paradev-adapter` text for it:
    `by: screen` path is off (a hand-written hand-over or a model-change re-seat has no `prev_terminal`, so the
    predecessor is not a candidate unless a roster row names it, and its tab stays open). A `finished` close has three independent paths, and its `by:` line says which. By
    `screen`: the predecessor's last turn began before your online stamp and ended within five minutes after it, while
-   the stamp is under 12 hours old, with the continuation path on its screen (a feedback survey line pair after the
+   the stamp is under 12 hours old, with the continuation path on its screen (a feedback survey line pair, or an idle-compaction block, after the
    `✻` line is accepted). By `hand-over`: the address's `prev_terminal` names the predecessor (the Me line alone does
    not), the address is `online` for your session id (`$CLAUDE_CODE_SESSION_ID`, or `--session`) and its `handover_since` (the
    time your token went online over the reseating) is under an hour ago,
