@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.dirname(HERE)
@@ -757,10 +758,25 @@ class BootOtherFolderTests(BootHelpers):
                              "--session", "s1"])
         self.assertEqual(self.warns(proc), [])
 
-    def test_two_names_for_one_folder_warn_once(self):
+    def test_two_names_for_one_folder_warn_once_under_the_real_name(self):
+        path = self.other("zother")
+        os.symlink(path, os.path.join(self.tmp, "orch-records", "alias"))  # sorts before the real name
+        warn = self.warns(self.boot("--session", "s1"))
+        self.assertEqual(len(warn), 1, warn)
+        self.assertIn(": zother (state=", warn[0])
+
+    def test_a_missing_since_in_the_other_folder_means_no_folder_drives(self):
         path = self.other()
-        os.symlink(path, os.path.join(self.tmp, "orch-records", "alias"))
-        self.assertEqual(len(self.warns(self.boot("--session", "s1"))), 1)
+        addr = os.path.join(path, "ORCHESTRATOR")
+        with open(addr) as fh:
+            kept = [l for l in fh.read().splitlines(True) if not l.startswith("since:")]
+        with open(addr, "w") as fh:
+            fh.writelines(kept)
+        proc = self.boot("--session", "s1")
+        self.assertEqual(len(self.warns(proc)), 1, proc.stdout)
+        self.assertIn("a missing since", self.warns(proc)[0])
+        from orchlib import questioncount
+        self.assertIsNone(questioncount.here_records(self.env, "s1"))  # the warning's claim, at the footer's source
 
     @unittest.skipIf(os.geteuid() == 0, "mode 000 does not stop root")
     def test_other_folder_whose_questions_cannot_be_listed_is_skipped(self):
@@ -779,7 +795,9 @@ class BootOtherFolderTests(BootHelpers):
 
         def boom(*a, **k):
             raise RuntimeError("x")
-        mod.bootrows.other_folder_lines = boom
+        patch = mock.patch.object(mod.bootrows, "other_folder_lines", boom)
+        patch.start()
+        self.addCleanup(patch.stop)
         old = dict(os.environ)
         os.environ.update(self.env)
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))

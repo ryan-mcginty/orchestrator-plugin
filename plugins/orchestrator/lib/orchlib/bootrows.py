@@ -45,7 +45,7 @@ def stale_name_line(before, name, ref, session):
 
 OTHER_FOLDER = ("WARNING another records folder names this session: %s (state=%s, %d open question(s)): at most one "
                 "folder drives the ? mark, the footer's here-part and the form (the one whose address was set last; "
-                "a tie drives none); tell your partner, and run one session per records folder or close the effort "
+                "a tie, or a missing since, drives none); tell your partner, and run one session per records folder or close the effort "
                 "that is over")
 
 
@@ -63,7 +63,8 @@ def other_folder_lines(records, session, env):
     folder naming the same session is silently ignored. Every readable folder naming the session matches, whatever
     its state, as in `_pick_here`; a closed address keeps no session id, so it never does. `records` itself (by
     identity, so a re-boot after `/clear` or `--resume` never warns) is skipped. Empty with no session or no records
-    root."""
+    root. An unreadable folder (address or `questions/open`) is skipped on purpose, as `_pick_here`'s callers skip
+    it: it never drives a mark either."""
     if not isinstance(session, str) or not session:
         return []
     root = questioncount.records_root(env)
@@ -71,7 +72,8 @@ def other_folder_lines(records, session, env):
         return []
     lines = []
     seen = []
-    for domain in questioncount.scan(root):
+    # a symlink alias sorts after the real folder, so the warning names the folder a partner can close
+    for domain in sorted(questioncount.scan(root), key=lambda d: (os.path.islink(d.path), d.name)):
         if domain.unreadable or domain.session != session or _same_folder(domain.path, records):
             continue
         if any(_same_folder(domain.path, other) for other in seen):  # two names for one folder: say it once
