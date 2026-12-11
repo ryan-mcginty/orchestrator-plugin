@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.6.0 (2026-12-11)
+
+### Features
+
+- name the file a question rests on by absolute path in the question text ([3076adf](https://github.com/ryan-mcginty/orchestrator-plugin/commit/3076adf0f20b15738c219710ff48674912383a7b))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.5.0...v3.6.0
+
 ## 3.5.0 (2026-12-11)
 
 ### Features
