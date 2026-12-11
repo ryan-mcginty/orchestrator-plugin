@@ -23,7 +23,7 @@ independent paths, and a `by:` line under the class line says which:
                  `handover_since` was written before the field and gets the strict path only); the terminal is listed and not exited; the screen is not running (the
                  wide spinner test) and ends at the input box (`screens.idle_tail`), and two reads `--read-gap`
                  seconds apart (default 3) show identical text above the last rule. Everything above the input box
-                 is ignored apart from a spinner-shaped line in the last 15 lines (read as running, so nothing closes), so a harness
+                 is ignored apart from a spinner-shaped line above the input box in the last 15 lines (read as running, so nothing closes), so a harness
                  line nobody has seen before cannot keep the old tab open. The
                  address names the session and the last `reseating` named the terminal; the address file proves no
                  more than that (`orch-inbox address set` clears `prev_terminal` on a boot over a non-reseating

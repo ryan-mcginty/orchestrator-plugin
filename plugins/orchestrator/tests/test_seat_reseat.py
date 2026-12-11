@@ -1030,8 +1030,22 @@ class ScreensTests(unittest.TestCase):
     def test_wide_test_reaches_no_further_above_the_box_than_the_last_15_lines(self):
         pad = ["plain"] * 20
         box = self.lines("finished.txt")
-        far = pad + box[:0] + ["✻ Crunching…"] + ["plain"] * 3 + box
+        far = pad + ["✻ Crunching…"] + ["plain"] * 3 + box
         self.assertFalse(screens.is_running_wide(far))
+
+    def test_stray_rule_with_a_spinner_below_it_and_no_box_reads_running(self):
+        """The last rule is not the input box's: nothing confirms a box, so the whole tail counts."""
+        lines = ["output", "─" * 40, "✻ Crunching…"]
+        self.assertFalse(screens.is_running(lines), "control: only the wide test catches a timerless spinner")
+        self.assertTrue(screens.is_running_wide(lines))
+
+    def test_wrapped_draft_in_the_box_is_not_a_spinner(self):
+        """A multi-row draft: the cut still lands on the box's top rule, so the `❯` row is not read."""
+        lines = self.lines("finished.txt")
+        r = screens.last_rule(lines)
+        lines[r - 1:r] = ["❯ please check the foo…", "  and then the bar"]
+        self.assertTrue(screens.SPINNER_WIDE.match(lines[r - 1]), "control: the draft row has the spinner shape")
+        self.assertFalse(screens.is_running_wide(lines))
 
     def with_echo_above(self, name="finished.txt"):
         """The fixture with the echo drawn above the turn that answered it (the shape of `finished-recap-wrapped-real.txt`)."""

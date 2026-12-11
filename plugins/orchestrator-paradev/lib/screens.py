@@ -60,8 +60,9 @@ that lost the rules) is `degraded_box`, which the hand-over path accepts only wi
 needs --continuation. Whether the screen is idle is then proven by reading it twice.
 
 `running` is checked first: `esc to interrupt` in the footer (the lines after the last rule line, or the last 3
-lines when there is no rule), or a spinner line (`<glyph> <word>… (<time>`) among the last 15 lines. `is_running_wide` adds any spinner-shaped line
-above the input box in those 15 lines (`above_box`): the footer's status rows are not read as a spinner.
+lines when there is no rule), or a spinner line (`<glyph> <word>… (<time>`) among the last 15 lines. `is_running_wide`
+adds any spinner-shaped line above the input box in those 15 lines (`above_box`): the footer's status rows are not
+read as a spinner.
 """
 import os
 import re
@@ -154,6 +155,8 @@ FOOTER_SELECTION = re.compile(r"esc to cancel|enter to select|to navigate", re.I
 # capture of a dialog with a long footer (`prompt-permission-real.txt`). A line naming a shell, a task, a monitor or a
 # selection fails whatever the count.
 FOOTER_MAX = 8
+# The most rows between the input box's two rules that `above_box` looks across for the top rule (a wrapped draft).
+BOX_ROWS_MAX = 10
 RULES_MISSING = "input box rules missing from the read: the buffer may be stale; focus the pane and run again"
 NO_BOX = "no input box (two rules around a `❯` row) at the end of the screen"
 PROMPT_NUMBERED = re.compile(r"^❯\s*\d+\.")
@@ -198,17 +201,21 @@ def is_running(lines):
 
 def above_box(lines):
     """The lines a turn's spinner can be drawn on: the last 15 lines, cut at the input box's top rule. The status
-    line's rows (a PR row with a title cut by `…`) sit under the box and are not a turn's. With a rule line the cut is
-    the box's top rule (two lines above the last rule when a `❯` row sits between them), else the last rule. A screen
-    with no rule that ends in a bare `❯` row (`rules_missing`) is cut at that row. With neither, nothing says where
-    the box is, so the whole tail counts. A footer row that looks like a spinner is judged by `footer_reason` alone."""
+    line's rows (a PR row with a title cut by `…`) sit under the box and are not a turn's. The cut is made only when
+    the box shape is seen: the last rule, an earlier rule within BOX_ROWS_MAX lines of it, and a `❯` row directly under
+    that earlier rule (a draft may wrap over several rows). A screen with no rule that ends in a bare `❯` row
+    (`rules_missing`) is cut at that row. Anything else (a stray rule in output, no box drawn) keeps the whole tail, so
+    doubt never reads idle. A footer row that looks like a spinner is judged by `footer_reason` alone."""
     rule = last_rule(lines)
+    end = len(lines)
     if rule is not None:
-        end = rule - 2 if rule >= 2 and is_rule(lines[rule - 2]) and lines[rule - 1].startswith("❯") else rule
+        for i in range(rule - 1, max(-1, rule - 1 - BOX_ROWS_MAX), -1):
+            if is_rule(lines[i]):
+                if lines[i + 1].startswith("❯"):
+                    end = i
+                break
     elif rules_missing(lines):
         end = max(i for i, line in enumerate(lines) if line.startswith("❯"))
-    else:
-        end = len(lines)
     return lines[max(0, len(lines) - 15):max(0, end)]
 
 
