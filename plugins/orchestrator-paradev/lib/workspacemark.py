@@ -140,7 +140,7 @@ def retry_lock_path(script_path, env, records, session, workspace=None):
     key = "%s\0%s" % (os.path.realpath(records), session)
     if workspace:
         key += "\0" + workspace
-    digest = hashlib.sha1(key.encode("utf-8")).hexdigest()
+    digest = _digest(key)
     return os.path.join(data_dir(script_path, env), "mark-retry", digest + ".lock")
 
 
@@ -321,7 +321,7 @@ def report_once(folder_root, session, channel, reason, now=None):
     privatefs.make_dirs(folder)
     now = time.time() if now is None else now
     prune_older(folder, REPORTED_KEEP_SECONDS, now)
-    key = hashlib.sha1(("%s\0%s\0%s" % (session, channel, reason)).encode("utf-8")).hexdigest()
+    key = _digest("%s\0%s\0%s" % (session, channel, reason))
     try:
         os.close(privatefs.open_new(os.path.join(folder, key)))
     except FileExistsError:
@@ -366,7 +366,7 @@ NOT_HOLDER = object()
 def run_holder(raw, data, core, hook_script, env):
     """The holder's path: the object to print, None, or NOT_HOLDER when this session is not the online holder. Marks
     every time (the mark is idempotent and bounded), then, at a turn end only, reconciles the seat rows from the same
-    listing, so the question tool's hooks cost what they did before; a transient failure starts the retrier, and a
+    listing, so the question tool's hooks add only a bounded listing-and-rename pass at a turn end; a transient failure starts the retrier, and a
     failure that needs a fix is said once per session, reason and channel."""
     session, event = data.get("session_id"), data.get("hook_event_name")
     started_at = monotonic()
@@ -414,7 +414,7 @@ SEAT_CACHE_KEEP_SECONDS = 14 * 86400
 SEAT_STATES = ("waiting", "idle")
 # All the seat renames of one turn end share at most RECONCILE_BUDGET seconds, and only what is left of
 # HOLDER_DEADLINE after hook-sync (up to 10 s), the listing and the holder's own rename (up to HOOK_TIMEOUT each): the
-# holder path's worst case before this change, inside the hook's 30 s timeout. Rows left over wait for the next one.
+# holder path's worst case, which stays inside the hook's 30 s timeout. Rows left over wait for the next one.
 RECONCILE_BUDGET = HOOK_TIMEOUT
 HOLDER_DEADLINE = 10 + 2 * HOOK_TIMEOUT
 NOT_SEAT = "not-seat"
@@ -528,9 +528,9 @@ def seat_cache_path(hook_script, env, workspace, session):
 def drop_row_caches(hook_script, env, workspace):
     """Forget every session's cached state for `workspace`'s row, after the orchestrator's reconcile renamed it: its
     snapshot may have raced a seat's own rename, and a seat whose cache matches its state would never look again."""
-    folder = os.path.join(data_dir(hook_script, env), SEAT_CACHE)
     prefix = _digest(workspace) + "-"
-    try:
+    try:  # an unsafe data dir raises too: this runs in a `finally` and must not replace the holder's own result
+        folder = os.path.join(data_dir(hook_script, env), SEAT_CACHE)
         names = os.listdir(folder)
     except OSError:
         return

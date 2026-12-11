@@ -1030,6 +1030,16 @@ class SeatPathTests(SeatCase):
         self.assertEqual(self.updates(), [])
         self.assertFalse(os.path.exists(cache))
 
+    def test_dropping_row_caches_never_raises_on_an_unsafe_data_dir(self):
+        # It runs in a `finally`: an OSError there would replace the holder's own Stop and lose its report.
+        env = self.hook_env(SUPERSET_WORKSPACE_ID="ws2")
+        cache = workspacemark.seat_cache_path(HOOK, env, "ws2", SEAT_SESSION)
+        workspacemark.write_cache(cache, "idle")
+        workspacemark.drop_row_caches(HOOK, env, "ws2")  # control: the same call drops a cache it can reach
+        self.assertFalse(os.path.exists(cache))
+        with mock.patch.object(workspacemark, "data_dir", side_effect=OSError("unsafe")):
+            self.assertIsNone(workspacemark.drop_row_caches(HOOK, env, "ws2"))
+
     def test_both_hook_orders_on_one_prompt_end_idle_and_unmarked(self):
         for core_first in (True, False):
             self.seat_hook(self.seat_form("PreToolUse"))
