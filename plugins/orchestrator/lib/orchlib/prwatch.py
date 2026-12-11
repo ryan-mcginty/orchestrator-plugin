@@ -777,6 +777,63 @@ def human_comments(facts, after):
     return [c for c in facts["comments"] if not c["bot"] and not c["slash"] and c["id"] > after]
 
 
+def _src(k):
+    """Where the checks were read: "rollup", or "runs" (Actions jobs and statuses). A checks dict built without the
+    fallback's keys is a rollup read."""
+    return k.get("src", "rollup")
+
+
+def _invisible(k):
+    return k.get("invisible", 0)
+
+
+def _vouch_needs(k):
+    """What a `src=runs` read cannot see, as `name=value` parts; empty when every context is visible (always empty in a
+    rollup read). A non-empty list is why a GREEN needs a voucher (`green_end`)."""
+    if _src(k) != "runs":
+        return []
+    needs = []
+    inv = _invisible(k)
+    if inv == "?" or inv > 0:
+        needs.append("unseen=%s" % inv)
+    if k.get("unseen"):
+        needs.append("required-unseen=%s" % _names(k["unseen"]))
+    if not k.get("required_known", True):
+        needs.append("required=unknown")
+    if not k.get("statuses_known", True):
+        needs.append("statuses=unknown")
+    return needs
+
+
+def _runs_gap(k):
+    needs = _vouch_needs(k)
+    return "src=runs: " + ", ".join(needs) if needs else "src=runs"
+
+
+_UNSEEN_WHY = {"?": "the rollup's context count is refused too: what this read misses is unknown"}
+
+
+def _runs_flags(k):
+    """The `src=runs` flags. Each first token is distinct and at most 60 characters, so `orch-check-in`'s key (a flag's
+    first token, its text cut to 60) tells them apart and changes when what is unseen changes."""
+    if _src(k) != "runs":
+        return []
+    out = ["src=runs check runs not read; read from Actions jobs and statuses"]
+    inv = _invisible(k)
+    if inv != 0:
+        why = _UNSEEN_WHY.get(inv) or ("a job appeared between the reads: not settled" if inv < 0
+                                       else "check contexts that are not Actions jobs or statuses")
+        out.append("src=runs/unseen=%s %s" % (inv, why))
+    if k.get("unseen"):
+        token = ("src=runs/required-unseen=" + ",".join(clean(x) for x in k["unseen"]))[:60]
+        out.append(token + " required checks this read cannot see")
+    if not k.get("required_known", True):
+        out.append("src=runs/required=unknown the base branch's required checks could not be read")
+    if not k.get("statuses_known", True):
+        out.append("src=runs/statuses=unknown the head's commit statuses could not be read")
+    return out
+
+
 def evaluate(facts, want_head, baseline, now=None):
     """Triggers (level-based: they hold until someone re-arms or the cause goes away), flags, and which triggers
     are "since the baseline" parts (a new review or comment, a moved base tip). A baseline taken for another head is never compared across heads."""
@@ -836,7 +893,8 @@ def evaluate(facts, want_head, baseline, now=None):
         since_parts.append(detail)
     trig.sort(key=lambda t: TRIGGER_ORDER.index(t[0]))
     if k["kind"] == "none":
-        flags.append("checks=none")
+        flags.append("checks=none" + (" (%s)" % _runs_gap(k) if _src(k) == "runs" else ""))
+    flags += _runs_flags(k)
     if facts["head_arrived"] is None:
         flags.append("head-arrived=unknown")
     if facts["mergeable_read"] == "unknown":
@@ -865,7 +923,8 @@ def render(repo, n, facts, ev, want_head, view):
     queue = (q["entry"] or ("left" if q["left"] else "unknown" if q["unknown"] else "none"))
     fields = [("head", facts["head"][:7]), ("state", facts["state"]), ("merged", _t(facts["merged_at"])),
               ("mergeable", facts["mergeable_read"]), ("mss", facts["merge_state"]),
-              ("base", (facts["base_tip"] or "gone")[:7]), ("checks", k["kind"]), ("total", k["total"]),
+              ("base", (facts["base_tip"] or "gone")[:7]), ("checks", k["kind"]), ("src", _src(k)),
+              ("unseen", _invisible(k)), ("total", k["total"]),
               ("passing", k["passing"]), ("pending", k["pending"]), ("failing", k["failing"]), ("red", red_text),
               ("all-total", k["all_total"]), ("all-pending", k["all_pending"]), ("all-failing", k["all_failing"]),
               ("unresolved", facts["unresolved"]), ("queue", queue)]
@@ -953,8 +1012,19 @@ def any_start_note(mode, facts):
     return None
 
 
+_SETTLE_KEYS = ("seen_key", "seen_since", "blocked_since", "vouch_since", "clean_since", "unvouched_since")
+
+
 def new_wait_state():
-    return {"seen_key": None, "seen_since": None, "blocked_since": None, "zero_since": None, "absent": 0}
+    """The CI wait's carried state: the settled context set and since when, the BLOCKED hold, the zero-checks clock,
+    reads without the wanted head, and in `src=runs` the voucher's hold (`vouch_since` for the rollup's state,
+    `clean_since` for mss) and how long no voucher held (`unvouched_since`)."""
+    return dict({key: None for key in _SETTLE_KEYS}, zero_since=None, absent=0)
+
+
+def _unsettle(st):
+    for key in _SETTLE_KEYS:
+        st[key] = None
 
 
 def _names(names, cap=RED_CAP):
@@ -985,21 +1055,23 @@ def green_end(facts, ev, want_head, st, now, cfg):
         if not catching_up:
             return ends[0]
         st["absent"] += 1  # the checks belong to another head
-        st["seen_key"] = st["seen_since"] = st["blocked_since"] = None
+        _unsettle(st)
         return None
     st["absent"] = 0
     if k["kind"] == "none":
-        st["seen_key"] = st["seen_since"] = st["blocked_since"] = None  # a context set that vanished is not settled
+        _unsettle(st)  # a context set that vanished is not settled
         st["zero_since"] = now if st["zero_since"] is None else st["zero_since"]
         if now - st["zero_since"] >= cfg["no_checks_wait"]:
-            return ("NO-CHECKS", "no check context on %s for %s" % (want_head[:7], age_text(now - st["zero_since"])))
+            gap = " (%s)" % _runs_gap(k) if _src(k) == "runs" else ""
+            return ("NO-CHECKS", "no check context on %s for %s%s" % (want_head[:7], age_text(now - st["zero_since"]), gap))
         return None
     st["zero_since"] = None
     if k["all_pending"] > 0:
-        st["seen_key"] = st["seen_since"] = st["blocked_since"] = None
+        _unsettle(st)
         return None
     if st["seen_key"] != k["all_names"]:
-        st["seen_key"], st["seen_since"], st["blocked_since"] = k["all_names"], now, None
+        _unsettle(st)
+        st["seen_key"], st["seen_since"] = k["all_names"], now
         return None
     if now - st["seen_since"] < cfg["settle"]:
         return None
@@ -1009,18 +1081,67 @@ def green_end(facts, ev, want_head, st, now, cfg):
         return None
     blocked = (facts["merge_state"] == "BLOCKED" and facts["unresolved"] == 0
                and facts["review_decision"] not in ("REVIEW_REQUIRED", "CHANGES_REQUESTED"))
+    runs = _src(k) == "runs"
+    if runs:
+        inv = _invisible(k)
+        if inv != "?" and inv < 0:  # a job appeared between the reads: this read is not settled
+            return None
+        needs = _vouch_needs(k)
+        if needs:
+            return _vouched_end(facts, k, st, now, cfg, needs, blocked)
     if not blocked:
         st["blocked_since"] = None
     else:
         st["blocked_since"] = now if st["blocked_since"] is None else st["blocked_since"]
         if now - st["blocked_since"] < cfg["blocked_hold"]:
             return None
-    detail = ("checks=%s all-total=%d all-passing=%d mss=%s mergeable=%s names=%s"
-              % (k["kind"], k["all_total"], k["all_passing"], facts["merge_state"], facts["mergeable_read"],
-                 _names([n for n, _ in k["all_names"]])))
+    detail = _green_detail(facts, k)
     if blocked:
         detail += " (BLOCKED with no red check, no unresolved thread: a required check may not have reported)"
-    return ("GREEN", detail)
+    return ("GREEN", ("src=runs " if runs else "") + detail)
+
+
+def _green_detail(facts, k):
+    return ("checks=%s all-total=%d all-passing=%d mss=%s mergeable=%s names=%s"
+            % (k["kind"], k["all_total"], k["all_passing"], facts["merge_state"], facts["mergeable_read"],
+               _names([n for n, _ in k["all_names"]])))
+
+
+def _voucher(facts, k, blocked):
+    """(name, holds now) of what can stand for the contexts a `src=runs` read cannot see. The rollup's own `state`
+    covers every context, the invisible ones included, so it is the voucher whenever it reads; a BLOCKED that no review
+    or thread explains (a required check may not have reported) stops it. Only when the rollup is unreadable does
+    `mergeStateStatus` vouch: CLEAN or HAS_HOOKS with trusted mergeability. UNSTABLE never does."""
+    if k.get("rollup_state") is not None:
+        return "rollup", k["rollup_state"] == "SUCCESS" and not blocked
+    return "mss", facts["merge_state"] in ("CLEAN", "HAS_HOOKS") and facts["mergeable_read"] == "MERGEABLE"
+
+
+def _unvouched_reason(facts, k):
+    if k.get("rollup_state") is not None:
+        voucher = "rollup state=%s mss=%s" % (k["rollup_state"], facts["merge_state"])
+    else:
+        voucher = "mss=%s mergeable=%s" % (facts["merge_state"], facts["mergeable_read"])
+    return "%s; %s" % (" ".join(_vouch_needs(k)), voucher)
+
+
+def _vouched_end(facts, k, st, now, cfg, needs, blocked):
+    """The end of a settled, passing `src=runs` wait that cannot see every context (`needs`): GREEN once a voucher has
+    held for `settle`; TIMEOUT once none has held for `blocked_hold`, naming what is unseen and why nothing vouched (an
+    answer in minutes, not at the deadline); else None. The BLOCKED hold never ends GREEN here."""
+    name, holds = _voucher(facts, k, blocked)
+    since = "vouch_since" if name == "rollup" else "clean_since"
+    if holds:
+        st["unvouched_since"] = None
+        st[since] = now if st[since] is None else st[since]
+        if now - st[since] >= cfg["settle"]:
+            return ("GREEN", "src=runs vouched-by=%s %s" % (name, _green_detail(facts, k)))
+        return None
+    st[since] = None
+    st["unvouched_since"] = now if st["unvouched_since"] is None else st["unvouched_since"]
+    if now - st["unvouched_since"] >= cfg["blocked_hold"]:
+        return ("TIMEOUT", "src=runs unvouched: " + _unvouched_reason(facts, k))
+    return None
 
 
 def watch_end(mode, facts, ev, want_head, st, now, cfg):
@@ -1042,12 +1163,22 @@ def timeout_detail(mode, facts, st, want_head, reads, min_checks=1):
     if mode != "green":
         return "no trigger in %d reads" % reads
     k = facts["checks"]
+    detail = _green_timeout(facts, k, st, want_head, reads, min_checks)
+    return "src=runs " + detail if _src(k) == "runs" else detail
+
+
+def _green_timeout(facts, k, st, want_head, reads, min_checks):
     if not _wanted_listed(facts, want_head) and not same_head(facts["head"], want_head):
         return "waiting for head %s (the PR lists %s)" % (want_head[:7], facts["head"][:7])
     if k["kind"] == "none":
         return "no check context yet (%d reads)" % reads
     if k["all_pending"] > 0:
-        return "pending: %s" % _names(k["all_pend"])
+        missing = k.get("missing") or []
+        others = [x for x in k["all_pend"] if x not in missing]
+        parts = (["missing: %s" % _names(missing)] if missing else []) + (["pending: %s" % _names(others)] if others else [])
+        return "; ".join(parts)
+    if st.get("unvouched_since") is not None:
+        return "unvouched: " + _unvouched_reason(facts, k)
     if st.get("blocked_since") is not None:
         return "mss=BLOCKED held (no red check, no unresolved thread)"
     if k["all_total"] < min_checks:

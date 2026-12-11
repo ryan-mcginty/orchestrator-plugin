@@ -12,6 +12,8 @@ sys.path.insert(0, HERE)
 
 from orchlib import prwatch
 import prwatchfix as fx
+from test_pr_watch import CliCase
+from test_pr_watch_green import Wait as GreenWait
 from prwatchfix import (ACTIONS_APP_ID, Handler, Sleeper, check_run, core, core_lite, job_obj, jobs_pages, refusal,
                         refusal_body, rest_status, run_obj, runs_pages, status_body)
 
@@ -261,6 +263,314 @@ class Caches(Base):
         read(script())
         _facts, h = read(script())
         self.assertEqual(h.kinds().count("jobs"), 1)
+
+
+
+# --- verdicts, line 1 and the flags in `src=runs` ----------------------------------------------------------------------
+
+LITE_REFUSED = {"_fail": {"rc": 1, "stdout": json.dumps(dict(core_lite(2), errors=[
+    {"type": "FORBIDDEN", "path": ["repository", "pullRequest", "head", "nodes", 0, "commit", "statusCheckRollup",
+                                   "contexts", "totalCount"],
+     "message": "Resource not accessible by personal access token"}])), "stderr": "gh: Resource not accessible"}}
+
+
+def runs_facts(count=2, state="SUCCESS", unreadable=False, mergeable_read=None, **kw):
+    """Facts of a refused head read from Actions: `count`/`state` are the rollup's own (`unreadable`: the count query
+    is refused too); the PR's `mergeStateStatus` and `reviewDecision`, and script kinds (`runs`, `jobs`, `rules`,
+    ...) by name."""
+    pr = {k: kw.pop(k) for k in list(kw) if k in ("mergeStateStatus", "reviewDecision")}
+    over = dict(kw)
+    if unreadable:
+        over.update(lite=[LITE_REFUSED], bare=[core_lite(bare=True, **pr)])
+    else:
+        over["lite"] = [core_lite(count, state, **pr)]
+    facts = read(script(**over))[0]
+    if mergeable_read is not None:
+        facts["mergeable_read"] = mergeable_read
+    return facts
+
+
+def rollup_facts(*contexts, **kw):
+    return read(script(core=[core(contexts=list(contexts), **kw)]))[0]
+
+
+class Wait(GreenWait):
+    def until(self, facts, times):
+        return [self.read(t, facts) for t in times]
+
+
+def line1(facts):
+    ev = prwatch.evaluate(facts, fx.HEAD, None, 0)
+    view = {"now": 0, "baseline": None, "read": None, "watch": "none"}
+    return prwatch.render(fx.REPO, 1, facts, ev, fx.HEAD, view)
+
+
+def flags(facts):
+    return prwatch.evaluate(facts, fx.HEAD, None, 0)["flags"]
+
+
+class Output(Base):
+    def test_line1_has_src_and_unseen_after_checks(self):
+        out = line1(runs_facts(count=3, state="FAILURE"))
+        self.assertIn(" checks=all src=runs unseen=1 total=2 ", out["line1"])
+        self.assertEqual((out["fields"]["src"], out["fields"]["unseen"]), ("runs", "1"))
+        out = line1(rollup_facts(check_run("unit")))
+        self.assertIn(" checks=all src=rollup unseen=0 total=1 ", out["line1"])
+
+    def test_unreadable_count_prints_question_mark(self):
+        self.assertIn(" src=runs unseen=? ", line1(runs_facts(unreadable=True))["line1"])
+
+    def test_hand_built_checks_default_to_rollup(self):  # a checks dict without the new keys (older callers, tests)
+        f = rollup_facts(check_run("unit"))
+        for key in ("src", "invisible", "unseen", "missing", "required_known", "statuses_known", "rollup_state"):
+            del f["checks"][key]
+        self.assertIn(" src=rollup unseen=0 ", line1(f)["line1"])
+        self.assertEqual([x for x in flags(f) if x.startswith("src=")], [])
+        w = Wait()
+        w.read(0, f)
+        self.assertEqual(w.read(60, f)[0], "GREEN")
+
+    def test_switch_prints_a_change(self):
+        prev = line1(rollup_facts(check_run("unit"), check_run("lint")))
+        now = line1(runs_facts())
+        self.assertIn("CHANGE src rollup -> runs", prwatch.change_lines(now["fields"], prev))
+
+    def test_rollup_read_has_no_src_flag(self):
+        self.assertEqual([x for x in flags(rollup_facts(check_run("unit"))) if x.startswith("src=")], [])
+
+    def test_runs_label_and_complete_read_has_no_other_flag(self):
+        got = [x for x in flags(runs_facts()) if x.startswith("src=")]
+        self.assertEqual([x.split(" ")[0] for x in got], ["src=runs"])
+
+    def test_flags_are_single_tokens(self):
+        f = runs_facts(count=4, unreadable=False, rules=[ruleset({"context": "ext", "integration_id": 99})],
+                       status=[FORBIDDEN_REST])
+        got = [x for x in flags(f) if x.startswith("src=")]
+        firsts = [x.split(" ")[0] for x in got]
+        self.assertEqual(firsts, ["src=runs", "src=runs/unseen=2", "src=runs/required-unseen=ext",
+                                  "src=runs/statuses=unknown"])
+        self.assertEqual(len(set(firsts)), len(firsts))
+        self.assertTrue(all(len(x) <= 60 for x in firsts), firsts)
+
+    def test_required_unknown_flag(self):
+        f = runs_facts(rules=[FORBIDDEN_REST])
+        self.assertIn("src=runs/required=unknown", [x.split(" ")[0] for x in flags(f)])
+
+    def test_long_required_unseen_token_is_cut_to_60(self):
+        names = [{"context": "a-very-long-required-check-name-%d" % i, "integration_id": 99} for i in range(4)]
+        token = [x.split(" ")[0] for x in flags(runs_facts(rules=[ruleset(*names)]))
+                 if x.startswith("src=runs/required-unseen=")][0]
+        self.assertEqual(len(token), 60)
+
+    def test_no_checks_in_runs_names_src_and_unseen(self):
+        f = runs_facts(count=1, state="FAILURE", runs=[runs_pages()])
+        self.assertEqual(f["checks"]["kind"], "none")
+        none = [x for x in flags(f) if x.startswith("checks=none")][0]
+        self.assertIn("src=runs", none)
+        self.assertIn("unseen=1", none)
+        w = Wait()
+        w.read(0, f)
+        end = w.read(600, f)
+        self.assertEqual(end[0], "NO-CHECKS")
+        self.assertIn("src=runs", end[1])
+        self.assertIn("unseen=1", end[1])
+
+
+class GreenRuns(Base):
+    def test_green_runs_all_visible_matches_rollup_green(self):
+        both = []
+        for f in (rollup_facts(check_run("unit"), check_run("lint")), runs_facts()):
+            w = Wait()
+            both.append(w.until(f, (0, 60)))
+        self.assertEqual([e[1][0] if e[1] else None for e in both], ["GREEN", "GREEN"])
+        self.assertIsNone(both[1][0])
+        self.assertTrue(both[1][1][1].startswith("src=runs "), both[1][1])
+        self.assertNotIn("vouched-by", both[1][1][1])
+        self.assertEqual(both[1][1][1][len("src=runs "):], both[0][1][1])
+
+    def test_green_runs_invisible_context_blocked_by_review_not_green(self):
+        f = runs_facts(count=3, state="FAILURE", mergeStateStatus="BLOCKED", reviewDecision="REVIEW_REQUIRED")
+        w = Wait()
+        ends = w.until(f, (0, 60, 120, 359))
+        self.assertEqual(ends, [None] * 4)
+        end = w.read(360, f)
+        self.assertEqual(end[0], "TIMEOUT")
+        self.assertTrue(end[1].startswith("src=runs unvouched: "), end)
+        self.assertIn("unseen=1", end[1])
+        self.assertIn("rollup state=FAILURE", end[1])
+
+    def test_green_runs_rollup_success_vouches(self):
+        f = runs_facts(count=3, state="SUCCESS")
+        w = Wait()
+        self.assertEqual(w.until(f, (0, 60, 119)), [None] * 3)
+        end = w.read(120, f)
+        self.assertEqual(end[0], "GREEN")
+        self.assertTrue(end[1].startswith("src=runs vouched-by=rollup "), end)
+
+    def test_green_runs_rollup_pending_does_not_vouch_then_success_does(self):
+        w = Wait()
+        pend, ok = runs_facts(count=3, state="PENDING"), runs_facts(count=3, state="SUCCESS")
+        self.assertEqual([w.read(0, pend), w.read(60, pend), w.read(100, ok), w.read(159, ok)], [None] * 4)
+        self.assertEqual(w.read(160, ok)[0], "GREEN")
+
+    def test_green_runs_mss_vouch_needs_two_reads_and_mergeable(self):
+        f = runs_facts(unreadable=True)
+        self.assertEqual(f["checks"]["rollup_state"], None)
+        w = Wait()
+        self.assertEqual(w.until(f, (0, 60, 119)), [None] * 3)  # CLEAN first read at 60: held from there
+        end = w.read(120, f)
+        self.assertEqual(end[0], "GREEN")
+        self.assertTrue(end[1].startswith("src=runs vouched-by=mss "), end)
+        unknown = runs_facts(unreadable=True, mergeable_read="unknown")
+        w = Wait()
+        self.assertEqual(w.until(unknown, (0, 60, 120, 300)), [None] * 4)
+        self.assertEqual(w.read(360, unknown)[0], "TIMEOUT")
+
+    def test_green_runs_mss_vouch_resets_when_clean_breaks(self):
+        clean, other = runs_facts(unreadable=True), runs_facts(unreadable=True, mergeStateStatus="UNKNOWN")
+        w = Wait()
+        self.assertEqual([w.read(0, clean), w.read(60, clean), w.read(100, other), w.read(110, clean),
+                          w.read(169, clean)], [None] * 5)
+        self.assertEqual(w.read(170, clean)[0], "GREEN")
+
+    def test_green_runs_has_hooks_vouches(self):
+        f = runs_facts(unreadable=True, mergeStateStatus="HAS_HOOKS")
+        w = Wait()
+        end = w.until(f, (0, 60, 120))[-1]
+        self.assertTrue(end[1].startswith("src=runs vouched-by=mss "), end)
+
+    def test_green_runs_unstable_never_vouches(self):
+        f = runs_facts(unreadable=True, mergeStateStatus="UNSTABLE")
+        w = Wait()
+        self.assertEqual(w.until(f, (0, 60, 120, 359)), [None] * 4)
+        end = w.read(360, f)
+        self.assertEqual(end[0], "TIMEOUT")
+        self.assertIn("mss=UNSTABLE", end[1])
+
+    def test_green_runs_rollup_readable_never_uses_mss(self):  # the rollup's own FAILURE outranks a CLEAN
+        f = runs_facts(count=3, state="FAILURE")
+        self.assertEqual(f["merge_state"], "CLEAN")
+        w = Wait()
+        self.assertEqual(w.until(f, (0, 60, 120, 359)), [None] * 4)
+        self.assertEqual(w.read(360, f)[0], "TIMEOUT")
+
+    def test_green_runs_required_unknown_blocked_hold_not_green(self):
+        f = runs_facts(count=2, state="FAILURE", rules=[FORBIDDEN_REST], mergeStateStatus="BLOCKED")
+        self.assertFalse(f["checks"]["required_known"])
+        w = Wait()
+        self.assertEqual(w.until(f, (0, 60, 120, 359)), [None] * 4)
+        end = w.read(360, f)
+        self.assertEqual(end[0], "TIMEOUT")
+        self.assertIn("required=unknown", end[1])
+
+    def test_green_runs_rollup_success_with_blocked_is_not_green(self):  # a required check may not have reported
+        f = runs_facts(count=3, state="SUCCESS", mergeStateStatus="BLOCKED")
+        w = Wait()
+        self.assertEqual(w.until(f, (0, 60, 120, 359)), [None] * 4)
+        end = w.read(360, f)
+        self.assertEqual(end[0], "TIMEOUT")
+        self.assertIn("mss=BLOCKED", end[1])
+
+    def test_green_runs_complete_read_keeps_the_blocked_hold(self):
+        f = runs_facts(mergeStateStatus="BLOCKED")
+        w = Wait()
+        self.assertEqual(w.until(f, (0, 60, 359)), [None] * 3)
+        end = w.read(360, f)
+        self.assertEqual(end[0], "GREEN")
+        self.assertTrue(end[1].startswith("src=runs "), end)
+
+    def test_green_runs_statuses_unknown_needs_a_voucher(self):
+        f = runs_facts(count=2, state="FAILURE", status=[FORBIDDEN_REST])
+        w = Wait()
+        self.assertEqual(w.until(f, (0, 60, 359)), [None] * 3)
+        end = w.read(360, f)
+        self.assertEqual(end[0], "TIMEOUT")
+        self.assertIn("statuses=unknown", end[1])
+
+    def test_green_runs_required_unseen_needs_a_voucher(self):
+        f = runs_facts(count=2, state="FAILURE", rules=[ruleset({"context": "ext", "integration_id": 99})])
+        w = Wait()
+        w.until(f, (0, 60))
+        end = w.read(360, f)
+        self.assertEqual(end[0], "TIMEOUT")
+        self.assertIn("required-unseen=ext", end[1])
+
+    def test_green_runs_negative_invisible_not_settled(self):
+        f = runs_facts(count=1, state="SUCCESS")
+        self.assertEqual(f["checks"]["invisible"], -1)
+        w = Wait()
+        self.assertEqual(w.until(f, (0, 60, 120, 400, 1000)), [None] * 5)
+
+    def test_missing_required_times_out_naming_it(self):
+        f = runs_facts(rules=[ruleset({"context": "affected", "integration_id": ACTIONS_APP_ID})])
+        w = Wait()
+        self.assertEqual(w.until(f, (0, 60, 600)), [None] * 3)
+        detail = prwatch.timeout_detail("green", f, w.st, fx.HEAD, 3)
+        self.assertTrue(detail.startswith("src=runs missing: affected"), detail)
+
+    def test_timeout_detail_names_the_unvouched_reason(self):
+        f = runs_facts(count=3, state="FAILURE")
+        w = Wait()
+        w.until(f, (0, 60, 120))
+        detail = prwatch.timeout_detail("green", f, w.st, fx.HEAD, 3)
+        self.assertTrue(detail.startswith("src=runs unvouched: "), detail)
+        self.assertIn("unseen=1", detail)
+
+    def test_timeout_detail_prefixes_src_runs(self):
+        f = runs_facts(jobs=[jobs_pages(job_obj("unit", status="in_progress", conclusion=None))],
+                       runs=[runs_pages(run_obj(status="in_progress", conclusion=None))])
+        detail = prwatch.timeout_detail("green", f, prwatch.new_wait_state(), fx.HEAD, 3)
+        self.assertEqual(detail, "src=runs pending: unit")
+
+    def test_green_runs_queued_run_without_jobs_holds(self):
+        queued = run_obj(name="Release", workflow_id=9, status="queued", conclusion=None, started=None)
+        f = runs_facts(count=2, runs=[runs_pages(run_obj(workflow_id=7), queued)],
+                       jobs=[jobs_pages(job_obj("unit"), job_obj("lint")), jobs_pages()])
+        self.assertEqual(f["checks"]["all_pending"], 1)
+        w = Wait()
+        self.assertEqual(w.until(f, (0, 60, 600)), [None] * 3)
+
+    def test_vouch_clock_resets_when_the_set_changes(self):
+        a = runs_facts(count=3, state="SUCCESS")
+        b = runs_facts(count=4, state="SUCCESS", jobs=[jobs_pages(job_obj("unit"), job_obj("lint"), job_obj("e2e"))])
+        w = Wait()
+        self.assertEqual([w.read(0, a), w.read(60, a), w.read(100, b), w.read(160, b), w.read(219, b)], [None] * 5)
+        self.assertEqual(w.read(220, b)[0], "GREEN")
+
+    def test_unvouched_clock_resets_when_a_voucher_appears(self):
+        bad, ok = runs_facts(count=3, state="PENDING"), runs_facts(count=3, state="SUCCESS")
+        w = Wait()
+        self.assertEqual([w.read(0, bad), w.read(60, bad), w.read(350, ok)], [None] * 3)
+        self.assertIsNone(w.read(380, bad))  # the unvouched hold restarts here, not at 60
+        self.assertIsNone(w.read(679, bad))
+        self.assertEqual(w.read(680, bad)[0], "TIMEOUT")
+
+    def test_rollup_green_unchanged(self):
+        f = rollup_facts(check_run("unit"), mergeStateStatus="BLOCKED")
+        w = Wait()
+        self.assertEqual(w.until(f, (0, 60, 359)), [None] * 3)
+        end = w.read(360, f)
+        self.assertEqual(end[0], "GREEN")
+        self.assertFalse(end[1].startswith("src="), end)
+
+
+
+class Cli(CliCase):
+    def test_checks_from_runs_prints_src_runs(self):
+        self.set_script(script(core=[core(contexts=[check_run("unit")])], lite=[core_lite(3, "FAILURE")]))
+        code, out, err = self.one()
+        self.assertEqual(code, 0, err)
+        self.assertIn(" src=rollup unseen=0 ", out.splitlines()[0])
+        code, out, err = self.one("--checks-from", "runs")
+        self.assertEqual(code, 0, err)
+        self.assertIn(" checks=all src=runs unseen=1 total=2 ", out.splitlines()[0])
+        self.assertIn("! src=runs check runs not read", out)
+        self.assertIn("! src=runs/unseen=1 ", out)
+
+    def test_bad_checks_from_is_usage(self):
+        code, out, err = self.one("--checks-from", "rollup")
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(len(err.strip().splitlines()), 1, err)
 
 
 if __name__ == "__main__":

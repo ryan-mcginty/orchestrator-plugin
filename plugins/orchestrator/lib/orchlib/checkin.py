@@ -502,15 +502,30 @@ def _int(value):
         return None
 
 
-def _green_unreported(store, head):
+def _green_unreported(store, head, bangs):
     """True when this reader's stored read of `head` shows every check context settled green: the structured fields, not
-    line 1's text. A missing record or field, or one that does not parse, is "no"."""
+    line 1's text. A missing record or field, or one that does not parse, is "no". A read from Actions (`src=runs`) is
+    green only when it saw every context: `unseen=0` and no `src=runs/` flag on this read (`bangs`)."""
     try:
         fields = store.load()["readers"]["check-in"]["fields"]
         total, pending, failing = (_int(fields.get(k)) for k in ("all-total", "all-pending", "all-failing"))
+        if fields.get("src", "rollup") != "rollup" and (fields.get("unseen") != "0"
+                                                         or any(b.startswith("src=runs/") for b in bangs)):
+            return False
         return (fields.get("head") == head[:7] and total is not None and total > 0 and pending == 0 and failing == 0)
     except (ValueError, KeyError, TypeError, OSError, AttributeError):
         return False
+
+
+def _bangs(token, ready):
+    """Whether a `!` line of `orch-pr-watch` (by its first token) flags the PR. The `src=runs` label never does: on a
+    repo whose token cannot read check runs it never ends. What that read cannot see (`src=runs/...`) and a missing
+    baseline flag only a PR reported ready."""
+    if token == "src=runs":
+        return False
+    if token.startswith("src=runs/") or token.startswith("baseline=none"):
+        return ready
+    return True
 
 
 def read_pr(records, row, now, runner):
@@ -566,7 +581,7 @@ def read_pr(records, row, now, runner):
     flags = []
     if triggers:
         flags.append("trigger")
-    if any(not b.startswith("baseline=none") or ready for b in bangs):
+    if any(_bangs(b.split(" ")[0], ready) for b in bangs):
         flags.append("bang")
     if fails:
         flags.append("pr-fail")
@@ -575,7 +590,7 @@ def read_pr(records, row, now, runner):
     # green with nobody waiting on it: not reported ready (no baseline armed on the head: arming is the ready report), no
     # trigger, no live watcher of any mode, and this very read completed (a failed read leaves the previous fields stored)
     if (not ready and armed is None and proc.returncode == 0 and not triggers and not view.startswith("running")
-            and _green_unreported(store, head)):
+            and _green_unreported(store, head, bangs)):
         flags.append("green-unreported")
     items = triggers + fails + ["[%s]" % b for b in bangs] + (["[green-unreported]"] if "green-unreported" in flags else [])
     items = items or ["ok"]

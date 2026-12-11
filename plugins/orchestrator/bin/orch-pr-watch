@@ -45,6 +45,9 @@ def build_parser():
     p.add_argument("--data-dir")
     p.add_argument("--reader", help="who is reading (default: default; the watch loop: watch)")
     p.add_argument("--reviewer", help="only reviews whose login starts with this (case-folded)")
+    p.add_argument("--checks-from", choices=("auto", "runs"), default="auto",
+                   help="auto: the check rollup, and Actions runs only when the token may not read check runs; runs: "
+                        "Actions runs, jobs and statuses only (to compare the two reads)")
     arm = p.add_mutually_exclusive_group()
     arm.add_argument("--arm", action="store_true", help="take the baseline now (refused over an unhandled new review, comment or base move)")
     arm.add_argument("--rearm", action="store_true", help="take the baseline now, acknowledging what it holds")

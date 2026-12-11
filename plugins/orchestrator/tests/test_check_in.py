@@ -31,7 +31,8 @@ sys.path.insert(0, HERE)
 
 from orchlib import activation, address, checkin, inbox, prwatchstate
 import prwatchfix as fx
-from prwatchfix import core, check_run
+from prwatchfix import core, check_run, core_lite
+from test_pr_watch_runs import ruleset, script as runs_script
 
 NOW = calendar.timegm((2026, 12, 3, 12, 0, 0))
 START = "Thu Dec  3 06:00:00 2026"
@@ -1397,6 +1398,52 @@ class PrTests(World):
         line = self.pr_line(lines)
         self.assertIn("REVIEW", line)
         self.assertIn("trigger", flags_of(line))
+
+    # ---- a token that may not read check runs: the read is from Actions (`src=runs`)
+    def runs_gh(self, count=2, **kw):
+        self.set_gh(runs_script(lite=[core_lite(count, "SUCCESS" if count == 2 else "FAILURE")], **kw))
+
+    def ready(self, value):
+        self.roster_lines = [l for l in self.roster_lines if not l.startswith("pr ")]
+        self.pr(1, ready=value)
+
+    def test_check_in_src_runs_label_never_bangs(self):
+        self.runs_gh()
+        self.arm()
+        for ready in ("no", "yes"):
+            self.ready(ready)
+            line = self.pr_line(self.run_check()[0])
+            self.assertIn("[src=runs check runs not read", line)
+            self.assertNotIn("bang", flags_of(line), ready)
+
+    def test_check_in_incompleteness_flag_bangs_when_ready(self):
+        self.runs_gh(count=3)
+        self.arm()
+        self.ready("no")
+        line = self.pr_line(self.run_check()[0])
+        self.assertIn("[src=runs/unseen=1", line)
+        self.assertNotIn("bang", flags_of(line))
+        self.ready("yes")
+        self.assertIn("bang", flags_of(self.pr_line(self.run_check()[0])))
+
+    def test_check_in_flag_change_changes_key(self):
+        self.arm()
+        row = {"number": "1", "repo": fx.REPO, "ready": "no"}
+        keys = []
+        for names in (["a"], ["a", "ext"]):
+            self.runs_gh(rules=[ruleset(*[{"context": x, "integration_id": 99} for x in names])])
+            keys.append(checkin.read_pr(self.records, row, self.now, self.runner)["key"]["b"])
+        self.assertIn("src=runs/required-unseen=a", keys[0])
+        self.assertIn("src=runs/required-unseen=a,ext", keys[1])
+        self.assertNotEqual(keys[0], keys[1])
+
+    def test_check_in_src_runs_unseen_is_not_green_unreported(self):
+        self.pr(1)
+        self.runs_gh()  # every context visible: a settled green is reported as one
+        self.assertIn("green-unreported", flags_of(self.pr_line(self.run_check()[0])))
+        for kw in ({"count": 3}, {"rules": [ruleset({"context": "ext", "integration_id": 99})]}):
+            self.runs_gh(**kw)
+            self.assertNotIn("green-unreported", flags_of(self.pr_line(self.run_check()[0])), kw)
 
     def test_pr_bang_line_flags(self):
         self.gh_core(contexts=None)  # `! checks=none`
