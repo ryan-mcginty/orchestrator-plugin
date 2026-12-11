@@ -24,10 +24,11 @@ SEAT_MARK_LITERAL = re.compile("\U0001F4AC|" + r"\\U0001F4AC|\\N\{SPEECH BALLOON
 
 def scan(root, pattern=LEGACY_LITERAL):
     """The files under `root` (lib, bin, hooks) other than `orcname.py` that spell `pattern` (the legacy name as
-    code, or the seat mark)."""
+    code, or the seat mark). Sources only: a compiled `orcname` in `__pycache__` holds the glyph by design."""
     hits = []
     for sub in ("lib", "bin", "hooks"):
-        for dirpath, _dirs, files in os.walk(os.path.join(root, sub)):
+        for dirpath, dirs, files in os.walk(os.path.join(root, sub)):
+            dirs[:] = [d for d in dirs if d != "__pycache__"]
             for fn in sorted(files):
                 if fn == "orcname.py":
                     continue
