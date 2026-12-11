@@ -2,6 +2,15 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.1.2 (2026-12-11)
+
+### Fixes
+
+- warn at boot when another records folder names the same session ([de8a082](https://github.com/ryan-mcginty/orchestrator-plugin/commit/de8a082d56ad6de6660988a9dc8bc612e86012c9))
+- close an earlier orchestrator's terminal on a handed= row and an idle screen ([ecaa469](https://github.com/ryan-mcginty/orchestrator-plugin/commit/ecaa469b131c5f6a0488904c8e58382c4be0a943))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.1.1...v3.1.2
+
 ## 3.1.1 (2026-12-11)
 
 ### Fixes
