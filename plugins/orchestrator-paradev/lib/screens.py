@@ -60,7 +60,9 @@ that lost the rules) is `degraded_box`, which the hand-over path accepts only wi
 needs --continuation. Whether the screen is idle is then proven by reading it twice.
 
 `running` is checked first: `esc to interrupt` in the footer (the lines after the last rule line, or the last 3
-lines when there is no rule), or a spinner line (`<glyph> <word>… (<time>`) among the last 15 lines.
+lines when there is no rule), or a spinner line (`<glyph> <word>… (<time>`) among the last 15 lines. `is_running_wide`
+adds any spinner-shaped line above the input box in those 15 lines (`above_box`): the footer's status rows are not
+read as a spinner.
 """
 import os
 import re
@@ -118,7 +120,7 @@ MAX_STAMP_AGE = 12 * 3600
 HANDOVER_MAX_AGE = 60 * 60
 SPINNER = re.compile(r"^\s*[^\w\s] \S+… \(\d+[hms]\b")
 # The hand-over path judges liveness from the screen alone, so it uses a wider test: any spinner-shaped line (a glyph,
-# a label of several words, an ellipsis), with or without a timer, in the last 15 lines.
+# a label of several words, an ellipsis), with or without a timer, above the input box in the last 15 lines.
 SPINNER_WIDE = re.compile(r"^\s*[^\w\s] .{1,80}…")
 # Lines the harness itself prints into an idle session, not the agent's output. Two patterns, matched by the fixed
 # prefix and fixed closing words only, never by glyph (any other line is still the agent's); `is_running_wide` reads
@@ -153,6 +155,8 @@ FOOTER_SELECTION = re.compile(r"esc to cancel|enter to select|to navigate", re.I
 # capture of a dialog with a long footer (`prompt-permission-real.txt`). A line naming a shell, a task, a monitor or a
 # selection fails whatever the count.
 FOOTER_MAX = 8
+# The most rows between the input box's two rules that `above_box` looks across for the top rule (a wrapped draft).
+BOX_ROWS_MAX = 10
 RULES_MISSING = "input box rules missing from the read: the buffer may be stale; focus the pane and run again"
 NO_BOX = "no input box (two rules around a `❯` row) at the end of the screen"
 PROMPT_NUMBERED = re.compile(r"^❯\s*\d+\.")
@@ -195,9 +199,30 @@ def is_running(lines):
     return any(SPINNER.match(line) for line in lines[-15:])
 
 
+def above_box(lines):
+    """The lines a turn's spinner can be drawn on: the last 15 lines, cut at the input box's top rule. The status
+    line's rows (a PR row with a title cut by `…`) sit under the box and are not a turn's. The cut is made only when
+    the box shape is seen: the last rule, an earlier rule within BOX_ROWS_MAX lines of it, and a `❯` row directly under
+    that earlier rule (a draft may wrap over several rows). A screen with no rule that ends in a bare `❯` row
+    (`rules_missing`) is cut at that row. Anything else (a stray rule in output, no box drawn) keeps the whole tail, so
+    doubt never reads idle. A footer row that looks like a spinner is judged by `footer_reason` alone."""
+    rule = last_rule(lines)
+    end = len(lines)
+    if rule is not None:
+        for i in range(rule - 1, max(-1, rule - 1 - BOX_ROWS_MAX), -1):
+            if is_rule(lines[i]):
+                if lines[i + 1].startswith("❯"):
+                    end = i
+                break
+    elif rules_missing(lines):
+        end = max(i for i, line in enumerate(lines) if line.startswith("❯"))
+    return lines[max(0, len(lines) - 15):max(0, end)]
+
+
 def is_running_wide(lines):
-    """`is_running`, plus any spinner-shaped line in the last 15 lines (the hand-over path's liveness test)."""
-    return is_running(lines) or any(SPINNER_WIDE.match(line) and not is_harness_line(line) for line in lines[-15:])
+    """`is_running`, plus any spinner-shaped line above the input box within the last 15 lines (the hand-over path's
+    liveness test; `above_box` says why the footer is left out)."""
+    return is_running(lines) or any(SPINNER_WIDE.match(line) and not is_harness_line(line) for line in above_box(lines))
 
 
 def hint_in_footer(lines):

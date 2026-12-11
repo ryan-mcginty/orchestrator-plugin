@@ -990,7 +990,7 @@ class ScreensTests(unittest.TestCase):
     def test_echo_beside_a_wide_only_spinner_still_reads_running(self):
         """A spinner with no timer is caught only by the wide test, so this fails if the echo exempts the whole screen."""
         for spinner in ("✻ Crunching…", "✻ Reading a few files…"):
-            lines = self.with_line(self.ECHO) + [spinner]
+            lines = self.with_line(self.ECHO + "\n\n" + spinner)
             self.assertFalse(screens.is_running([l for l in lines]), "control: the strict test misses %r" % spinner)
             self.assertTrue(screens.is_running_wide(lines), spinner)
 
@@ -1003,6 +1003,49 @@ class ScreensTests(unittest.TestCase):
         for line in ("› Messages pending…", "› Message from the planner…", "› Something else entirely…",
                      "∷ Working on it…"):
             self.assertTrue(screens.is_running_wide(self.with_line(line)), line)
+
+    # The status line's PR row under the input box: a glyph, a label and a title cut with `…`, which the wide test's
+    # shape also describes. It is the footer's, never a turn's spinner.
+    PR_ROW = "  ⇄ open ✗3 ✎ +257/-21 feat(api): expose some words_…"
+
+    def test_pr_row_in_the_footer_is_not_a_spinner(self):
+        lines = self.lines("finished.txt") + [self.PR_ROW]
+        self.assertTrue(screens.SPINNER_WIDE.match(self.PR_ROW), "control: the shape matches the wide test")
+        self.assertFalse(screens.is_running_wide(lines))
+
+    def test_pr_row_in_the_footer_beside_a_spinner_above_the_box_reads_running(self):
+        lines = self.with_line("✻ Crunching…") + [self.PR_ROW]
+        self.assertFalse(screens.is_running(lines), "control: only the wide test catches a timerless spinner")
+        self.assertTrue(screens.is_running_wide(lines))
+
+    def test_pr_row_on_a_screen_that_lost_its_rules_is_not_a_spinner(self):
+        lines = self.lines("finished-degraded-box.txt")
+        self.assertIsNone(screens.last_rule(lines), "control: the fixture has no rule line")
+        self.assertFalse(screens.is_running_wide(lines + [self.PR_ROW]))
+
+    def test_rule_less_screen_with_no_prompt_row_keeps_the_whole_tail(self):
+        """No rule and no `❯` row: nothing says where the box is, so a spinner-shaped last line reads running."""
+        self.assertTrue(screens.is_running_wide(["some output", "✻ Crunching…"]))
+
+    def test_wide_test_reaches_no_further_above_the_box_than_the_last_15_lines(self):
+        pad = ["plain"] * 20
+        box = self.lines("finished.txt")
+        far = pad + ["✻ Crunching…"] + ["plain"] * 3 + box
+        self.assertFalse(screens.is_running_wide(far))
+
+    def test_stray_rule_with_a_spinner_below_it_and_no_box_reads_running(self):
+        """The last rule is not the input box's: nothing confirms a box, so the whole tail counts."""
+        lines = ["output", "─" * 40, "✻ Crunching…"]
+        self.assertFalse(screens.is_running(lines), "control: only the wide test catches a timerless spinner")
+        self.assertTrue(screens.is_running_wide(lines))
+
+    def test_wrapped_draft_in_the_box_is_not_a_spinner(self):
+        """A multi-row draft: the cut still lands on the box's top rule, so the `❯` row is not read."""
+        lines = self.lines("finished.txt")
+        r = screens.last_rule(lines)
+        lines[r - 1:r] = ["❯ please check the foo…", "  and then the bar"]
+        self.assertTrue(screens.SPINNER_WIDE.match(lines[r - 1]), "control: the draft row has the spinner shape")
+        self.assertFalse(screens.is_running_wide(lines))
 
     def with_echo_above(self, name="finished.txt"):
         """The fixture with the echo drawn above the turn that answered it (the shape of `finished-recap-wrapped-real.txt`)."""
