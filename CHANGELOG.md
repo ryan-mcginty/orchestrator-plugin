@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.1.1 (2026-12-11)
+
+### Fixes
+
+- read only the lines above the input box as a spinner in the wide running test ([a4a22ce](https://github.com/ryan-mcginty/orchestrator-plugin/commit/a4a22ce492909a1a3d000bfb20611ef4d8858701))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.1.0...v3.1.1
+
 ## 3.1.0 (2026-12-11)
 
 ### Features
