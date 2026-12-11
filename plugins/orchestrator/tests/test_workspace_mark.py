@@ -1185,7 +1185,7 @@ class ReconcileTests(SeatCase):
         data = json.dumps({"session_id": SESSION, "hook_event_name": "Stop"})
         for elapsed in (20, 1):
             ticks = iter([100, 100 + elapsed])
-            self.patched(monotonic=lambda: next(ticks))
+            self.patched(monotonic=lambda ticks=ticks: next(ticks))
             workspacemark.run_holder(data, json.loads(data), "core", HOOK, self.hook_env())
         self.assertEqual(budgets, [workspacemark.HOLDER_DEADLINE - 20, workspacemark.RECONCILE_BUDGET])
 
