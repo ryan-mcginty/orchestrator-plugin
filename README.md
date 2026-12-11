@@ -300,7 +300,8 @@ An orchestrator booted before the update shows no mode row until it re-sets its 
 An orchestrator can leave questions for you on disk instead of interrupting you. A status-line segment shows them:
 `questions: N here (/orch-questions)`, the count across every orchestrator, and
 `ask:<mode>` (`/orch-ask` switches how it asks), and `seats waiting on you: N` when a seat asked you something in its
-own pane and waits (a seat registers with `orch-mark --dir --from`; see the reference), in an orchestrator's own pane
+own pane and waits (a seat registers with `orch-mark --dir --from`; see the reference; with the Paradev preset the
+waiting seat's own sidebar row also starts with `💬 `), in an orchestrator's own pane
 only: a plain session and a seat's session show nothing. It reads the policy's `records-root` (default `$HOME/orch-records`)
 and counts only folders that hold an `ORCHESTRATOR` file or a `questions/` folder.
 

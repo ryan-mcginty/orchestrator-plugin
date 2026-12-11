@@ -19,7 +19,7 @@ counts), then adds or strips exactly that leading `? ` on your workspace's name 
   hold the address; any other failure prints what to fix and says so once (a hook: once per session and channel). A
   failed mark never blocks asking: the question on disk is the record.
 - **Hooks:** the preset's hooks run the command for you (`docs/platform-notes.md` § The question tool's hooks); the
-  hook acts only for the session the address names (`session:`), so a seat's hooks never mark.
+  hook acts only for the session the address names (`session:`), so a seat's hooks never put a `? ` on any row.
 - **A `?` nobody cleared:** a question withdrawn with `--orphan` from another pane leaves the `?` on the dead
   orchestrator's workspace, and so does an answer or withdrawal made from another orchestrator's pane (its own mark runs on its
   own row only); the `?` clears at that workspace's next mark or boot, or by hand (`superset workspaces update <id>
@@ -27,3 +27,23 @@ counts), then adds or strips exactly that leading `? ` on your workspace's name 
   that stops at `closed` without unmarking: strip the `? ` by hand.
 - **Your partner's own rename:** a rename between the command's read and its write is overwritten, and a `? ` the
   partner typed by hand is removed at the first run with nothing open. That is by design: the prefix is the mark's.
+
+## A seat waiting on its partner: the seat mark on its row
+
+A seat registered with `orch-mark --dir <records> --from <seat>` that waits on its partner in its own pane (the core's
+waiting entry, the one your footer counts as `seats waiting on you`) gets `💬 ` in front of its own sidebar row, so your
+partner sees which seat waits, not only how many. Nobody runs a command for it: the preset's hook does it.
+
+- **The seat's own hook** (`UserPromptSubmit`, the question tool, a Bash call that ran `orch-inbox waiting`, and every
+  turn end), when the session is not an orchestrator's, asks the core's `orch-inbox waiting hook-sync` for its state
+  and its roster row's `workspace=`. It marks only that row, and only when it is the row the session runs in
+  (`$SUPERSET_WORKSPACE_ID`). A small cache per row under the plugin's data folder holds the state last put on it, so a
+  turn that changes nothing calls no `superset` at all.
+- **Your own hook, at each of your turn ends,** puts every seat row right from the roster (`ORCH_HOOK_SYNC_SEATS`):
+  it adds the mark to a waiting seat's row its own hook missed and strips it from one that no longer waits, from a
+  retired row, and from a dead seat's once `orch-check-in` has moved its entry. It uses the listing your own `? ` mark
+  already reads.
+- **Never on an orchestrator's row:** a row whose name is an orchestrator's, starts with `? ` or `-`, with or without
+  the seat mark in front, is never marked or unmarked. The two marks never strip each other.
+- **A failed rename** is silent and tried again at the seat's next event or your next turn end; there is no retrier for
+  the seat mark. Strip a stray one by hand with `superset workspaces update <id> --local --name "<name without it>"`.

@@ -17,10 +17,14 @@ import orcname
 
 # The legacy suffix spelled as a string literal's end or as a format string: the two ways code builds or tests it.
 LEGACY_LITERAL = re.compile(r'''-orchestrator["']|["']%s-orchestrator|["']\[orc\] ''')
+# The seat mark, as the character itself or as any escape of its code point (U+1F4AC).
+SEAT_MARK_LITERAL = re.compile("\U0001F4AC|" + r"\\U0001F4AC|\\N\{SPEECH BALLOON\}|\\xf0\\x9f\\x92\\xac|0x1F4AC|128172",
+                               re.IGNORECASE)
 
 
-def scan(root):
-    """The files under `root` (lib, bin, hooks) other than `orcname.py` that spell the legacy name as code."""
+def scan(root, pattern=LEGACY_LITERAL):
+    """The files under `root` (lib, bin, hooks) other than `orcname.py` that spell `pattern` (the legacy name as
+    code, or the seat mark)."""
     hits = []
     for sub in ("lib", "bin", "hooks"):
         for dirpath, _dirs, files in os.walk(os.path.join(root, sub)):
@@ -29,7 +33,7 @@ def scan(root):
                     continue
                 path = os.path.join(dirpath, fn)
                 with open(path, encoding="utf-8", errors="replace") as fh:
-                    if LEGACY_LITERAL.search(fh.read()):
+                    if pattern.search(fh.read()):
                         hits.append(path)
     return hits
 
@@ -51,6 +55,15 @@ class ParseTests(unittest.TestCase):
                      "dom-seat", "", "? ? [orc] dom", " [orc] dom", "dom -orchestrator"):
             self.assertIsNone(orcname.parse(name), name)
 
+    def test_the_seat_mark_is_not_dropped(self):
+        self.assertEqual(orcname.SEAT_MARK, "\U0001F4AC ")
+        self.assertNotEqual(orcname.SEAT_MARK, orcname.MARK)
+        for name in (orcname.SEAT_MARK + "[orc] dom", orcname.SEAT_MARK + "? [orc] dom",
+                     "? " + orcname.SEAT_MARK + "[orc] dom"):
+            self.assertIsNone(orcname.parse(name), name)  # a seat mark on an orchestrator row is a name fault
+        # The legacy form takes any remainder, so the mark stays in it and the domain no longer matches.
+        self.assertEqual(orcname.parse(orcname.SEAT_MARK + "dom-orchestrator"), (orcname.SEAT_MARK + "dom", "legacy"))
+
     def test_names_round_trip(self):
         self.assertEqual(orcname.workspace_name("a-b"), "[orc] a-b")
         self.assertEqual(orcname.legacy_name("a-b"), "a-b-orchestrator")
@@ -70,6 +83,24 @@ class NoSecondRuleTests(unittest.TestCase):
                 with open(os.path.join(tmp, "lib", "planted.py"), "w") as fh:
                     fh.write(body)
                 self.assertEqual(len(scan(tmp)), 1, body)
+
+
+class OneSeatMarkTests(unittest.TestCase):
+    def test_the_seat_mark_is_spelled_only_in_orcname(self):
+        self.assertEqual(scan(PARADEV, SEAT_MARK_LITERAL), [])
+
+    def test_orcname_itself_is_seen_by_the_pattern(self):  # control: the pattern finds the one real spelling
+        with open(os.path.join(PARADEV, "lib", "orcname.py"), encoding="utf-8") as fh:
+            self.assertIsNotNone(SEAT_MARK_LITERAL.search(fh.read()))
+
+    def test_the_scan_fails_on_a_planted_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "hooks"))
+            for body in ('M = "\\U0001F4AC "\n', 'M = "\U0001F4AC "\n', 'M = "\\N{SPEECH BALLOON} "\n',
+                         "M = chr(0x1F4AC)\n", "M = b'\\xf0\\x9f\\x92\\xac '\n"):
+                with open(os.path.join(tmp, "hooks", "planted.py"), "w", encoding="utf-8") as fh:
+                    fh.write(body)
+                self.assertEqual(len(scan(tmp, SEAT_MARK_LITERAL)), 1, body)
 
 
 if __name__ == "__main__":
