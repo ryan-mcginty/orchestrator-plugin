@@ -1,0 +1,435 @@
+{
+ "_about": "One head of a public repository with a superseded CI run (cancelled) and two PR-metadata runs, read 2026-12-10 with a login that may read check runs: the rollup's contexts and the Actions reads of the same head. Ids are synthetic; only the fields the watcher reads are kept.",
+ "jobs": {
+  "9025": [
+   {
+    "jobs": [
+     {
+      "conclusion": "success",
+      "id": 9028,
+      "name": "pr-meta",
+      "started_at": "2026-12-04T01:13:57Z",
+      "status": "completed"
+     }
+    ],
+    "total_count": 1
+   }
+  ],
+  "9029": [
+   {
+    "jobs": [
+     {
+      "conclusion": "success",
+      "id": 9032,
+      "name": "leak",
+      "started_at": "2026-12-04T01:15:09Z",
+      "status": "completed"
+     },
+     {
+      "conclusion": "success",
+      "id": 9033,
+      "name": "unit-linux",
+      "started_at": "2026-12-04T01:15:09Z",
+      "status": "completed"
+     },
+     {
+      "conclusion": "success",
+      "id": 9034,
+      "name": "acceptance",
+      "started_at": "2026-12-04T01:15:09Z",
+      "status": "completed"
+     },
+     {
+      "conclusion": "success",
+      "id": 9035,
+      "name": "unit-macos",
+      "started_at": "2026-12-04T01:15:10Z",
+      "status": "completed"
+     },
+     {
+      "conclusion": "skipped",
+      "id": 9036,
+      "name": "release",
+      "started_at": "2026-12-04T01:28:22Z",
+      "status": "completed"
+     }
+    ],
+    "total_count": 5
+   }
+  ],
+  "9037": [
+   {
+    "jobs": [
+     {
+      "conclusion": "cancelled",
+      "id": 9040,
+      "name": "unit-macos",
+      "started_at": "2026-12-04T01:13:32Z",
+      "status": "completed"
+     },
+     {
+      "conclusion": "cancelled",
+      "id": 9041,
+      "name": "unit-linux",
+      "started_at": "2026-12-04T01:13:31Z",
+      "status": "completed"
+     },
+     {
+      "conclusion": "cancelled",
+      "id": 9042,
+      "name": "acceptance",
+      "started_at": "2026-12-04T01:13:30Z",
+      "status": "completed"
+     },
+     {
+      "conclusion": "success",
+      "id": 9043,
+      "name": "leak",
+      "started_at": "2026-12-04T01:13:30Z",
+      "status": "completed"
+     },
+     {
+      "conclusion": "cancelled",
+      "id": 9044,
+      "name": "release",
+      "started_at": "2026-12-04T01:15:07Z",
+      "status": "completed"
+     }
+    ],
+    "total_count": 5
+   }
+  ],
+  "9045": [
+   {
+    "jobs": [
+     {
+      "conclusion": "success",
+      "id": 9048,
+      "name": "pr-meta",
+      "started_at": "2026-12-04T01:13:30Z",
+      "status": "completed"
+     }
+    ],
+    "total_count": 1
+   }
+  ]
+ },
+ "rollup": {
+  "nodes": [
+   {
+    "__typename": "CheckRun",
+    "checkSuite": {
+     "app": {
+      "slug": "github-actions"
+     },
+     "id": "CS_9001",
+     "workflowRun": {
+      "event": "pull_request",
+      "workflow": {
+       "databaseId": 9002,
+       "name": "CI"
+      }
+     }
+    },
+    "conclusion": "CANCELLED",
+    "isRequired": false,
+    "name": "unit-linux",
+    "startedAt": "2026-12-04T01:13:31Z",
+    "status": "COMPLETED"
+   },
+   {
+    "__typename": "CheckRun",
+    "checkSuite": {
+     "app": {
+      "slug": "github-actions"
+     },
+     "id": "CS_9003",
+     "workflowRun": {
+      "event": "pull_request",
+      "workflow": {
+       "databaseId": 9002,
+       "name": "CI"
+      }
+     }
+    },
+    "conclusion": "SUCCESS",
+    "isRequired": false,
+    "name": "unit-linux",
+    "startedAt": "2026-12-04T01:15:09Z",
+    "status": "COMPLETED"
+   },
+   {
+    "__typename": "CheckRun",
+    "checkSuite": {
+     "app": {
+      "slug": "github-actions"
+     },
+     "id": "CS_9005",
+     "workflowRun": {
+      "event": "pull_request",
+      "workflow": {
+       "databaseId": 9006,
+       "name": "PR meta"
+      }
+     }
+    },
+    "conclusion": "SUCCESS",
+    "isRequired": false,
+    "name": "pr-meta",
+    "startedAt": "2026-12-04T01:13:30Z",
+    "status": "COMPLETED"
+   },
+   {
+    "__typename": "CheckRun",
+    "checkSuite": {
+     "app": {
+      "slug": "github-actions"
+     },
+     "id": "CS_9007",
+     "workflowRun": {
+      "event": "pull_request",
+      "workflow": {
+       "databaseId": 9006,
+       "name": "PR meta"
+      }
+     }
+    },
+    "conclusion": "SUCCESS",
+    "isRequired": false,
+    "name": "pr-meta",
+    "startedAt": "2026-12-04T01:13:57Z",
+    "status": "COMPLETED"
+   },
+   {
+    "__typename": "CheckRun",
+    "checkSuite": {
+     "app": {
+      "slug": "github-actions"
+     },
+     "id": "CS_9001",
+     "workflowRun": {
+      "event": "pull_request",
+      "workflow": {
+       "databaseId": 9002,
+       "name": "CI"
+      }
+     }
+    },
+    "conclusion": "CANCELLED",
+    "isRequired": false,
+    "name": "unit-macos",
+    "startedAt": "2026-12-04T01:13:32Z",
+    "status": "COMPLETED"
+   },
+   {
+    "__typename": "CheckRun",
+    "checkSuite": {
+     "app": {
+      "slug": "github-actions"
+     },
+     "id": "CS_9003",
+     "workflowRun": {
+      "event": "pull_request",
+      "workflow": {
+       "databaseId": 9002,
+       "name": "CI"
+      }
+     }
+    },
+    "conclusion": "SUCCESS",
+    "isRequired": false,
+    "name": "unit-macos",
+    "startedAt": "2026-12-04T01:15:10Z",
+    "status": "COMPLETED"
+   },
+   {
+    "__typename": "CheckRun",
+    "checkSuite": {
+     "app": {
+      "slug": "github-actions"
+     },
+     "id": "CS_9001",
+     "workflowRun": {
+      "event": "pull_request",
+      "workflow": {
+       "databaseId": 9002,
+       "name": "CI"
+      }
+     }
+    },
+    "conclusion": "SUCCESS",
+    "isRequired": false,
+    "name": "leak",
+    "startedAt": "2026-12-04T01:13:30Z",
+    "status": "COMPLETED"
+   },
+   {
+    "__typename": "CheckRun",
+    "checkSuite": {
+     "app": {
+      "slug": "github-actions"
+     },
+     "id": "CS_9003",
+     "workflowRun": {
+      "event": "pull_request",
+      "workflow": {
+       "databaseId": 9002,
+       "name": "CI"
+      }
+     }
+    },
+    "conclusion": "SUCCESS",
+    "isRequired": false,
+    "name": "leak",
+    "startedAt": "2026-12-04T01:15:09Z",
+    "status": "COMPLETED"
+   },
+   {
+    "__typename": "CheckRun",
+    "checkSuite": {
+     "app": {
+      "slug": "github-actions"
+     },
+     "id": "CS_9001",
+     "workflowRun": {
+      "event": "pull_request",
+      "workflow": {
+       "databaseId": 9002,
+       "name": "CI"
+      }
+     }
+    },
+    "conclusion": "CANCELLED",
+    "isRequired": false,
+    "name": "acceptance",
+    "startedAt": "2026-12-04T01:13:30Z",
+    "status": "COMPLETED"
+   },
+   {
+    "__typename": "CheckRun",
+    "checkSuite": {
+     "app": {
+      "slug": "github-actions"
+     },
+     "id": "CS_9003",
+     "workflowRun": {
+      "event": "pull_request",
+      "workflow": {
+       "databaseId": 9002,
+       "name": "CI"
+      }
+     }
+    },
+    "conclusion": "SUCCESS",
+    "isRequired": false,
+    "name": "acceptance",
+    "startedAt": "2026-12-04T01:15:09Z",
+    "status": "COMPLETED"
+   },
+   {
+    "__typename": "CheckRun",
+    "checkSuite": {
+     "app": {
+      "slug": "github-actions"
+     },
+     "id": "CS_9001",
+     "workflowRun": {
+      "event": "pull_request",
+      "workflow": {
+       "databaseId": 9002,
+       "name": "CI"
+      }
+     }
+    },
+    "conclusion": "CANCELLED",
+    "isRequired": false,
+    "name": "release",
+    "startedAt": "2026-12-04T01:15:07Z",
+    "status": "COMPLETED"
+   },
+   {
+    "__typename": "CheckRun",
+    "checkSuite": {
+     "app": {
+      "slug": "github-actions"
+     },
+     "id": "CS_9003",
+     "workflowRun": {
+      "event": "pull_request",
+      "workflow": {
+       "databaseId": 9002,
+       "name": "CI"
+      }
+     }
+    },
+    "conclusion": "SKIPPED",
+    "isRequired": false,
+    "name": "release",
+    "startedAt": "2026-12-04T01:28:22Z",
+    "status": "COMPLETED"
+   }
+  ],
+  "state": "FAILURE",
+  "totalCount": 12
+ },
+ "runs": [
+  {
+   "total_count": 4,
+   "workflow_runs": [
+    {
+     "check_suite_id": 9007,
+     "conclusion": "success",
+     "event": "pull_request",
+     "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "id": 9025,
+     "name": "PR meta",
+     "run_attempt": 1,
+     "run_started_at": "2026-12-04T01:13:55Z",
+     "status": "completed",
+     "workflow_id": 9006
+    },
+    {
+     "check_suite_id": 9003,
+     "conclusion": "success",
+     "event": "pull_request",
+     "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "id": 9029,
+     "name": "CI",
+     "run_attempt": 1,
+     "run_started_at": "2026-12-04T01:13:55Z",
+     "status": "completed",
+     "workflow_id": 9002
+    },
+    {
+     "check_suite_id": 9001,
+     "conclusion": "cancelled",
+     "event": "pull_request",
+     "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "id": 9037,
+     "name": "CI",
+     "run_attempt": 1,
+     "run_started_at": "2026-12-04T01:13:28Z",
+     "status": "completed",
+     "workflow_id": 9002
+    },
+    {
+     "check_suite_id": 9005,
+     "conclusion": "success",
+     "event": "pull_request",
+     "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "id": 9045,
+     "name": "PR meta",
+     "run_attempt": 1,
+     "run_started_at": "2026-12-04T01:13:28Z",
+     "status": "completed",
+     "workflow_id": 9006
+    }
+   ]
+  }
+ ],
+ "status": {
+  "state": "pending",
+  "statuses": [],
+  "total_count": 0
+ }
+}

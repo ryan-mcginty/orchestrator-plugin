@@ -10,7 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
 sys.path.insert(0, HERE)
 
-from orchlib import prwatch
+from orchlib import prwatch, runsread
 import prwatchfix as fx
 from test_pr_watch import CliCase
 from test_pr_watch_green import Wait as GreenWait
@@ -553,6 +553,25 @@ class GreenRuns(Base):
         self.assertEqual(end[0], "GREEN")
         self.assertFalse(end[1].startswith("src="), end)
 
+
+
+class Paired(Base):
+    """One live head read both ways (anonymised): the fallback's contexts deduplicate to the rollup's, key for key and
+    state for state, and its count equals the rollup's (nothing invisible)."""
+
+    def test_rollup_and_runs_dedupe_to_the_same_contexts(self):
+        with open(os.path.join(HERE, "fixtures", "prwatch", "paired-superseded.json")) as fh:
+            doc = json.load(fh)
+        rollup = [prwatch._context(n, "nodes[%d]" % i) for i, n in enumerate(doc["rollup"]["nodes"])]
+        jobs = {int(k): v for k, v in doc["jobs"].items()}
+        runs = runsread.run_contexts(doc["runs"], jobs) + runsread.status_contexts(doc["status"])
+        self.assertIn("red", [c["state"] for c in rollup])  # the superseded run's cancelled contexts are listed
+        a, b = prwatch._dedupe(rollup), prwatch._dedupe(runs)
+        self.assertLess(len(a), len(rollup))
+        self.assertEqual(sorted((c["key"], c["state"]) for c in a), sorted((c["key"], c["state"]) for c in b))
+        self.assertEqual(prwatch._checks(rollup)["all_names"], prwatch._checks(runs)["all_names"])
+        seen = runsread.job_total(jobs) + len(doc["status"]["statuses"])
+        self.assertEqual(runsread.invisible(doc["rollup"]["totalCount"], seen), 0)
 
 
 class Cli(CliCase):
