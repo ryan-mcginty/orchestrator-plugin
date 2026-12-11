@@ -227,6 +227,20 @@ git -C "$T9" rm -q -f tools/a.sh
 run_lint "$T9" "$WORK/ruff" "$WORK/shellcheck"
 expect "no shell file FAILs: a set that came back empty is not a pass" 1 '^lint: FAIL \(.*no shell files.*\)$'
 
+# a tracked symlink in bin/ (an orc-* alias) is the file it points to: listed once, not twice
+T11=$(mk_tree alias)
+plant "$T11" plugins/p/bin/orch-s '#!/bin/sh\ntrue\n'
+ln -s orch-s "$T11/plugins/p/bin/orc-s"
+ln -s orch-a "$T11/plugins/p/bin/orc-a"
+git -C "$T11" add -A
+run_lint "$T11" "$WORK/ruff" "$WORK/shellcheck"
+expect "a tracked bin symlink is not counted as a second file" 0 '^lint: ok \(2 python files, 2 shell files\)$'
+if grep -E -q 'plugins/p/bin/orc-' "$WORK/calls.log"; then
+    FAILED=$((FAILED + 1)); echo "FAIL: a symlink under bin/ was passed to a linter"
+else
+    PASSED=$((PASSED + 1))
+fi
+
 NOGIT=$WORK/not-a-repo
 mkdir -p "$NOGIT"
 run_lint "$NOGIT" "$WORK/ruff" "$WORK/shellcheck"

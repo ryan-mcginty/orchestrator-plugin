@@ -95,7 +95,7 @@ command line the hook reads.
 
 | Step | Command (all `--json`) | Read first |
 | --- | --- | --- |
-| Name and tag your own workspace | `superset workspaces update <id> --local --name <domain>-orchestrator --tag <domain>`, then the mark (never type a `? ` yourself) | `references/create.md` (step 1), `references/mark.md` |
+| Name and tag your own workspace | `superset workspaces update <id> --local --name '[orc] <domain>' --tag <domain>`, then the mark (never type a `? ` yourself) | `references/create.md` (step 1), `references/mark.md` |
 | Mark your row while questions are open | `orch-workspace-mark --dir <records> --token <yours>` (by hand at boot, after a name or tag fix, or when a hook printed that it failed; the hooks run it otherwise) | `references/mark.md` |
 | Find an existing workspace | `superset workspaces list --local --tag <domain>` | `references/create.md` |
 | Create | `superset workspaces create --local --project <p> --name <domain>-<slice> --branch <b> --skip-branch-prefix --tag <domain> --agent <preset> --model <id> --prompt "Read <path> and follow it."` | `references/create.md`, `references/reseat.md` |

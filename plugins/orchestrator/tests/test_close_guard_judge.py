@@ -259,6 +259,17 @@ class ArchiveTests(unittest.TestCase):
         listing[WS_OWN] = {"name": "renamed-orchestrator", "tags": ["renamed"], "path": "/p/own"}
         self.assertTrue(self.arch(WS_SEAT, listing=listing).allowed)
 
+    def test_the_label_form_and_the_legacy_form_both_name_the_tag(self):
+        for name in ("[orc] dom", "? [orc] dom", "dom-orchestrator", "? dom-orchestrator"):
+            listing = workspaces(**{WS_SEAT: "dom"})
+            listing[WS_OWN] = {"name": name, "tags": ["dom", "extra"], "path": "/p/own"}
+            self.assertTrue(self.arch(WS_SEAT, listing=listing).allowed, name)
+
+    def test_a_label_workspace_whose_tag_is_not_its_domain_refuses(self):
+        listing = workspaces(**{WS_SEAT: "x"})
+        listing[WS_OWN] = {"name": "[orc] x", "tags": ["dom"], "path": "/p/own"}
+        self.assertFalse(self.arch(WS_SEAT, listing=listing).allowed)
+
     def test_a_question_mark_prefix_is_dropped_from_the_own_workspaces_name(self):
         listing = workspaces(**{WS_SEAT: "dom"})
         listing[WS_OWN] = {"name": "? dom-orchestrator", "tags": ["dom"], "path": "/p/own"}

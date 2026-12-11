@@ -851,17 +851,37 @@ class OwnCase(unittest.TestCase):
     def test_name_tag_fix_line(self):
         self.world(name="wrong-name", prev=None)
         lines = self.out(self.run_own("--domain", "example"))
-        self.assertIn("name/tag: fix: superset workspaces update %s --local --name example-orchestrator --tag example "
+        self.assertIn("name/tag: fix: superset workspaces update %s --local --name '[orc] example' --tag example "
                       "(replaces the tag set), then run orch-workspace-mark" % WS, lines)
-        self.setUp_reset()
-        self.world(name="example-orchestrator", tags="other", prev=None)
-        self.assertTrue([l for l in self.out(self.run_own("--domain", "example")) if "name/tag: fix:" in l])
+        self.world(name="[orc] example", tags="other", prev=None)
+        fixes = [l for l in self.out(self.run_own("--domain", "example")) if "name/tag: fix:" in l]
+        self.assertEqual(len(fixes), 1)
+        self.assertIn("--tag example (replaces the tag set)", fixes[0])
 
     def test_name_with_mark_prefix_ok(self):
-        self.world(name="? example-orchestrator", tags="a, example", prev=None)
+        self.world(name="? [orc] example", tags="a, example", prev=None)
+        self.assertIn("name/tag: ok", self.out(self.run_own("--domain", "example")))
+        self.world(name="[orc] example", tags="example", prev=None)
         self.assertIn("name/tag: ok", self.out(self.run_own("--domain", "example")))
         self.world(prev=None)
         self.assertIn("name/tag: not checked", self.out(self.run_own()))
+
+    def test_legacy_name_gets_a_rename_only_fix_line_that_keeps_the_tags(self):
+        for name in ("example-orchestrator", "? example-orchestrator"):
+            self.world(name=name, tags="example, extra", prev=None)
+            fixes = [l for l in self.out(self.run_own("--domain", "example")) if "name/tag:" in l]
+            self.assertEqual(fixes, ["name/tag: fix: superset workspaces update %s --local --name '[orc] example' "
+                                     "(renames the old example-orchestrator; the tags are kept), then run "
+                                     "orch-workspace-mark" % WS], name)
+            self.assertNotIn("--tag", fixes[0])
+
+    def test_a_domain_with_a_space_prints_one_pastable_shell_word(self):
+        import shlex
+        self.world(name="wrong-name", prev=None)
+        line = [l for l in self.out(self.run_own("--domain", "my domain")) if "name/tag: fix:" in l][0]
+        words = shlex.split(line.split("name/tag: fix: ", 1)[1].split(" (replaces", 1)[0])
+        self.assertEqual(words[words.index("--name") + 1], "[orc] my domain")
+        self.assertEqual(words[words.index("--tag") + 1], "my domain")
 
     # --- chrome after the hand-over turn and the done-time window ---
     #

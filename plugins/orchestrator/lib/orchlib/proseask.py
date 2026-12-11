@@ -187,7 +187,7 @@ def excused(unit, opened):
         for q in opened:
             if len(uw & q["bag"]) / float(len(uw)) >= 0.5:
                 return "overlap"
-    if opened and "/orch-questions" in low:
+    if opened and re.search(r"/orch?-questions", low):
         return "generic-cmd"
     for m in COUNT_RX.finditer(low):
         n = m.group(1)

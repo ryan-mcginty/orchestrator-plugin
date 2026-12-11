@@ -101,6 +101,11 @@ class ExcusalCase(unittest.TestCase):
         self.assertEqual(proseask.excused("Waiting on you, see /orch-questions.", qs), "generic-cmd")
         self.assertIsNone(proseask.excused("Waiting on you, see /orch-questions.", []))
 
+    def test_orc_questions_command_excuses_like_orch_questions(self):
+        qs = opened(("Pick", "Which one?"))
+        self.assertEqual(proseask.excused("Waiting on you, see /orc-questions.", qs), "generic-cmd")
+        self.assertIsNone(proseask.excused("Waiting on you, see /orc-questions.", []))
+
     def test_short_header_is_not_a_match(self):
         qs = opened(("PR", "Which one?"))
         self.assertIsNone(proseask.excused("The design is waiting on your approval.", qs))

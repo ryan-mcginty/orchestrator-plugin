@@ -7,10 +7,14 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
 1. **Name and tag your own workspace first,** at the start of an effort and whenever you find it untagged mid-effort.
    It is the one in `superset workspaces list --local --json` whose `id` is `$SUPERSET_WORKSPACE_ID` (your session
    has it set), else whose `worktreePath` equals your working directory.
-   If it isn't named `<domain>-orchestrator` (with or without a leading `? `, which is the mark's, in `references/mark.md`) and tagged
+   If it isn't named `[orc] <domain>` (with or without a leading `? `, which is the mark's, in `references/mark.md`) and tagged
    `<domain>` (the effort's kebab-case domain from your continuation), fix both:
-   `superset workspaces update <id> --local --name <domain>-orchestrator --tag <domain>`
-   (`--tag` replaces the workspace's whole tag set). **After any name or tag fix, run the mark** (`references/mark.md` § Mark open
+   `superset workspaces update <id> --local --name '[orc] <domain>' --tag <domain>`
+   (`--tag` replaces the workspace's whole tag set). A workspace still named `<domain>-orchestrator` is renamed with
+   `superset workspaces update <id> --local --name '[orc] <domain>'` alone (the tags stay): `orch-own-workspace` prints
+   that line, and the boot applies it. The close guard and the name check accept the old name, so the rename can wait for
+   the next boot; a session on an older plugin version refuses `orch-close --archive` for a renamed workspace, and
+   renaming back is the way out. **After any name or tag fix, run the mark** (`references/mark.md` § Mark open
    questions on your row); never type the `? ` prefix yourself, and a fix that drops the prefix is put back by the mark.
    Your partner reads the pool from the sidebar, and renaming doesn't change your message address.
 2. **Before the first create in a project, read its workspace config** (`.paradev/config.toml`, or an older

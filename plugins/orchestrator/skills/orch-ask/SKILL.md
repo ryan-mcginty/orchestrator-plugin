@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # How the orchestrator asks
 
-The partner typed `/orch-ask [auto|footer|form]` (or `/orchestrator:orch-ask`), or pressed a key bound to it, in this
+The partner typed `/orch-ask [auto|footer|form]` (or `/orc-ask`, or `/orchestrator:orch-ask`), or pressed a key bound to it, in this
 pane. Rules and commands only; `orchestrator` § Surfacing a decision holds the why. This turn switches, says the new
 mode in one line, and ends. Ask nothing.
 

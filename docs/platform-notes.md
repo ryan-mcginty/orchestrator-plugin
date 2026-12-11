@@ -668,6 +668,10 @@ Superset.app 2.0.14, CLI 2.0.14, Claude Code 2.1.337. Read in the app's bundled 
   `Notification` and `PreToolUse`, plus other harnesses' names, to it). `Stop` turns the dot green ("Ready for
   review") until the terminal is seen, then idle. The events reach the app through the hook script it installs in the
   user's Claude settings, which forwards `Notification` only for elicitation dialogs.
+- **The name `[orc] <domain>` and `? [orc] <domain>` round-trip exactly** (probed on Paradev CLI 2.0.16, 2026-12-10, on
+  a scratch workspace that was then archived: `superset workspaces update <id> --local --name '[orc] probe' --json` echoed
+  `[orc] probe`, `workspaces list --local --json` returned it, and the same for `? [orc] probe` and back). How the label
+  looks in a narrow sidebar panel, and where it sorts inside the tag folder, is unverified: the owner's look.
 - The question tool fires `PermissionRequest` (probed, § The question tool's hooks), so the host's mapping sees it
   while a form is up; the dot itself was not watched. A session that ends its turn after recording a question on disk
   shows ready-for-review, then idle, never "Needs input", and no CLI command sets the dot. The plugin relies on the

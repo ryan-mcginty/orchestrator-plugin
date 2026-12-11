@@ -13,7 +13,7 @@ import os
 import re
 import subprocess
 
-from orchlib import sessionstate
+from orchlib import aliases, sessionstate
 
 PS_ENV = {"LC_ALL": "C", "TZ": "UTC"}
 _PS_ARGS = ["ps", "-A", "-ww", "-o", "pid=,ppid=,etime=,lstart=,args="]
@@ -266,14 +266,14 @@ def _is_login_shell(argv):
 
 
 def _is_watcher(argv):
-    """Rule 2, by tokens: an argv element whose basename is `orch-pr-watch` with `--watch` somewhere after it. A
+    """Rule 2, by tokens: an argv element whose basename is `orch-pr-watch` (or its `orc-` alias) with `--watch` somewhere after it. A
     `<shell> -c` wrapper whose text merely contains that is not a watcher (a watcher launched
     through the Bash tool counts once, as its own process, and the wrapper stays a tool call)."""
     if _is_shell_c(argv):
         return False
     tokens = argv.split()
     for i, token in enumerate(tokens):
-        if os.path.basename(token) == "orch-pr-watch":
+        if os.path.basename(aliases.canonical(token)) == "orch-pr-watch":
             return "--watch" in tokens[i + 1:]
     return False
 

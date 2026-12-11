@@ -254,6 +254,14 @@ class Behaviour(HookCase):
         # control: the same text unwrapped is held
         self.assertEqual(self.run_hook("pnpm nx test").returncode, 2)
 
+    def test_the_orc_alias_of_a_lane_run_passes_through_like_orch(self):
+        self.env["STUB_WAIT"] = "held"
+        for cmd in ("orc-nx-lane run -- pnpm nx test", "orc-lane run nx --match node -- pnpm nx test",
+                    "/abs/bin/orc-nx-lane run -- nx test"):
+            self.assertEqual(self.run_hook(cmd).returncode, 0, cmd)
+        self.assertEqual(self.waited(), [])
+        self.assertEqual(self.run_hook("pnpm nx test").returncode, 2)  # control: unwrapped waits
+
     def test_path_qualified_and_quoted_wrapper_passes_through(self):
         self.env["STUB_WAIT"] = "held"
         for cmd in ('/abs/bin/orch-nx-lane run -- nx test', '"$CLAUDE_PLUGIN_ROOT"/bin/orch-nx-lane run -- pnpm nx build',
@@ -639,6 +647,14 @@ class DataSkip(HookCase):
         self.assertTrue(self.waits(doc("cat > ./g.sh <<'EOF'", RUN) + "\n./g.sh"))  # ./ on both sides is the same file
         for use in ("orch-inbox write --file f", "git add f"):  # control: the data-list hand-over passes
             self.assertFalse(self.waits(doc("cat > f <<'EOF'", body) + "\n" + use), use)
+
+    def test_orc_alias_names_are_data_like_their_orch_names(self):
+        body = RUN
+        for use in ("orc-inbox write --file f", "orc-questions list"):
+            self.assertFalse(self.waits(doc("cat > f <<'EOF'", body) + "\n" + use), use)
+        self.assertEqual(self.kept("orc-skill-diff --from /x/orchestrator-nx/abc"), [])
+        # control: a name that merely ends like one is not data
+        self.assertTrue(self.waits(doc("cat > f <<'EOF'", body) + "\nxorc-inbox write --file f"))
 
     def test_skill_diff_on_the_nx_presets_cache_folder_is_data(self):
         # The command's arguments name the nx preset's version folder; it only prints, so nothing of it is kept.
@@ -1283,6 +1299,7 @@ class ScopeCheckAfterWrite(HookCase):
 
     def test_match_is_read_only_too(self):
         self.assertFalse(self.waits(self.a("orch-notify match --dir /abs/records/some-effort --words cache")))
+        self.assertFalse(self.waits(self.a("orc-notify match --dir /abs/records/some-effort --words cache")))
 
     def test_the_same_shape_with_another_program_still_waits(self):
         cmd = self.a("sometool --dir /abs/records/some-effort --check")  # control: only orch-notify's reading is data

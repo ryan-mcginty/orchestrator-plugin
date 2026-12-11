@@ -4,7 +4,7 @@
 Usage: tools/pyfiles.py [--root DIR]
 Exit: 0 and the list; 1 when git cannot list the tree (never an empty list in its place); 2 on bad use.
 
-The set is every tracked `*.py` under `plugins/` and `tools/`, plus every tracked file under `plugins/*/bin/` whose first
+The set (a tracked symlink is not in it: it is the file it points to) is every tracked `*.py` under `plugins/` and `tools/`, plus every tracked file under `plugins/*/bin/` whose first
 line is a python shebang (the bin scripts have no extension, so a `*.py` glob would skip them). `tools/lint.sh` and
 `plugins/orchestrator/tests/test_stdlib_only.py` both read this list; neither holds a second copy of the rule.
 """
@@ -18,12 +18,17 @@ BIN = re.compile(r"^plugins/[^/]+/bin/[^/]+$")
 
 
 def tracked(root):
-    p = subprocess.run(["git", "-C", root, "ls-files", "-z", "--", "plugins", "tools"], stdout=subprocess.PIPE,
+    p = subprocess.run(["git", "-C", root, "ls-files", "-s", "-z", "--", "plugins", "tools"], stdout=subprocess.PIPE,
                        stderr=subprocess.PIPE)
     if p.returncode != 0:
         raise RuntimeError("git ls-files failed in %s: %s" % (root, p.stderr.decode("utf-8", "replace").strip()))
-    # an entry deleted in the worktree but still in the index has no file to lint
-    return sorted(f for f in p.stdout.decode("utf-8").split("\0") if f and os.path.lexists(os.path.join(root, f)))
+    files = []
+    for entry in p.stdout.decode("utf-8").split("\0"):
+        meta, _tab, rel = entry.partition("\t")
+        # a tracked symlink (an `orc-*` alias beside its `orch-*` bin) is the same file as its target, listed once
+        if rel and not meta.startswith("120000") and os.path.lexists(os.path.join(root, rel)):
+            files.append(rel)  # an entry deleted in the worktree but still in the index has no file to lint
+    return sorted(files)
 
 
 def is_python(root, rel):
