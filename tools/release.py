@@ -10,14 +10,20 @@ Commands:
                                           print the release plan for the commits in R as JSON
   apply --root D --range R --repo-url U --date YYYY-MM-DD --version V
                                           write the version into every manifest and the section into CHANGELOG.md
+  bump --remote R --sha S --repo-url U [--root D]
+                                          decide the bump for a tested SHA, read-only: print major|minor|patch, `initial`
+                                          (no v* tag yet) or nothing (no release, or main moved past S), and write it as
+                                          the `bump` step output; exit 1 when remote `stable` is not an ancestor of S
   run --remote R --sha S --date D --repo-url U --notes-file F [--dry-run] ...
-                                          plan, commit, tag and push one release (see run_release)
+                                          plan, commit, tag and push one release: main, the tag and `stable` in one
+                                          atomic push (see run_release)
   check-hand-release --base REF [--root D]
                                           exit 1 when the diff from REF to HEAD changes a plugin manifest's top-level
                                           version or a CHANGELOG.md version heading (the release job owns both)
   latest-tag --remote R                   print the newest v<x.y.z> tag on the remote (nothing when none)
   release-notes --root D --tag vX.Y.Z --out F
-                                          write the GitHub Release notes for that tag
+                                          write the GitHub Release notes for that tag (from the tag's own CHANGELOG.md
+                                          when the tag is in the clone, else the working tree's)
 
 The bump table, the line format and the exit codes are in CONTRIBUTING.md. Exit codes: 0 done or
 nothing to do, 1 a rule failed (an unparsed subject, a release commit in the range, manifests that differ from the
@@ -257,7 +263,10 @@ def changelog_section(root, version):
     if not os.path.exists(path):
         return None
     with open(path, encoding="utf-8") as fh:
-        text = fh.read()
+        return changelog_text_section(fh.read(), version)
+
+
+def changelog_text_section(text, version):
     m = re.search(r"^## v?%s\b.*\n" % re.escape(version), text, re.M)
     if not m:
         return None
@@ -479,16 +488,68 @@ def _restore(root, sha, tag=None):
             os.unlink(path)
 
 
+def stable_problem(root, remote, sha):
+    """A one-line reason the remote `stable` branch cannot fast-forward to `sha`, or None (absent, or an ancestor).
+    A diverged `stable` makes every release's atomic push fail, so it is checked before anyone is asked to approve."""
+    out = git(root, "ls-remote", remote, "refs/heads/stable").stdout.split()
+    if not out:
+        return None
+    if git(root, "merge-base", "--is-ancestor", out[0], sha, check=False).returncode != 0:
+        git(root, "fetch", "-q", remote, "refs/heads/stable", check=False)
+        if git(root, "merge-base", "--is-ancestor", out[0], sha, check=False).returncode != 0:
+            return "remote stable (%s) is not an ancestor of %s: a release cannot fast-forward it" % (out[0][:7], sha[:7])
+    return None
+
+
 def _push(root, remote, sha, refspecs, tag):
     proc = git(root, "push", "--atomic", remote, *refspecs, check=False)
     if proc.returncode == 0:
         return 0
     _restore(root, sha, tag)
+    problem = stable_problem(root, remote, sha)
+    if problem:
+        raise ReleaseError("the push was refused and %s" % problem)
     moved = remote_main(remote, root)
     if moved and moved != sha:
         print("run: the push was refused and main has moved to %s: the newer run releases this range too" % moved[:7])
         return 0
     raise ReleaseError("the push was refused: %s" % (proc.stderr or proc.stdout).strip())
+
+
+def tested_state(root, remote, sha, repo_url):
+    """What a release of the tested `sha` would be, shared by `bump` and `run`: ("stale", tip) when main has moved,
+    ("bootstrap", None) when the remote has no v* tag, else ("plan", (tag, plan)). Raises ReleaseError when the checkout
+    is not at `sha` or the plan fails a rule."""
+    tip = remote_main(remote, root)
+    if tip != sha:
+        return "stale", tip
+    head = git(root, "rev-parse", "HEAD").stdout.strip()
+    if head != sha:
+        raise ReleaseError("the checkout is at %s, not --sha %s" % (head[:7], sha[:7]))
+    newest = newest_tag(remote_tags(remote, root))
+    if newest is None:
+        return "bootstrap", None
+    tag, tagsha = newest
+    return "plan", (tag, plan_release(root, "%s..%s" % (tagsha, sha), repo_url, prev_version=tag[1:]))
+
+
+def bump_release(args):
+    root = os.path.abspath(args.root)
+    state, payload = tested_state(root, args.remote, args.sha, args.repo_url)
+    if state == "stale":
+        print("bump: main is at %s, not the tested %s: nothing to release here" % ((payload or "nothing")[:7], args.sha[:7]))
+        value = ""
+    elif state == "bootstrap":
+        value = "initial"
+    else:
+        value = payload[1]["bump"] or ""
+    if value:
+        problem = stable_problem(root, args.remote, args.sha)
+        if problem:
+            raise ReleaseError(problem)
+    print(value)
+    emit_output("bump", value)
+    return 0
 
 
 def run_release(args):
@@ -498,16 +559,12 @@ def run_release(args):
         raise ReleaseError("--bot-name and --bot-email are required for a real release", 2)
     ident = (args.bot_name, args.bot_email)
     sha = args.sha
-    tip = remote_main(args.remote, root)
-    if tip != sha:
+    state, payload = tested_state(root, args.remote, sha, args.repo_url)
+    if state == "stale":
         print("run: main is at %s, not the tested %s: nothing to release here, the newer run covers this range"
-              % ((tip or "nothing")[:7], sha[:7]))
+              % ((payload or "nothing")[:7], sha[:7]))
         return 0
-    head = git(root, "rev-parse", "HEAD").stdout.strip()
-    if head != sha:
-        raise ReleaseError("the checkout is at %s, not --sha %s" % (head[:7], sha[:7]))
-    newest = newest_tag(remote_tags(args.remote, root))
-    if newest is None:
+    if state == "bootstrap":
         version = agreed_version(root)
         if version != FIRST_VERSION:
             raise ReleaseError("bootstrap needs every manifest at %s, found %s" % (FIRST_VERSION, version), 2)
@@ -522,8 +579,7 @@ def run_release(args):
         print("run: tagged %s on %s" % (tag, sha[:7]))
         emit_output("version", FIRST_VERSION)
         return 0
-    tag, tagsha = newest
-    plan = plan_release(root, "%s..%s" % (tagsha, sha), args.repo_url, prev_version=tag[1:])
+    tag, plan = payload
     if not plan["bump"]:
         print("run: no release: nothing since %s needs a version" % tag)
         return 0
@@ -537,7 +593,7 @@ def run_release(args):
             fh.write("chore(release): v%s\n\n%s" % (version, notes))
         if dry:
             leak_check(root, "--message", message)
-            print("run (dry run): %s release: would commit chore(release): v%s, tag v%s and push; pushed nothing\n%s"
+            print("run (dry run): %s release: would commit chore(release): v%s, tag v%s and push main, the tag and stable; pushed nothing\n%s"
                   % (plan["bump"], version, version, notes))
             return 0
         apply_release(root, version, notes, args.date)
@@ -552,7 +608,8 @@ def run_release(args):
         git(root, "tag", "-a", "v" + version, "-m", "v" + version, ident=ident)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    _push(root, args.remote, sha, ["HEAD:refs/heads/main", "refs/tags/v%s:refs/tags/v%s" % (version, version)], "v" + version)
+    _push(root, args.remote, sha, ["HEAD:refs/heads/main", "HEAD:refs/heads/stable",
+                       "refs/tags/v%s:refs/tags/v%s" % (version, version)], "v" + version)
     print("run: released v%s (%s) on %s" % (version, plan["bump"], git(root, "rev-parse", "--short", "HEAD").stdout.strip()))
     emit_output("version", version)
     return 0
@@ -565,9 +622,17 @@ def emit_output(key, value):
             fh.write("%s=%s\n" % (key, value))
 
 
+def tag_changelog_section(root, tag, version):
+    """The version's CHANGELOG section as the tag holds it, or None when the tag is not in the clone."""
+    proc = git(root, "show", "%s:CHANGELOG.md" % tag, check=False)
+    if proc.returncode != 0:
+        return None
+    return changelog_text_section(proc.stdout, version)
+
+
 def release_notes(root, tag):
     version = tag[1:] if tag.startswith("v") else tag
-    section = changelog_section(root, version)
+    section = tag_changelog_section(root, tag, version) or changelog_section(root, version)
     if section is not None:
         return section
     if version == FIRST_VERSION:
@@ -599,6 +664,11 @@ def main(argv=None):
     rn.add_argument("--dry-run", action="store_true")
     rn.add_argument("--bot-name")
     rn.add_argument("--bot-email")
+    bp = sub.add_parser("bump")
+    bp.add_argument("--root", default=".")
+    bp.add_argument("--remote", required=True)
+    bp.add_argument("--sha", required=True)
+    bp.add_argument("--repo-url", required=True)
     hr = sub.add_parser("check-hand-release")
     hr.add_argument("--root", default=".")
     hr.add_argument("--base", required=True)
@@ -641,6 +711,8 @@ def main(argv=None):
             return 1 if problems else 0
         if args.cmd == "run":
             return run_release(args)
+        if args.cmd == "bump":
+            return bump_release(args)
         if args.cmd == "latest-tag":
             newest = newest_tag(remote_tags(args.remote, root))
             print(newest[0] if newest else "")

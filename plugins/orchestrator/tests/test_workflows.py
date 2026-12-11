@@ -31,6 +31,10 @@ DOCS_ONLY_IF = ("${{ !cancelled() && (github.event_name != 'pull_request' || "
                 "needs.changes.outputs.docs_only != 'true') }}")
 # a push to main, and not in a fork: a fork's own push has no App secret and would only fail
 RELEASE_IF = "github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork"
+# `release` also needs `plan` to have found a level to release
+RELEASE_JOB_IF = RELEASE_IF + " && needs.plan.outputs.bump != ''"
+# a push runs in its own group, so a release waiting for approval does not hold or cancel later runs on main
+PUSH_GROUP = "ci-${{ github.event_name == 'push' && github.run_id || github.ref }}"
 
 
 def read(path):
@@ -214,9 +218,10 @@ class WorkflowRuleTests(unittest.TestCase):
                     continue
                 code = strip_comment(l)
                 if re.search(r"\bwrite(-all)?\b", code):
-                    self.assertEqual(code.strip(), "permission-contents: write", "%s:%d grants write" % (path, n))
+                    self.assertIn(code.strip(), ("permission-contents: write", "permission-workflows: write"),
+                                  "%s:%d grants write" % (path, n))
         ci = job_blocks(read(CI))
-        self.assertIn("          permission-contents: write", [l.rstrip() for l in ci["release"]])
+        self.assertEqual(mint_problems(ci["release"]), [])
 
     def test_job_level_permissions_are_read_only(self):
         for path in workflow_files():
@@ -346,7 +351,7 @@ class WorkflowRuleTests(unittest.TestCase):
             if "release" in jobs:
                 body = [l for l in jobs["release"] if re.match(r"^    if:", l)]
                 self.assertEqual([strip_comment(l.split("if:", 1)[1]) for l in body],
-                                 [RELEASE_IF], path)
+                                 [RELEASE_JOB_IF], path)
 
     def test_run_steps_start_with_set_eu(self):
         runs = 0
@@ -463,8 +468,10 @@ class FastPathTests(unittest.TestCase):
 
     def test_release_waits_for_changes_and_for_every_job(self):
         # on a push the heavy jobs are never skipped, so release's implicit success() still means every suite passed
-        self.assertEqual(needs_of(self.jobs["release"]),
-                         sorted(["changes", "unit-linux", "unit-macos", "lane-linux", "lane-macos", "leak", "acceptance"]))
+        # `plan` waits for the same seven, and `release` for those and `plan`
+        seven = sorted(["changes", "unit-linux", "unit-macos", "lane-linux", "lane-macos", "leak", "acceptance"])
+        self.assertEqual(needs_of(self.jobs["plan"]), seven)
+        self.assertEqual(needs_of(self.jobs["release"]), sorted(seven + ["plan"]))
 
     def test_changes_job_shape(self):
         text = "\n".join(self.changes)
@@ -600,6 +607,62 @@ class ClassifyStepTests(GitCase):
         self.assertEqual((rc, written), (0, "docs_only=false\n"), log)
 
 
+def mint_problems(release_lines):
+    """What is wrong with the release job's App-token mint step (empty when it is right)."""
+    steps = step_blocks(release_lines)
+    mint = [st for st in steps if any("actions/create-github-app-token@" in l for l in st)]
+    if len(mint) != 1:
+        return ["the release job has %d mint steps, not 1" % len(mint)]
+    text = "\n".join(mint[0])
+    out = []
+    if not re.search(r"uses: actions/create-github-app-token@[0-9a-f]{40}", text):
+        out.append("the mint step is not pinned to a commit SHA")
+    for want in ("client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}", "private-key: ${{ secrets.RELEASE_APP_KEY }}",
+                 "permission-contents: write", "permission-workflows: write", "id: app-token"):
+        if want not in text:
+            out.append("the mint step lacks %s" % want)
+    return out
+
+
+def release_gate_problems(jobs):
+    """The `plan` / `release` wiring: plan waits for every other job but release, reads only, names no environment and
+    outputs the bump; release waits for plan too and runs only for a bump."""
+    out = []
+    plan, release_job = jobs.get("plan"), jobs.get("release")
+    if plan is None or release_job is None:
+        return ["ci.yml needs both a plan and a release job"]
+    others = sorted(j for j in jobs if j not in ("plan", "release"))
+    if needs_of(plan) != others:
+        out.append("plan needs %s, not every other job %s" % (needs_of(plan), others))
+    if needs_of(release_job) != sorted(others + ["plan"]):
+        out.append("release does not need every other job and plan")
+    if job_if(plan) != [RELEASE_IF]:
+        out.append("plan's if is %s" % job_if(plan))
+    if job_if(release_job) != [RELEASE_JOB_IF]:
+        out.append("release's if is %s" % job_if(release_job))
+    ptext = "\n".join(plan)
+    if not re.search(r"(?m)^    permissions:\n      contents: read\n(?!      )", ptext):
+        out.append("plan's permissions are not exactly contents: read")
+    if re.search(r"(?m)^\s+environment:|secrets\.", ptext):
+        out.append("plan names an environment or a secret")
+    if not re.search(r"(?m)^    outputs:\n      bump: \$\{\{ steps\.bump\.outputs\.bump \}\}\s*$", ptext):
+        out.append("plan does not output bump from its bump step")
+    if not any("tools/release.py bump" in l for l in plan):
+        out.append("plan does not run tools/release.py bump")
+    return out
+
+
+def concurrency_problems(lines, release_lines):
+    out = []
+    top = block_after(lines, r"^concurrency:\s*$", 0)
+    if top != {"group": PUSH_GROUP, "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}:
+        out.append("workflow concurrency is %s" % top)
+    job = block_after(release_lines, r"^    concurrency:\s*$", 4)
+    if job != {"group": "release", "cancel-in-progress": "false"}:
+        out.append("release concurrency is %s" % job)
+    return out
+
+
 class ReleaseJobTests(unittest.TestCase):
     def setUp(self):
         self.jobs = job_blocks(read(CI))
@@ -609,9 +672,33 @@ class ReleaseJobTests(unittest.TestCase):
     def test_needs_every_other_job(self):
         self.assertEqual(needs_of(self.release), sorted(j for j in self.jobs if j != "release"))
 
-    def test_runs_only_for_a_push_to_main(self):
-        ifs = [strip_comment(l.split("if:", 1)[1]) for l in self.release if re.match(r"^    if:", l)]
-        self.assertEqual(ifs, [RELEASE_IF])
+    def test_plan_and_release_are_wired_to_each_other(self):
+        self.assertEqual(release_gate_problems(self.jobs), [])
+
+    def test_planted_violations_of_the_plan_and_release_wiring_are_caught(self):
+        def with_job(job, old, new):
+            jobs = {k: list(v) for k, v in self.jobs.items()}
+            joined = "\n".join(jobs[job])
+            self.assertIn(old, joined)
+            jobs[job] = joined.replace(old, new).split("\n")
+            return jobs
+        plants = [
+            (with_job("release", " && needs.plan.outputs.bump != ''", ""), "release's if"),
+            (with_job("release", ", plan]", "]"), "release does not need"),
+            (with_job("plan", "    needs: [changes, unit-linux, unit-macos, lane-linux, lane-macos, leak, acceptance]",
+                      "    needs: [changes]"), "plan needs"),
+            (with_job("plan", "      contents: read", "      contents: read\n      pull-requests: write"), "plan's permissions"),
+            (with_job("plan", "    runs-on: ubuntu-latest", "    runs-on: ubuntu-latest\n    environment: release"), "environment"),
+            (with_job("plan", "steps.bump.outputs.bump", "steps.x.outputs.bump"), "does not output bump"),
+            (with_job("plan", "release.py bump", "release.py plan"), "does not run"),
+        ]
+        for jobs, fragment in plants:
+            problems = release_gate_problems(jobs)
+            self.assertTrue(any(fragment in p for p in problems), "%s not caught: %s" % (fragment, problems))
+
+    def test_runs_only_for_a_push_to_main_with_a_bump(self):
+        self.assertEqual(job_if(self.release), [RELEASE_JOB_IF])
+        self.assertEqual(job_if(self.jobs["plan"]), [RELEASE_IF])
 
     def test_environment_release_and_serial_concurrency(self):
         text = "\n".join(self.release)
@@ -623,15 +710,16 @@ class ReleaseJobTests(unittest.TestCase):
         self.assertRegex(text, r"(?m)^    permissions:\n      contents: read\s*$")
 
     def test_app_token_step(self):
-        steps = step_blocks(self.release)
-        mint = [st for st in steps if any("actions/create-github-app-token@" in l for l in st)]
-        self.assertEqual(len(mint), 1)
-        text = "\n".join(mint[0])
-        self.assertRegex(text, r"uses: actions/create-github-app-token@[0-9a-f]{40}")
-        self.assertIn("client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}", text)
-        self.assertIn("private-key: ${{ secrets.RELEASE_APP_KEY }}", text)
-        self.assertIn("permission-contents: write", text)
-        self.assertIn("id: app-token", text)
+        self.assertEqual(mint_problems(self.release), [])
+
+    def test_planted_mint_step_violations_are_caught(self):
+        text = "\n".join(self.release)
+        for old, new, fragment in (("          permission-workflows: write\n", "", "permission-workflows: write"),
+                                   ("          permission-contents: write\n", "", "permission-contents: write"),
+                                   ("create-github-app-token@f418", "create-github-app-token@v3", "not pinned")):
+            self.assertIn(old, text)
+            problems = mint_problems(text.replace(old, new).split("\n"))
+            self.assertTrue(any(fragment in p for p in problems), "%s not caught: %s" % (fragment, problems))
 
     def test_the_release_step_gets_the_dry_run_variable_through_env(self):
         steps = step_blocks(self.release)
@@ -640,7 +728,7 @@ class ReleaseJobTests(unittest.TestCase):
         text = "\n".join(run[0])
         self.assertRegex(text, r"(?m)^        env:\n(?:          .*\n)*?          RELEASE_DRY_RUN: \$\{\{ vars\.RELEASE_DRY_RUN \}\}")
 
-    def test_github_release_uses_verify_tag_and_runs_on_every_job(self):
+    def test_github_release_uses_verify_tag_and_is_unconditional_within_the_job(self):
         text = "\n".join(self.release)
         self.assertIn("gh release create", text)
         self.assertIn("--verify-tag", text)
@@ -650,15 +738,18 @@ class ReleaseJobTests(unittest.TestCase):
         self.assertFalse([l for l in gh[0] if re.match(r"^        if:", l)], "the Release step is idempotent, not conditional")
 
     def test_the_concurrency_blocks_have_the_keys_and_values_the_release_relies_on(self):
-        """Workflow-level: one group per ref, cancelling only for pull requests (a push to main must run to the end, as
-        the release job needs its tested commit). Release job: one serial group that never cancels a running release, so
-        a newer pending run replaces an older pending one and the newer tip's range covers both."""
+        """Workflow-level: a push runs in its own group (the run id), so a release waiting for approval does not hold or
+        cancel later main runs; a pull request has one group per ref and cancels. Release job: one serial group that
+        never cancels a running release."""
+        self.assertEqual(concurrency_problems(read(CI), self.release), [])
+
+    def test_planted_concurrency_violations_are_caught(self):
         lines = read(CI)
-        top = block_after(lines, r"^concurrency:\s*$", 0)
-        self.assertEqual(top, {"group": "ci-${{ github.ref }}",
-                               "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"})
-        job = block_after(self.release, r"^    concurrency:\s*$", 4)
-        self.assertEqual(job, {"group": "release", "cancel-in-progress": "false"})
+        shared = [l.replace(PUSH_GROUP, "ci-${{ github.ref }}") for l in lines]
+        self.assertNotEqual(shared, lines)
+        self.assertTrue(concurrency_problems(shared, self.release))
+        self.assertTrue(concurrency_problems(lines, [l.replace("cancel-in-progress: false", "cancel-in-progress: true")
+                                                       for l in self.release]))
 
 
 def step_script(step):

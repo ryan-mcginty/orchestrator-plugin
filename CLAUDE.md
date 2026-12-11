@@ -17,7 +17,8 @@ Rules for working in this repo. This file is public: it holds rules only, never 
   - Squash merges write the PR title and body into `main`, so an attribution line in a PR body lands there.
   - A trailer carries an email address, which matches the leak check's email pattern.
 - **One exception to the owner as author:** the release workflow's `chore(release): v<x.y.z>` commits and `v<x.y.z>`
-  tags are made by a GitHub App's bot identity, not the owner. They are the only commits not by the owner.
+  tags are made by a GitHub App's bot identity, not the owner. They are the only commits not by the owner. The same App
+  also moves the `stable` branch, in the same push.
 
 ## Private material
 
@@ -60,7 +61,7 @@ Rules for working in this repo. This file is public: it holds rules only, never 
   The PR is ready when Copilot reviewed the last behaviour-changing commit and every later commit is on that list.
 - Merging is always the owner's. Never merge your own PR.
 - **One exception to "through pull requests":** the release workflow pushes its `chore(release)` commit and tag
-  straight to `main` as a GitHub App, which is the only bypass actor of the ruleset holding the pull-request rule. Every
+  straight to `main` (and moves `stable`) as a GitHub App, which is the only bypass actor of the ruleset holding the pull-request rule. Every
   other change to `main` is a squash-merged pull request.
 
 ## Before you edit
