@@ -138,7 +138,8 @@ values (BLOCKED, DIRTY, BEHIND) and the check behaviours below are GitHub's (Git
   conflict (the base deleted something your branch newly uses). When CI is red on code that is green locally, rebase
   before you debug.
 - **Re-run the run the PR's own check row links to,** not whichever run failed: duplicate runs on one SHA exist, and a
-  newer suite can hold a cancelled check that no re-run of an older one clears.
+  newer suite can hold a cancelled check that no re-run of an older one clears. When the watcher reads `src=runs` (no
+  check rows to follow), re-run the newest run of that workflow that `gh run list --commit <sha>` names.
 - **Checks queued with zero jobs, on your PR and on others, mean a platform stall,** not your PR's failure. Check the
   forge's status page; runs queued during an incident may not recover on a re-run, and once it clears a new push
   supersedes them.
@@ -153,6 +154,15 @@ values (BLOCKED, DIRTY, BEHIND) and the check behaviours below are GitHub's (Git
   The plain `--watch` is the post-readiness watch and never ends on green. **One PR has one watcher at a time:** the
   order is CI green, then request the review and wait for it, then the post-readiness watch; stop the previous
   watcher's task before you start the next. After a re-run on the same head, start the same wait again.
+- **`src=runs` on line 1: the token may not read check runs,** so the watcher read Actions jobs and commit statuses
+  instead. It cannot see another app's checks; `unseen=<n>` counts them (`?`: unknown), and each `! src=runs/...` line
+  names a gap. A GREEN whose detail starts `src=runs` saw every context, or carries `vouched-by=rollup` (the rollup's
+  own state read SUCCESS for 60 s) or `vouched-by=mss` (the rollup unreadable; CLEAN or HAS_HOOKS and mergeable for
+  60 s), on which the unseen checks rest (`prwatch.green_end`): report which. A TIMEOUT whose detail starts `src=runs unvouched:` is not red: what it saw passed, and nothing vouched
+  for what it names. Report it with those names, go on to the review request, and leave whether it is ready to the
+  readiness bar's judge, never to yourself. `missing: <name>` is a required Actions check that never started
+  (`runsread.mark_required`). Read a failed job's log with `gh run view <run id> --log-failed`: annotations are refused
+  too.
 - **Zero checks is not green.** An empty check list (a PR whose base is another branch, a filtered workflow) means
   nothing ran. Say so, and name the gate that did run.
 - **Count threads through the forge API, never by eye** (GitHub: GraphQL `reviewThreads`, § GitHub commands). The web
@@ -230,8 +240,9 @@ merges, by its own seat.**
 - **The session that handles the watcher's exit arms it,** never a subagent: once a subagent has returned, nothing
   wakes it.
 - **Control first:** its `ARMED` line, read from the task's output while the watcher runs, must show the PR, the head
-  it armed on, and the checks it can see (`checks=none` means the repo ran none). If it doesn't, it can't see the PR:
-  stop it and fix that before ending your turn.
+  it armed on, and the checks it can see (`checks=none` means the repo ran none, except with `src=runs`, which sees
+  only Actions jobs and statuses). If it doesn't, it can't see the PR: stop it and fix that before ending your turn. A
+  `src=runs` watcher has no trigger for another app's check turning red; a read shows `CHANGE unseen` or `CHANGE mss`.
   The `ARMED` line comes from the **background task's** output, never from a foreground call. After it, a read proves
   the watcher is running: `orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo>` (with `--dir
   <records>` when you have one) prints `watch=running <age>` with no `green` or `review` word. `running green` is the CI
@@ -374,6 +385,12 @@ t=$(gh pr view <N> --repo <owner>/<repo> --json title --jq .title) &&
 
 # Checks: an empty list is "nothing ran", not green
 gh pr view <N> --json statusCheckRollup --jq '[.statusCheckRollup[]? | {name: (.name // .context), status, conclusion, state}]'
+
+# Checks when the token may not read check runs (the watcher prints src=runs): Actions runs, their jobs, the statuses
+gh run list --commit <sha> --repo <owner>/<repo>
+gh run view <run id> --repo <owner>/<repo> --json jobs --jq '.jobs[] | {name, status, conclusion}'
+gh run view <run id> --repo <owner>/<repo> --log-failed
+gh api repos/<owner>/<repo>/commits/<sha>/status --jq '.statuses[] | {context, state}'
 ```
 
 A review is **of the head** only if its `@<sha7>` is the head AND it was submitted after `head-arrived` (AND after
