@@ -31,9 +31,15 @@ default `~/.claude/orchestrator-policy.md`) if present, for the model IDs per ti
 per-repo personal file, whose path `orch-profile-detect --personal-path` prints (keyed by the remote, so a worktree
 doesn't matter); the `orchestrator` skill's section on what it reads first has the precedence.
 
-**First, mark this session:** run `orch-mark` and check it prints `marked: <id>`. It turns on the plugin's hooks for
-this session (the context-seam notice; auto-compaction held after it). If it fails, put its output in your report.
-After a `/clear` or a re-seat, run it again: the new session has a new id.
+**First, mark this session:** run `orch-mark --dir <records> --from <your seat name>` (the `--dir` and `--from` your
+dispatch names; with no records folder, plain `orch-mark`) and check it prints `marked: <id>` and `registered:`. It
+turns on the plugin's hooks for this session (the context-seam notice; auto-compaction held after it) and registers
+you, so your orchestrator's footer shows `seats waiting on you` while a question form of yours is open. If it fails,
+put its output in your report. After a `/clear` or a re-seat, run it again: the new session has a new id.
+
+**When you end a turn on a question to your partner asked in prose** (not a form), run
+`orch-inbox waiting on --dir <records> --from <your seat name>` first, so the footer counts you. Your partner's next
+prompt clears it; run `orch-inbox waiting off` (same flags) when you stop waiting without an answer.
 
 ## Project standards
 
@@ -228,8 +234,9 @@ orchestrator's window on what a path buys free.
     `bash -c`.
   - A watcher the plugin ships (`orch-pr-watch`) is run as is. One you write yourself is a script with
     `#!/usr/bin/env bash`, run as `bash <script>`, never retyped from prose. With `--dir <records>`, `orch-pr-watch`
-    writes `<records>/watch/`: one of the two writes a seat makes in the records folder outside the inbox; the other is
-    a brainstorm seat's decisions file at the path its dispatch names.
+    writes `<records>/watch/`: one of the three writes a seat makes in the records folder outside the inbox; the
+    others are its waiting entry under `<records>/waiting/` (written by `orch-mark --dir --from`, and moved by its
+    hooks and `orch-inbox waiting`) and a brainstorm seat's decisions file at the path its dispatch names.
 - **A pipe is a wrapper: `cmd | tail` reports `tail`'s status.** Run every gate with its output redirected to a file
   and its own status captured (`cmd > gate.log 2>&1; echo EXIT=$?`), then read the whole file and report the path. A
   hook's or a build's real error is usually mid-output, above the summary, where `tail` cuts it off. **When you relay
@@ -279,7 +286,8 @@ orchestrator's window on what a path buys free.
 
 Applies when your dispatch says you are one (a long exploration with your partner at your own pane; your only output
 is a decisions file). **A brainstorm seat edits, commits and pushes nothing in the tree:** its only write is its
-decisions file, which is also its continuation. After `orch-mark` and before your first question to your partner, Read
+decisions file, which is also its continuation (its waiting entry is state, not output). After
+`orch-mark --dir <records> --from <seat> --every-turn` and before your first question to your partner, Read
 the `orchestrator` skill's `references/brainstorm-seat.md` (§ Departures for the seat, § The brainstorm, § The decisions
 file, § The stop rule): its departures replace the sections of this skill they name, and the rest of this skill holds.
 

@@ -19,7 +19,7 @@ HOOK = os.path.join(PLUGIN, "hooks", "question_form.py")
 CLI = os.path.join(PLUGIN, "bin", "orch-questions")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import address
+from orchlib import address, seatwait
 
 SESSION = "sess-1"
 
@@ -132,6 +132,29 @@ class QuestionFormHookTests(HookCase):
                               input=json.dumps(payload("PreToolUse", [item()])), capture_output=True, text=True,
                               timeout=60, env=env)
         self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
+
+
+class SeatWaitingTests(HookCase):
+    """A registered seat's form moves its waiting entry; the seat files nothing (it is not the address's session)."""
+
+    def test_a_seat_form_waits_while_open_and_clears_on_return(self):
+        seatwait.register(self.records, "seat-a", "seat-sess", "ask")
+        seatwait.register(self.records, "seat-b", "other-sess", "ask")
+        out = self.hook(payload("PreToolUse", [item()], session="seat-sess"))
+        self.assertEqual(out, "")
+        self.assertEqual(seatwait.count_waiting(self.records), 1)
+        self.assertEqual(seatwait.read(self.records, "seat-a")[0], "waiting")
+        self.assertEqual(self.names("open"), [])
+        self.hook(payload("PostToolUse", [item()], answers={"Which way?": "A"}, session="seat-sess"))
+        self.assertEqual(seatwait.count_waiting(self.records), 0)
+        self.assertEqual(seatwait.read(self.records, "seat-b")[0], "idle")
+
+    def test_a_broken_waiting_folder_still_files_the_holders_form(self):
+        os.makedirs(os.path.join(self.records, "waiting"))
+        os.chmod(os.path.join(self.records, "waiting"), 0)
+        self.addCleanup(os.chmod, os.path.join(self.records, "waiting"), 0o700)
+        self.context(self.hook(payload("PreToolUse", [item()])), "PreToolUse")
+        self.assertEqual(len(self.names("open")), 1)
 
 
 class HookSyncTests(HookCase):

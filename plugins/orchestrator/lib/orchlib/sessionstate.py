@@ -14,7 +14,7 @@ import re
 import subprocess
 import time
 
-from . import config, private
+from . import config, private, seatwait
 
 VERSION = 1
 SESSION_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
@@ -26,6 +26,10 @@ LOCK_TRIES = 200
 LOCK_WAIT = 0.01  # about 2 s in all: a dropped stop or prompt leaves the turn wrong until the next event
 MAX_COUNT = 10 ** 6
 NOFOLLOW = private.NOFOLLOW
+# The latest Stop's pending cron prompts, kept as digests: a later prompt equal to one is a timer fire, not the partner
+# (docs/platform-notes.md, "Turn starts"). Capped so a session with many crons keeps a small file.
+CRON_PROMPTS_KEPT = 20
+_DIGEST = re.compile(r"[0-9a-f]{40}")
 
 START_EVENTS = {"startup": "start", "resume": "resume", "clear": "clear", "compact": "compact", "fork": "fork"}
 HOOK_EVENTS = {
@@ -152,6 +156,11 @@ def _normalise(prior):
         value = prior.get(key)
         if isinstance(value, int) and not isinstance(value, bool):
             out[key] = value
+    crons = prior.get("cron_prompts")
+    if isinstance(crons, list):
+        kept = [h for h in crons if isinstance(h, str) and _DIGEST.fullmatch(h)][:CRON_PROMPTS_KEPT]
+        if kept:
+            out["cron_prompts"] = kept
     before = prior.get("terminals_before")
     if isinstance(before, list):
         kept = [{"id": sanitise(t["id"], 128), "until": t["until"]} for t in before
@@ -215,6 +224,13 @@ def _build(prior, payload, env, at, event, found):
                 state.pop(key, None)
             else:
                 state[key] = count
+        crons = payload.get("session_crons")
+        digests = [seatwait.prompt_hash(c["prompt"]) for c in crons if isinstance(c, dict)
+                   and isinstance(c.get("prompt"), str)] if isinstance(crons, list) else []
+        if digests:
+            state["cron_prompts"] = digests[:CRON_PROMPTS_KEPT]
+        else:
+            state.pop("cron_prompts", None)
 
     if isinstance(payload.get("transcript_path"), str):
         # kept as given (a path is compared and opened later), length-capped; the check-in sanitises it on print

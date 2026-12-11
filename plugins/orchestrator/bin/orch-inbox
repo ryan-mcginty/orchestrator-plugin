@@ -36,10 +36,17 @@
   address wait-online [--interval s] [--bound-minutes m]
                                             block until online (exit 0), or past the reseating bound or closed
                                             (exit 2); --interval is seconds, above 0 and at most a day
+  waiting on|off --from <seat>              a registered seat (`orch-mark --dir --from`) marks itself waiting on
+                                            its partner, or not, for a question asked in prose; a form and, for an
+                                            `--every-turn` seat, each turn end do it on their own. Only the session
+                                            registered for <seat> ($CLAUDE_CODE_SESSION_ID) may (exit 3 otherwise)
+  waiting list                              one `<seat> waiting|idle since=<ISO> age=<n>m mode=<m> session=<id>`
+                                            line per registered seat, or `none`
   token                                     print a fresh random token
 
 Exit codes: 0 done; 1 no address file (get); 2 bad input, or wait-online past its bound or with nobody to wait
-for; 3 refused (stale epoch, a token that isn't the holder's, not online, closed, or an item that can't move).
+for; 3 refused (stale epoch, a token that isn't the holder's, not online, closed, an item that can't move, or a
+`waiting` entry this session is not registered for).
 """
 import os
 import sys
@@ -47,7 +54,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, bootrows, cliargs, inbox, notify, pluginupdate
+from orchlib import address, bootrows, cliargs, inbox, notify, pluginupdate, seatreg, seatwait
 
 EXIT_MISSING = 1
 EXIT_BAD = 2
@@ -162,6 +169,23 @@ def cmd_wait(args):
     )
 
 
+def cmd_waiting(args):
+    records = cliargs.records_dir(args.dir)
+    if args.what == "list":
+        for row in seatreg.list_rows(records):
+            print(row)
+        return 0
+    if not args.seat or not seatwait.valid(args.seat):
+        raise address.BadInput("waiting %s needs --from <seat> (a roster `from`)" % args.what)
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if not session:
+        raise address.BadInput("waiting %s runs inside the seat's session: no $CLAUDE_CODE_SESSION_ID" % args.what)
+    state = "waiting" if args.what == "on" else "idle"
+    seatreg.set_state(records, args.seat, session, state)
+    print("%s: %s" % (state, args.seat))
+    return 0
+
+
 def cmd_token(args):
     print(address.new_token())
     return 0
@@ -187,6 +211,9 @@ def parser():
         p.add_argument("item")
         p.add_argument("--token", required=True)
     add("token", cmd_token, needs_dir=False)
+    p = add("waiting", cmd_waiting)
+    p.add_argument("what", choices=("on", "off", "list"))
+    p.add_argument("--from", dest="seat", help="the seat's roster `from` (on, off)")
 
     addr = sub.add_parser("address").add_subparsers(dest="addr_cmd", required=True)
     p = add("get", cmd_get, parent=addr)
@@ -226,6 +253,9 @@ def main(argv):
         step = inbox.NEXT_STEP.get(exc.cause) if args.cmd in ("claim", "done") else None
         if step:
             sys.stderr.write(step + "\n")
+        return EXIT_REFUSED
+    except seatreg.Refused as exc:
+        sys.stderr.write("orch-inbox: refused: %s\n" % exc)
         return EXIT_REFUSED
     except (address.BadInput, OSError) as exc:
         sys.stderr.write("orch-inbox: %s\n" % exc)

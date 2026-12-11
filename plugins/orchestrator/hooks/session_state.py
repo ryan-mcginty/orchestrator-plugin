@@ -7,6 +7,9 @@ it last opened or closed, the Claude process, the backend terminal, the last ass
 The files hold session content, so the directory is 0700 and each file 0600; they are pruned 14 days after their last
 write.
 
+After the record, it applies the event to a registered seat's waiting entry (`seatreg.sync`): a seat in `every-turn`
+mode waits at its turn's end, and a prompt the partner typed or the session ending clears it.
+
 The hook observes; it never blocks. Exit status is always 0 and every path prints nothing.
 """
 from __future__ import annotations
@@ -43,6 +46,12 @@ def main():
     now = time.time()
     sessionstate.record(data_dir, data, os.environ, now, sessionstate.default_ps)
     activation.touch(data_dir, data.get("session_id"), now)
+    try:
+        from orchlib import seatreg  # after the record: a prompt is compared with the previous Stop's cron prompts
+
+        seatreg.sync(os.environ, data, data_dir, now)
+    except Exception:  # the waiting entry is a signal; its failure never touches the record above
+        pass
     return 0
 
 

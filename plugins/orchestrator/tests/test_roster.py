@@ -15,7 +15,7 @@ PLUGIN = os.path.dirname(HERE)
 CLI = os.path.join(PLUGIN, "bin", "orch-roster")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import roster
+from orchlib import roster, seatwait
 
 BASE = (
     "# the roster\n"
@@ -340,6 +340,35 @@ class CliTests(Records):
         row = [x for x in r.retired if x["name"] == "a"][0]
         self.assertEqual((row["workspace"], row["terminal"]), ("Wa", "Ta"))
         self.assertNotIn("worktree", row)
+
+    def test_retire_drops_the_seats_waiting_entry_by_from(self):
+        self.put(BASE + "seat name=c from=../x\n")
+        seatwait.register(self.dir, "a-from", "s-a", "ask")
+        seatwait.move(self.dir, "a-from", "waiting")
+        seatwait.register(self.dir, "b-from", "s-b", "ask")
+        seatwait.register(self.dir, "a", "s-x", "ask")  # an entry named like the row's name, not its from
+        self.assertEqual(self.run_cli("retire", "nobody").returncode, 3)
+        self.assertEqual(seatwait.read(self.dir, "a-from")[0], "waiting")  # a refused retire leaves it
+        res = self.run_cli("retire", "a")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIsNone(seatwait.read(self.dir, "a-from"))
+        self.assertEqual(seatwait.read(self.dir, "b-from")[0], "idle")
+        self.assertEqual(seatwait.read(self.dir, "a")[0], "idle")
+        self.assertEqual(self.run_cli("retire", "c").returncode, 0)  # a from that is no seat name is skipped
+
+    def test_set_from_carries_the_waiting_entry_to_the_new_from(self):
+        self.put(BASE)
+        seatwait.register(self.dir, "a-from", "s-a", "ask")
+        seatwait.move(self.dir, "a-from", "waiting")
+        seatwait.register(self.dir, "a-new", "s-stale", "ask")  # a stale entry under the new name gives way
+        seatwait.register(self.dir, "b-from", "s-b", "ask")
+        res = self.run_cli("set", "a", "from=a-new")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIsNone(seatwait.read(self.dir, "a-from"))
+        state, fields, _mtime = seatwait.read(self.dir, "a-new")
+        self.assertEqual((state, fields["session"]), ("waiting", "s-a"))
+        self.assertEqual(self.run_cli("set", "b", "workspace=Wb").returncode, 0)  # `from` unchanged: left as it is
+        self.assertEqual(seatwait.read(self.dir, "b-from")[0], "idle")
 
     def test_retire_leaves_pr_rows(self):
         self.put(BASE)
