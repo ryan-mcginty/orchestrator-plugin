@@ -7,8 +7,9 @@ entry between two folders of the records folder:
   <records>/waiting/.idle/<from>    registered, not waiting
 
 The entry's text is fixed at registration (`session:`, `mode:`, `registered:`); its state is the folder it is in and
-the time it entered that state is its mtime. A move is one `os.rename`, so an entry is always in exactly one place and
-two hooks applying the same event (the core's and a backend preset's) end in the same state in either order. Nothing
+the time it entered that state is its mtime. A move is one `os.rename`, so an entry is always in exactly one place, and
+two writers that race (two hooks of one session firing close together, or a hook and the check-in's prune) never leave
+it in both folders or in neither. Nothing
 here takes the records lock: a caller that must be consistent with the roster (a registration, a retire, the
 check-in's prune) holds `address.locked` around the call, and the hooks need none. Names are the roster row's `from`,
 held to `SEAT_RE`; a dot name (`.idle`, `.tmp`) never matches it, so neither is ever counted.
@@ -173,6 +174,23 @@ def remove(records, seat):
         except OSError:
             pass
     return gone
+
+
+def rename(records, old, new):
+    """Carry `old`'s entry to the name `new` in the state it is in (the roster row's `from` changed); an entry already
+    under `new` gives way. Returns True when one moved; a bad name, the same name or no entry moves nothing."""
+    if not (valid(old) and valid(new)) or old == new:
+        return False
+    if read(records, old) is None:
+        return False
+    remove(records, new)
+    for folder in (waiting_dir(records), idle_dir(records)):
+        try:
+            os.rename(os.path.join(folder, old), os.path.join(folder, new))
+            return True
+        except OSError:
+            continue  # not in this folder, or a hook moved it meanwhile: try the other one
+    return False
 
 
 def target(event, payload, mode, cron_hashes=()):

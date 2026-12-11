@@ -4,9 +4,11 @@ dispatcher's: `session_start.py`). `gate.sh state` starts it only in a marked or
 
 The file (<plugin data dir>/sessions/<session_id>.json) says what the session last did: whether a turn is open, when
 it last opened or closed, the Claude process, the backend terminal, the last assistant line. `orch-check-in` reads it.
-Then it applies the event to a registered seat's waiting entry (`seatreg.sync`): a seat in `every-turn` mode waits at
-its turn's end, and a prompt the partner typed or the session ending clears it. The files hold session content, so the directory is 0700 and each file 0600; they are pruned 14 days after their last
+The files hold session content, so the directory is 0700 and each file 0600; they are pruned 14 days after their last
 write.
+
+After the record, it applies the event to a registered seat's waiting entry (`seatreg.sync`): a seat in `every-turn`
+mode waits at its turn's end, and a prompt the partner typed or the session ending clears it.
 
 The hook observes; it never blocks. Exit status is always 0 and every path prints nothing.
 """

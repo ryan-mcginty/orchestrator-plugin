@@ -98,6 +98,7 @@ def edit(records, args):
         r = roster.read(records) or roster.Roster()
         peer_from = ""
         retired_from = None
+        renamed_from = None, None
         cmd = args.cmd
         if cmd == "me":
             if args.workspace == "":
@@ -110,6 +111,7 @@ def edit(records, args):
             peer_from = fields.get("from", "")
         elif cmd == "set":
             fields = kv(args.fields)
+            renamed_from = (r.seat(args.name) or {}).get("from"), fields.get("from")
             roster.set_seat(r, args.name, fields)
             peer_from = fields.get("from", "")
         elif cmd == "launched":
@@ -140,6 +142,8 @@ def edit(records, args):
         roster.write_locked(records, r)
         if retired_from:
             seatwait.remove(records, retired_from)  # a `from` that is no seat name has no entry: nothing goes
+        if all(renamed_from):
+            seatwait.rename(records, *renamed_from)  # the session stays registered under the row's new `from`
     if peer_from and notify.is_peer_label(peer_from):
         sys.stderr.write("orch-roster: warning: from=%s starts with `%s`, the label of a peer finding in the inbox; a "
                          "seat's reports would read as a peer's. Pick another name\n" % (peer_from, notify.PEER_PREFIX))

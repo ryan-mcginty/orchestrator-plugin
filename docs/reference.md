@@ -65,12 +65,13 @@ session id, the mode and the registration time; the time it entered its state is
 
 | Command or hook | What it does |
 | --- | --- |
-| `orch-mark --dir <records> --from <seat> [--every-turn]` | After the mark, registers the session as the seat whose live roster row carries that `from`, idle. Refused (exit 3, one line; the mark stands) for the session the address names, for a `from` no live seat row carries, and for a folder outside the records root. A session holds one seat. `--every-turn` (a brainstorm seat) counts every finished turn as a wait. Run again after every `/clear`. |
+| `orch-mark --dir <records> --from <seat> [--every-turn]` | After the mark, registers the session as the seat whose live roster row carries that `from`, idle. Refused (exit 3, one line; the mark stands) for the session the address names, for a `from` no live seat row carries, and for a folder outside the records root; exit 3 too when the entry cannot be written. A session holds one seat: its entries in other folders under the records root go. `--every-turn` (a brainstorm seat) counts every finished turn as a wait. Run again after every `/clear`. |
 | Session state and question form hooks | Move a registered seat's entry: the question form opening makes it wait and its return clears it; an `--every-turn` seat waits at each `Stop` or `StopFailure`; a prompt clears it, except one starting `<task-notification>` or `<cross-session-message` and one equal to a cron prompt the previous `Stop` listed (a timer fire); `SessionEnd` clears it. |
 | `orch-inbox waiting on\|off --dir <records> --from <seat>` | The seat marks a question asked in prose, and clears it. Only the session registered for that seat may (`$CLAUDE_CODE_SESSION_ID`; exit 3 otherwise, with the `orch-mark` line to run). |
 | `orch-inbox waiting list --dir <records>` | One `<seat> waiting\|idle since=<ISO> age=<n>m mode=<m> session=<id>` line per entry, or `none`. |
 | `orch-roster retire <name>` | Also deletes that seat's entry, in the same locked edit. |
-| `orch-check-in` | Moves the entry of a seat whose session ended (other than by `/clear`) or whose process is gone to idle, deletes an entry whose `from` has no live seat row, and adds `partner=waiting <age>` to a waiting seat's row (a text field: it never flags the row or reprints it in a quiet run). |
+| `orch-roster set <name> from=<new>` | Also carries the seat's entry to the new `from`, in its state, in the same locked edit; an entry already under the new name gives way. |
+| `orch-check-in` | Moves the entry of a seat whose session ended (other than by `/clear`) or whose process is gone to idle, deletes an entry whose `from` has no live seat row (the roster read under the records lock, at the prune; none when it cannot be read), and adds `partner=waiting <age>` to a waiting seat's row (a text field: it never flags the row or reprints it in a quiet run). |
 
 The footer counts only the folder whose address names its own pane's session, and lists `waiting/` without opening a
 file; an unlistable folder shows `seats waiting on you: ?`.

@@ -9,15 +9,16 @@ so `orch-check-in` reads the seat as working, not unknown. The session defaults 
 
 A seat also passes `--dir <records> --from <seat>`: after the mark, that registers the session as the seat whose roster
 row carries that `from`, so the session's hooks keep its waiting-on-the-partner entry and the orchestrator's footer
-counts it (`seats waiting on you: N`). `--every-turn` (a brainstorm seat) counts every finished turn as a wait; without
-it only an open question form does. Run it again after every `/clear`: the new session has a new id.
+counts it (`seats waiting on you: N`). A session holds one seat: registering drops its entries elsewhere.
+`--every-turn` (a brainstorm seat) counts every finished turn as a wait; without it only an open question form does.
+Run it again after every `/clear`: the new session has a new id.
 
   marked: <id>  [seeded: sessions/<id>.json]     removed: <id> | not marked: <id>     status: marked|watched|unmarked <id>
   registered: <seat> (ask|every-turn) in <records>
 
 Exit 0; 2 for bad input (one line on stderr), including a data dir that cannot be found; 3 when the registration is
-refused (one line on stderr; the mark stands): the session is the address's own, no live seat row has that `from`, or
-the folder is not under the records root.
+refused or its entry cannot be written (one line on stderr; the mark stands): the session is the address's own, no
+live seat row has that `from`, the folder is not under the records root, or the write failed.
 """
 import os
 import sys

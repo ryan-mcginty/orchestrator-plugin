@@ -708,7 +708,7 @@ def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes,
     except Exception:
         pass
     try:  # the seats' waiting entries: a dead seat's goes idle, a retired or unknown `from`'s goes
-        seatreg.prune(records, seatreg.live_froms(ros), ended_sessions(states, snap), now)
+        seatreg.prune(records, ended_sessions(states, snap), now)
     except Exception:
         pass
     try:

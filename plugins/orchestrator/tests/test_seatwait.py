@@ -100,6 +100,18 @@ class MoveTests(Case):
         self.assertIsNone(seatwait.read(self.rec, "seat-a"))
         self.assertEqual(seatwait.remove(self.rec, "../x"), 0)
 
+    def test_rename_keeps_the_state_and_replaces_a_stale_entry(self):
+        seatwait.register(self.rec, "seat-a", S1, "ask")
+        seatwait.move(self.rec, "seat-a", "waiting")
+        seatwait.register(self.rec, "seat-b", "stale", "ask")
+        self.assertTrue(seatwait.rename(self.rec, "seat-a", "seat-b"))
+        self.assertIsNone(seatwait.read(self.rec, "seat-a"))
+        state, fields, _mtime = seatwait.read(self.rec, "seat-b")
+        self.assertEqual((state, fields["session"]), ("waiting", S1))
+        for old, new in (("seat-b", "seat-b"), ("seat-x", "seat-y"), ("seat-b", "../x")):
+            self.assertFalse(seatwait.rename(self.rec, old, new))
+        self.assertEqual([e[0] for e in seatwait.entries(self.rec)], ["seat-b"])
+
     def test_count_missing_folder_is_zero(self):
         self.assertEqual(seatwait.count_waiting(self.rec), 0)
 

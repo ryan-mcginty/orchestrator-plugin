@@ -3,8 +3,10 @@ import os
 import shutil
 import subprocess
 import sys
+import contextlib
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
@@ -95,6 +97,40 @@ class RegisterTests(Case):
     def test_a_bad_mode_is_bad_input(self):
         with self.assertRaises(ValueError):
             self.register(mode="often")
+
+    def test_a_session_holds_one_seat_across_records_folders(self):
+        other = self.records("other")
+        self.register("seat-a")
+        self.register("seat-b", rec=other)
+        self.assertIsNone(self.state("seat-a"))  # re-pointed: the first folder no longer counts it
+        self.assertEqual(self.state("seat-b", rec=other), "idle")
+
+
+class PruneTests(Case):
+    def test_reads_the_roster_under_the_lock(self):
+        # a check-in's own roster read is older than its prune: a row added and registered in between must survive
+        seatwait.register(self.rec, "seat-c", S2, "ask")
+        seatwait.register(self.rec, "gone", S1, "ask")
+        real = seatreg.address.locked
+
+        @contextlib.contextmanager
+        def row_added_first(records, shared=False):
+            with open(os.path.join(records, "roster"), "a") as fh:
+                fh.write("seat name=slice-c from=seat-c\n")
+            with real(records, shared) as held:
+                yield held
+
+        with mock.patch.object(seatreg.address, "locked", row_added_first):
+            done = seatreg.prune(self.rec, set())
+        self.assertEqual(done, [("gone", "removed")])
+        self.assertEqual(self.state("seat-c"), "idle")
+
+    def test_an_unreadable_roster_removes_nothing(self):
+        seatwait.register(self.rec, "gone", S1, "ask")
+        seatwait.move(self.rec, "gone", "waiting")
+        os.unlink(os.path.join(self.rec, "roster"))
+        self.assertEqual(seatreg.prune(self.rec, {S1}), [("gone", "idle")])
+        self.assertEqual(self.state("gone"), "idle")
 
 
 class SyncTests(Case):

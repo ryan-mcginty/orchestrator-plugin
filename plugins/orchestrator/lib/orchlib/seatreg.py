@@ -33,8 +33,8 @@ def live_froms(r):
 
 def register(records, seat, session, mode, data_dir, env, now=None):
     """Register `session` as seat `seat` (a roster `from`) in `records`, idle, under the records lock. Any other entry
-    of the same session in `records` goes: a session holds one seat. Raises Refused (one line) when it is not
-    allowed, ValueError for a bad seat name or mode."""
+    of the same session goes, in this folder and in every other one under the records root: a session holds one seat.
+    Raises Refused (one line) when it is not allowed, ValueError for a bad seat name or mode."""
     if mode not in seatwait.MODES:
         raise ValueError("not a mode: %r" % mode)
     if not seatwait.valid(seat):
@@ -42,7 +42,8 @@ def register(records, seat, session, mode, data_dir, env, now=None):
     if not activation.is_marked(data_dir, session):
         raise Refused("session %s is not marked: run orch-mark without --from first" % session)
     real = os.path.realpath(records)
-    if real not in domains(env):
+    found = domains(env)
+    if real not in found:
         raise Refused("%s is not a records folder under the records root, where the footer looks" % records)
     with address.locked(real):
         try:
@@ -58,10 +59,18 @@ def register(records, seat, session, mode, data_dir, env, now=None):
             raise Refused("cannot read the roster: %s" % exc)
         if r is None or seat not in live_froms(r):
             raise Refused("no live seat row has from=%s in the roster" % seat)
-        for other, _state, fields, _mtime in seatwait.entries(real):
-            if other != seat and fields.get("session") == session:
-                seatwait.remove(real, other)
+        _drop_session(real, session, keep=seat)
         seatwait.register(real, seat, session, mode, now)
+    for other in found:  # each folder under its own lock, one at a time: two locks are never held together
+        if other != real:
+            with address.locked(other):
+                _drop_session(other, session)
+
+
+def _drop_session(records, session, keep=None):
+    for seat, _state, fields, _mtime in seatwait.entries(records):
+        if seat != keep and fields.get("session") == session:
+            seatwait.remove(records, seat)
 
 
 def sync(env, payload, data_dir=None, now=None):
@@ -102,14 +111,21 @@ def list_rows(records, now=None):
     return rows or ["none"]
 
 
-def prune(records, live, ended, now=None):
-    """The check-in's prune, under the records lock: an entry whose `from` is not in `live` (the live seat rows'
-    `from`s) goes; a waiting entry whose session is in `ended` (ended other than by a `/clear`, or its process gone)
-    moves to idle. An entry whose session the caller knows nothing of is left as it is. Returns `[(seat, what)]`."""
+def prune(records, ended, now=None):
+    """The check-in's prune, under the records lock: an entry whose `from` no live seat row of the roster carries goes;
+    a waiting entry whose session is in `ended` (ended other than by a `/clear`, or its process gone) moves to idle. An
+    entry whose session the caller knows nothing of is left as it is. The roster is read here, under the lock, not
+    taken from the caller: a check-in's own read is older, and a seat added and registered since would be removed.
+    With no readable roster nothing is removed. Returns `[(seat, what)]`."""
     done = []
     with address.locked(records):
+        try:
+            r = roster.read(records)
+        except (roster.RosterError, OSError, ValueError):
+            r = None
+        live = live_froms(r) if r is not None else None
         for seat, state, fields, _mtime in seatwait.entries(records):
-            if seat not in live:
+            if live is not None and seat not in live:
                 seatwait.remove(records, seat)
                 done.append((seat, "removed"))
             elif state == "waiting" and fields.get("session") in ended and seatwait.move(records, seat, "idle", now):
