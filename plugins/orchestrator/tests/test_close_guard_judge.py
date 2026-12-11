@@ -336,6 +336,35 @@ class RecordsTests(unittest.TestCase):
         got = closeguard.predecessors(roster("orchestrator name=o terminal=t1"), {"prev_terminal": "t1"}, None)
         self.assertEqual(got, [["t1", ["address prev_terminal", "roster orchestrator row"]]])
 
+    OLDER_ROWS = ("orchestrator name=o terminal=t-cur",
+                  "retired-terminal terminal=t-gp of=orch-a handed=2026-12-01T00:00:00Z",
+                  "retired-terminal terminal=t-guess of=orch-a")
+
+    def test_older_predecessors_need_handed_and_exclude_the_direct_ones(self):
+        """The grandparent's row, newest at a boot's step 2 before `me`, is older; a row without handed= never is."""
+        got, left_out = closeguard.older_predecessors(roster(*self.OLDER_ROWS), {"prev_terminal": "t-prev"}, "t-own")
+        self.assertEqual((got, left_out), ({"t-gp": "orch-a"}, []))
+        got, _ = closeguard.older_predecessors(roster(*self.OLDER_ROWS), {"prev_terminal": "t-gp"}, "t-own")
+        self.assertEqual(got, {})  # the address's prev_terminal is the direct predecessor's
+        got, _ = closeguard.older_predecessors(roster(*self.OLDER_ROWS), {}, "t-gp")
+        self.assertEqual(got, {})  # the caller's own terminal is never one
+
+    def test_older_predecessors_leave_out_a_terminal_another_row_names_or_a_seat_of(self):
+        rows = roster(*self.OLDER_ROWS, "seat name=s from=f session=sess workspace=w terminal=t-gp")
+        self.assertEqual(closeguard.older_predecessors(rows, {}, None)[0], {})
+        self.assertEqual(len(closeguard.older_predecessors(rows, {}, None)[1]), 1)
+        for key in ("name=orch-a", "from=orch-a", "session=orch-a"):
+            rows = roster(*self.OLDER_ROWS, "seat %s terminal=t-s" % (key if key.startswith("name") else "name=s " + key))
+            self.assertEqual(closeguard.older_predecessors(rows, {}, None)[0], {}, key)
+        for row in ("retired name=r terminal=t-gp", "retired-terminal terminal=t-gp seat=s",
+                    "retired-terminal terminal=t-gp of=x launched=2026-12-09T00:00:00Z"):
+            self.assertEqual(closeguard.older_predecessors(roster(*self.OLDER_ROWS, row), {}, None)[0], {}, row)
+
+    def test_a_seat_trail_or_launch_row_with_handed_is_never_older(self):
+        rows = roster("retired-terminal terminal=t-a of=x handed=2026-12-01T00:00:00Z seat=s",
+                      "retired-terminal terminal=t-b of=x handed=2026-12-01T00:00:00Z launched=2026-12-09T00:00:00Z")
+        self.assertEqual(closeguard.older_predecessors(rows, {}, None)[0], {})
+
     def test_launched_rows_are_not_seat_side(self):
         o = make_owned("retired-terminal terminal=t-l of=o workspace=w launched=2026-12-09T00:00:00Z")
         self.assertNotIn("t-l", o.seat_terminals)

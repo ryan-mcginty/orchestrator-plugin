@@ -7,7 +7,8 @@ The roster file (`<records>/roster`): which seat is where. Every write runs unde
   check                          roster ok: <n> seats, <m> retired, <k> prs
   show                           the file as parsed and re-rendered
   me --name <n> [--terminal <id>] [--workspace <id>] [--pane <id>]
-                                 write the orchestrator row (a changed terminal leaves a retired-terminal row).
+                                 write the orchestrator row (a changed terminal leaves a retired-terminal row, with
+                                 `handed=<now>` only when it was the address's prev_terminal: a hand-over).
                                  Refused (exit 3) while the address is closed and --workspace would add or change
                                  the row's workspace=; an empty --workspace is bad input
   add <name> from=<f> [key=value ...]
@@ -99,7 +100,12 @@ def edit(records, args):
             if args.workspace == "":
                 raise Usage("--workspace must not be empty")
             roster.refuse_workspace_on_closed(records, r, args.workspace)
-            roster.me(r, args.name, args.terminal, args.workspace, args.pane)
+            try:
+                addr = address.read(records)
+            except (address.BadInput, OSError):
+                addr = None  # no readable address: no hand-over proof, the row is written unstamped
+            roster.me(r, args.name, args.terminal, args.workspace, args.pane,
+                      (addr or {}).get("prev_terminal"))
         elif cmd == "add":
             fields = kv(args.fields)
             roster.add(r, args.name, fields)

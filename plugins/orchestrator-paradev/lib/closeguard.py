@@ -124,6 +124,45 @@ def predecessors(rows, address, continuation_me):
     return candidates
 
 
+def older_predecessors(rows, address, own=None):
+    """({terminal: of}, [(terminal, why)]): the terminals of earlier orchestrators of this effort that `orch-own-workspace`
+    may judge beside the direct predecessor, and each terminal it left out with the reason. The proof is the roster's
+    `retired-terminal` row with `handed=` (`orch-roster me` writes it only when the replaced terminal was the address's
+    `prev_terminal`: a hand-over, not a guessed `--terminal`), no `seat=`/`launched=`, and an `of=`. A terminal is left out
+    when it is the caller's own, the address's `prev_terminal` or the `orchestrator` row's (the direct predecessor, judged
+    by its own paths), when any other row names it (a seat's, a retired seat's, a trail or a launch row), or when its
+    `of=` names a seat (by `name=`, `from=` or `session=`). The newest trail row is not special: before `me` runs at a
+    boot it is the grandparent's."""
+    address = address or {}
+    direct = set(t for t in (own, address.get("prev_terminal")) if t)
+    seat_names, taken, handed = set(), set(), []
+    for kind, row in rows:
+        if kind == "orchestrator" and row.get("terminal"):
+            direct.add(row["terminal"])
+        elif kind == "seat":
+            seat_names.update(row[k] for k in ("name", "from", "session") if row.get(k))
+            taken.update(row[k] for k in ("terminal", "successor") if row.get(k) and row[k] != "-")
+        elif kind == "retired" and row.get("terminal"):
+            taken.add(row["terminal"])
+        elif kind == "retired-terminal" and row.get("terminal"):
+            if "seat" in row or "launched" in row:
+                taken.add(row["terminal"])
+            elif row.get("handed") and row.get("of"):
+                handed.append(row)
+    older, left_out = {}, []
+    for row in handed:
+        tid, of = row["terminal"], row["of"]
+        if tid in direct:
+            continue  # judged as the direct predecessor, by its own paths
+        if tid in taken:
+            left_out.append((tid, "another roster row names this terminal (a seat's, a trail or a launch)"))
+        elif of in seat_names:
+            left_out.append((tid, "its of= names a seat, not an orchestrator"))
+        else:
+            older[tid] = of
+    return older, left_out
+
+
 # ---------------------------------------------------------------- what the host lists and the caller's own facts
 
 class Live(object):
