@@ -13,7 +13,7 @@ import re
 import time
 from urllib.parse import quote
 
-from . import ghrun
+from . import branchrules, ghrun
 from .prwatchstate import age as age_text, epoch as _epoch
 
 GH_TIMEOUT = 30
@@ -429,12 +429,10 @@ def _newest_request(requests, want, prefix=False):
 def review_facts(repo, n, core, run, env=None, reviewer=None):
     """Facts about the newest review by someone other than the PR's author (the author's thread replies are reviews
     too, and are not the review of anything). `review_ids` lists every submitted review, the author's included."""
-    data = gh_json(["api", "--paginate", "--slurp", "repos/%s/pulls/%d/reviews" % (repo, n)], run, env)
-    if not isinstance(data, list):
+    items = branchrules.flatten_pages(gh_json(["api", "--paginate", "--slurp", "repos/%s/pulls/%d/reviews" % (repo, n)],
+                                              run, env))
+    if items is None:
         raise ParseFail("reviews")
-    items = []
-    for page in data:
-        items += page if isinstance(page, list) else [page]
     reviews = []
     for r in items:
         if not isinstance(r, dict):
