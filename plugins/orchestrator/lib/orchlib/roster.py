@@ -89,7 +89,7 @@ def valid_number(value):
     return bool(_NUMBER.match(value))
 
 
-def _iso(value):
+def valid_iso(value):
     if not _ISO.match(value):
         return False
     try:
@@ -169,7 +169,7 @@ def _parse_row(kind, tokens, n):
 
 def _check_row(kind, row, n):
     for key in ("dispatched", "archived", "launched", "handed"):
-        if key in row and not _iso(row[key]):
+        if key in row and not valid_iso(row[key]):
             raise RosterError("%s must be YYYY-MM-DDTHH:MM:SSZ, found %r" % (key, row[key]), n)
     if kind == "seat" and "worktree" in row and not row["worktree"].startswith("/"):
         raise RosterError("worktree must be an absolute path, found %r" % row["worktree"], n)

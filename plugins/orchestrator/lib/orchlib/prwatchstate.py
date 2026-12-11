@@ -152,11 +152,11 @@ class Store:
             return prev
         return self._update(change)
 
-    def watch_started(self, pid, head, now, next_due, until="any"):
+    def watch_started(self, pid, head, now, next_due, until="any", since=None):
         def change(st):
             prev = st["watch"]
             st["watch"] = {"pid": pid, "head": head, "started": iso(now), "last_read": iso(now),
-                           "next_due": iso(next_due), "exited": None, "trigger": None, "until": until}
+                           "next_due": iso(next_due), "exited": None, "trigger": None, "until": until, "since": since}
             return prev
         return self._update(change)
 

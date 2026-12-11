@@ -491,6 +491,46 @@ class WatchGreenTests(WatchCase):
         self.assertIn("--until needs --watch", err)
         self.assertEqual(self.calls(), [])
 
+    def review_wait(self, *extra, **env):
+        self.script_core(core(), reviews=[[[fx.review(1, at="2026-11-23T10:00:00Z")]]])
+        env.setdefault("ORCH_PR_WATCH_TEST_MAX_READS", "2")
+        return self.watch("--until", "review", "--reviewer", "copilot", *extra, **env)
+
+    def test_review_wait_without_since_ends_on_the_earlier_review(self):
+        code, out, err = self.review_wait()
+        self.assertEqual(code, 12, err)
+        self.assertIn(" REVIEW review copilot-pull-request-reviewer[bot]@aaaaaaa", self.final(out)[0])
+
+    def test_review_wait_since_after_the_earlier_review_keeps_waiting(self):
+        # the issue's timeline: the review is at the head, after the head arrived, with no request event
+        code, out, err = self.review_wait("--since", "2026-11-23T10:30:00Z")
+        self.assertEqual(code, 20, err)
+        self.assertIn("! since=2026-11-23T10:30:00Z (a review at or before it does not end this wait)", out)
+        self.assertEqual(out.count("! since="), 1)  # the first read only
+        self.assertIn("TIMEOUT no trigger in 2 reads (since=2026-11-23T10:30:00Z)", self.final(out)[0])
+        self.assertEqual(self.store().load()["watch"]["since"], "2026-11-23T10:30:00Z")
+
+    def test_review_wait_since_before_the_review_ends(self):
+        code, out, err = self.review_wait("--since", "2026-11-23T09:30:00Z")
+        self.assertEqual(code, 12, err)
+
+    def test_since_usage_errors_exit_2(self):
+        good = "2026-11-23T10:00:00Z"
+        for args in (("--until", "review", "--since", "yesterday"), ("--until", "review", "--since", ""),
+                     ("--until", "review", "--since", "2026-1-2T3:4:5Z"), ("--until", "review", "--since", "2026-11-23t10:00:00z"),
+                     ("--until", "review", "--since", "2026-02-30T00:00:00Z"),
+                     ("--since", good), ("--until", "any", "--since", good), ("--until", "green", "--since", good)):
+            code, out, err = self.watch(*args)
+            self.assertEqual((code, out), (2, ""), args)
+            self.assertIn("--since", err)
+            self.assertEqual(len(err.strip().splitlines()), 1, args)
+        code, out, err = self.cli("1", "--head", fx.HEAD, "--repo", fx.REPO, "--state-dir", self.state, "--until", "review",
+                                  "--since", good)
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("--until needs --watch", err)
+        self.assertEqual(self.calls(), [])
+        self.assertIsNone(self.store().load()["watch"])  # a refused start leaves no watcher record
+
     def test_retry_past_the_deadline_is_timeout_not_gh_fail(self):
         s = fx.default_script()
         s["core"] = [{"_fail": {"rc": 1, "stdout": "", "stderr": "gh: boom"}}]
