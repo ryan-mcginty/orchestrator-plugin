@@ -953,9 +953,14 @@ class SeatPathTests(SeatCase):
         self.assertEqual(len(calls), 1)
 
     def test_a_session_in_another_row_marks_nothing(self):
-        self.seat_hook(self.seat_form("PreToolUse"), ws="ws1")
+        # ws4 is a seat-shaped row the seat mark could land on: only the roster's row matching the session's is marked
+        self.set_workspaces([{"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2"},
+                             {"id": "ws4", "name": "slice-b", "worktreePath": self.wt + "4"}])
+        self.seat_hook(self.seat_form("PreToolUse"), ws="ws4")
         self.assertEqual(self.updates(), [])
-        self.assertEqual(self.rows()["ws1"], "dom-orchestrator")
+        self.assertEqual(self.rows(), {"ws2": "slice-a", "ws4": "slice-b"})
+        self.seat_hook(self.seat_form("PreToolUse"), ws="ws2")  # control: the seat's own row takes the mark
+        self.assertEqual(self.rows(), {"ws2": SEAT + "slice-a", "ws4": "slice-b"})
 
     def test_an_orchestrator_row_is_refused(self):
         with open(os.path.join(self.records, "roster"), "w") as fh:
@@ -1021,6 +1026,20 @@ class SeatPathTests(SeatCase):
                  (os.path.join(base, "other-plugin"), None), ("", None))
         for given, want in cases:
             self.assertEqual(workspacemark.core_data_dir({"CLAUDE_PLUGIN_DATA": given}), want, given)
+
+    def test_the_core_is_asked_in_its_own_data_dir(self):  # where a prompt's pending cron digests are
+        seen = []
+
+        class Proc:
+            returncode, stdout, stderr = 3, "", ""
+        real = workspacemark.subprocess.run
+        workspacemark.subprocess.run = lambda *a, **k: seen.append(k["env"]) or Proc()
+        self.addCleanup(setattr, workspacemark.subprocess, "run", real)
+        base = os.path.join(os.sep, "c", "plugins", "data")
+        workspacemark.waiting_sync("core", "{}", {"CLAUDE_PLUGIN_DATA": os.path.join(base, "orchestrator-paradev-m")})
+        workspacemark.waiting_sync("core", "{}", {"CLAUDE_PLUGIN_DATA": os.path.join(base, "other")})
+        self.assertEqual(seen[0].get("CLAUDE_PLUGIN_DATA"), os.path.join(base, "orchestrator-m"))
+        self.assertNotIn("CLAUDE_PLUGIN_DATA", seen[1])  # never this plugin's own data dir
 
 
 class SeatMarkRuleTests(unittest.TestCase):
