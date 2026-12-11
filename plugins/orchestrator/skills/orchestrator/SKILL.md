@@ -777,6 +777,9 @@ nothing, token or not (`orchestrator-reseat`).
   after a clear: the epoch it increments is what makes your predecessor's unfinished claims come back for
   reconciliation.
   - Act on each `->` line, and on every line that says to tell your partner.
+  - A `WARNING another records folder names this session` line means a second folder's address names this session,
+    and only one folder drives the `?` mark, the footer's here-part and the form: tell your partner, and close the
+    effort that is over (or run one session per records folder).
   - A check that needs a count or a yes prints only that (a number, or yes or no), not the listing it was taken from.
   - **Exit 3** means the epoch moved under you: someone else went online. Re-read and stop; never retry with a guessed
     epoch: the refusal is what keeps two orchestrators from both acting. Exit 3 with "this effort was closed" is not
@@ -785,8 +788,8 @@ nothing, token or not (`orchestrator-reseat`).
   - When `orch-boot` is not on `PATH` (an install that predates it), boot by hand:
     `references/inbox-by-hand.md` (§ Booting by hand), which also holds the address file's own lines.
   - **With a backend preset present,** run its own-workspace step next (`paradev-adapter` § Boot: your own workspace).
-    `orch-boot` prints it as one standalone `->` line after the `previous:` lines when it sees the preset installed at
-    user scope; a missing line does not cancel the step. On exit 1 the line is already printed: finish the by-hand
+    `orch-boot` prints it as one standalone `->` line after the `previous:` lines and any other-folder `WARNING`, when
+    it sees the preset installed at user scope; a missing line does not cancel the step. On exit 1 the line is already printed: finish the by-hand
     step the `stopped` line names, then run it.
 - **When an effort ends, withdraw its open questions** (`orch-questions withdraw <id> --dir <records> --token
   <yours> --reason "effort closed"`): the footer counts them in every orchestrator pane until someone does.
