@@ -62,7 +62,8 @@ def _items(pages, key, where):
     return out
 
 
-_RUN_KEYS = ("id", "name", "event", "status", "conclusion", "workflow_id", "check_suite_id", "run_started_at")
+_RUN_KEYS = ("id", "name", "event", "status", "conclusion", "workflow_id", "check_suite_id", "run_started_at",
+             "run_attempt")
 
 
 def is_read(run):

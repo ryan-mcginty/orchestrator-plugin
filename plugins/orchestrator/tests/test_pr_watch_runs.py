@@ -69,6 +69,13 @@ class Detection(Base):
         self.assertEqual((facts["checks"]["src"], facts["checks"]["all_total"]), ("rollup", 1))
         self.assertEqual([k for k in h.kinds() if k in ("lite", "runs", "jobs")], [])
 
+    def test_confirmed_refusal_is_per_repo(self):
+        h = Handler(script(core=[refusal(2)]))
+        read(None, h)
+        before = h.kinds().count("core")
+        prwatch.read_pr("example-org/other-repo", 1, h, sleep=Sleeper(), prior_mergeable_age=1000)
+        self.assertEqual(h.kinds().count("core") - before, 2)  # another repo's first refusal is confirmed again
+
     def test_confirmed_refusal_is_not_confirmed_again_in_the_process(self):
         h = Handler(script(core=[refusal(2)]))
         read(None, h)
@@ -356,6 +363,16 @@ class Output(Base):
         f = runs_facts(rules=[FORBIDDEN_REST])
         self.assertIn("src=runs/required=unknown", [x.split(" ")[0] for x in flags(f)])
 
+    def test_cut_tokens_of_two_name_lists_differ(self):
+        base = [{"context": "a-very-long-required-check-name-%d" % i, "integration_id": 99} for i in range(2)]
+        tokens = []
+        for extra in ([], [{"context": "zz-ext", "integration_id": 99}]):
+            prwatch.reset_caches()
+            tokens.append([x.split(" ")[0] for x in flags(runs_facts(rules=[ruleset(*(base + extra))]))
+                           if x.startswith("src=runs/required-unseen=")][0])
+        self.assertEqual([len(t) for t in tokens], [60, 60])
+        self.assertNotEqual(tokens[0], tokens[1])
+
     def test_long_required_unseen_token_is_cut_to_60(self):
         names = [{"context": "a-very-long-required-check-name-%d" % i, "integration_id": 99} for i in range(4)]
         token = [x.split(" ")[0] for x in flags(runs_facts(rules=[ruleset(*names)]))
@@ -363,17 +380,34 @@ class Output(Base):
         self.assertEqual(len(token), 60)
 
     def test_no_checks_in_runs_names_src_and_unseen(self):
-        f = runs_facts(count=1, state="FAILURE", runs=[runs_pages()])
+        f = runs_facts(unreadable=True, runs=[runs_pages()])
         self.assertEqual(f["checks"]["kind"], "none")
         none = [x for x in flags(f) if x.startswith("checks=none")][0]
         self.assertIn("src=runs", none)
-        self.assertIn("unseen=1", none)
+        self.assertIn("unseen=?", none)
         w = Wait()
         w.read(0, f)
         end = w.read(600, f)
         self.assertEqual(end[0], "NO-CHECKS")
         self.assertIn("src=runs", end[1])
-        self.assertIn("unseen=1", end[1])
+        self.assertIn("unseen=?", end[1])
+
+    def test_counted_unseen_with_no_actions_context_is_not_no_checks(self):  # all CI is another app's
+        f = runs_facts(count=2, state="SUCCESS", runs=[runs_pages()])
+        self.assertIn("src=runs: unseen=2", [x for x in flags(f) if x.startswith("checks=none")][0])
+        w = Wait()
+        self.assertEqual(w.until(f, (0, 300, 599)), [None] * 3)
+        end = w.read(600, f)
+        self.assertEqual(end[0], "TIMEOUT")
+        self.assertTrue(end[1].startswith("src=runs unvouched: unseen=2; rollup state=SUCCESS"), end)
+        self.assertIn("no Actions job or status", end[1])
+
+    def test_counted_unseen_pending_with_no_actions_context_waits(self):
+        f = runs_facts(count=2, state="PENDING", runs=[runs_pages()])
+        w = Wait()
+        self.assertEqual(w.until(f, (0, 600, 3000)), [None] * 3)
+        detail = prwatch.timeout_detail("green", f, w.st, fx.HEAD, 3)
+        self.assertTrue(detail.startswith("src=runs pending unseen: unseen=2; rollup state=PENDING"), detail)
 
 
 class GreenRuns(Base):
@@ -412,6 +446,14 @@ class GreenRuns(Base):
         pend, ok = runs_facts(count=3, state="PENDING"), runs_facts(count=3, state="SUCCESS")
         self.assertEqual([w.read(0, pend), w.read(60, pend), w.read(100, ok), w.read(159, ok)], [None] * 4)
         self.assertEqual(w.read(160, ok)[0], "GREEN")
+
+    def test_rollup_pending_keeps_waiting_for_an_unseen_check(self):
+        for state in ("PENDING", "EXPECTED"):
+            f = runs_facts(count=3, state=state)
+            w = Wait()
+            self.assertEqual(w.until(f, (0, 60, 360, 3000)), [None] * 4, state)
+            detail = prwatch.timeout_detail("green", f, w.st, fx.HEAD, 4)
+            self.assertTrue(detail.startswith("src=runs pending unseen: unseen=1; rollup state=%s" % state), detail)
 
     def test_green_runs_mss_vouch_needs_two_reads_and_mergeable(self):
         f = runs_facts(unreadable=True)
@@ -538,7 +580,7 @@ class GreenRuns(Base):
         self.assertEqual(w.read(220, b)[0], "GREEN")
 
     def test_unvouched_clock_resets_when_a_voucher_appears(self):
-        bad, ok = runs_facts(count=3, state="PENDING"), runs_facts(count=3, state="SUCCESS")
+        bad, ok = runs_facts(count=3, state="FAILURE"), runs_facts(count=3, state="SUCCESS")
         w = Wait()
         self.assertEqual([w.read(0, bad), w.read(60, bad), w.read(350, ok)], [None] * 3)
         self.assertIsNone(w.read(380, bad))  # the unvouched hold restarts here, not at 60

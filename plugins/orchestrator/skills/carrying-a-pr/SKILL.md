@@ -158,9 +158,11 @@ values (BLOCKED, DIRTY, BEHIND) and the check behaviours below are GitHub's (Git
   instead. It cannot see another app's checks; `unseen=<n>` counts them (`?`: unknown), and each `! src=runs/...` line
   names a gap. A GREEN whose detail starts `src=runs` saw every context, or carries `vouched-by=rollup` (the rollup's
   own state read SUCCESS for 60 s) or `vouched-by=mss` (the rollup unreadable; CLEAN or HAS_HOOKS and mergeable for
-  60 s), on which the unseen checks rest (`prwatch.green_end`): report which. A TIMEOUT whose detail starts `src=runs unvouched:` is not red: what it saw passed, and nothing vouched
-  for what it names. Report it with those names, go on to the review request, and leave whether it is ready to the
-  readiness bar's judge, never to yourself. `missing: <name>` is a required Actions check that never started
+  60 s), on which the unseen checks rest (`prwatch.green_end`): report which. A TIMEOUT whose detail starts `src=runs unvouched:` means what it saw passed and nothing vouched for what
+  it names; read its `rollup state=`: `FAILURE` or `ERROR` can be an unseen red check (or a superseded cancelled run,
+  which the rollup's state also counts), so check the runs before you go on. Report it with those names, go on to the
+  review request, and leave whether it is ready to the readiness bar's judge, never to yourself. While the rollup
+  reads `PENDING` the wait keeps waiting (`pending unseen:` at the deadline). `missing: <name>` is a required Actions check that never started
   (`runsread.mark_required`). Read a failed job's log with `gh run view <run id> --log-failed`: annotations are refused
   too.
 - **Zero checks is not green.** An empty check list (a PR whose base is another branch, a filtered workflow) means

@@ -10,6 +10,7 @@ their jobs and the commit's statuses instead (`runs_checks`, mapped by `runsread
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -551,7 +552,7 @@ def _core_with_queue(repo, n, run, env, mode="full"):
 
 
 # Per-process state of the fallback, keyed by the `run` seam (a watch loop passes one for its whole life, each test its
-# own) and never holding a failure: a refusal confirmed in this process; jobs of a completed run attempt (immutable);
+# own) and never holding a failure: a refusal confirmed in this process, per repo; jobs of a completed run attempt (immutable);
 # a base branch's required checks (RULES_TTL); the Actions app's id.
 _CONFIRMED, _JOBS, _RULES, _APP = {}, {}, {}, {}
 
@@ -562,21 +563,22 @@ def reset_caches():
 
 
 def _core_or_lite(repo, n, run, env, rollup):
+    confirmed = (run, repo)
     """(core, queue_unknown, refused). With `rollup`, the full read; a refusal is confirmed by one more full read the
     first time in a process (a just-opened PR can refuse for a moment), and a confirmed one reads "lite" instead. Not
     latched across processes, and a full read that succeeds clears it: a token that gains the permission reads full."""
     if rollup:
         try:
             core, unknown = _core_with_queue(repo, n, run, env)
-            _CONFIRMED.pop(run, None)
+            _CONFIRMED.pop(confirmed, None)
             return core, unknown, False
         except ChecksRefused:
-            if not _CONFIRMED.get(run):
+            if not _CONFIRMED.get(confirmed):
                 try:
                     core, unknown = _core_with_queue(repo, n, run, env)
                     return core, unknown, False
                 except ChecksRefused:
-                    _CONFIRMED[run] = True
+                    _CONFIRMED[confirmed] = True
     try:
         core, unknown = _core_with_queue(repo, n, run, env, mode="lite")
     except ChecksRefused:  # the rollup's state and count refused too: nothing can say what the read misses
@@ -662,7 +664,7 @@ def runs_checks(repo, head, base_ref, rollup_count, rollup_state, run, env=None)
         raise ParseFail("runs: more than %d runs" % MAX_RUNS)
     jobs_by_run = {}
     for r in runs:
-        key = (run, repo, r["id"], r.get("run_attempt"))
+        key = (run, repo, r["id"], r["run_attempt"])
         if key not in _JOBS:
             got = _runs_call(["api", "--paginate", "--slurp",
                               "repos/%s/actions/runs/%s/jobs?filter=latest&per_page=100" % (repo, r["id"])], run, env)
@@ -825,7 +827,9 @@ def _runs_flags(k):
                                        else "check contexts that are not Actions jobs or statuses")
         out.append("src=runs/unseen=%s %s" % (inv, why))
     if k.get("unseen"):
-        token = ("src=runs/required-unseen=" + ",".join(clean(x) for x in k["unseen"]))[:60]
+        token = "src=runs/required-unseen=" + ",".join(clean(x) for x in k["unseen"])
+        if len(token) > 60:  # two lists that share the first 60 characters still give two tokens
+            token = token[:51] + "~" + hashlib.sha1(token.encode("utf-8")).hexdigest()[:8]
         out.append(token + " required checks this read cannot see")
     if not k.get("required_known", True):
         out.append("src=runs/required=unknown the base branch's required checks could not be read")
@@ -1059,7 +1063,11 @@ def green_end(facts, ev, want_head, st, now, cfg):
         return None
     st["absent"] = 0
     if k["kind"] == "none":
+        held = st["unvouched_since"]
         _unsettle(st)  # a context set that vanished is not settled
+        if _counted_unseen(k):  # the rollup counts contexts this read cannot see: not "none ran"
+            st["zero_since"] = None
+            return _unseen_only_end(facts, k, st, now, cfg, held)
         st["zero_since"] = now if st["zero_since"] is None else st["zero_since"]
         if now - st["zero_since"] >= cfg["no_checks_wait"]:
             gap = " (%s)" % _runs_gap(k) if _src(k) == "runs" else ""
@@ -1125,10 +1133,33 @@ def _unvouched_reason(facts, k):
     return "%s; %s" % (" ".join(_vouch_needs(k)), voucher)
 
 
+_PENDING_ROLLUP = ("PENDING", "EXPECTED")
+
+
+def _counted_unseen(k):
+    inv = _invisible(k)
+    return _src(k) == "runs" and inv != "?" and inv > 0
+
+
+def _unseen_only_end(facts, k, st, now, cfg, held):
+    """The end of a `src=runs` wait that sees no Actions job or status while the rollup counts contexts (all CI is
+    another app's): never NO-CHECKS and never GREEN (nothing visible to settle on). While the rollup reads pending it
+    waits; otherwise, after `no_checks_wait`, TIMEOUT naming what is unseen and the rollup's state."""
+    if k.get("rollup_state") in _PENDING_ROLLUP:
+        return None
+    st["unvouched_since"] = now if held is None else held
+    if now - st["unvouched_since"] >= cfg["no_checks_wait"]:
+        return ("TIMEOUT", "src=runs unvouched: %s; no Actions job or status" % _unvouched_reason(facts, k))
+    return None
+
+
 def _vouched_end(facts, k, st, now, cfg, needs, blocked):
     """The end of a settled, passing `src=runs` wait that cannot see every context (`needs`): GREEN once a voucher has
     held for `settle`; TIMEOUT once none has held for `blocked_hold`, naming what is unseen and why nothing vouched (an
     answer in minutes, not at the deadline); else None. The BLOCKED hold never ends GREEN here."""
+    if k.get("rollup_state") in _PENDING_ROLLUP:  # an unseen check is still running: wait for it as for any pending
+        st["vouch_since"] = st["unvouched_since"] = None
+        return None
     name, holds = _voucher(facts, k, blocked)
     since = "vouch_since" if name == "rollup" else "clean_since"
     if holds:
@@ -1170,6 +1201,11 @@ def timeout_detail(mode, facts, st, want_head, reads, min_checks=1):
 def _green_timeout(facts, k, st, want_head, reads, min_checks):
     if not _wanted_listed(facts, want_head) and not same_head(facts["head"], want_head):
         return "waiting for head %s (the PR lists %s)" % (want_head[:7], facts["head"][:7])
+    if (k["all_pending"] == 0 and _vouch_needs(k) and k.get("rollup_state") in _PENDING_ROLLUP
+            and (k["kind"] != "none" or _counted_unseen(k))):
+        return "pending unseen: " + _unvouched_reason(facts, k)
+    if k["kind"] == "none" and _counted_unseen(k) and st.get("unvouched_since") is not None:
+        return "unvouched: %s; no Actions job or status" % _unvouched_reason(facts, k)
     if k["kind"] == "none":
         return "no check context yet (%d reads)" % reads
     if k["all_pending"] > 0:

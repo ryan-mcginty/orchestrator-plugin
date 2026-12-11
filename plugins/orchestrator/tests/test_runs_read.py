@@ -124,6 +124,10 @@ class RunContexts(unittest.TestCase):
             with self.assertRaises(runsread.Malformed):
                 runsread.read_runs(pages)
         run = run_obj()
+        no_attempt = dict(run)
+        del no_attempt["run_attempt"]  # the jobs cache is keyed by the attempt: a re-run must not reuse the first one's
+        with self.assertRaises(runsread.Malformed):
+            runsread.read_runs(runs_pages(no_attempt))
         with self.assertRaises(runsread.Malformed):
             runsread.run_contexts(runs_pages(run), {run["id"]: [{"jobs": [{"name": "x"}]}]})
         with self.assertRaises(runsread.Malformed):
