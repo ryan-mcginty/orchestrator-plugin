@@ -42,7 +42,7 @@ For each `seat` row of the roster file, re-run it until a pass changes nothing:
 ### Your own workspace
 
 The reconcile covers the workspace you run in as well as your seats'. A restart or a re-seat started by a human can
-leave your predecessor's terminal beside yours. The roster file's `orchestrator` row is your own terminal and workspace, written by `orch-roster me --workspace "$SUPERSET_WORKSPACE_ID"`
+leave your predecessor's terminal beside yours. The roster file's `orchestrator` row is your own terminal and workspace, written by `orch-roster me --name <name> --workspace "$SUPERSET_WORKSPACE_ID" --terminal <own terminal>` (`orch-own-workspace` prints the line)
 (`orchestrator` § *Seat ownership*) at every boot, after the own-workspace step, so you can tell yours from the rest.
 
 `orch-own-workspace` (`paradev-adapter` § Boot: your own workspace) does the reads and the classification of steps 1-3

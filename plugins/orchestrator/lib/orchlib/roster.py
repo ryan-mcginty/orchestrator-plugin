@@ -322,7 +322,9 @@ def _index(r, row):
 
 
 def me(r, name, terminal=None, workspace=None, pane=None, prev_terminal=None):
-    """Write the orchestrator row, merged over the previous one (unknown keys and fields not passed again stay). The
+    """Write the orchestrator row, merged over the previous one (unknown keys and fields not passed again stay, except
+    that a changed terminal without a `--pane` drops the old pane, and an omitted `--terminal` equal to `prev_terminal`
+    drops the terminal and the pane). The
     replaced terminal's trail row carries `handed=<now>` only when it equals `prev_terminal` (the address's, which the
     outgoing holder wrote at its own `reseating`): `me` takes any `--terminal`, so `handed=` is the one mark that the
     row is a hand-over and not a guess later corrected."""
@@ -342,6 +344,15 @@ def me(r, name, terminal=None, workspace=None, pane=None, prev_terminal=None):
     for key, value in (("terminal", terminal), ("workspace", workspace), ("pane", pane)):
         if value is not None:
             old[key] = value
+    if old_terminal and terminal is None and prev_terminal == old_terminal:
+        # no --terminal, and the stored one is the address's prev_terminal: taken as the predecessor's, which a
+        # re-seat closes before `me` runs. A same-terminal restart over a `reseating` address looks the same, so it
+        # passes --terminal (the reseat skill's step 3). A pane given in this call is kept.
+        del old["terminal"]
+        if pane is None:
+            old.pop("pane", None)
+    elif terminal not in (None, old_terminal) and pane is None:
+        old.pop("pane", None)  # the kept pane belonged to the old terminal (or to none this session knows)
     if old_terminal and old.get("terminal") != old_terminal:
         # the orchestrator row stays first, so the retired-terminal row goes after it, after any earlier ones
         after = _index(r, old)

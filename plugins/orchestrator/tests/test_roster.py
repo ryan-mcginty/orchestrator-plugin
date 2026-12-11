@@ -262,8 +262,7 @@ class CliTests(Records):
         self.assertEqual(self.get(), "orchestrator name=o terminal=T1 workspace=W colour=red pane=P\n")
         self.assertEqual(self.run_cli("me", "--name", "p", "--terminal", "T2").returncode, 0)
         r = roster.read(self.dir)
-        self.assertEqual(r.orchestrator, {"name": "p", "terminal": "T2", "workspace": "W", "colour": "red",
-                                          "pane": "P"})
+        self.assertEqual(r.orchestrator, {"name": "p", "terminal": "T2", "workspace": "W", "colour": "red"})
         self.assertEqual(r.retired_terminals, [{"terminal": "T1", "of": "o"}])
 
     def test_me_retires_previous_terminal(self):
@@ -320,6 +319,64 @@ class CliTests(Records):
         stamped = roster.read(self.dir).retired_terminals[0]
         self.assertEqual(self.run_cli("add", "s", "from=f").returncode, 0)
         self.assertEqual(roster.read(self.dir).retired_terminals[0], stamped)
+
+    def test_me_changed_terminal_with_a_pane_keeps_the_given_pane(self):
+        self.put("orchestrator name=old terminal=T1 pane=P1\n")
+        self.assertEqual(self.run_cli("me", "--name", "new", "--terminal", "T2", "--pane", "P2").returncode, 0)
+        self.assertEqual(roster.read(self.dir).orchestrator, {"name": "new", "terminal": "T2", "pane": "P2"})
+
+    def test_me_same_terminal_keeps_the_pane(self):
+        self.put("orchestrator name=old terminal=T1 pane=P1\n")
+        self.assertEqual(self.run_cli("me", "--name", "new", "--terminal", "T1").returncode, 0)
+        self.assertEqual(roster.read(self.dir).orchestrator, {"name": "new", "terminal": "T1", "pane": "P1"})
+
+    def test_me_without_terminal_drops_the_predecessors_ids_and_marks_the_hand_over(self):
+        self.put("orchestrator name=old terminal=T1 workspace=W pane=P1\n")
+        self.put_address("T1")
+        self.assertEqual(self.run_cli("me", "--name", "new", "--workspace", "W").returncode, 0)
+        r = roster.read(self.dir)
+        self.assertEqual(r.orchestrator, {"name": "new", "workspace": "W"})
+        self.assertEqual(len(r.retired_terminals), 1)
+        row = r.retired_terminals[0]
+        self.assertEqual((row["terminal"], row["of"]), ("T1", "old"))  # of= is the previous row's name
+        self.assertIn("handed", row)
+
+    def test_me_without_terminal_keeps_a_pane_given_in_the_call(self):
+        self.put("orchestrator name=old terminal=T1 pane=P1\n")
+        self.put_address("T1")
+        self.assertEqual(self.run_cli("me", "--name", "new", "--pane", "P2").returncode, 0)
+        self.assertEqual(roster.read(self.dir).orchestrator, {"name": "new", "pane": "P2"})
+
+    def test_me_new_terminal_drops_a_pane_when_no_terminal_was_stored(self):
+        self.put("orchestrator name=old pane=P1\n")
+        self.assertEqual(self.run_cli("me", "--name", "new", "--terminal", "T2").returncode, 0)
+        self.assertEqual(roster.read(self.dir).orchestrator, {"name": "new", "terminal": "T2"})
+
+    def test_me_refuses_an_empty_terminal_or_pane(self):
+        self.put("orchestrator name=old terminal=T1\n")
+        for flag in ("--terminal", "--pane"):
+            res = self.run_cli("me", "--name", "new", flag, "")
+            self.assertEqual(res.returncode, 2, flag)
+            self.assertIn("must not be empty", res.stderr)
+        self.assertEqual(self.get(), "orchestrator name=old terminal=T1\n")
+
+    def test_me_recovery_run_after_a_dropped_terminal_adds_no_second_row(self):
+        self.put("orchestrator name=old terminal=T1\n")
+        self.put_address("T1")
+        self.run_cli("me", "--name", "new")
+        self.run_cli("me", "--name", "new", "--terminal", "T2")
+        r = roster.read(self.dir)
+        self.assertEqual(r.orchestrator, {"name": "new", "terminal": "T2"})
+        self.assertEqual([(t["terminal"], t["of"]) for t in r.retired_terminals], [("T1", "old")])
+
+    def test_me_without_terminal_keeps_ids_the_address_does_not_name(self):
+        for prev in ("Tother", None):
+            with self.subTest(prev=prev):
+                self.put("orchestrator name=old terminal=T1 pane=P1\n")
+                self.put_address(prev)
+                self.assertEqual(self.run_cli("me", "--name", "new").returncode, 0)
+                self.assertEqual(roster.read(self.dir).orchestrator, {"name": "new", "terminal": "T1", "pane": "P1"})
+                self.assertEqual(roster.read(self.dir).retired_terminals, [])
 
     def test_me_same_terminal_adds_no_retired_terminal(self):
         self.put("orchestrator name=old terminal=T1\n")

@@ -539,6 +539,11 @@ def run(args):
             print("  note: %d panes show your terminal; closing any one ends your session; leave them" % len(shown))
         elif shown[0] in background_panes(listing):
             print("  focus it: superset panes focus --workspace %s --pane %s --json" % (wid, shown[0]))
+        # the exact `me` line for this session: the row names this terminal (and its pane when one shows it), never
+        # the predecessor's
+        print("  roster: orch-roster --dir %s me --name <name> --workspace %s --terminal %s%s" % (
+            shlex.quote(records), shlex.quote(wid), shlex.quote(own),
+            " --pane %s" % shlex.quote(shown[0]) if len(shown) == 1 else ""))
     else:
         print("own terminal: unknown")
     if args.domain:
