@@ -22,7 +22,7 @@ import os
 import re
 import time
 
-from orchlib import address, inbox, pluginskills, private
+from orchlib import address, continuation, inbox, pluginskills, private
 from orchlib import questioncount
 from orchlib.questioncount import ID_RE, MODE_FILE, MODES, format_age, questions_dir
 
@@ -94,33 +94,24 @@ def validate(question):
                        "commas and stripped)")
 
 
-_WRAPPED_PATH = re.compile(r"([`\"'])(/[^`\"'\n]+)\1")
-_BARE_PATH = re.compile(r"(?<![^\s(\[<\u201c\u2018])(/\S+)")
 _VAR_PATH = re.compile(r"(?<![^\s(\[<`\"'\u201c\u2018])(~|\$\{?[A-Za-z_]\w*\}?)/\S*")
-_TRAIL = ")]>'\"`\u201d\u2019.,;:!?"
-_FIX = "; a route or pattern goes in an option description"
 
 
 def path_problem(text):
     """Why the paths in a question's text cannot be opened from the dialog (None when they can): an absolute path
     must exist from this session and must not run straight into the closing `?` (a terminal's link detector takes
-    the `?` into the path); a variable or `~` path never resolves for the partner. A path with a space is named in
-    backticks or quotes. A token needs two non-empty segments, so a slash command or `and/or` is not a path."""
+    the `?` into the path); a variable or `~` path never resolves for the partner. The paths are the ones the
+    continuation lint reads (`continuation.absolute_paths`): two components, so a slash command or `and/or` is not
+    one, and a path with a space goes in backticks."""
     var = _VAR_PATH.search(text)
     if var:
         return "the question names %s, which does not resolve for your partner: give the absolute path" % var.group(0)
-    paths = [m.group(2) for m in _WRAPPED_PATH.finditer(text)]
-    rest = _WRAPPED_PATH.sub(" ", text)
-    for m in _BARE_PATH.finditer(rest):
-        token = m.group(1)
-        if "?" in token:
-            path = token.split("?")[0].rstrip(_TRAIL)
-            if len([x for x in path.split("/") if x]) >= 2:
-                return "the path %s runs into a question mark: put words after it, mid-sentence" % path
-        paths.append(token if os.path.exists(token) else token.rstrip(_TRAIL))
-    for path in paths:
-        if len([x for x in path.split("/") if x]) >= 2 and not os.path.exists(path):
-            return "the path %s was not found from this session%s" % (path, _FIX)
+    for path in continuation.absolute_paths(text):
+        if re.search(re.escape(path) + r"\?", text):
+            return "the path %s runs into a question mark: put words after it, mid-sentence" % path
+        if not os.path.exists(path):
+            return ("the path %s was not found from this session (a path with a space goes in backticks; a route "
+                    "or pattern goes in an option description)" % path)
     return None
 
 

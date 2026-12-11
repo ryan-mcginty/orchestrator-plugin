@@ -277,9 +277,9 @@ them either stalls work or hands back what is yours.
   questions alike. The path must exist from your session: never `$PRIVATE`, `~` or another variable. Put it
   mid-sentence, with words after it, never directly before the closing `?` (a terminal's link detector can take the
   `?` into the path); a path with a space goes in backticks. Only that file moves into the text; other evidence paths
-  stay in the descriptions, `--context` or the mirror. `orch-questions add` refuses a text whose path runs into the
-  `?`, one that names a path not found, and a variable or `~` path; a route or pattern (`/api/v1/x`) is not a file,
-  so name it in an option description.
+  stay in the descriptions, `--context` or the mirror. `orch-questions add` refuses a disk question whose text has a
+  path running into the `?`, a path not found, or a variable or `~` path; a form is not checked, so the rule is yours
+  there. A route or pattern (`/api/v1/x`) is not a file: name it in an option description.
 - **Give the options real trade-offs, including cost; put a recommendation first and label it** (a brainstorm seat's
   confirmation recommends nothing: `references/brainstorm-seat.md` § Adjudicating a decisions file). Options without
   costs make your partner re-derive them.
