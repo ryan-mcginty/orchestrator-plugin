@@ -299,6 +299,20 @@ class CliTests(Records):
                 self.assertEqual(self.run_cli("me", "--name", "new", "--terminal", "T2").returncode, 0)
                 self.assertEqual(roster.read(self.dir).retired_terminals, [{"terminal": "T1", "of": "old"}])
 
+    def test_a_handed_value_that_is_not_a_time_is_bad_input(self):
+        self.put("orchestrator name=o terminal=T\nretired-terminal terminal=T1 of=a handed=yes\n")
+        res = self.run_cli("check")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("handed must be YYYY-MM-DDTHH:MM:SSZ", res.stderr)
+
+    def test_me_survives_an_address_that_is_not_utf8(self):
+        self.put("orchestrator name=old terminal=T1\n")
+        with open(os.path.join(self.dir, "ORCHESTRATOR"), "wb") as fh:
+            fh.write(b"orch\nstate: online\nprev_terminal: \xff\xfe\n")
+        res = self.run_cli("me", "--name", "new", "--terminal", "T2")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(roster.read(self.dir).retired_terminals, [{"terminal": "T1", "of": "old"}])
+
     def test_handed_survives_a_later_write(self):
         self.put("orchestrator name=old terminal=T1\n")
         self.put_address("T1")

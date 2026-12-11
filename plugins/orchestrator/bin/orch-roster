@@ -100,12 +100,7 @@ def edit(records, args):
             if args.workspace == "":
                 raise Usage("--workspace must not be empty")
             roster.refuse_workspace_on_closed(records, r, args.workspace)
-            try:
-                addr = address.read(records)
-            except (address.BadInput, OSError):
-                addr = None  # no readable address: no hand-over proof, the row is written unstamped
-            roster.me(r, args.name, args.terminal, args.workspace, args.pane,
-                      (addr or {}).get("prev_terminal"))
+            roster.me(r, args.name, args.terminal, args.workspace, args.pane, roster.address_prev_terminal(records))
         elif cmd == "add":
             fields = kv(args.fields)
             roster.add(r, args.name, fields)

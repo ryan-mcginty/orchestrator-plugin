@@ -139,6 +139,23 @@ def roster_rows(records):
 OLDER_LABEL = "roster older orchestrator row"
 
 
+def of_label(of):
+    """An `of=` name as printed: percent-encoded (a row's value is free text and must not forge an output line) and cut
+    before encoding, so no escape is split."""
+    return urllib.parse.quote(of[:20])
+
+
+def named_elsewhere(records, tid):
+    """True when another records folder under the root names `tid`, and also when that cannot be read: an older
+    orchestrator's terminal has no age bound, so a failed look is not clearance. `orch-roster find` exits 0 on a match
+    and 1 on none."""
+    try:
+        proc = paradevws.run(["orch-roster", "find", "--terminal", tid, "--except", records])
+    except (OSError, Stop):
+        return True
+    return proc.returncode not in (0, 1) or any(l.startswith("match ") for l in (proc.stdout or "").splitlines())
+
+
 def candidate_list(records, address, continuation, own=None, older=None):
     """The predecessor candidates, [[terminal, [sources]]], and the notes to print: `closeguard.predecessors` over the
     roster, with the continuation's Me line read only when it can matter (a continuation given, no `orchestrator`
@@ -153,16 +170,21 @@ def candidate_list(records, address, continuation, own=None, older=None):
             notes.append(me_note)
     candidates = closeguard.predecessors(rows, address, me)
     found, left_out = closeguard.older_predecessors(rows, address, own)
+    for tid in sorted(found):
+        if named_elsewhere(records, tid):
+            del found[tid]
+            left_out.append((tid, "another records folder names it, or that could not be read"))
     for tid, of in sorted(found.items()):
-        label = OLDER_LABEL + ", of=%s" % urllib.parse.quote(of)[:60]
+        label = "%s, of=%s" % (OLDER_LABEL, of_label(of))
         for cand in candidates:
             if cand[0] == tid:
                 cand[1].append(label)
                 break
         else:
             candidates.append([tid, [label]])
-    for tid, why in left_out:
-        notes.append("note: terminal %s is on an older trail row but is not judged as an older orchestrator's: %s" % (tid, why))
+    if left_out:  # one line: a hand-over row is never pruned, so a per-row note would grow with every boot
+        notes.append("note: %d older trail row(s) not judged as an older orchestrator's (%s)" % (
+            len(left_out), "; ".join("%s: %s" % (tid, why) for tid, why in left_out[:3]) + ("; ..." if len(left_out) > 3 else "")))
     if older is not None:
         older.update(found)
     return candidates, notes
@@ -420,8 +442,8 @@ class Reader:
                 cls, note = self.older_hand_over(tid, text)
             if cls == "finished":
                 if older:
-                    by = "older orchestrator (roster handed= row, of=%s; screen idle, agent idle)" % urllib.parse.quote(
-                        self.older[tid])[:60]
+                    by = "older orchestrator (roster handed= row, of=%s; screen idle, agent idle)" % of_label(
+                        self.older[tid])
                 else:
                     by = "hand-over (prev_terminal, address online for this session)"
                 if note == "degraded":

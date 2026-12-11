@@ -1626,9 +1626,31 @@ class OwnCase(unittest.TestCase):
                 self.assert_older_other(self.out(self.hand()), "agent")
                 self.setUp_reset()
 
-    def test_older_prompt_text_or_hint_footer_is_other(self):
+    def test_older_prompt_text_is_other(self):
         self.older_world(old_text=self.screen("finished-prompt-text.txt").replace(self.cont, "/elsewhere/X.md"))
         self.assert_older_other(self.out(self.hand()), "prompt row has text")
+
+    def test_older_tasks_hint_footer_is_other_though_the_hand_over_path_accepts_it(self):
+        text = self.screen("finished.txt").replace(self.cont, "/elsewhere/OLD-CONTINUATION.md").rstrip("\n")
+        self.older_world(old_text=text + "\n  /tasks to see subagents\n")
+        self.assert_older_other(self.out(self.hand()))
+
+    def test_older_message_after_the_last_turn_is_other(self):
+        text = self.screen("finished-usage-credits-real.txt").replace(
+            "✻ Crunched for 17m 39s · done 4:07 PM",
+            "✻ Crunched for 17m 39s · done 4:07 PM\n\n› Message from @orchestrator-peer…: go on")
+        self.older_world(old_text=text)
+        self.assert_older_other(self.out(self.hand()), "a message arrived after the last turn")
+
+    def test_older_terminal_that_another_records_folder_names_is_not_judged(self):
+        other = os.path.join(self.tmp, "orch-records", "another-effort")
+        os.makedirs(other)
+        with open(os.path.join(other, "roster"), "w", encoding="utf-8") as fh:
+            fh.write("orchestrator name=y terminal=%s\n" % self.OLD)
+        self.older_world()
+        lines = self.out(self.hand())
+        self.assertNotIn("older", self.assert_older_other(lines)[0])
+        self.assertTrue([l for l in lines if "another records folder names it" in l], lines)
 
     def test_older_needs_the_address_online_for_this_session(self):
         self.older_world(held=OTHER_SESS)

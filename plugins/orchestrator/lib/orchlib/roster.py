@@ -168,7 +168,7 @@ def _parse_row(kind, tokens, n):
 
 
 def _check_row(kind, row, n):
-    for key in ("dispatched", "archived", "launched"):
+    for key in ("dispatched", "archived", "launched", "handed"):
         if key in row and not _iso(row[key]):
             raise RosterError("%s must be YYYY-MM-DDTHH:MM:SSZ, found %r" % (key, row[key]), n)
     if kind == "seat" and "worktree" in row and not row["worktree"].startswith("/"):
@@ -279,6 +279,15 @@ def refuse_workspace_on_closed(records, r, workspace):
         return
     raise EditRefused("the effort is closed: `me` does not add or change workspace= now, and this may be the wrong "
                       "records folder; tell your partner")
+
+
+def address_prev_terminal(records):
+    """The address's `prev_terminal`, or None when there is no address or it cannot be read: `me` then writes the trail
+    row unstamped (no hand-over proof) and never fails on the address file."""
+    try:
+        return (address.read(records) or {}).get("prev_terminal")
+    except (address.BadInput, OSError, ValueError):  # ValueError: an address that is not UTF-8
+        return None
 
 
 def now_iso():

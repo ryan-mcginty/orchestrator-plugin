@@ -132,7 +132,7 @@ needs no `paradev-adapter` text for it:
    only when a run prints no `close:` and no `running` line. Report every `report:`, `other terminal` and `dead pane`
    line to your partner. A `report:` line whose close or keep is your partner's decision is asked as a question (`orchestrator` § Surfacing a decision), not reported in prose. Never message a predecessor. Always pass `--continuation` here: a successor was started from one, and without it the
    `by: screen` path is off (a hand-written hand-over or a model-change re-seat has no `prev_terminal`, so the
-   predecessor is not a candidate unless a roster row names it, and its tab stays open). A `finished` close has two independent paths, and its `by:` line says which. By
+   predecessor is not a candidate unless a roster row names it, and its tab stays open). A `finished` close has three independent paths, and its `by:` line says which. By
    `screen`: the predecessor's last turn began before your online stamp and ended within five minutes after it, while
    the stamp is under 12 hours old, with the continuation path on its screen (a feedback survey line pair after the
    `✻` line is accepted). By `hand-over`: the address's `prev_terminal` names the predecessor (the Me line alone does
@@ -148,7 +148,12 @@ needs no `paradev-adapter` text for it:
    for; a model-change re-seat by hand or a hand-written hand-over, with no `prev_terminal`, still needs the screen
    path. What neither path closes reads `other` (its `reason:` and `hand-over:` lines say why) and goes to your
    partner to close. Accepted risk: an owner who resumes the predecessor and leaves it idle at the prompt within the
-   hour of the hand-over (`handover_since`, which no later write moves) has it closed. An address
+   hour of the hand-over (`handover_since`, which no later write moves) has it closed. By `older orchestrator`: an
+   EARLIER orchestrator's terminal (not your direct predecessor), named by a roster `retired-terminal` row with `handed=`
+   (`orch-roster me` writes it only for a terminal that was the address's `prev_terminal`; rows without it read `other`),
+   with the address `online` for your session, an idle screen with an EMPTY prompt row and an idle agent on two reads, and
+   no other roster row or records folder naming it; it has no age bound, and its `close:` line goes through `orch-close`
+   like the others. An address
    with a `prev_terminal` and no `handover_since` (written before the field) gets the screen path only.
 3. `orch-roster --dir <records> me --name <name> --workspace "$SUPERSET_WORKSPACE_ID" [--terminal ...]`, after step 2 has read the predecessor's terminal, so the
    `retired-terminal` row it writes keeps the predecessor a candidate. The continuation's *Roster* has a `Roster file:` line naming
