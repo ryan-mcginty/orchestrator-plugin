@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.1.0 (2026-12-11)
+
+### Features
+
+- [orc] label for the orchestrator's workspace and orc-* aliases ([79d730f](https://github.com/ryan-mcginty/orchestrator-plugin/commit/79d730fdcee9507d8893cad2fd6279cdb76c43de))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.0.10...v3.1.0
+
 ## 3.0.10 (2026-12-10)
 
 ### Fixes
