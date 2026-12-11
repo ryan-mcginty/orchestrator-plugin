@@ -58,7 +58,9 @@ Where its class and step 3's list differ, its class decides: it reads a session 
    Nothing else on the screen says whose a terminal is. Never a terminal on your live roster. Check a recorded id
    against `terminals list` first; a row whose `terminal` is absent identifies nothing. The address's
    `prev_terminal` is the stronger record: it is written by the predecessor's own re-seat and cleared on a later boot
-   over a non-reseating address, so it names a hand-over to the session that read it, not an old one.
+   over a non-reseating address, so it names a hand-over to the session that read it, not an old one. An EARLIER
+   orchestrator's terminal is identified by a roster `retired-terminal` row with `handed=` (written by `orch-roster me`
+   only for a terminal that was the address's `prev_terminal`); a row without it identifies nothing.
 3. **Close it with `orch-close`, with no question,** only when it is positively identified AND its screen (`terminals
    read`) shows one of: an exited session, a bare shell, that predecessor's finished turn ending with the
    continuation path you were started from (a feedback survey after the turn's `✻` line is accepted), **or, when
@@ -67,7 +69,9 @@ Where its class and step 3's list differ, its class decides: it reads a session 
    reads: the hand-over path, whatever else the screen shows above the box). Say each close in one line. Anything
    else (a running turn, a dialog, an unidentifiable terminal, a Me-line-only terminal whose screen is not the strict
    form) is reported with its id, title and screen, not closed. A resumed predecessor that is idle at its prompt
-   within the hour is closed by the hand-over path: accepted, since its transcript survives.
+   within the hour is closed by the hand-over path: accepted, since its transcript survives. An earlier orchestrator's
+   `handed=` terminal that is idle with an empty prompt and an idle agent is closed at any age (`orch-own-workspace`
+   says `by: older orchestrator`): accepted the same way.
 4. **Never message a predecessor.** `ListAgents` can show an exited one as `idle`. With no address file, nothing
    fences a live predecessor: report it, and rewrite every live dispatch's report-to to your own address before you
    send anything.

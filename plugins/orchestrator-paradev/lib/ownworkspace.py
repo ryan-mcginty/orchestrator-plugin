@@ -9,6 +9,7 @@ import re
 import shlex
 import sys
 import time
+import urllib.parse
 
 import closeguard
 import orcname
@@ -135,10 +136,31 @@ def roster_rows(records):
     return closeguard.parse_roster(proc.stdout), None
 
 
-def candidate_list(records, address, continuation):
+OLDER_LABEL = "roster older orchestrator row"
+
+
+def of_label(of):
+    """An `of=` name as printed: percent-encoded (a row's value is free text and must not forge an output line) and cut
+    before encoding, so no escape is split."""
+    return urllib.parse.quote(of[:20])
+
+
+def named_elsewhere(records, tid):
+    """True when another records folder under the root names `tid`, and also when that cannot be read: an older
+    orchestrator's terminal has no age bound, so a failed look is not clearance. `orch-roster find` exits 0 on a match
+    and 1 on none."""
+    try:
+        proc = paradevws.run(["orch-roster", "find", "--terminal", tid, "--except", records])
+    except (OSError, Stop):
+        return True
+    return proc.returncode not in (0, 1) or any(l.startswith("match ") for l in (proc.stdout or "").splitlines())
+
+
+def candidate_list(records, address, continuation, own=None, older=None):
     """The predecessor candidates, [[terminal, [sources]]], and the notes to print: `closeguard.predecessors` over the
     roster, with the continuation's Me line read only when it can matter (a continuation given, no `orchestrator`
-    row terminal)."""
+    row terminal), then the older orchestrators' terminals (`closeguard.older_predecessors`: a `handed=` trail row). The
+    `older` dict, when given, is filled with {terminal: of=} for the ones the older path may judge."""
     rows, note = roster_rows(records)
     notes = [note] if note else []
     me = None
@@ -146,7 +168,26 @@ def candidate_list(records, address, continuation):
         me, me_note = me_terminal(continuation)
         if me_note:
             notes.append(me_note)
-    return closeguard.predecessors(rows, address, me), notes
+    candidates = closeguard.predecessors(rows, address, me)
+    found, left_out = closeguard.older_predecessors(rows, address, own)
+    for tid in sorted(found):
+        if named_elsewhere(records, tid):
+            del found[tid]
+            left_out.append((tid, "another records folder names it, or that could not be read"))
+    for tid, of in sorted(found.items()):
+        label = "%s, of=%s" % (OLDER_LABEL, of_label(of))
+        for cand in candidates:
+            if cand[0] == tid:
+                cand[1].append(label)
+                break
+        else:
+            candidates.append([tid, [label]])
+    if left_out:  # one line: a hand-over row is never pruned, so a per-row note would grow with every boot
+        notes.append("note: %d older trail row(s) not judged as an older orchestrator's (%s)" % (
+            len(left_out), "; ".join("%s: %s" % (tid, why) for tid, why in left_out[:3]) + ("; ..." if len(left_out) > 3 else "")))
+    if older is not None:
+        older.update(found)
+    return candidates, notes
 
 
 def predecessor_classes(records, wid, own, continuation, session_id, read_gap=3.0, only=None):
@@ -158,7 +199,9 @@ def predecessor_classes(records, wid, own, continuation, session_id, read_gap=3.
     reader.use_address(address)
     reader.pane_agents = agent_states(listing)
     sessions = reader.sessions()
-    candidates, _ = candidate_list(records, address, continuation)
+    older = {}
+    candidates, _ = candidate_list(records, address, continuation, own, older)
+    reader.older = older
     return dict((tid, reader.classify(tid, sessions)[0]) for tid, _ in candidates if only is None or tid in only)
 
 
@@ -204,6 +247,8 @@ class Reader:
         self.session_id = session_id
         self.read_gap = read_gap
         self.pane_agents = {}   # terminal id -> the agent state of each pane showing it (`agent_states`)
+        self.older = {}         # terminal -> of=: the older orchestrators' terminals the older path may judge
+        self.state_fields = {}  # the address as last read, for the older path's two address conditions
         self.hand_prev = None   # the address's prev_terminal while the hand-over path holds, else None
         self.hand_off = "the address has not been read"
 
@@ -211,6 +256,7 @@ class Reader:
         """Judge the hand-over path's address conditions on `fields` (one `orch-inbox address get`); re-run it on a
         fresh read after a wait."""
         self.since, self.no_since = since_epoch(fields)
+        self.state_fields = fields
         self.hand_prev, self.hand_off = handover_state(fields, self.session_id, self.now)
 
     def read_text(self, tid):
@@ -256,6 +302,54 @@ class Reader:
         if not screens.same_above(lines, screens.last_rule(lines), again, screens.last_rule(again)):
             return "running", None  # the text above the input box changed between two reads: something is drawing
         return "finished", None
+
+    def older_hand_over(self, tid, text):
+        """(class, note) for an older orchestrator's terminal (`self.older`: a `handed=` trail row, see
+        `closeguard.older_predecessors`) whose screen the strict and hand-over paths read `other`. Stricter than the
+        hand-over path, because nothing bounds its age and the screen shows another session's continuation: the address is
+        `online` for this session, the screen ends idle at the input box with an EMPTY prompt row and no footer hint, no
+        message after the last turn, two reads agree above the box, and every pane showing it lists a Claude agent
+        `idle` on a fresh listing. A screen that lost its input box rules is `other` (no degraded path)."""
+        if self.state_fields.get("state") != "online" or not self.session_id or (
+                self.state_fields.get("session") != self.session_id):
+            return "other", "older orchestrator: the address is not online for this session"
+        lines = screens.lines_of(text)
+        if screens.is_running_wide(lines):
+            return "running", None
+        why = self.older_idle_reason(tid, lines)
+        if why:
+            return "other", "older orchestrator: %s" % why
+        if self.read_gap > 0:
+            time.sleep(self.read_gap)
+        try:
+            again = screens.lines_of(self.read_text(tid))
+            fresh = agent_states(json_of(["superset", "panes", "list", "--workspace", self.workspace, "--json"],
+                                         "superset panes list"))
+        except Stop as exc:  # one failed read must not end the run: it stays `other`, reported, not closed
+            return "other", "older orchestrator: the second read failed (%s)" % exc
+        if screens.is_running_wide(again):
+            return "running", None
+        why = self.older_idle_reason(tid, again)
+        if why:
+            return "other", "older orchestrator: on the second read, %s" % why
+        why = self.idle_reason(tid, fresh.get(tid))
+        if why:
+            return "other", "older orchestrator: %s" % why
+        if not screens.same_above(lines, screens.last_rule(lines), again, screens.last_rule(again)):
+            return "running", None  # the text above the input box changed between two reads: something is drawing
+        return "finished", None
+
+    def older_idle_reason(self, tid, lines):
+        """None when `lines` end idle at an input box with an empty prompt row, no hint footer and no message after the
+        last turn; else why not."""
+        top, prompt, why = screens.idle_tail(lines)
+        if top is None:
+            return screens.RULES_MISSING if screens.rules_missing(lines) else "the screen does not end idle at the input box (%s)" % why
+        if not screens.is_blank(prompt):
+            return "the prompt row has text (a draft or a suggestion)"
+        if screens.message_after_last_turn(lines, top):
+            return screens.MESSAGE_AFTER_TURN
+        return None
 
     def continuation_paths(self):
         """The continuation path as given and, when it differs, its realpath (the screen may show either); [] when
@@ -343,8 +437,15 @@ class Reader:
         by, note = ("screen" if cls == "finished" else None), None
         if cls == "other":
             cls, note = self.hand_over(tid, text)
+            older = tid in self.older and cls == "other"
+            if older:
+                cls, note = self.older_hand_over(tid, text)
             if cls == "finished":
-                by = "hand-over (prev_terminal, address online for this session)"
+                if older:
+                    by = "older orchestrator (roster handed= row, of=%s; screen idle, agent idle)" % of_label(
+                        self.older[tid])
+                else:
+                    by = "hand-over (prev_terminal, address online for this session)"
                 if note == "degraded":
                     by += "; input box rules missing from the read, accepted on corroboration"
                 prompt = "empty" if screens.is_blank(screens.prompt_text(screens.lines_of(text))) else "has text"
@@ -391,7 +492,7 @@ def run(args):
     reader.pane_agents = agent_states(listing)
     sessions = reader.sessions()
 
-    candidates, notes = candidate_list(records, address, args.continuation)
+    candidates, notes = candidate_list(records, address, args.continuation, own, reader.older)
 
     if args.continuation is None and (candidates or address.get("handover_since")):
         notes.append("note: no --continuation: the screen path is off; pass it if this session was started from one")
@@ -407,7 +508,8 @@ def run(args):
         return sess, dict((tid, reader.classify(tid, sess)) for tid, _ in candidates)
 
     results = dict((tid, reader.classify(tid, sessions)) for tid, _ in candidates)
-    waited_for = [tid for tid, _ in candidates]
+    # an older orchestrator's tab the owner is working in must not hold every boot: only the candidates other sources name wait
+    waited_for = [tid for tid, srcs in candidates if any(not src.startswith(OLDER_LABEL) for src in srcs)]
     if args.wait > 0:
         start = time.monotonic()
         while any(results[t][0] == "running" for t in waited_for):
@@ -461,8 +563,12 @@ def run(args):
     for note in notes:
         print(note)
 
+    gone_older = 0
     for tid, srcs in candidates:
         cls, prompt, session = results[tid]
+        if cls == "gone" and not panes.get(tid) and all(src.startswith(OLDER_LABEL) for src in srcs):
+            gone_older += 1  # one summary line, not a block per old row on every boot
+            continue
         print("predecessor %s (%s): %s" % (tid, ", ".join(srcs), cls))
         closable = own is not None and cls in ("exited", "finished", "gone")
         shown = panes.get(tid, [])
@@ -501,6 +607,8 @@ def run(args):
                 print(RERUN)
             else:
                 print(REPORT_NEXT)
+    if gone_older:
+        print("older orchestrators' terminals already gone: %d (nothing to close)" % gone_older)
     known = set(tid for tid, _ in candidates)
     for tid, session in sorted(sessions.items(), key=lambda kv: str(kv[0])):
         if tid in known or (own and tid == own):

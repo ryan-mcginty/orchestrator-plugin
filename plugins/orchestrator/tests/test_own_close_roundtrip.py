@@ -62,6 +62,20 @@ class RoundTrip(OwnCase):
         for line in lines:
             self.dry_run(line)
 
+    def test_an_older_orchestrators_terminal_is_allowed_by_orch_close_and_a_guessed_one_is_refused(self):
+        """The older path's close line passes the guard (the guard re-reads the same classes); with the handed= mark
+        removed the same line is refused, since the terminal then reads `other` there too."""
+        self.older_world()
+        lines = self.out(self.hand())
+        line = [l for l in self.close_lines(lines) if self.PANE_OLD in l][0]
+        self.dry_run(line)
+        self.older_world(rows=["retired-terminal terminal=%s of=orch-a" % self.OLD])
+        argv = shlex.split(line.replace("<yours>", TOKEN))[1:]
+        proc = subprocess.run([sys.executable, ORCH_CLOSE] + argv + ["--dry-run", "--read-gap", "0"],
+                              capture_output=True, text=True, env=self.env)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertTrue(proc.stdout.startswith("refused:"), proc.stdout)
+
     def test_a_line_naming_another_workspace_is_refused(self):
         """The control: the dry run is not a rubber stamp. The same line with the workspace changed is refused."""
         self.world(reads={PREV: [self.screen("finished.txt")]})

@@ -1548,6 +1548,166 @@ class OwnCase(unittest.TestCase):
         block = self.assert_hand_closes(self.out(self.hand()))
         self.assertIn("  prompt row: has text (a suggestion or a draft; the read cannot tell)", block)
 
+    # an older orchestrator's terminal: a `handed=` trail row, an idle screen showing its own continuation
+
+    OLD = "bbbbbbbb-0000-4000-8000-000000000009"
+    PANE_OLD = "pane-old"
+    HANDED = "retired-terminal terminal=%s of=orch-a handed=2026-12-01T00:00:00Z"
+
+    def older_world(self, old_text=None, rows=None, states=("idle",), prev_text=None, extra_reads=None,
+                    held=SESS):
+        """PREV (the direct predecessor, `finished` by the strict path) and OLD (an older one) in the own workspace; the
+        roster holds `rows` (default: a `handed=` row for OLD), OLD's screen is `finished.txt` with ANOTHER session's
+        continuation path unless `old_text` is given."""
+        if old_text is None:
+            old_text = self.screen("finished.txt").replace(self.cont, "/elsewhere/OLD-CONTINUATION.md")
+        listing = layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)], [(self.PANE_OLD, self.OLD)]])
+        for p in listing["tabs"][2]["panes"]:
+            p["agent"] = {"id": "claude", "state": states[0]} if states else None
+        reads = {PREV: [self.screen("finished.txt")], self.OLD: [old_text]}
+        reads.update(extra_reads or {})
+        self.hand_world(reads=reads, panes=listing, session=held,
+                        sessions=[session(OWN), session(PREV), session(self.OLD)])
+        text = "orchestrator name=o terminal=%s workspace=%s\n" % (ME, WS)
+        text += "\n".join(rows if rows is not None else [self.HANDED % self.OLD]) + "\n"
+        with open(os.path.join(self.dir, "roster"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    OLDER_BY = "  by: older orchestrator (roster handed= row, of=orch-a; screen idle, agent idle)"
+
+    def test_older_handed_row_with_an_idle_screen_and_agent_closes(self):
+        self.older_world()
+        lines = self.out(self.hand())
+        block = self.pred_lines(lines, self.OLD)
+        self.assertTrue(block[0].endswith(": finished"), block)
+        self.assertIn(self.OLDER_BY, block)
+        self.assert_has_close(block, self.PANE_OLD)
+        self.assertIn("roster older orchestrator row", block[0])
+
+    def test_older_row_without_handed_is_other(self):
+        """The guessed-id case: `me` stamps no handed=, so an idle screen alone proves nothing."""
+        self.older_world(rows=["retired-terminal terminal=%s of=orch-a" % self.OLD])
+        block = self.assert_older_other(self.out(self.hand()))
+        self.assertNotIn("older", block[0])
+
+    def assert_older_other(self, lines, note=None):
+        block = self.pred_lines(lines, self.OLD)
+        self.assertTrue(block[0].endswith(": other"), block)
+        self.assertFalse([l for l in block if l.strip().startswith("close:")], block)
+        if note:
+            self.assertTrue([l for l in block if l.startswith("  hand-over: older orchestrator") and note in l],
+                            (note, block))
+        return block
+
+    def test_older_row_whose_of_names_a_seat_is_not_judged(self):
+        rows = ["seat name=orch-a from=x session=y workspace=%s terminal=Tz" % WS, self.HANDED % self.OLD]
+        self.older_world(rows=rows)
+        lines = self.out(self.hand())
+        self.assertNotIn("older", self.assert_older_other(lines)[0])
+        self.assertTrue([l for l in lines if "its of= names a seat" in l], lines)
+
+    def test_older_row_that_a_live_seat_row_also_names_is_not_judged(self):
+        rows = [self.HANDED % self.OLD, "seat name=s from=f session=g workspace=%s terminal=%s" % (WS, self.OLD)]
+        self.older_world(rows=rows)
+        lines = self.out(self.hand())
+        self.assertNotIn("older", self.assert_older_other(lines)[0])
+        self.assertTrue([l for l in lines if "another roster row names this terminal" in l], lines)
+
+    def test_older_busy_screen_is_not_closed(self):
+        self.older_world(old_text=self.screen("running.txt"))
+        block = self.pred_lines(self.out(self.hand()), self.OLD)
+        self.assertTrue(block[0].endswith(": running"), block)
+        self.assertFalse([l for l in block if l.strip().startswith("close:")], block)
+
+    def test_older_agent_working_or_unknown_is_other(self):
+        for states in (("working",), None):
+            with self.subTest(states=states):
+                self.older_world(states=states)
+                self.assert_older_other(self.out(self.hand()), "agent")
+                self.setUp_reset()
+
+    def test_older_prompt_text_is_other(self):
+        self.older_world(old_text=self.screen("finished-prompt-text.txt").replace(self.cont, "/elsewhere/X.md"))
+        self.assert_older_other(self.out(self.hand()), "prompt row has text")
+
+    def test_older_tasks_hint_footer_is_other_though_the_hand_over_path_accepts_it(self):
+        text = self.screen("finished.txt").replace(self.cont, "/elsewhere/OLD-CONTINUATION.md").rstrip("\n")
+        self.older_world(old_text=text + "\n  /tasks to see subagents\n")
+        self.assert_older_other(self.out(self.hand()))
+
+    def test_older_message_after_the_last_turn_is_other(self):
+        text = self.screen("finished-usage-credits-real.txt").replace(
+            "✻ Crunched for 17m 39s · done 4:07 PM",
+            "✻ Crunched for 17m 39s · done 4:07 PM\n\n› Message from @orchestrator-peer…: go on")
+        self.older_world(old_text=text)
+        self.assert_older_other(self.out(self.hand()), "a message arrived after the last turn")
+
+    def test_older_terminal_that_another_records_folder_names_is_not_judged(self):
+        other = os.path.join(self.tmp, "orch-records", "another-effort")
+        os.makedirs(other)
+        with open(os.path.join(other, "roster"), "w", encoding="utf-8") as fh:
+            fh.write("orchestrator name=y terminal=%s\n" % self.OLD)
+        self.older_world()
+        lines = self.out(self.hand())
+        self.assertNotIn("older", self.assert_older_other(lines)[0])
+        self.assertTrue([l for l in lines if "another records folder names it" in l], lines)
+
+    def test_older_needs_the_address_online_for_this_session(self):
+        self.older_world(held=OTHER_SESS)
+        self.assert_older_other(self.out(self.hand()), "not online for this session")
+
+    def test_the_grandparent_is_older_at_boot_step_2_and_after_me(self):
+        """The issue's records: before `orch-roster me` the orchestrator row still names the direct predecessor and the
+        grandparent's trail row is the newest. Its class does not change when `me` runs and stamps the predecessor's row."""
+        self.older_world()
+        with open(os.path.join(self.dir, "roster"), "w", encoding="utf-8") as fh:
+            fh.write("orchestrator name=orch-b terminal=%s workspace=%s\n%s\n" % (PREV, WS, self.HANDED % self.OLD))
+        before = self.pred_lines(self.out(self.hand()), self.OLD)
+        self.assertTrue(before[0].endswith(": finished"), before)
+        self.assertIn(self.OLDER_BY, before)
+        self.roster("me", "--name", "orch-c", "--terminal", OWN)  # the address's prev_terminal is PREV: the row is stamped
+        self.setUp_reset()
+        with open(os.path.join(self.dir, "roster"), encoding="utf-8") as fh:
+            self.assertIn("retired-terminal terminal=%s of=orch-b handed=" % PREV, fh.read())
+        after = self.pred_lines(self.out(self.hand()), self.OLD)
+        self.assertTrue(after[0].endswith(": finished"), after)
+        self.assertIn(self.OLDER_BY, after)
+
+    def test_older_needs_the_address_state_online(self):
+        self.older_world()
+        self.set_address(state="reseating")
+        self.assert_older_other(self.out(self.hand()), "not online for this session")
+
+    def test_older_degraded_box_is_other(self):
+        self.older_world(old_text=self.screen("finished-degraded-box.txt"))
+        self.assert_older_other(self.out(self.hand()), "rules missing")
+
+    def test_older_screen_that_changes_between_reads_is_not_closed(self):
+        a = self.screen("finished.txt").replace(self.cont, "/elsewhere/OLD-CONTINUATION.md")
+        b = a.replace("Worked for 2m 24s", "Worked for 9m 59s")
+        self.older_world(extra_reads={self.OLD: [a, b]})
+        block = self.pred_lines(self.out(self.hand()), self.OLD)
+        self.assertFalse(block[0].endswith(": finished"), block)
+
+    def test_older_row_that_is_the_address_prev_terminal_keeps_the_hand_over_path(self):
+        """PREV is both the address's prev_terminal and (here) a handed= row: it is the direct predecessor, never older."""
+        self.older_world(rows=[self.HANDED % PREV])
+        block = self.pred_lines(self.out(self.hand()), PREV)
+        self.assertNotIn("older", block[0])
+
+    def test_several_older_rows_each_judged_on_its_own_screen(self):
+        second = "bbbbbbbb-0000-4000-8000-00000000000a"
+        newest = "bbbbbbbb-0000-4000-8000-00000000000b"  # the newest trail row is a candidate on its own, so it is not "older only"
+        rows = [self.HANDED % self.OLD, "retired-terminal terminal=%s of=orch-b handed=2026-12-01T00:00:00Z" % second,
+                "retired-terminal terminal=%s of=orch-c" % newest]
+        self.older_world(rows=rows)
+        # the second terminal has no session: gone, summarised in one line
+        lines = self.out(self.hand())
+        self.assertTrue(self.pred_lines(lines, self.OLD)[0].endswith(": finished"))
+        self.assertIn("older orchestrators' terminals already gone: 1 (nothing to close)", lines)
+        self.assertFalse([l for l in lines if l.startswith("predecessor %s" % second)], lines)
+        self.assertIn("  prompt row: empty", self.pred_lines(lines, self.OLD))
+
     # the states that must NOT read closable
 
     def test_handover_off_without_a_session_id(self):

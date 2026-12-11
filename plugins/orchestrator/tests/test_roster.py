@@ -277,6 +277,50 @@ class CliTests(Records):
         # `orchestrator` stays the first row, so the retired-terminal row follows it
         self.assertEqual(self.get().splitlines()[1], "retired-terminal terminal=T1 of=old")
 
+    def put_address(self, prev_terminal):
+        lines = ["orch", "state: online"] + (["prev_terminal: %s" % prev_terminal] if prev_terminal else [])
+        with open(os.path.join(self.dir, "ORCHESTRATOR"), "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+
+    def test_me_stamps_handed_when_the_retired_terminal_is_the_addresss_prev_terminal(self):
+        self.put("orchestrator name=old terminal=T1\n")
+        self.put_address("T1")
+        self.assertEqual(self.run_cli("me", "--name", "new", "--terminal", "T2").returncode, 0)
+        row = roster.read(self.dir).retired_terminals[0]
+        self.assertEqual((row["terminal"], row["of"]), ("T1", "old"))
+        self.assertRegex(row["handed"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_me_does_not_stamp_a_terminal_the_address_does_not_name(self):
+        # the guessed-id case: `me` takes any --terminal, so only the address's prev_terminal proves a hand-over
+        for prev in ("Tother", None):
+            with self.subTest(prev=prev):
+                self.put("orchestrator name=old terminal=T1\n")
+                self.put_address(prev)
+                self.assertEqual(self.run_cli("me", "--name", "new", "--terminal", "T2").returncode, 0)
+                self.assertEqual(roster.read(self.dir).retired_terminals, [{"terminal": "T1", "of": "old"}])
+
+    def test_a_handed_value_that_is_not_a_time_is_bad_input(self):
+        self.put("orchestrator name=o terminal=T\nretired-terminal terminal=T1 of=a handed=yes\n")
+        res = self.run_cli("check")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("handed must be YYYY-MM-DDTHH:MM:SSZ", res.stderr)
+
+    def test_me_survives_an_address_that_is_not_utf8(self):
+        self.put("orchestrator name=old terminal=T1\n")
+        with open(os.path.join(self.dir, "ORCHESTRATOR"), "wb") as fh:
+            fh.write(b"orch\nstate: online\nprev_terminal: \xff\xfe\n")
+        res = self.run_cli("me", "--name", "new", "--terminal", "T2")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(roster.read(self.dir).retired_terminals, [{"terminal": "T1", "of": "old"}])
+
+    def test_handed_survives_a_later_write(self):
+        self.put("orchestrator name=old terminal=T1\n")
+        self.put_address("T1")
+        self.run_cli("me", "--name", "new", "--terminal", "T2")
+        stamped = roster.read(self.dir).retired_terminals[0]
+        self.assertEqual(self.run_cli("add", "s", "from=f").returncode, 0)
+        self.assertEqual(roster.read(self.dir).retired_terminals[0], stamped)
+
     def test_me_same_terminal_adds_no_retired_terminal(self):
         self.put("orchestrator name=old terminal=T1\n")
         self.assertEqual(self.run_cli("me", "--name", "new", "--terminal", "T1").returncode, 0)

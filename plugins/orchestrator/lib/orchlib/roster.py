@@ -8,7 +8,8 @@ hex digits is a parse error.
     orchestrator name= terminal= workspace= pane=          (0 or 1, the first row)
     seat name= from= session= workspace= terminal= worktree= branch= base= dispatch= dispatched= model= slice=
     retired name= workspace= terminal= archived=
-    retired-terminal terminal= of=            (the orchestrator's own replaced terminal)
+    retired-terminal terminal= of= [handed=]  (the orchestrator's own replaced terminal; `handed=<time>` only when it
+                                              was the address's prev_terminal as `me` replaced it: a hand-over)
     retired-terminal terminal= seat=          (a seat's replaced terminal: `set <seat> terminal=` leaves it)
     retired-terminal terminal= of= workspace= launched=
                                               (a terminal a session started: `orch-roster launched` stamps it)
@@ -167,7 +168,7 @@ def _parse_row(kind, tokens, n):
 
 
 def _check_row(kind, row, n):
-    for key in ("dispatched", "archived", "launched"):
+    for key in ("dispatched", "archived", "launched", "handed"):
         if key in row and not _iso(row[key]):
             raise RosterError("%s must be YYYY-MM-DDTHH:MM:SSZ, found %r" % (key, row[key]), n)
     if kind == "seat" and "worktree" in row and not row["worktree"].startswith("/"):
@@ -280,6 +281,15 @@ def refuse_workspace_on_closed(records, r, workspace):
                       "records folder; tell your partner")
 
 
+def address_prev_terminal(records):
+    """The address's `prev_terminal`, or None when there is no address or it cannot be read: `me` then writes the trail
+    row unstamped (no hand-over proof) and never fails on the address file."""
+    try:
+        return (address.read(records) or {}).get("prev_terminal")
+    except (address.BadInput, OSError, ValueError):  # ValueError: an address that is not UTF-8
+        return None
+
+
 def now_iso():
     return address.stamp()
 
@@ -311,8 +321,11 @@ def _index(r, row):
     raise KeyError(row)
 
 
-def me(r, name, terminal=None, workspace=None, pane=None):
-    """Write the orchestrator row, merged over the previous one (unknown keys and fields not passed again stay)."""
+def me(r, name, terminal=None, workspace=None, pane=None, prev_terminal=None):
+    """Write the orchestrator row, merged over the previous one (unknown keys and fields not passed again stay). The
+    replaced terminal's trail row carries `handed=<now>` only when it equals `prev_terminal` (the address's, which the
+    outgoing holder wrote at its own `reseating`): `me` takes any `--terminal`, so `handed=` is the one mark that the
+    row is a hand-over and not a guess later corrected."""
     old = r.orchestrator
     if old is None:
         new = {"name": name}
@@ -335,7 +348,10 @@ def me(r, name, terminal=None, workspace=None, pane=None):
         for i, (k, _) in enumerate(r.rows):
             if k == "retired-terminal":
                 after = max(after, i)
-        r.rows.insert(after + 1, ("retired-terminal", {"terminal": old_terminal, "of": old_name}))
+        row = {"terminal": old_terminal, "of": old_name}
+        if prev_terminal and prev_terminal == old_terminal:
+            row["handed"] = now_iso()
+        r.rows.insert(after + 1, ("retired-terminal", row))
 
 
 def _clash(r, name, from_, ignore=None):
