@@ -369,6 +369,7 @@ def run_holder(raw, data, core, hook_script, env):
     listing, so the question tool's hooks cost what they did before; a transient failure starts the retrier, and a
     failure that needs a fix is said once per session, reason and channel."""
     session, event = data.get("session_id"), data.get("hook_event_name")
+    started_at = monotonic()
     records, line = None, None
     try:
         synced = hook_sync(core, raw, env, context=True, seats=event in TURN_END_EVENTS)
@@ -378,8 +379,10 @@ def run_holder(raw, data, core, hook_script, env):
         listing = entries(timeout=HOOK_TIMEOUT)
         try:
             mark(count, None, timeout=HOOK_TIMEOUT, listing=listing)
-        finally:
-            reconcile_seats(seats, listing)  # None off a turn end: the seats line was not asked for
+        finally:  # seats is None off a turn end: the seats line was not asked for
+            budget = min(RECONCILE_BUDGET, HOLDER_DEADLINE - (monotonic() - started_at))
+            for wid, _status in reconcile_seats(seats, listing, budget):
+                drop_row_caches(hook_script, env, wid)  # a seat's cache may hold a state this snapshot raced
     except Stop as stop:
         if stop.transient:  # a hook-sync that timed out has no records yet: the next hook or turn end tries again
             said = line
@@ -409,10 +412,13 @@ SEAT_EVENTS = TURN_END_EVENTS + ("UserPromptSubmit",)
 SEAT_CACHE = "seat-mark"
 SEAT_CACHE_KEEP_SECONDS = 14 * 86400
 SEAT_STATES = ("waiting", "idle")
-# All the seat renames of one turn end share this many seconds: the listing and the holder's own mark take up to
-# HOOK_TIMEOUT each, and the three together stay inside the hook's 30 s timeout. Rows left over wait for the next one.
+# All the seat renames of one turn end share at most RECONCILE_BUDGET seconds, and only what is left of
+# HOLDER_DEADLINE after hook-sync (up to 10 s), the listing and the holder's own rename (up to HOOK_TIMEOUT each): the
+# holder path's worst case before this change, inside the hook's 30 s timeout. Rows left over wait for the next one.
 RECONCILE_BUDGET = HOOK_TIMEOUT
+HOLDER_DEADLINE = 10 + 2 * HOOK_TIMEOUT
 NOT_SEAT = "not-seat"
+monotonic = time.monotonic  # a module name, so a test can move the clock without touching `time`
 
 
 def seat_wanted(data):
@@ -507,12 +513,30 @@ def waiting_sync(core, payload_text, env, timeout=10):
     return words[0], (None if words[1] == "-" else words[1])
 
 
+def _digest(text):
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+
 def seat_cache_path(hook_script, env, workspace, session):
     """The mirror cache of `session` for `workspace`'s row: the state this session last put on it, or `idle` for a
     session that is not a seat there. Per session, so a second session in the same workspace never overwrites the
-    seat's. Named by a digest, so no id is ever a path."""
-    digest = hashlib.sha1(("%s\0%s" % (session, workspace)).encode("utf-8")).hexdigest()
-    return os.path.join(data_dir(hook_script, env), SEAT_CACHE, digest)
+    seat's; the workspace's digest first, so `drop_row_caches` finds a row's caches. Named by digests, so no id is
+    ever a path."""
+    return os.path.join(data_dir(hook_script, env), SEAT_CACHE, "%s-%s" % (_digest(workspace), _digest(session)))
+
+
+def drop_row_caches(hook_script, env, workspace):
+    """Forget every session's cached state for `workspace`'s row, after the orchestrator's reconcile renamed it: its
+    snapshot may have raced a seat's own rename, and a seat whose cache matches its state would never look again."""
+    folder = os.path.join(data_dir(hook_script, env), SEAT_CACHE)
+    prefix = _digest(workspace) + "-"
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        if name.startswith(prefix):
+            drop_cache(os.path.join(folder, name))
 
 
 def read_cache(path):
@@ -553,8 +577,9 @@ def run_seat(raw, data, core, hook_script, env):
     match, only when it is the row this session runs in (`SUPERSET_WORKSPACE_ID`): the row the roster gives the seat
     AND the session's own, so no session marks another's row. A `superset` call only when the state differs from the
     mirror cache. A prompt only ever answers, so it skips the core only when the cache says `idle`: a missing cache
-    (a failure dropped it, or the prune) asks, so a mark the orchestrator's reconcile put on is still stripped. Silent
-    on every path: the orchestrator's turn end puts a missed row right."""
+    (a failure dropped it, the prune, or the orchestrator's reconcile) asks, so a mark the reconcile put on is still
+    stripped. A session whose own mark is on a row it no longer holds takes it off; it never strips one it did not
+    put on. Silent on every path: the orchestrator's turn end puts a missed row right."""
     here, session = env.get("SUPERSET_WORKSPACE_ID"), data.get("session_id")
     if not here:
         return
@@ -567,10 +592,13 @@ def run_seat(raw, data, core, hook_script, env):
         drop_cache(cache)  # the state is unknown: the next prompt asks again
         return
     if got == NOT_SEAT or got[1] != here:
-        if cached != "idle":
-            write_cache(cache, "idle")  # nothing of this session's on this row, so a prompt here asks nothing
-        return
-    state = got[0]
+        if cached != "waiting":  # nothing of this session's on this row, so a prompt here asks nothing
+            if cached != "idle":
+                write_cache(cache, "idle")
+            return
+        state = "idle"  # this session's own mark on a row it no longer holds (retired, or its row moved): take it off
+    else:
+        state = got[0]
     if cached == state:
         return
     try:

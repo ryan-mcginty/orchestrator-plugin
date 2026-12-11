@@ -1007,6 +1007,16 @@ class SeatPathTests(SeatCase):
         self.seat_hook(self.seat_event("Stop"), ws="ws1")  # still waiting: the refusal is cached, no second listing
         self.assertEqual(len(self.calls()), listed)
 
+    def test_a_seats_own_mark_on_a_row_it_no_longer_holds_is_taken_off(self):
+        self.seat_hook(self.seat_form("PreToolUse"))
+        self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")
+        self.hook({"session_id": "plain", "hook_event_name": "Stop"}, SUPERSET_WORKSPACE_ID="ws2")
+        self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")  # control: another session there never strips it
+        with open(os.path.join(self.records, "roster"), "w") as fh:
+            fh.write("seat name=slice-a from=seat-a workspace=ws4\n")  # the seat's row moved
+        self.seat_hook(self.seat_event("Stop"))
+        self.assertEqual(self.rows()["ws2"], "slice-a")
+
     def test_a_session_that_is_not_a_seat_marks_nothing(self):
         self.hook({"session_id": "plain", "hook_event_name": "Stop"}, SUPERSET_WORKSPACE_ID="ws2")
         self.assertEqual(self.calls(), [])
@@ -1153,6 +1163,31 @@ class ReconcileTests(SeatCase):
         self.assertEqual(self.rows()["ws2"], "slice-a")
         self.holder_stop()  # control: the turn end does
         self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")
+
+    def test_a_reconcile_rename_makes_the_seat_look_again(self):
+        self.seat_hook(self.seat_event("UserPromptSubmit", prompt="x"))
+        seatwait.move(self.records, "seat-a", "waiting")  # what `orch-inbox waiting on` did
+        self.seat_hook(self.bash("orch-inbox waiting on --dir x --from seat-a", session=SEAT_SESSION))
+        self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")
+        seatwait.move(self.records, "seat-a", "idle")  # the orchestrator's snapshot, read before the seat's ask
+        self.holder_stop()
+        self.assertEqual(self.rows()["ws2"], "slice-a")  # the stale snapshot stripped a waiting seat's mark
+        seatwait.move(self.records, "seat-a", "waiting")
+        self.seat_hook(self.seat_event("Stop"))  # the seat's own turn end puts it back
+        self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")
+
+    def test_the_reconcile_gets_what_is_left_of_the_deadline(self):
+        budgets = []
+        self.patched(hook_sync=lambda *a, **k: (self.records, 0, None, {"ws2": True}),
+                     entries=lambda **k: [{"id": "ws1", "name": "dom-orchestrator"}],
+                     mark=lambda *a, **k: ("unchanged", "dom-orchestrator"),
+                     reconcile_seats=lambda seats, listing, budget: budgets.append(budget) or [])
+        data = json.dumps({"session_id": SESSION, "hook_event_name": "Stop"})
+        for elapsed in (20, 1):
+            ticks = iter([100, 100 + elapsed])
+            self.patched(monotonic=lambda: next(ticks))
+            workspacemark.run_holder(data, json.loads(data), "core", HOOK, self.hook_env())
+        self.assertEqual(budgets, [workspacemark.HOLDER_DEADLINE - 20, workspacemark.RECONCILE_BUDGET])
 
     def test_the_renames_share_one_budget(self):
         seen = []
