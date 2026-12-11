@@ -4,7 +4,9 @@
   add --dir <records> --token <t> --file <json|-> [--blocking] [--context <text>]
                                             record one question (the form's own shape: question, header, options,
                                             multiSelect true only for a pick list); prints the path, and on stderr its next steps (the
-                                            notify step when it blocks or the footer is not seen). The holder only
+                                            notify step when it blocks or the footer is not seen). The holder only.
+                                            Exit 2 when the text names an absolute path that is not found, one that
+                                            runs straight into the closing `?`, or a `~` or `$VAR` path
   list --dir <records>                      open questions oldest first, then `answered` rows (act on them, then
                                             `acted`) and `orphan-withdrawn` rows (say what was taken, then `acted`)
   list --dir <records> --count              one integer: how many open questions, by the footer's own name scan (an

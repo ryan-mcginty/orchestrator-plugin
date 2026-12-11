@@ -22,7 +22,7 @@ import os
 import re
 import time
 
-from orchlib import address, inbox, pluginskills, private
+from orchlib import address, continuation, inbox, pluginskills, private
 from orchlib import questioncount
 from orchlib.questioncount import ID_RE, MODE_FILE, MODES, format_age, questions_dir
 
@@ -94,6 +94,27 @@ def validate(question):
                        "commas and stripped)")
 
 
+_VAR_PATH = re.compile(r"(?<![^\s(\[<`\"'\u201c\u2018])(~|\$\{?[A-Za-z_]\w*\}?)/\S*")
+
+
+def path_problem(text):
+    """Why the paths in a question's text cannot be opened from the dialog (None when they can): an absolute path
+    must exist from this session and must not run straight into the closing `?` (a terminal's link detector takes
+    the `?` into the path); a variable or `~` path never resolves for the partner. The paths are the ones the
+    continuation lint reads (`continuation.absolute_paths`): two components, so a slash command or `and/or` is not
+    one, and a path with a space goes in backticks."""
+    var = _VAR_PATH.search(text)
+    if var:
+        return "the question names %s, which does not resolve for your partner: give the absolute path" % var.group(0)
+    for path in continuation.absolute_paths(text):
+        if re.search(re.escape(path) + r"\?", text):
+            return "the path %s runs into a question mark: put words after it, mid-sentence" % path
+        if not os.path.exists(path):
+            return ("the path %s was not found from this session (a path with a space goes in backticks; a route "
+                    "or pattern goes in an option description)" % path)
+    return None
+
+
 def _dump(data):
     return (json.dumps(data, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
@@ -159,6 +180,9 @@ def _holder(records, token):
 def add(records, token, question, blocking=False, context=None, now=None):
     """Record one question; return the published path. The holder only (`require_holder`, under the lock)."""
     validate(question)
+    problem = path_problem(question["question"])
+    if problem:
+        raise BadInput(problem)
     if context is not None and (not isinstance(context, str) or not context.strip()):
         raise BadInput("--context must be non-empty text")
     ts = _now(now)
