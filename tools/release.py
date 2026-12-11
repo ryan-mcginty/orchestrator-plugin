@@ -506,7 +506,7 @@ def _push(root, remote, sha, refspecs, tag):
     if proc.returncode == 0:
         return 0
     _restore(root, sha, tag)
-    problem = stable_problem(root, remote, sha)
+    problem = stable_problem(root, remote, sha) if "HEAD:refs/heads/stable" in refspecs else None
     if problem:
         raise ReleaseError("the push was refused and %s" % problem)
     moved = remote_main(remote, root)
@@ -593,8 +593,8 @@ def run_release(args):
             fh.write("chore(release): v%s\n\n%s" % (version, notes))
         if dry:
             leak_check(root, "--message", message)
-            print("run (dry run): %s release: would commit chore(release): v%s, tag v%s and push main, the tag and stable; pushed nothing\n%s"
-                  % (plan["bump"], version, version, notes))
+            print("run (dry run): %s release: would commit chore(release): v%s, tag v%s and push main, the tag and "
+                  "stable; pushed nothing\n%s" % (plan["bump"], version, version, notes))
             return 0
         apply_release(root, version, notes, args.date)
         try:

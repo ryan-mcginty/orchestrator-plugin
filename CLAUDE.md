@@ -61,8 +61,8 @@ Rules for working in this repo. This file is public: it holds rules only, never 
   The PR is ready when Copilot reviewed the last behaviour-changing commit and every later commit is on that list.
 - Merging is always the owner's. Never merge your own PR.
 - **One exception to "through pull requests":** the release workflow pushes its `chore(release)` commit and tag
-  straight to `main` (and moves `stable`) as a GitHub App, which is the only bypass actor of the ruleset holding the pull-request rule. Every
-  other change to `main` is a squash-merged pull request.
+  straight to `main` (and moves `stable`) as a GitHub App, which is the only bypass actor of the ruleset holding the
+  pull-request rule. Every other change to `main` is a squash-merged pull request.
 
 ## Before you edit
 
