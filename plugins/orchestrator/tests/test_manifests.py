@@ -57,6 +57,7 @@ EXPECTED_ENTRIES = {
     ("orchestrator-paradev", "PostToolUse", "Bash"): [_gated("marked", "question_mark.py", 30)],
     ("orchestrator-paradev", "Stop", None): [_gated("marked", "question_mark.py", 30)],
     ("orchestrator-paradev", "StopFailure", None): [_gated("marked", "question_mark.py", 30)],
+    ("orchestrator-paradev", "UserPromptSubmit", None): [_gated("marked", "question_mark.py", 30)],
     ("orchestrator-nx", "PreToolUse", "Bash"): [{"type": "command", "command": "sh",
                                                  "args": [GATE, "${CLAUDE_PLUGIN_ROOT}/hooks/nx_wait.py"],
                                                  "timeout": 90}],

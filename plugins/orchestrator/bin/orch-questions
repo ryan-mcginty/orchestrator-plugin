@@ -39,7 +39,9 @@
   hook-sync                                 for a backend preset's hook: a hook payload on stdin. When its session is
                                             the online holder the footer's lookup finds, files or records the question
                                             tool's call as the core question hook does, then prints the records dir
-                                            and the open count, one per line (exit 0); otherwise exit 3, no output;
+                                            and the open count, one per line (exit 0), then, with
+                                            ORCH_HOOK_SYNC_SEATS=1, one JSON object `{workspace id: waiting}` for the
+                                            roster's seat rows (a retired row's workspace is false); otherwise exit 3, no output;
                                             exit 1 with one line when it fails. The session id is the gate: it names
                                             the holder's own session
   snippet [--payload-var <name>] [--leading-newline]

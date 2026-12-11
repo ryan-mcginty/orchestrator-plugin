@@ -42,6 +42,11 @@
                                             registered for <seat> ($CLAUDE_CODE_SESSION_ID) may (exit 3 otherwise)
   waiting list                              one `<seat> waiting|idle since=<ISO> age=<n>m mode=<m> session=<id>`
                                             line per registered seat, or `none`
+  waiting hook-sync                         for a backend preset's hook: a hook payload on stdin, no --dir. When
+                                            its session is a registered seat, applies the event as the core's hooks
+                                            do, then prints `<waiting|idle> <workspace>` (the roster row's
+                                            `workspace=`, `-` when it has none; exit 0); otherwise exit 3, no output;
+                                            exit 1 with one line when it fails
   token                                     print a fresh random token
 
 Exit codes: 0 done; 1 no address file (get); 2 bad input, or wait-online past its bound or with nobody to wait
@@ -53,6 +58,19 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
+
+# `waiting hook-sync` runs at every turn end of every marked session with a backend preset: it imports only the light
+# seat module until it knows the session is a registered seat, so the rest of this command loads only after that.
+if sys.argv[1:3] == ["waiting", "hook-sync"]:
+    if len(sys.argv) > 3:
+        sys.stderr.write("orch-inbox: waiting hook-sync takes no arguments (a hook payload on stdin)\n")
+        sys.exit(2)
+    from orchlib import seathook
+
+    _code, _out, _err = seathook.hook_sync_main(sys.stdin.read(1 << 20), os.environ, os.path.realpath(__file__))
+    sys.stdout.write(_out)
+    sys.stderr.write(_err)
+    sys.exit(_code)
 
 from orchlib import address, bootrows, cliargs, inbox, notify, pluginupdate, seatreg, seatwait
 

@@ -707,6 +707,11 @@ Superset.app 2.0.14, CLI 2.0.14, Claude Code 2.1.337. Read in the app's bundled 
   a scratch workspace that was then archived: `superset workspaces update <id> --local --name '[orc] probe' --json` echoed
   `[orc] probe`, `workspaces list --local --json` returned it, and the same for `? [orc] probe` and back). How the label
   looks in a narrow sidebar panel, and where it sorts inside the tag folder, is unverified: the owner's look.
+- **The seat mark `💬 ` (U+1F4AC and a space) round-trips byte for byte** (probed on Paradev CLI 2.0.16, 2026-12-11, on
+  a scratch workspace that was then archived; the names built and passed by `python3` + `subprocess`, never typed in
+  a shell): `workspaces update <id> --local --name <name> --json` echoed, and `workspaces list --local --json`
+  returned, the exact UTF-8 bytes sent for `💬 probe`, `💬 ? probe`, `? 💬 probe`, and `probe` after the strip. How
+  the glyph renders in the sidebar is unverified: the owner's look.
 - The question tool fires `PermissionRequest` (probed, § The question tool's hooks), so the host's mapping sees it
   while a form is up; the dot itself was not watched. A session that ends its turn after recording a question on disk
   shows ready-for-review, then idle, never "Needs input", and no CLI command sets the dot. The plugin relies on the

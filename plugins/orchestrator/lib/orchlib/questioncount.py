@@ -197,7 +197,9 @@ def here_records(env, session):
 def hook_sync_main(raw, env):
     """`orch-questions hook-sync` on the hook payload `raw`: `(exit code, stdout, stderr)`. 0 with two lines (the
     records folder, its open count) when the payload's session is here, and a third, the model's line as a JSON
-    string, when the preset asked for it (`ORCH_HOOK_SYNC_CONTEXT`) and this call said it first; 3 and nothing when it is not; 2 for a payload
+    string, when the preset asked for it (`ORCH_HOOK_SYNC_CONTEXT`) and this call said it first, then, when the preset
+    asked for it (`ORCH_HOOK_SYNC_SEATS`), `{workspace id: waiting}` for the roster's seat rows as a JSON object
+    (`seathook.seats_waiting`); 3 and nothing when it is not; 2 for a payload
     that is not a JSON object; 1 and one line for any other failure, so a preset's hook reads a reason, never a
     traceback. The question module loads only once the session is here: this runs at every turn end."""
     try:
@@ -219,6 +221,13 @@ def hook_sync_main(raw, env):
     out = "%s\n%d\n" % synced[:2]
     if synced[2] and env.get("ORCH_HOOK_SYNC_CONTEXT"):  # a third line only for a preset that asks: an older one reads two
         out += json.dumps(synced[2]) + "\n"
+    if env.get("ORCH_HOOK_SYNC_SEATS"):  # a JSON object, told from the model's line (a JSON string) by its type
+        try:
+            from orchlib import seathook
+
+            out += json.dumps(seathook.seats_waiting(synced[0]), sort_keys=True) + "\n"
+        except Exception:  # the seats line is extra: the holder's own count and line stand without it
+            pass
     return 0, out, ""
 
 

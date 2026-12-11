@@ -11,19 +11,14 @@ from __future__ import annotations
 import os
 import time
 
-from orchlib import activation, address, questioncount, roster, seatwait, sessionstate
+from orchlib import activation, address, roster, seathook, seatwait, sessionstate
 
 
 class Refused(Exception):
     """The registration is not allowed: one line saying why."""
 
 
-def domains(env):
-    """The real paths of every records folder under the records root (the footer's own scan). Empty with no root."""
-    root = questioncount.records_root(env)
-    if root is None:
-        return []
-    return [os.path.realpath(d.path) for d in questioncount.scan(root)]
+domains = seathook.domains
 
 
 def live_froms(r):
@@ -79,12 +74,8 @@ def sync(env, payload, data_dir=None, now=None):
     moved (`seatwait.apply`); never raises for a bad payload."""
     if not isinstance(payload, dict):
         return []
-    hashes = ()
-    if payload.get("hook_event_name") == "UserPromptSubmit" and data_dir:
-        state = sessionstate.load(data_dir, payload.get("session_id")) or {}
-        hashes = state.get("cron_prompts") or ()
     found = domains(env)
-    return seatwait.apply(found, payload, hashes, now) if found else []
+    return seatwait.apply(found, payload, seathook.cron_hashes(payload, data_dir), now) if found else []
 
 
 def set_state(records, seat, session, state, now=None):
