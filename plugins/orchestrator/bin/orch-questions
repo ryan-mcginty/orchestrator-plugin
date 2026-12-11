@@ -3,7 +3,7 @@
 
   add --dir <records> --token <t> --file <json|-> [--blocking] [--context <text>]
                                             record one question (the form's own shape: question, header, options,
-                                            multiSelect true only for a pick list); prints the path, and on stderr its next steps (the
+                                            multiSelect true only for a pick list; an absolute path in the text must exist and not run into the `?`); prints the path, and on stderr its next steps (the
                                             notify step when it blocks or the footer is not seen). The holder only
   list --dir <records>                      open questions oldest first, then `answered` rows (act on them, then
                                             `acted`) and `orphan-withdrawn` rows (say what was taken, then `acted`)

@@ -139,6 +139,41 @@ class AddTests(QuestionsCase):
         self.add_q(dict(good, options=[{"label": "Null check, line 40", "description": "d"},
                                        {"label": "B", "description": "d"}]), "tok", 0)  # a comma is fine single-select
 
+    def test_add_checks_paths_named_in_the_question(self):
+        real = os.path.join(self.tmp, "plan.md")
+        spaced = os.path.join(self.tmp, "My Docs", "a.md")
+        os.makedirs(os.path.dirname(spaced))
+        for f in (real, spaced):
+            open(f, "w").close()
+        missing = os.path.join(self.tmp, "gone.md")
+        bad = {
+            "path runs into the closing ?": "Is the sheet %s?" % real,
+            "path runs into an interior ?": "Approve %s? It replaces the old one, right?" % real,
+            "path that does not exist": "Does %s hold the answer here?" % missing,
+            "nonexistent path in backticks": "Does `%s` hold the answer here?" % missing,
+            "a route is refused too": "Serve /api/v1/users from cache?",
+            "tilde path": "Is ~/notes/plan.md the sheet to run?",
+            "variable path": "Is $PRIVATE/plan.md the sheet to run?",
+            "braced variable path": "Is ${PRIVATE}/plan.md the sheet to run?",
+        }
+        for label, text in bad.items():
+            with self.subTest(label):
+                self.add_q(question(text=text), "tok", EXIT_BAD)
+                self.assertEqual(self.names("open"), [])
+        good = {
+            "existing path mid-sentence": "Does %s hold the answer, or is it stale?" % real,
+            "existing path then a comma": "Is %s, the draft, ready?" % real,
+            "path with a space in backticks": "Is `%s` the sheet to run?" % spaced,
+            "path in backticks before the ?": "Is the sheet `%s`?" % real,
+            "slash command": "Run /clear before the next stretch?",
+            "and/or": "Merge and/or hold this?",
+            "a URL": "Is https://example.com/a/b the right link to use?",
+            "one segment with a slash": "Is /clear/ a command here?",
+        }
+        for label, text in good.items():
+            with self.subTest(label):
+                self.add_q(question(text=text), "tok", 0)
+
     def test_add_wrong_token_refused(self):
         self.add_q(question(), "not-the-holder", EXIT_REFUSED)
         self.assertEqual(self.names("open"), [])

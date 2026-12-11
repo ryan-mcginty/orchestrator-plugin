@@ -94,6 +94,36 @@ def validate(question):
                        "commas and stripped)")
 
 
+_WRAPPED_PATH = re.compile(r"([`\"'])(/[^`\"'\n]+)\1")
+_BARE_PATH = re.compile(r"(?<![^\s(\[<\u201c\u2018])(/\S+)")
+_VAR_PATH = re.compile(r"(?<![^\s(\[<`\"'\u201c\u2018])(~|\$\{?[A-Za-z_]\w*\}?)/\S*")
+_TRAIL = ")]>'\"`\u201d\u2019.,;:!?"
+_FIX = "; a route or pattern goes in an option description"
+
+
+def path_problem(text):
+    """Why the paths in a question's text cannot be opened from the dialog (None when they can): an absolute path
+    must exist from this session and must not run straight into the closing `?` (a terminal's link detector takes
+    the `?` into the path); a variable or `~` path never resolves for the partner. A path with a space is named in
+    backticks or quotes. A token needs two non-empty segments, so a slash command or `and/or` is not a path."""
+    var = _VAR_PATH.search(text)
+    if var:
+        return "the question names %s, which does not resolve for your partner: give the absolute path" % var.group(0)
+    paths = [m.group(2) for m in _WRAPPED_PATH.finditer(text)]
+    rest = _WRAPPED_PATH.sub(" ", text)
+    for m in _BARE_PATH.finditer(rest):
+        token = m.group(1)
+        if "?" in token:
+            path = token.split("?")[0].rstrip(_TRAIL)
+            if len([x for x in path.split("/") if x]) >= 2:
+                return "the path %s runs into a question mark: put words after it, mid-sentence" % path
+        paths.append(token if os.path.exists(token) else token.rstrip(_TRAIL))
+    for path in paths:
+        if len([x for x in path.split("/") if x]) >= 2 and not os.path.exists(path):
+            return "the path %s was not found from this session%s" % (path, _FIX)
+    return None
+
+
 def _dump(data):
     return (json.dumps(data, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
@@ -159,6 +189,9 @@ def _holder(records, token):
 def add(records, token, question, blocking=False, context=None, now=None):
     """Record one question; return the published path. The holder only (`require_holder`, under the lock)."""
     validate(question)
+    problem = path_problem(question["question"])
+    if problem:
+        raise BadInput(problem)
     if context is not None and (not isinstance(context, str) or not context.strip()):
         raise BadInput("--context must be non-empty text")
     ts = _now(now)
