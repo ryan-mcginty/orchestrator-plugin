@@ -435,7 +435,10 @@ throwaway PR for the mergeability sequence; the raw runs are not kept in this re
   submitted (one approval named a commit created 8 minutes after it). What moves an approval is not characterised; it is
   not limited to rebase-only pushes. So a review is of the head only when its commit is the head AND its `submitted_at`
   is after the head arrived, as `orch-pr-watch` checks (`prwatch.review_is_of_head`); the commit alone never shows it
-  (`carrying-a-pr` § GitHub commands).
+  (`carrying-a-pr` § GitHub commands). `orch-pr-watch --until review --since <time>` adds one bound: strictly after `<time>`,
+  for a reviewer re-run by a PR comment, which (not probed: taken from the issue's timeline, not from a recorded run) adds
+  no `ReviewRequestedEvent`. A reviewer that edits its earlier review in place instead of submitting a new one never
+  ends such a wait.
 - **A squash merge given no message takes the repository's setting** (`squash_merge_commit_title`,
   `squash_merge_commit_message`). `COMMIT_MESSAGES` lists the branch's commit messages, trailers included; observed on
   two public repositories (2026-12-07): squash commits on the default branch carried 13 and 46 `Co-authored-by:` lines

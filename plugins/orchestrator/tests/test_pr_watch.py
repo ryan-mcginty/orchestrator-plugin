@@ -518,6 +518,43 @@ class ReviewFactsTests(unittest.TestCase):
         self.assertFalse(prwatch.review_is_of_head(mk(), {"login": None, "review_ids": []}, "2026-11-23T09:00:00Z"))
         self.assertTrue(of_head("2026-11-23T10:00:00Z", commit=fx.HEAD[:7]))  # prefix compare, either way
 
+    def test_is_of_head_since(self):
+        def of_head(since, at="2026-11-23T10:00:00Z", requested=None, arrived="2026-11-23T09:00:00Z"):
+            reqs = [("copilot-pull-request-reviewer", requested, "Bot")] if requested else []
+            rf, c = self.facts([fx.review(1, at=at)], commits=[fx.HEAD], requests=reqs)
+            return prwatch.review_is_of_head(c, rf, arrived, since=since)
+        # the issue's timeline: a review of the head after it arrived, no request event, the reviewer re-run by a comment
+        self.assertTrue(of_head(None))
+        self.assertFalse(of_head("2026-11-23T10:30:00Z"))   # before the re-run: stale news
+        self.assertFalse(of_head("2026-11-23T10:00:00Z"))   # strictly after: the same second is not after
+        self.assertTrue(of_head("2026-11-23T09:59:59Z"))
+        self.assertTrue(of_head("2026-11-23T08:00:00Z"))    # before the head arrived: the arrival rule still binds, since adds nothing
+        self.assertFalse(of_head("2026-11-23T08:00:00Z", at="2026-11-23T08:30:00Z"))
+        # composes with a request event: both bounds hold
+        self.assertFalse(of_head("2026-11-23T09:10:00Z", requested="2026-11-23T10:30:00Z"))
+        self.assertTrue(of_head("2026-11-23T09:10:00Z", requested="2026-11-23T09:30:00Z"))
+        self.assertFalse(of_head("2026-11-23T09:40:00Z", requested="2026-11-23T09:30:00Z", at="2026-11-23T09:35:00Z"))
+        self.assertTrue(of_head("2026-11-23T09:30:00Z", requested="2026-11-23T09:30:00Z", at="2026-11-23T09:35:00Z"))
+        self.assertIsNone(of_head("2026-11-23T09:10:00Z", arrived=None))  # nothing can be pinned, whatever since says
+        rf = {"login": None, "review_ids": []}
+        self.assertFalse(prwatch.review_is_of_head(mk(), rf, "2026-11-23T09:00:00Z", since="2026-11-23T09:10:00Z"))
+
+    def test_valid_since_is_the_strict_utc_form(self):
+        for good in ("2026-11-23T10:00:00Z", "2026-02-28T00:00:00Z"):
+            self.assertTrue(prwatch.valid_since(good), good)
+        for bad in ("", "2026-1-2T3:4:5Z", "2026-11-23t10:00:00z", "2026-11-23T10:00:00", "2026-11-23T10:00:00+00:00",
+                    "2026-02-30T00:00:00Z", "2026-11-23T10:00:00Z\n", "\uff12\uff10\uff12\uff16-11-23T10:00:00Z", "yesterday"):
+            self.assertFalse(prwatch.valid_since(bad), repr(bad))
+
+    def test_read_pr_threads_since_to_of_head(self):
+        script = pr_script(core(), reviews=[[[fx.review(1, at="2026-11-23T10:00:00Z")]]])
+        f = prwatch.read_pr(fx.REPO, 1, Handler(script), sleep=fx.Sleeper(), reviewer="copilot")
+        self.assertTrue(f["of_head"])
+        f = prwatch.read_pr(fx.REPO, 1, Handler(script), sleep=fx.Sleeper(), reviewer="copilot", since="2026-11-23T10:30:00Z")
+        self.assertFalse(f["of_head"])
+        f = prwatch.read_pr(fx.REPO, 1, Handler(script), sleep=fx.Sleeper(), reviewer="copilot", since="2026-11-23T09:30:00Z")
+        self.assertTrue(f["of_head"])
+
 
 def pr_script(*cores, **extra):
     s = fx.default_script()

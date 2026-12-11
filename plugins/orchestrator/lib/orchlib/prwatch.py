@@ -17,7 +17,7 @@ import re
 import time
 from urllib.parse import quote
 
-from . import branchrules, ghrun, runsread
+from . import branchrules, ghrun, roster, runsread
 from .prwatchstate import age as age_text, epoch as _epoch
 
 GH_TIMEOUT = 30
@@ -520,10 +520,17 @@ def review_facts(repo, n, core, run, env=None, reviewer=None):
             "body_chars": len(top["body"]), "review_ids": ids}
 
 
-def review_is_of_head(core, rf, arrived):
+def valid_since(value):
+    """True for a `--since` value: UTC, zero-padded, `YYYY-MM-DDTHH:MM:SSZ`, a real date. It is the form GitHub returns
+    in `submitted_at`, so the strict-after test in `review_is_of_head` is a plain string compare."""
+    return roster.valid_iso(value)
+
+
+def review_is_of_head(core, rf, arrived, since=None):
     """True when the review is of the head (its commit is the head, submitted after the head arrived and after the
-    reviewer was requested, when a request event exists); False when it is not; None when `arrived` is unknown, so
-    nothing can be pinned."""
+    reviewer was requested, when a request event exists, and strictly after `since`, when one is given); False when it
+    is not; None when `arrived` is unknown, so nothing can be pinned. `since` only narrows: a reviewer re-run by a
+    comment leaves no request event, so an earlier review of the head is told apart from the re-run by its time."""
     if arrived is None:
         return None
     if not rf.get("login"):
@@ -531,7 +538,7 @@ def review_is_of_head(core, rf, arrived):
     cid = rf.get("commit_full") or ""
     if not cid or not (core["head"].startswith(cid) or cid.startswith(core["head"])):
         return False
-    if rf["submitted"] <= arrived:
+    if rf["submitted"] <= arrived or (since is not None and rf["submitted"] <= since):
         return False
     return not (rf.get("requested") and rf["submitted"] <= rf["requested"])
 
@@ -719,10 +726,11 @@ def _trust_mergeable(core, reread, sleep, spacing, cap, prior_age):
 
 
 def read_pr(repo, n, run, sleep=time.sleep, env=None, reviewer=None, prior_mergeable_age=None, spacing=None, cap=None,
-            queue_wait=None, checks_from="auto"):
+            queue_wait=None, checks_from="auto", since=None):
     """Every fact about the PR: the core read, the queue, trusted mergeability, when the head arrived, the review.
     `checks_from` "runs" skips the rollup and reads the checks from Actions (a seat comparing both reads); "auto" reads
-    the rollup, and Actions only when the rollup is refused. Once refused, this read's re-reads skip the rollup."""
+    the rollup, and Actions only when the rollup is refused. Once refused, this read's re-reads skip the rollup.
+    `since` is `review_is_of_head`'s."""
     spacing = REREAD_SPACING if spacing is None else spacing
     cap = REREAD_CAP if cap is None else cap
     queue_wait = QUEUE_WAIT if queue_wait is None else queue_wait
@@ -756,7 +764,7 @@ def read_pr(repo, n, run, sleep=time.sleep, env=None, reviewer=None, prior_merge
     rf = review_facts(repo, n, core, run, env, reviewer)
     out = dict(core)
     out.update({"mergeable_read": mergeable, "head_arrived": arrived, "review": rf,
-                "of_head": review_is_of_head(core, rf, arrived),
+                "of_head": review_is_of_head(core, rf, arrived, since),
                 "queue": {"entry": core["queue_entry"], "last": last["type"] if last else None,
                           "last_at": last["at"] if last else None, "left": left, "unknown": queue_unknown}})
     return out
@@ -1009,8 +1017,11 @@ def wait_config(min_checks, settle=None, blocked_hold=None, no_checks_wait=None)
             "min_checks": min_checks or 1, "head_catchup": HEAD_CATCHUP_READS}
 
 
-def any_start_note(mode, facts):
-    """The first-read note of a watch that does not end on green while a check is pending, else None."""
+def any_start_note(mode, facts, since=None):
+    """The first-read note of a watch that does not end on green while a check is pending, or of a review wait pinned
+    by `since` (a pinned wait that shows nothing reads as stuck), else None."""
+    if mode == "review" and since is not None:
+        return "! since=%s (a review at or before it does not end this wait)" % since
     if mode == "any" and facts["checks"]["all_pending"] > 0:
         return "! this watch does not end on green; the CI wait is --watch --until green"
     return None
@@ -1189,10 +1200,10 @@ def watch_end(mode, facts, ev, want_head, st, now, cfg):
     return ev["triggers"][0] if ev["triggers"] else None
 
 
-def timeout_detail(mode, facts, st, want_head, reads, min_checks=1):
-    """What a deadline names: for a CI wait, what it was still waiting for."""
+def timeout_detail(mode, facts, st, want_head, reads, min_checks=1, since=None):
+    """What a deadline names: for a CI wait, what it was still waiting for; for a review wait with `since`, that it was pinned."""
     if mode != "green":
-        return "no trigger in %d reads" % reads
+        return "no trigger in %d reads%s" % (reads, "" if since is None else " (since=%s)" % since)
     k = facts["checks"]
     detail = _green_timeout(facts, k, st, want_head, reads, min_checks)
     return "src=runs " + detail if _src(k) == "runs" else detail

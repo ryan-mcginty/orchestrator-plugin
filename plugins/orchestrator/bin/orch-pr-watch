@@ -2,7 +2,7 @@
 """orch-pr-watch <N> --head <sha> [--repo <owner/repo>] [--dir <records> | --state-dir <dir>] [--data-dir <dir>]
                  [--reader <name>] [--reviewer <login-prefix>] [--checks-from auto|runs] [--arm | --rearm]
                  [--watch [--interval 90] [--max-minutes <720, 60 for green>] [--max-gh-fails 10]
-                  [--until any|review|green] [--min-checks <n>]]
+                  [--until any|review|green] [--min-checks <n>] [--since <YYYY-MM-DDTHH:MM:SSZ>]]
 
 Read one GitHub PR and print facts pinned to a head: state, trusted mergeability, checks, threads, the newest
 non-author review with when the head arrived, the merge queue, and level-based triggers against an explicit baseline.
@@ -11,8 +11,9 @@ the lines), 4 when it did not (GH-FAIL or PARSE-FAIL), 2 on usage or a state-hom
 
 `--watch` reads every --interval seconds and ends on a trigger. Which mode to use: `--watch --until green` waits for CI
 on a head (GREEN when every check context settled and passed, CHECK when settled with a red, NO-CHECKS when none ever
-appeared); `--watch --until review` waits for a review of the head; plain `--watch` (`--until any`) is the
-post-readiness watcher and never ends on green. One watcher per PR at a time. Its last line is
+appeared); `--watch --until review` waits for a review of the head (`--since <UTC time>` counts only a review
+submitted strictly after it, for a reviewer re-run by a PR comment; `carrying-a-pr` § GitHub commands has the rules; a
+bad value or another mode exits 2); plain `--watch` (`--until any`) is the post-readiness watcher and never ends on green. One watcher per PR at a time. Its last line is
 `PR-WATCH <repo>#<N> <TRIGGER> <detail> at=<time>` and its exit code names the trigger: MERGED 10, CONFLICT 11,
 REVIEW 12, CHECK 13, EJECTED 14, CLOSED 15, HEAD 16, GREEN 17, NO-CHECKS 18, BASE 19, TIMEOUT 20, PARSE-FAIL 30, GH-FAIL 31,
 usage or refusal 2; stopped by a signal 143/130/129. The default deadline is 720 minutes (60 for green).
@@ -65,6 +66,9 @@ def build_parser():
     watch.add_argument("--until", choices=("any", "review", "green"), default="any",
                        help="any: the post-readiness watch (ends on a trigger, never on green); review: wait for a review "
                             "of the head; green: wait for CI on the head (GREEN 17, CHECK 13, NO-CHECKS 18)")
+    watch.add_argument("--since", help="--until review: only a review submitted strictly after this UTC time ends the wait "
+                                       "(YYYY-MM-DDTHH:MM:SSZ), for a reviewer re-run by a comment; with no --reviewer, any "
+                                       "non-author review after it ends the wait)")
     watch.add_argument("--min-checks", type=int, default=None,
                        help="--until green: GREEN needs at least this many deduplicated check contexts")
     return p
@@ -158,7 +162,7 @@ def watch(ctx):
     fails = reads = 0
     confirming = False  # a permanent failure after a good read was seen once and is being confirmed
     first, armed_done, mergeable_at = True, False, None
-    prev = store.watch_started(pid, ctx.head, now, now + GRACE, args.until)
+    prev = store.watch_started(pid, ctx.head, now, now + GRACE, args.until, args.since)
     prev_watch = None
     if prev:
         text, _ = prwatchstate.watch_view(prev, now, prwatchstate.pid_alive(prev["pid"]))
@@ -216,7 +220,7 @@ def watch(ctx):
         facts, ev = out["facts"], out["ev"]
         mergeable_at = out["now"] if facts["mergeable_read"] == "MERGEABLE" else None
         end = prwatch.watch_end(args.until, facts, ev, ctx.head, wait_state, out["now"], cfg)
-        note = prwatch.any_start_note(args.until, facts) if first else None
+        note = prwatch.any_start_note(args.until, facts, args.since) if first else None
         if note:
             out["lines"].append(note)
         shown = out["lines"] if first or end else [l for l in out["lines"] if l.startswith("CHANGE")]
@@ -230,7 +234,7 @@ def watch(ctx):
             break
         if clock() >= deadline or (max_reads is not None and reads >= max_reads):
             emit(ctx, [watch_line(ctx, "TIMEOUT", prwatch.timeout_detail(args.until, facts, wait_state, ctx.head, reads,
-                                                                cfg["min_checks"]), clock())], clock())
+                                                                cfg["min_checks"], args.since), clock())], clock())
             trigger, code = "TIMEOUT", EXIT["TIMEOUT"]
             break
         store.heartbeat(pid, clock(), clock() + args.interval + GRACE)
@@ -261,6 +265,8 @@ def main(argv):
         return die("--until needs --watch")
     if args.until != "any" and (args.arm or args.rearm):
         return die("--arm and --rearm belong to the post-readiness watch (--until any), not --until %s" % args.until)
+    if args.since is not None and not (args.until == "review" and prwatch.valid_since(args.since)):
+        return die("--since is for --until review and must be a UTC time like 2026-12-11T09:30:00Z")
     if args.min_checks is not None and (args.until != "green" or args.min_checks < 1):
         return die("--min-checks is for --until green and must be at least 1")
     if not re.match(r"^[0-9a-f]{7,40}$", args.head):

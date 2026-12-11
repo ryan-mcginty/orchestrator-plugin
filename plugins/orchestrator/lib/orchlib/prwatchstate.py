@@ -152,11 +152,11 @@ class Store:
             return prev
         return self._update(change)
 
-    def watch_started(self, pid, head, now, next_due, until="any"):
+    def watch_started(self, pid, head, now, next_due, until="any", since=None):
         def change(st):
             prev = st["watch"]
             st["watch"] = {"pid": pid, "head": head, "started": iso(now), "last_read": iso(now),
-                           "next_due": iso(next_due), "exited": None, "trigger": None, "until": until}
+                           "next_due": iso(next_due), "exited": None, "trigger": None, "until": until, "since": since}
             return prev
         return self._update(change)
 
@@ -201,6 +201,7 @@ def watch_view(record, now, alive):
         return "exited UNKNOWN %s ago" % age(now - epoch(record["last_read"])), None
     if now <= epoch(record["next_due"]):
         mode = record.get("until") or "any"  # a record from before the modes were recorded is a post-readiness watch
-        return "running %s%s" % ("" if mode == "any" else mode + " ", age(now - epoch(record["started"]))), None
+        pin = " since=%s" % record["since"] if record.get("since") else ""  # a review wait pinned by `--since`
+        return "running %s%s" % ("" if mode == "any" else mode + pin + " ", age(now - epoch(record["started"]))), None
     text = "silent %s" % age(now - epoch(record["last_read"]))
     return text, "watch=" + text
