@@ -778,13 +778,11 @@ class BootOtherFolderTests(BootHelpers):
         from orchlib import questioncount
         self.assertIsNone(questioncount.here_records(self.env, "s1"))  # the warning's claim, at the footer's source
 
-    @unittest.skipIf(os.geteuid() == 0, "mode 000 does not stop root")
     def test_other_folder_whose_questions_cannot_be_listed_is_skipped(self):
         path = self.other()
-        opened = os.path.join(path, "questions", "open")
-        os.makedirs(opened)
-        os.chmod(opened, 0)
-        self.addCleanup(os.chmod, opened, 0o755)
+        os.makedirs(os.path.join(path, "questions"))
+        with open(os.path.join(path, "questions", "open"), "w") as fh:  # a file where the folder belongs: unlistable
+            fh.write("x")  # for any user, root included (a mode-000 folder is listable by root)
         self.assertEqual(self.warns(self.boot("--session", "s1")), [])
 
     def test_a_failing_check_is_one_line_and_changes_nothing_else(self):
