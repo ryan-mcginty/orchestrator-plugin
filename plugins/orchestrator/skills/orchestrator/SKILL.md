@@ -785,7 +785,7 @@ nothing, token or not (`orchestrator-reseat`).
   - When `orch-boot` is not on `PATH` (an install that predates it), boot by hand:
     `references/inbox-by-hand.md` (§ Booting by hand), which also holds the address file's own lines.
   - **With a backend preset present,** run its own-workspace step next (`paradev-adapter` § Boot: your own workspace).
-    `orch-boot` prints it as one standalone `->` line after the `previous:` lines when it sees the preset installed at
+    `orch-boot` prints it as one standalone `->` line after the `previous:` lines (and any other-folder `WARNING`) when it sees the preset installed at
     user scope; a missing line does not cancel the step. On exit 1 the line is already printed: finish the by-hand
     step the `stopped` line names, then run it.
 - **When an effort ends, withdraw its open questions** (`orch-questions withdraw <id> --dir <records> --token

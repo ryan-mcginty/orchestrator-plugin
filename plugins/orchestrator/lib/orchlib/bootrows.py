@@ -2,6 +2,7 @@
 and the one standalone `->` line `orch-boot` prints for the workspace backend's own-workspace step."""
 import calendar
 import datetime
+import os
 
 from orchlib import pluginskills, questioncount, questions
 
@@ -40,6 +41,44 @@ def stale_name_line(before, name, ref, session):
     if before.get("state") != "online" or before["name"] != name or (before.get("ref") or None) != (ref or None):
         return None
     return STALE_NAME % session
+
+
+OTHER_FOLDER = ("WARNING another records folder names this session: %s (state=%s, %d open question(s)): at most one "
+                "folder drives the ? mark, the footer's here-part and the form (the one whose address was set last; "
+                "a tie drives none); tell your partner, and run one session per records folder or close the effort "
+                "that is over")
+
+
+def _same_folder(a, b):
+    """True when `a` and `b` are the one directory (a symlink or a case-variant spelling of it included)."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def other_folder_lines(records, session, env):
+    """`WARNING` lines, one per other records folder under the records root whose address names `session`: only one
+    folder drives the question mark, the footer's here-part and the form (`questioncount._pick_here`), so a second
+    folder naming the same session is silently ignored. Every readable folder naming the session matches, whatever
+    its state, as in `_pick_here`; a closed address keeps no session id, so it never does. `records` itself (by
+    identity, so a re-boot after `/clear` or `--resume` never warns) is skipped. Empty with no session or no records
+    root."""
+    if not isinstance(session, str) or not session:
+        return []
+    root = questioncount.records_root(env)
+    if root is None:
+        return []
+    lines = []
+    seen = []
+    for domain in questioncount.scan(root):
+        if domain.unreadable or domain.session != session or _same_folder(domain.path, records):
+            continue
+        if any(_same_folder(domain.path, other) for other in seen):  # two names for one folder: say it once
+            continue
+        seen.append(domain.path)
+        lines.append(OTHER_FOLDER % (domain.name, domain.state or "unknown", len(domain.open_names)))
+    return lines
 
 
 def inbox_row(kind, path, epoch):

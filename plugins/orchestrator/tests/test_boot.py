@@ -23,7 +23,7 @@ BOOT = os.path.join(BIN, "orch-boot")
 INBOX = os.path.join(BIN, "orch-inbox")
 QUESTIONS = os.path.join(BIN, "orch-questions")
 sys.path.insert(0, os.path.join(CORE, "lib"))
-from orchlib import address
+from orchlib import address, inbox
 
 HEX32 = "0123456789abcdef0123456789abcdef"
 
@@ -667,6 +667,127 @@ class BootMarkTests(BootHelpers):
         self.assertTrue(os.path.exists(path))
         self.boot("--session", "sess-1", "--data-dir", self.data)
         self.assertFalse(os.path.exists(path))
+
+
+class BootOtherFolderTests(BootHelpers):
+    """A second records folder naming this session: orch-boot warns (never refuses)."""
+    MARK = "WARNING another records folder names this session"
+
+    def other(self, name="other", session="s1", state="online"):
+        path = os.path.join(self.tmp, "orch-records", name)
+        os.makedirs(path)
+        tok = address.new_token()
+        address.set_state(path, tok, 0, "online", name="beta-1b", session=session)
+        if state == "reseating":
+            address.set_state(path, tok, 1, "reseating", bound_minutes=5)
+        return path
+
+    def warns(self, proc):
+        return [l for l in self.lines(proc) if l.startswith(self.MARK)]
+
+    def test_single_folder_reboot_never_warns(self):
+        for _ in range(2):  # a /clear or --resume re-boot of the same folder
+            proc = self.boot("--session", "s1")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(self.warns(proc), [])
+
+    def test_two_folders_warn_both_ways_and_exit_0(self):
+        self.assertEqual(self.boot("--session", "s1").returncode, 0)
+        other = os.path.join(self.tmp, "orch-records", "other")
+        os.makedirs(other)
+        proc = self.run_cmd([sys.executable, BOOT, "--dir", other, "--name", "beta-1b", "--live-seats", "0",
+                             "--session", "s1"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = self.lines(proc)
+        warn = self.warns(proc)
+        self.assertEqual(len(warn), 1, out)
+        self.assertIn("records (state=online", warn[0])
+        self.assertIn("one session per records folder", warn[0])
+        last_prev = max(i for i, l in enumerate(out) if l.startswith(("previous:", "WARNING the")))
+        self.assertGreater(out.index(warn[0]), last_prev)
+        self.assertLess(out.index(warn[0]), min(i for i, l in enumerate(out) if l.startswith("inbox:")))
+        again = self.boot("--session", "s1")  # the first folder, booted again: the other is still online
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("other (state=online", self.warns(again)[0])
+
+    def test_other_folder_with_another_session_does_not_warn(self):
+        self.other(session="s2")
+        self.assertEqual(self.warns(self.boot("--session", "s1")), [])
+
+    def test_no_session_does_not_warn(self):
+        self.other()
+        self.assertEqual(self.warns(self.boot()), [])
+
+    def test_reseating_other_folder_warns_with_its_state(self):
+        self.other(state="reseating")
+        warn = self.warns(self.boot("--session", "s1"))
+        self.assertEqual(len(warn), 1, warn)
+        self.assertIn("state=reseating", warn[0])
+
+    def test_closed_other_folder_does_not_warn(self):
+        path = self.other()
+        tok = address.new_token()  # a closed address keeps no session id
+        cur = address.set_state(path, tok, address.read(path)["epoch"], "online", name="beta-1b", session="s1")
+        inbox.close_address(path, tok, cur["epoch"])
+        self.assertEqual(self.warns(self.boot("--session", "s1")), [])
+
+    def test_open_count_and_two_others_are_named_sorted(self):
+        a = self.other("zeta")
+        self.other("alpha")
+        os.makedirs(os.path.join(a, "questions", "open"))
+        open(os.path.join(a, "questions", "open", "q-20260101T000000.000000Z-1-0123abcd.json"), "w").close()
+        warn = self.warns(self.boot("--session", "s1"))
+        self.assertEqual(len(warn), 2, warn)
+        self.assertIn("alpha (state=online, 0 open", warn[0])
+        self.assertIn("zeta (state=online, 1 open", warn[1])
+
+    def test_dir_outside_the_records_root_still_warns_about_the_one_inside(self):
+        self.other()
+        outside = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(outside)
+        proc = self.run_cmd([sys.executable, BOOT, "--dir", outside, "--name", "x-1a", "--live-seats", "0",
+                             "--session", "s1"])
+        self.assertEqual(len(self.warns(proc)), 1, proc.stdout)
+
+    def test_symlinked_dir_is_the_same_folder(self):
+        link = os.path.join(self.tmp, "link")
+        os.symlink(self.dir, link)
+        self.assertEqual(self.boot("--session", "s1").returncode, 0)
+        proc = self.run_cmd([sys.executable, BOOT, "--dir", link, "--name", "alpha-1a", "--live-seats", "0",
+                             "--session", "s1"])
+        self.assertEqual(self.warns(proc), [])
+
+    def test_two_names_for_one_folder_warn_once(self):
+        path = self.other()
+        os.symlink(path, os.path.join(self.tmp, "orch-records", "alias"))
+        self.assertEqual(len(self.warns(self.boot("--session", "s1"))), 1)
+
+    @unittest.skipIf(os.geteuid() == 0, "mode 000 does not stop root")
+    def test_other_folder_whose_questions_cannot_be_listed_is_skipped(self):
+        path = self.other()
+        opened = os.path.join(path, "questions", "open")
+        os.makedirs(opened)
+        os.chmod(opened, 0)
+        self.addCleanup(os.chmod, opened, 0o755)
+        self.assertEqual(self.warns(self.boot("--session", "s1")), [])
+
+    def test_a_failing_check_is_one_line_and_changes_nothing_else(self):
+        loader = importlib.machinery.SourceFileLoader("orch_boot_other", BOOT)
+        spec = importlib.util.spec_from_loader("orch_boot_other", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+
+        def boom(*a, **k):
+            raise RuntimeError("x")
+        mod.bootrows.other_folder_lines = boom
+        old = dict(os.environ)
+        os.environ.update(self.env)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = mod.main(["--dir", self.dir, "--name", "a-1a", "--live-seats", "0", "--session", "s1"])
+        self.assertEqual(code, 0)
+        self.assertIn("-> could not check for another records folder (RuntimeError)", buf.getvalue())
 
 
 if __name__ == "__main__":
