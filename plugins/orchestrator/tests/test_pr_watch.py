@@ -138,7 +138,9 @@ class ReadCoreTests(unittest.TestCase):
     def test_rollup_null_is_none(self):
         c, _ = read_core({"core": [core(contexts=None)]})
         self.assertEqual({k: v for k, v in c["checks"].items() if not k.startswith("all_")},
-                         {"kind": "none", "total": 0, "passing": 0, "pending": 0, "failing": 0, "red": [], "red_keys": []})
+                         {"kind": "none", "total": 0, "passing": 0, "pending": 0, "failing": 0, "red": [], "red_keys": [],
+                          "src": "rollup", "invisible": 0, "unseen": [], "missing": [], "required_known": True,
+                          "statuses_known": True, "rollup_state": None})
         self.assertEqual(c["checks"]["all_total"], 0)
 
     def test_zero_contexts_is_none(self):
