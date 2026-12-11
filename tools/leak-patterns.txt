@@ -15,3 +15,7 @@
 # PR-number shapes.
 (^|[ (\[])#[0-9]{1,6}\b
 \bpull/[0-9]+\b
+# GitHub tokens: classic (gh[pousr]_ plus a 36-character body) and fine-grained (github_pat_ plus an 82-character
+# body). The body length keeps prose that only names the prefix from matching.
+\bgh[pousr]_[A-Za-z0-9]{36,}
+\bgithub_pat_[A-Za-z0-9_]{82,}
