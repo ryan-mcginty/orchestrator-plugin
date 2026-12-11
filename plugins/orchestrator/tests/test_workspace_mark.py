@@ -941,16 +941,51 @@ class SeatPathTests(SeatCase):
         self.seat_hook(self.seat_event("Stop"))
         self.assertGreater(len(self.calls()), before)
 
-    def test_a_prompt_with_no_mark_cached_asks_nothing(self):
+    def test_a_prompt_with_idle_cached_asks_nothing(self):
         calls = []
         self.patched(waiting_sync=lambda *a, **k: calls.append(a) or None)
         data = self.seat_event("UserPromptSubmit", prompt="hi")
         env = self.hook_env(SUPERSET_WORKSPACE_ID="ws2")
+        cache = workspacemark.seat_cache_path(HOOK, env, "ws2", SEAT_SESSION)
+        workspacemark.write_cache(cache, "idle")
         workspacemark.run_hook(json.dumps(data), HOOK, PARADEV, env)
         self.assertEqual(calls, [])
-        workspacemark.write_cache(workspacemark.seat_cache_path(HOOK, env, "ws2"), "waiting")  # control
+        workspacemark.write_cache(cache, "waiting")  # control: a marked row asks
         workspacemark.run_hook(json.dumps(data), HOOK, PARADEV, env)
         self.assertEqual(len(calls), 1)
+        self.assertFalse(os.path.exists(cache))  # the failed ask dropped the cache: unknown, so the next prompt asks
+        workspacemark.run_hook(json.dumps(data), HOOK, PARADEV, env)
+        self.assertEqual(len(calls), 2)
+
+    def test_a_mark_the_reconcile_put_on_is_stripped_at_the_seats_prompt(self):
+        self.seat_hook(self.seat_event("Stop"))  # an idle turn end: the cache says idle
+        cache = workspacemark.seat_cache_path(HOOK, self.hook_env(SUPERSET_WORKSPACE_ID="ws2"), "ws2", SEAT_SESSION)
+        self.assertEqual(workspacemark.read_cache(cache), "idle")
+        self.hook(self.seat_form("PreToolUse"), SUPERSET_WORKSPACE_ID="ws2", STUB_MODE="update-fails")
+        self.assertEqual(self.rows()["ws2"], "slice-a")  # the seat's own rename failed
+        self.hook({"session_id": SESSION, "hook_event_name": "Stop"})  # the orchestrator's turn end
+        self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")
+        self.seat_hook(self.seat_event("UserPromptSubmit", prompt="the answer"))
+        self.assertEqual(self.rows()["ws2"], "slice-a")
+
+    def test_a_session_that_is_not_a_seat_asks_once_then_not_at_its_prompts(self):
+        asked = []
+        real = workspacemark.waiting_sync
+        self.patched(waiting_sync=lambda *a, **k: asked.append(1) or real(*a, **k))
+        plain = {"session_id": "plain", "hook_event_name": "Stop"}
+        self.hook(plain, SUPERSET_WORKSPACE_ID="ws2")  # a child process: what it learnt is read from the cache
+        cache = workspacemark.seat_cache_path(HOOK, self.hook_env(SUPERSET_WORKSPACE_ID="ws2"), "ws2", "plain")
+        self.assertEqual(workspacemark.read_cache(cache), "idle")
+        self.assertIsNone(workspacemark.read_cache(
+            workspacemark.seat_cache_path(HOOK, self.hook_env(SUPERSET_WORKSPACE_ID="ws2"), "ws2", SEAT_SESSION)))
+        env = self.hook_env(SUPERSET_WORKSPACE_ID="ws2")
+        workspacemark.run_hook(json.dumps(dict(plain, hook_event_name="UserPromptSubmit", prompt="x")), HOOK,
+                               PARADEV, env)
+        self.assertEqual(asked, [])
+        os.unlink(cache)  # control: without the cache the same prompt asks
+        workspacemark.run_hook(json.dumps(dict(plain, hook_event_name="UserPromptSubmit", prompt="x")), HOOK,
+                               PARADEV, env)
+        self.assertEqual(len(asked), 1)
 
     def test_a_session_in_another_row_marks_nothing(self):
         # ws4 is a seat-shaped row the seat mark could land on: only the roster's row matching the session's is marked
@@ -967,6 +1002,10 @@ class SeatPathTests(SeatCase):
             fh.write("seat name=slice-a from=seat-a workspace=ws1\n")
         self.seat_hook(self.seat_form("PreToolUse"), ws="ws1")
         self.assertEqual(self.updates(), [])
+        listed = len(self.calls())
+        self.assertEqual(listed, 1)
+        self.seat_hook(self.seat_event("Stop"), ws="ws1")  # still waiting: the refusal is cached, no second listing
+        self.assertEqual(len(self.calls()), listed)
 
     def test_a_session_that_is_not_a_seat_marks_nothing(self):
         self.hook({"session_id": "plain", "hook_event_name": "Stop"}, SUPERSET_WORKSPACE_ID="ws2")
@@ -974,7 +1013,7 @@ class SeatPathTests(SeatCase):
 
     def test_an_archived_rows_cache_is_dropped_not_retried(self):
         env = self.hook_env(SUPERSET_WORKSPACE_ID="ws2")
-        cache = workspacemark.seat_cache_path(HOOK, env, "ws2")
+        cache = workspacemark.seat_cache_path(HOOK, env, "ws2", SEAT_SESSION)
         workspacemark.write_cache(cache, "idle")
         self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt}])
         self.seat_hook(self.seat_form("PreToolUse"))
@@ -1000,6 +1039,8 @@ class SeatPathTests(SeatCase):
         real = workspacemark.subprocess.run
         workspacemark.subprocess.run = lambda *a, **k: Proc()
         self.addCleanup(setattr, workspacemark.subprocess, "run", real)
+        self.assertEqual(workspacemark.waiting_sync("core", "{}", {}), workspacemark.NOT_SEAT)
+        Proc.returncode = 1  # a failure is not "not a seat": the state is unknown
         self.assertIsNone(workspacemark.waiting_sync("core", "{}", {}))
         Proc.returncode, Proc.stdout = 0, "waiting ws2\n"  # control: the same reader takes a good answer
         self.assertEqual(workspacemark.waiting_sync("core", "{}", {}), ("waiting", "ws2"))
@@ -1105,6 +1146,27 @@ class ReconcileTests(SeatCase):
         listing = [{"id": "a", "name": "x"}, {"id": "b", "name": "y"}, {"id": "c", "name": "z"}]
         self.assertEqual(workspacemark.reconcile_seats({"a": True, "b": False}, listing), [])
         self.assertEqual(seen, ["a", "b"])
+
+    def test_the_question_tools_hooks_do_not_reconcile(self):
+        seatwait.move(self.records, "seat-a", "waiting")
+        self.hook(self.form("PreToolUse"))
+        self.assertEqual(self.rows()["ws2"], "slice-a")
+        self.holder_stop()  # control: the turn end does
+        self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")
+
+    def test_the_renames_share_one_budget(self):
+        seen = []
+
+        def seat_mark(entry, waiting, timeout=60):
+            seen.append((entry["id"], timeout))
+            return "marked"
+        self.patched(seat_mark=seat_mark)
+        ticks = iter([100, 100, 105, 107.5])
+        listing = [{"id": "a", "name": "x"}, {"id": "b", "name": "y"}, {"id": "c", "name": "z"}]
+        done = workspacemark.reconcile_seats({"a": True, "b": True, "c": True}, listing, budget=8,
+                                             clock=lambda: next(ticks))
+        self.assertEqual(seen, [("a", 8), ("b", 3)])  # c had half a second left: the next turn end takes it
+        self.assertEqual(done, [("a", "marked"), ("b", "marked")])
 
     def test_no_seats_line_reconciles_nothing(self):
         self.assertEqual(workspacemark.reconcile_seats(None, [{"id": "ws2", "name": SEAT + "x"}]), [])

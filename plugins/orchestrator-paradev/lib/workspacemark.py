@@ -365,12 +365,13 @@ NOT_HOLDER = object()
 
 def run_holder(raw, data, core, hook_script, env):
     """The holder's path: the object to print, None, or NOT_HOLDER when this session is not the online holder. Marks
-    every time (the mark is idempotent and bounded), then reconciles the seat rows from the same listing; a transient
-    failure starts the retrier, and a failure that needs a fix is said once per session, reason and channel."""
+    every time (the mark is idempotent and bounded), then, at a turn end only, reconciles the seat rows from the same
+    listing, so the question tool's hooks cost what they did before; a transient failure starts the retrier, and a
+    failure that needs a fix is said once per session, reason and channel."""
     session, event = data.get("session_id"), data.get("hook_event_name")
     records, line = None, None
     try:
-        synced = hook_sync(core, raw, env, context=True, seats=True)
+        synced = hook_sync(core, raw, env, context=True, seats=event in TURN_END_EVENTS)
         if synced is None:
             return NOT_HOLDER
         records, count, line, seats = synced
@@ -378,7 +379,7 @@ def run_holder(raw, data, core, hook_script, env):
         try:
             mark(count, None, timeout=HOOK_TIMEOUT, listing=listing)
         finally:
-            reconcile_seats(seats, listing)
+            reconcile_seats(seats, listing)  # None off a turn end: the seats line was not asked for
     except Stop as stop:
         if stop.transient:  # a hook-sync that timed out has no records yet: the next hook or turn end tries again
             said = line
@@ -408,6 +409,10 @@ SEAT_EVENTS = TURN_END_EVENTS + ("UserPromptSubmit",)
 SEAT_CACHE = "seat-mark"
 SEAT_CACHE_KEEP_SECONDS = 14 * 86400
 SEAT_STATES = ("waiting", "idle")
+# All the seat renames of one turn end share this many seconds: the listing and the holder's own mark take up to
+# HOOK_TIMEOUT each, and the three together stay inside the hook's 30 s timeout. Rows left over wait for the next one.
+RECONCILE_BUDGET = HOOK_TIMEOUT
+NOT_SEAT = "not-seat"
 
 
 def seat_wanted(data):
@@ -447,19 +452,24 @@ def seat_mark(entry, waiting, timeout=60):
     return "unchanged"
 
 
-def reconcile_seats(seats, listing, timeout=HOOK_TIMEOUT):
+def reconcile_seats(seats, listing, budget=RECONCILE_BUDGET, clock=time.monotonic):
     """The orchestrator's turn end: make every listed seat row match `seats` (`{workspace id: waiting}` from the core),
-    so a mark a seat's own hook missed, or one left on a seat that died, is put right. Never raises: a row that fails
-    is tried again at the next turn end. Returns `[(workspace id, status)]` for each row it renamed."""
+    so a mark a seat's own hook missed, or one left on a seat that died, is put right. Every rename shares `budget`
+    seconds; no rename starts with less than one left. Never raises: a row that fails or is left over is tried again
+    at the next turn end. Returns `[(workspace id, status)]` for each row it renamed."""
     done = []
     if not seats:
         return done
+    end = clock() + budget
     for entry in listing:
         wid = entry.get("id")
         if not isinstance(wid, str) or wid not in seats:
             continue
+        left = end - clock()
+        if left < 1:
+            break
         try:
-            status = seat_mark(entry, seats[wid], timeout)
+            status = seat_mark(entry, seats[wid], min(HOOK_TIMEOUT, left))
         except Stop:
             continue
         if status != "unchanged":
@@ -478,8 +488,8 @@ def core_data_dir(env):
 def waiting_sync(core, payload_text, env, timeout=10):
     """Run the core's `orch-inbox waiting hook-sync` by its full path with `payload_text` on stdin, in the core's data
     dir. Returns `(state, workspace)` (`workspace` None when the roster row names none) when this session is a
-    registered seat; None otherwise: not a seat (exit 3), an older core without the subcommand (exit 2), a failure or
-    a timeout. Each is silent: a session that is not a seat has nothing to mark."""
+    registered seat; NOT_SEAT when it is not (exit 3), or the core is older than the subcommand (exit 2); None for a
+    failure or a timeout, when the seat's state is unknown. Each is silent."""
     child = {k: v for k, v in env.items() if k != "CLAUDE_PLUGIN_DATA"}
     data = core_data_dir(env)
     if data:
@@ -489,16 +499,19 @@ def waiting_sync(core, payload_text, env, timeout=10):
                               input=payload_text, capture_output=True, text=True, timeout=timeout, env=child)
     except (subprocess.TimeoutExpired, OSError):
         return None
+    if proc.returncode in (2, 3):
+        return NOT_SEAT
     words = proc.stdout.split()
     if proc.returncode != 0 or len(words) != 2 or words[0] not in SEAT_STATES:
         return None
     return words[0], (None if words[1] == "-" else words[1])
 
 
-def seat_cache_path(hook_script, env, workspace):
-    """The mirror cache for `workspace`'s row: the state this plugin last put on it. Named by a digest of the id, so
-    no id is ever a path."""
-    digest = hashlib.sha1(workspace.encode("utf-8")).hexdigest()
+def seat_cache_path(hook_script, env, workspace, session):
+    """The mirror cache of `session` for `workspace`'s row: the state this session last put on it, or `idle` for a
+    session that is not a seat there. Per session, so a second session in the same workspace never overwrites the
+    seat's. Named by a digest, so no id is ever a path."""
+    digest = hashlib.sha1(("%s\0%s" % (session, workspace)).encode("utf-8")).hexdigest()
     return os.path.join(data_dir(hook_script, env), SEAT_CACHE, digest)
 
 
@@ -539,28 +552,39 @@ def run_seat(raw, data, core, hook_script, env):
     """The seat path: ask the core for this session's seat state and the roster row's workspace, and make that row
     match, only when it is the row this session runs in (`SUPERSET_WORKSPACE_ID`): the row the roster gives the seat
     AND the session's own, so no session marks another's row. A `superset` call only when the state differs from the
-    mirror cache. A prompt only ever answers, so it asks the core only when the cache says the row is marked. Silent
+    mirror cache. A prompt only ever answers, so it skips the core only when the cache says `idle`: a missing cache
+    (a failure dropped it, or the prune) asks, so a mark the orchestrator's reconcile put on is still stripped. Silent
     on every path: the orchestrator's turn end puts a missed row right."""
-    here = env.get("SUPERSET_WORKSPACE_ID")
+    here, session = env.get("SUPERSET_WORKSPACE_ID"), data.get("session_id")
     if not here:
         return
-    cache = seat_cache_path(hook_script, env, here)
-    if data.get("hook_event_name") == "UserPromptSubmit" and read_cache(cache) != "waiting":
+    cache = seat_cache_path(hook_script, env, here, session)
+    cached = read_cache(cache)
+    if data.get("hook_event_name") == "UserPromptSubmit" and cached == "idle":
         return
     got = waiting_sync(core, raw, env)
-    if got is None or got[1] != here:
+    if got is None:
+        drop_cache(cache)  # the state is unknown: the next prompt asks again
+        return
+    if got == NOT_SEAT or got[1] != here:
+        if cached != "idle":
+            write_cache(cache, "idle")  # nothing of this session's on this row, so a prompt here asks nothing
         return
     state = got[0]
-    if read_cache(cache) == state:
+    if cached == state:
         return
     try:
         listing = entries(timeout=HOOK_TIMEOUT)
         if not any(e.get("id") == here for e in listing):
-            drop_cache(cache)  # archived or gone: nothing to mirror, and nothing to try again
+            drop_cache(cache)  # archived or gone: nothing to mirror
             return
         seat_mark(find(listing, here), state == "waiting", HOOK_TIMEOUT)
-    except Stop:
-        return  # left uncached, so the next event tries again
+    except Stop as stop:
+        if stop.code == EXIT_REFUSED:  # not a seat's row: no rename can change that, so do not list again
+            write_cache(cache, state)
+        else:
+            drop_cache(cache)  # unknown: the next event, a prompt included, tries again
+        return
     write_cache(cache, state)
 
 

@@ -37,12 +37,14 @@ partner sees which seat waits, not only how many. Nobody runs a command for it: 
 - **The seat's own hook** (`UserPromptSubmit`, the question tool, a Bash call that ran `orch-inbox waiting`, and every
   turn end), when the session is not an orchestrator's, asks the core's `orch-inbox waiting hook-sync` for its state
   and its roster row's `workspace=`. It marks only that row, and only when it is the row the session runs in
-  (`$SUPERSET_WORKSPACE_ID`). A small cache per row under the plugin's data folder holds the state last put on it, so a
-  turn that changes nothing calls no `superset` at all.
+  (`$SUPERSET_WORKSPACE_ID`). A small cache per session and row under the plugin's data folder holds the state the
+  session last put on it (`idle` for a session that is not a seat there), so a turn that changes nothing calls no
+  `superset` at all, and a prompt asks the core only when that cache does not say `idle`.
 - **Your own hook, at each of your turn ends,** puts every seat row right from the roster (`ORCH_HOOK_SYNC_SEATS`):
   it adds the mark to a waiting seat's row its own hook missed and strips it from one that no longer waits, from a
-  retired row, and from a dead seat's once `orch-check-in` has moved its entry. It uses the listing your own `? ` mark
-  already reads.
+  retired row, and from a dead seat's once its entry has moved (its `SessionEnd`, or `orch-check-in`). It uses the
+  listing your own `? ` mark already reads, and all its renames share a few seconds: rows left over wait for your
+  next turn end. The question tool's hooks never do it.
 - **Never on an orchestrator's row:** a row whose name is an orchestrator's, starts with `? ` or `-`, with or without
   the seat mark in front, is never marked or unmarked. The two marks never strip each other.
 - **A failed rename** is silent and tried again at the seat's next event or your next turn end; there is no retrier for
