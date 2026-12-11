@@ -103,8 +103,9 @@ def edit(records, args):
         if cmd == "me":
             if args.workspace == "":
                 raise Usage("--workspace must not be empty")
-            if args.terminal == "" or args.pane == "":
-                raise Usage("--terminal and --pane must not be empty (is $SUPERSET_TERMINAL_ID unset?)")
+            for flag in ("terminal", "pane"):
+                if getattr(args, flag) == "":
+                    raise Usage("--%s must not be empty" % flag)
             roster.refuse_workspace_on_closed(records, r, args.workspace)
             roster.me(r, args.name, args.terminal, args.workspace, args.pane, roster.address_prev_terminal(records))
         elif cmd == "add":
