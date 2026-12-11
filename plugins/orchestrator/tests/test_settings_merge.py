@@ -324,6 +324,28 @@ class MergeCase(unittest.TestCase):
         self.write(self.user, {"permissions": []})
         self.run_cli("plan", "add-directory", "/r", expect=3)
 
+    def test_add_directory_same_folder_other_spelling_is_no_change(self):
+        self.write(self.user, {"permissions": {"additionalDirectories": ["~/rec", "/x//y/../z"]}})
+        self.assertIn("no change", self.run_cli("plan", "add-directory", os.path.join(self.tmp, "rec")).stdout)
+        self.assertIn("no change", self.run_cli("plan", "add-directory", "/x/z").stdout)
+        self.run_cli("apply", "add-directory", "/r/../r2")
+        self.assertIn("/r2", json.loads(self.read(self.user))["permissions"]["additionalDirectories"])
+
+    def test_add_directory_never_edits_managed_settings(self):
+        self.write(self.managed, {"permissions": {}})
+        os.remove(self.user) if os.path.exists(self.user) else None
+        os.symlink(self.managed, self.user)
+        before = self.read(self.managed)
+        proc = self.run_cli("plan", "add-directory", "/r", expect=3)
+        self.assertIn("managed:", proc.stdout)
+        self.assertEqual(self.read(self.managed), before)
+
+    def test_add_directory_stale_plan_is_refused(self):
+        self.write(self.user, {})
+        fp = self.fingerprint_of(self.raw_cli(["plan", "add-directory", "/r"], {}))
+        self.write(self.user, {"theme": "light"})
+        self.run_cli("apply", "add-directory", "/r", "--fingerprint", fp, fp=None, expect=5)
+
     def test_add_directory_fingerprint_binds_the_path(self):
         self.write(self.user, {})
         fp = self.fingerprint_of(self.raw_cli(["plan", "add-directory", "/one"], {}))
