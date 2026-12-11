@@ -8,7 +8,7 @@ Use a clean machine or a fresh `CLAUDE_CONFIG_DIR`. Never test against a config 
 
 ## 1. Install from the marketplace
 
-- [ ] `claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugin.git` succeeds.
+- [ ] `claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugin.git#stable` succeeds.
 - [ ] `claude plugin install orchestrator@orchestrator-marketplace` installs the core alone. `claude plugin list` shows
       only the core.
 - [ ] Installing each of `orchestrator-nx`, `orchestrator-paradev` and `orchestrator-superpowers` works, and each one

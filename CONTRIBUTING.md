@@ -57,8 +57,9 @@ prune origin`) afterwards, because a clone that fetched `dependabot/...` keeps i
 
 ## Releases
 
-Releases are automatic and the pull request title decides them: it becomes the squash commit subject, and the release
-job reads the subjects since the last tag. Titles follow [Conventional Commits](https://www.conventionalcommits.org/):
+The pull request title decides what a merge releases: it becomes the squash commit subject, and the `plan` job reads the
+subjects since the last tag. A merge that releases something waits for the repository owner's approval of the `release`
+environment before it ships; one that releases nothing asks for nothing. Titles follow [Conventional Commits](https://www.conventionalcommits.org/):
 `type(scope)!: description`. The `pr-meta` check fails on an unknown type or an unparseable title, and its job summary
 says what the merge will release.
 
@@ -78,7 +79,10 @@ the release job writes them. The `pr-meta` check fails a pull request whose diff
 GitHub's default title for a revert, `Revert "<title>"`, is not accepted: retitle it `revert: <the reverted title>`.
 `BREAKING CHANGE` is upper case and counts only at the start of a line in the body's last paragraph, outside a code
 fence. A release commits `chore(release): v<x.y.z>` (the version in the four manifests and a `CHANGELOG.md` section),
-tags `v<x.y.z>` and publishes a GitHub Release. Release commits are made by a bot and are unsigned.
+tags `v<x.y.z>`, moves the `stable` branch to the release commit in the same atomic push as `main` and the tag, and
+publishes a GitHub Release. Release commits are made by a bot and are unsigned. Plugin installs follow `stable` (see
+the README), so an unapproved change on `main` reaches no one who installed from it. A release job that failed after its
+push can be re-run: the Release step creates a missing GitHub Release from the tag's own `CHANGELOG.md`.
 A release run covers every commit since the last tag, and only the run for the newest tip of `main` releases. When that newer
 run's CI fails or is cancelled, the older run's range is not released either (the older run finds `main` has moved and
 stops), and the next green push to `main` releases both.
@@ -111,7 +115,7 @@ fails when one is broken, and where nothing does.
 | Hook behaviour: fail open on malformed input | `test_hook_inputs` (every script a `hooks.json` runs, seven inputs, two states) | `test_hook_inputs` `PlantedTests` (no wrapper; a hook catching only `JSONDecodeError`; one that fails on invalid bytes alone; a traceback with exit 0; an entry shape with no runner) | A well-formed payload's behaviour is each hook's own test. That the hooks rule names every blocking hook is review. |
 | Plugin writes are owner-only | `test_private_writes` (an AST walk over both plugins' `lib/`, `hooks/` and Python `bin/`) | `test_private_writes` `PlantedTests` (a planted `open(p, 'w')`, a bare `makedirs`, a `makedirs` with `0o700`, a modeless `os.open`, a `.tmp.<pid>` name, a stale `ALLOWED` row) | Shell writers (`orch-lane`, `gate.sh`) are outside the walk; a write through a third-party call or `shutil` is caught only if the pattern lists it; a mode held in a variable is not read. |
 | A behaviour change updates its `docs/reference.md` or `README.md` line in the same PR (`CLAUDE.md` § Workflow) | review | none | Judgement only. |
-| Workflow rules: pinned actions, container images pinned by digest, triggers, read-only permissions, `set -eu`, no PR text in `run:` | `test_workflows` (`WorkflowRuleTests`, `PrMetaTests`) | `test_workflows` (`test_a_tag_only_container_fails`, `test_a_mapping_image_by_tag_fails`, `test_a_dependabot_config_with_another_prefix_is_reported`) | The other rules are read from the real workflow files; nothing plants a bad workflow for them. The parser is line-based; a pinned SHA or digest is not compared with the tag in its comment or with the registry, and a digest refresh is a hand edit (Dependabot does not read `container:`). |
+| Workflow rules: pinned actions, container images pinned by digest, triggers, read-only permissions, `set -eu`, no PR text in `run:` | `test_workflows` (`WorkflowRuleTests`, `PrMetaTests`) | `test_workflows` (`test_planted_violations_of_the_plan_and_release_wiring_are_caught`, `test_planted_mint_step_violations_are_caught`, `test_planted_concurrency_violations_are_caught`, `test_a_tag_only_container_fails`, `test_a_mapping_image_by_tag_fails`, `test_a_dependabot_config_with_another_prefix_is_reported`) | The `plan`/`release` wiring, the mint step's permissions and the per-run concurrency plant a bad copy; the other rules are read from the real workflow files and nothing plants a bad workflow for them. The parser is line-based; a pinned SHA or digest is not compared with the tag in its comment or with the registry, and a digest refresh is a hand edit (Dependabot does not read `container:`). |
 | CI suite verdicts | `tools/ci-suites.sh` | `test_workflows` `CiSuitesTests` (a failing count line, a zero count, a good line with a non-zero exit) | A suite passes on its exit status and the pattern of its last line; what it ran is not checked. |
 | The docs-only fast path | `tools/ci-classify.py`, the `changes` step of `.github/workflows/ci.yml` | none | `ClassifyTests` and `ClassifyStepTests` plant bad inputs, but no mutation of the classifier has been shown to fail them. |
 | Hook registrations and seam thresholds | `test_manifests` | `test_manifests` (`test_table_check_catches_*`, `test_thresholds_check_fails_on_planted_literal`) | The hook table reads every `plugins/*/hooks/hooks.json` (the superpowers preset has none). The threshold scan skips `docs/` and `CHANGELOG.md`. The shared version and changelog-heading checks have no planted case. |

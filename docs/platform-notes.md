@@ -45,8 +45,9 @@ needs a plugin path writes `${CLAUDE_PLUGIN_ROOT}` in its Markdown body, which C
 ## Version
 
 The four plugins carry one shared `version` in each `plugin.json` (the marketplace entries carry none), and
-`.github/workflows/ci.yml` moves it: a merged `fix`, `feat`, `revert` or breaking change releases a new version
-(CONTRIBUTING.md, Releases). **An update reaches users only when the version moves.** Probed 2026-12-03 against a
+`.github/workflows/ci.yml` moves it: a merged `fix`, `feat`, `revert` or breaking change releases a new version once
+the repository owner approves it, and the release also moves the `stable` branch that installs follow
+(CONTRIBUTING.md, Releases; README, The `stable` branch). **An update reaches users only when the version moves.** Probed 2026-12-03 against a
 marketplace served over smart HTTP, in a throwaway config dir: with the manifests at `1.0.0`, a docs-only commit leaves
 `claude plugin update` at "already at the latest version"; bumping to `1.0.1` updates; the same plugin with no
 `version` updates on every commit, because its version is then the source commit SHA shortened to 12 characters; an

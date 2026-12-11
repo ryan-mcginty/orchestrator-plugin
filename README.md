@@ -126,7 +126,7 @@ the core and the presets you use. A `file://` URL is rejected ("Invalid
 marketplace source format"), and a plain dumb-HTTP file server fails on the shallow clone:
 
 ```sh
-claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugin.git
+claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugin.git#stable
 claude plugin install orchestrator@orchestrator-marketplace
 claude plugin install orchestrator-nx@orchestrator-marketplace          # optional
 claude plugin install orchestrator-paradev@orchestrator-marketplace     # optional
@@ -136,10 +136,31 @@ claude plugin install orchestrator-superpowers@orchestrator-marketplace  # optio
 Each plugin carries a `version` (all four share it), and `claude plugin update` picks up a new release when the version moves; see Versions and releases below.
 Installing writes only Claude Code's own plugin records (the enabled plugin and the marketplace entry in `settings.json`) and edits no other config file. Enabling the plugin is the opt-in: it turns on the warning hook. It also turns on the question hooks, which file each form question on disk and record its reply (`docs/reference.md` § What each hook reads and stores).
 
+### The `stable` branch
+
+The command above follows `stable`, a branch that moves only when a release is approved: each release moves `main`, the
+`v<x.y.z>` tag and `stable` together, so `stable` is always the newest release. `main` can hold commits made after the
+last release, and an install that follows `main` (the command without `#stable`, which earlier versions of this README
+gave) gets them unreviewed. Nothing reaches such an install to make it switch.
+
+**Switching an existing install.** Run this with no Claude session running: a session that starts while its config
+directory's declaration differs from the shared plugins folder's record rewrites the record to its own declaration, and
+the plugins of every other config directory then show "failed to load".
+
+1. In every `settings.json` that declares the marketplace, add `"ref": "stable"` to
+   `extraKnownMarketplaces.orchestrator-marketplace.source`. Do not run `claude plugin marketplace update` yet: until
+   the record is re-pointed it fails ("Marketplace 'orchestrator-marketplace' not found") and that directory's plugins
+   fail to load.
+2. Run `claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugin.git#stable` once, from any
+   one of those config directories. It re-clones on `stable` and keeps the installs, options and data.
+
+(Probed with Claude Code 2.1.337 and 2.1.341.) **Do not run `claude plugin marketplace remove` to switch.** It
+uninstalls the plugins and deletes their options and data for every config directory that shares the plugins folder;
+only the version cache stays.
+
 ### Pinning to a release
 
-The command above follows `main`, which can hold commits made after the last release. To install a reviewed release,
-add the marketplace at a tag or at a full commit SHA instead (the ref goes after a `#`):
+To install a reviewed release instead, add the marketplace at a tag or at a full commit SHA (the ref goes after a `#`):
 
 ```sh
 claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugin.git#v<x.y.z>
@@ -147,7 +168,7 @@ claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugi
 ```
 
 Both forms install that release (checked with Claude Code 2.1.341), and `claude plugin marketplace update` keeps the
-ref you added rather than moving to `main`. A tag can still be moved by the repository owner until a tag ruleset
+ref you added rather than moving to `main` (the `#stable` form follows `stable` the same way). A tag can still be moved by the repository owner until a tag ruleset
 protects it; a full commit SHA cannot move. Pin to the SHA when that matters.
 
 ### Updating
@@ -169,11 +190,12 @@ marketplace), not this README's own probing.
 
 ### Versions and releases
 
-Releases are automatic. When a pull request is squash merged to `main`, CI tests the merge commit and then the
-release job reads the commit subjects since the last tag: a `fix` or `revert` is a patch bump, a `feat` a minor
+When a pull request is squash merged to `main`, CI tests the merge commit and then a `plan` job reads the commit
+subjects since the last tag. When they release something, the `release` job waits for the repository owner's approval;
+nothing else asks. The levels are: a `fix` or `revert` is a patch bump, a `feat` a minor
 bump, a `!` after the type or a `BREAKING CHANGE:` line a major bump; `docs`, `chore`, `test`, `ci`, `refactor`, `style`, `build` and
-`perf` release nothing. A release sets the version in all four manifests, adds a section to `CHANGELOG.md`, tags
-`v<x.y.z>` and publishes a GitHub Release. The table of types is in `CONTRIBUTING.md`.
+`perf` release nothing. An approved release sets the version in all four manifests, adds a section to `CHANGELOG.md`, tags
+`v<x.y.z>`, moves `stable` to the release commit in the same push as `main` and the tag, and publishes a GitHub Release. The table of types is in `CONTRIBUTING.md`.
 
 ### Options (`userConfig`)
 

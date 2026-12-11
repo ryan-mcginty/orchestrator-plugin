@@ -2,6 +2,8 @@
 #
 # Rules this file keeps (plugins/orchestrator/tests/test_workflows.py reads them back):
 # - triggers are pull_request and push only; never pull_request_target;
+# - the `plan` job decides the release level with no environment, secret or write permission; `release` runs only when
+#   it outputs a level;
 # - top-level permissions are read-only, and no secret or write permission reaches a job that can run on a pull
 #   request: only the `release` job names the environment `release` and reads its secret;
 # - every `uses:` is pinned to a full commit SHA, with its tag in a trailing comment;
@@ -20,14 +22,16 @@ on:
 permissions:
   contents: read
 
+# A push runs in its own group (the run id): a release waiting for approval keeps its run in progress, and a shared
+# per-ref group would hold every later run on main behind it. A pull request keeps one group per ref and cancels.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Decides whether this pull request changes only Markdown that no macOS or acceptance job needs to see. The heavy jobs
   # (unit-macos, lane-macos, acceptance) read its output. Fail closed: anything but a clear `true` leaves them running,
-  # and a failed `changes` leaves the output empty, which is not `true`. A failed `changes` on a push skips `release`
+  # and a failed `changes` leaves the output empty, which is not `true`. A failed `changes` on a push skips `plan` and `release`
   # (it needs this job): re-run it.
   # This job's own checkout is the pull request's, so a pull request that edits the classifier or this file could
   # classify itself; the guard below keeps any change under .github/ or tools/ on the full path.
@@ -249,24 +253,54 @@ jobs:
           set -eu
           sh tools/acceptance.sh --config-dir "$(mktemp -d)" --skip-session
 
-  # Releases the tested commit: reads the commit subjects since the last tag and, when a `fix`, `feat`, `revert` or
-  # breaking change is among them, commits the new version and CHANGELOG, tags it and pushes both to main as the release
-  # App (tools/release.py; every decision is code there, with tests). The App is the only bypass actor of the ruleset
-  # holding the pull-request rule, so it can push where nobody else can.
+  # Decides, read-only and with no secret or environment, whether the tested commit releases anything: tools/release.py
+  # `bump` prints major|minor|patch (or nothing) from the commit subjects since the last tag. `release` runs only when it
+  # prints a level, so a merge that releases nothing never asks for approval. The checkout reads `origin` without
+  # credentials, which works because this repository is public. A failed `plan` (a rule failed, or remote `stable` is
+  # not an ancestor of the commit) skips `release`.
+  plan:
+    needs: [changes, unit-linux, unit-macos, lane-linux, lane-macos, leak, acceptance]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      bump: ${{ steps.bump.outputs.bump }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: bump
+        run: |
+          set -eu
+          python3 tools/release.py bump --remote origin --sha "$GITHUB_SHA" \
+            --repo-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+
+  # Releases the tested commit once the repository owner approves the `release` environment's deployment: reads the
+  # commit subjects since the last tag and, when a `fix`, `feat`, `revert` or breaking change is among them, commits the
+  # new version and CHANGELOG, tags it and pushes main, the tag and the `stable` branch together, atomically, as the
+  # release App (tools/release.py; every decision is code there, with tests). The App is the only bypass actor of the
+  # ruleset holding the pull-request rule and of the one on `stable`, so it can push where nobody else can. It must hold
+  # the Workflows permission: the token is minted with it, and a release whose range changes a workflow file cannot
+  # push without it. The mint fails for every release until the App has been granted and has accepted it.
   #
-  # `if:` admits only a push to main of a repository that is not itself a fork. A fork's own push to its main would
-  # otherwise reach this job, find no App secret and fail; the guard skips it without naming any account.
-  # The owner's repository must therefore not be a fork itself: a fork-flagged repository releases nothing, silently.
-  # A pull request never runs this job, so no secret or write token reaches code from a pull request.
+  # `if:` admits only a push to main of a repository that is not itself a fork, and only when `plan` found a level to
+  # release. A fork's own push to its main would otherwise reach this job, find no App secret and fail; the guard skips
+  # it without naming any account. The owner's repository must therefore not be a fork itself: a fork-flagged
+  # repository releases nothing, silently. A pull request never runs this job, so no secret or write token reaches code
+  # from a pull request.
   #
-  # `concurrency` queues releases one at a time without cancelling a running one. A newer pending release replaces an
-  # older pending one, which is correct: the newer tip's range since the last tag covers both.
+  # `concurrency` keeps releases one at a time without cancelling a running one. A release waiting for approval may
+  # hold the group, so an older waiting release is rejected before a newer one can ask.
   #
   # RELEASE_DRY_RUN (an environment variable, set to `true` before the first landing): release.py logs the plan and
   # pushes nothing, creates no tag. It reaches release.py as the `env:` entry of the step below.
   release:
-    needs: [changes, unit-linux, unit-macos, lane-linux, lane-macos, leak, acceptance]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork
+    needs: [changes, unit-linux, unit-macos, lane-linux, lane-macos, leak, acceptance, plan]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork && needs.plan.outputs.bump != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release
@@ -282,6 +316,7 @@ jobs:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_KEY }}
           permission-contents: write
+          permission-workflows: write
       # The App token is kept in the checkout's git config for the push; it is minted for this run and expires.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -307,8 +342,9 @@ jobs:
           python3 tools/release.py run --remote origin --sha "$GITHUB_SHA" --date "$(date -u +%F)" \
             --repo-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md" \
             --bot-name "$BOT_NAME" --bot-email "$BOT_EMAIL"
-      # Idempotent, and run on every release job (no-bump and stale paths too): when the newest v* tag has no GitHub
-      # Release, create it from that version's CHANGELOG section (the first tag has none: its notes are fixed text).
+      # Idempotent, and run on every release job (the stale path too): when the newest v* tag has no GitHub Release,
+      # create it from that version's CHANGELOG section as the tag holds it (the first tag has none: its notes are fixed
+      # text). Re-running a failed release job therefore creates a Release the first attempt left missing.
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
