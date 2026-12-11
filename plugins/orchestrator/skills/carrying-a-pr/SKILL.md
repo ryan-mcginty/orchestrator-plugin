@@ -336,8 +336,9 @@ date -u +%Y-%m-%dT%H:%M:%SZ
 gh pr edit <N> --repo <owner>/<repo> --add-reviewer <login>
 # Read it back at once. The call's own output is no proof. Attached = a `pending` line for the reviewer, or a
 # `requested` line for it with a time at or after the noted one (a reviewer that already answered leaves the pending
-# list, and a re-request while one is pending may add no event, so read both; a wait for the answer then needs `--since`). Match the full login or slug (a team
-# reads as its bare slug, without <org>/); an `unreadable` line is not the reviewer
+# list, and a re-request while one is pending may add no event, so read both; the wait for such an answer takes
+# `--since`, below). Match the full login or slug (a team reads as its bare slug, without <org>/); an `unreadable`
+# line is not the reviewer
 gh api graphql -F owner=<owner> -F repo=<repo> -F n=<N> -f query='
   query($owner:String!,$repo:String!,$n:Int!){ repository(owner:$owner,name:$repo){ pullRequest(number:$n){
     reviewRequests(first:100){ nodes{ requestedReviewer{
@@ -368,8 +369,9 @@ orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewe
 # The same, when the reviewer is re-run by a PR comment (no request event, so an earlier review of this head would end
 # the wait at once): only a review submitted strictly after <time> counts. Take <time> from the forge, never the local
 # clock: the `submitted=` of the review you already handled (line 2 of the one-shot read above), else the trigger
-# comment's `created_at`. A restarted wait keeps the same <time>; `--reviewer` is still wanted. It does not help a
-# fork PR (`head-arrived=unknown` still exits 2)
+# comment's `created_at`. A restarted wait keeps the same <time> (`watch=running review since=<time>` shows it). Pass
+# `--reviewer`: without it any non-author review after <time> ends the wait. It does not help a
+# fork PR (`head-arrived=unknown` still exits 2), so `--since` is for a head pushed to the repo itself
 orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewer <prefix> --watch --until review --since <time>
 
 # Every review with its state, author, the commit the forge names for it and when it was submitted. The commit alone

@@ -201,6 +201,7 @@ def watch_view(record, now, alive):
         return "exited UNKNOWN %s ago" % age(now - epoch(record["last_read"])), None
     if now <= epoch(record["next_due"]):
         mode = record.get("until") or "any"  # a record from before the modes were recorded is a post-readiness watch
-        return "running %s%s" % ("" if mode == "any" else mode + " ", age(now - epoch(record["started"]))), None
+        pin = " since=%s" % record["since"] if record.get("since") else ""  # a review wait pinned by `--since`
+        return "running %s%s" % ("" if mode == "any" else mode + pin + " ", age(now - epoch(record["started"]))), None
     text = "silent %s" % age(now - epoch(record["last_read"]))
     return text, "watch=" + text

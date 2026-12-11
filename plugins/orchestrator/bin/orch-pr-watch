@@ -11,11 +11,9 @@ the lines), 4 when it did not (GH-FAIL or PARSE-FAIL), 2 on usage or a state-hom
 
 `--watch` reads every --interval seconds and ends on a trigger. Which mode to use: `--watch --until green` waits for CI
 on a head (GREEN when every check context settled and passed, CHECK when settled with a red, NO-CHECKS when none ever
-appeared); `--watch --until review` waits for a review of the head (`--since <UTC time>` makes it a review
-submitted strictly after that time: a reviewer re-run by a PR comment leaves no request event, so without it an earlier
-review of the head ends the wait at once; take the time from the forge, e.g. the `submitted=` of the review already
-handled, restart a wait with the same value, and pass `--reviewer`; a bad value or another mode exits 2); plain `--watch` (`--until any`) is the
-post-readiness watcher and never ends on green. One watcher per PR at a time. Its last line is
+appeared); `--watch --until review` waits for a review of the head (`--since <UTC time>` counts only a review
+submitted strictly after it, for a reviewer re-run by a PR comment; `carrying-a-pr` § GitHub commands has the rules; a
+bad value or another mode exits 2); plain `--watch` (`--until any`) is the post-readiness watcher and never ends on green. One watcher per PR at a time. Its last line is
 `PR-WATCH <repo>#<N> <TRIGGER> <detail> at=<time>` and its exit code names the trigger: MERGED 10, CONFLICT 11,
 REVIEW 12, CHECK 13, EJECTED 14, CLOSED 15, HEAD 16, GREEN 17, NO-CHECKS 18, BASE 19, TIMEOUT 20, PARSE-FAIL 30, GH-FAIL 31,
 usage or refusal 2; stopped by a signal 143/130/129. The default deadline is 720 minutes (60 for green).
@@ -69,7 +67,8 @@ def build_parser():
                        help="any: the post-readiness watch (ends on a trigger, never on green); review: wait for a review "
                             "of the head; green: wait for CI on the head (GREEN 17, CHECK 13, NO-CHECKS 18)")
     watch.add_argument("--since", help="--until review: only a review submitted strictly after this UTC time ends the wait "
-                                       "(YYYY-MM-DDTHH:MM:SSZ), for a reviewer re-run by a comment")
+                                       "(YYYY-MM-DDTHH:MM:SSZ), for a reviewer re-run by a comment; with no --reviewer, any "
+                                       "non-author review after it ends the wait)")
     watch.add_argument("--min-checks", type=int, default=None,
                        help="--until green: GREEN needs at least this many deduplicated check contexts")
     return p

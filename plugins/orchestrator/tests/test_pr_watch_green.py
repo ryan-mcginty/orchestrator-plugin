@@ -386,10 +386,12 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(self.view(until="any"), "running 3m")
         self.assertEqual(self.view(until="green"), "running green 3m")
         self.assertEqual(self.view(until="review"), "running review 3m")
+        self.assertEqual(self.view(until="review", since="2026-12-01T00:00:00Z"), "running review since=2026-12-01T00:00:00Z 3m")
+        self.assertEqual(self.view(until="green", since=None), "running green 3m")
 
     def test_only_an_any_watcher_is_post_readiness(self):
         for text, want in (("running 3m", True), ("running green 3m", False), ("running review 3m", False),
-                           ("silent 5m", False), ("unrecorded", False), ("exited GREEN 1m ago", False), ("", False)):
+                           ("running review since=2026-12-01T00:00:00Z 3m", False), ("silent 5m", False), ("unrecorded", False), ("exited GREEN 1m ago", False), ("", False)):
             self.assertEqual(prwatchstate.is_post_readiness(text), want, text)
 
 
