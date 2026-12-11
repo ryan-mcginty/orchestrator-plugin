@@ -474,6 +474,19 @@ variable in `settings.json`'s `env` block is seen by a Bash tool call and by a p
 was the control, present in both). That is how `ORCH_NX_LANE_SLOTS` reaches `orch-nx-lane` from a Bash call and from the
 wait hook. An installed (not in-place) hook was not probed separately.
 
+## Additional directories (probed on 2.1.345)
+
+Isolated config, `claude -p --permission-mode default`, cwd a scratch directory, target file in a sibling directory
+outside it (`settings.json` restored and diffed after).
+
+| Case | Result |
+| --- | --- |
+| Read outside the cwd, no setting | denied (the control) |
+| Same Read, that directory in `permissions.additionalDirectories` | succeeds, no permission denial |
+| Write there with the setting | denied, as is a Write inside the cwd: a headless run has no one to answer the edit prompt, so this shows nothing about the key. The key widens the working scope; it does not turn off the edit prompt |
+
+`orch-settings-merge add-directory` writes this key; setup offers it for the records root.
+
 ## Auto-compact setting location (read from the bundle, not observed)
 
 Read from the Claude Code 2.1.330 bundle and its public settings docs; no session was run to watch compaction. `/config`'s

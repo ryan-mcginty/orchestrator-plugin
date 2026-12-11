@@ -169,6 +169,25 @@ the terminal's Option-as-Meta setting; other `alt+` keys may be taken by built-i
 to load the file; and the key fires in the pane that has focus, so it belongs in the orchestrator's pane. Suggest no
 F-key (key delivery for F-keys is unclassified).
 
+### 4b. Let sessions read the records folder
+
+Claude Code asks before a session reads or writes outside its working directory, and the answer "allow reading from
+this folder" lasts one session. Every seat reads its dispatch from, and writes its report into, the records folder
+(`<records-root>/<domain>`), which sits outside its workspace. So a person whose sessions run with default permissions
+is asked again in every seat after every restart. Listing the records root in `permissions.additionalDirectories` of
+the user `settings.json` ends that: Claude Code then treats the folder as part of every session's working scope.
+Read-only access without asking is probed (`docs/platform-notes.md` § Additional directories); a write there asks as
+a write in the working directory does.
+
+Resolve the root: the `records-root` answer just given, else its line in the policy file, else `$HOME/orch-records`,
+as an absolute path (expand `$HOME`; never write a variable or `~`). Say what the offer does and that it edits their
+global settings, then follow the rules above: `orch-settings-merge plan add-directory <root>`, the diff in the same
+message as the question, `apply` with the fingerprint after a plain yes. It merges into an existing list and never
+replaces it. A plan that prints `no change` means the root is already listed. A no, or silence, is a complete answer
+and writes nothing; someone who runs with permissions bypassed does not need it, and it does no harm there. After the
+apply, read `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude`) back and show them the
+`permissions.additionalDirectories` list. It takes effect in sessions started afterwards.
+
 ### 5. The soft seam threshold
 
 Ask for the soft threshold once, and wait for the answer. **Suggest 200000 and give the trade-off:** the manifest

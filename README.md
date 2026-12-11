@@ -234,7 +234,11 @@ same answers reports "no change". It:
    `orch-boot`, until you answer. "Leave it" needs no write, and the legacy file is read, never written;
 4. asks the policy questions and writes your answers to `$CLAUDE_CONFIG_DIR/orchestrator-policy.md` (default
    `~/.claude/orchestrator-policy.md`);
-5. asks for the soft seam threshold, suggesting 200000 with the trade-off, and gives you the `claude plugin configure`
+5. offers to list your records folder in `permissions.additionalDirectories` of your user `settings.json`. On default
+   permissions, Claude Code asks before each session reads outside its workspace, and the one-session answer is lost on
+   every restart, so each seat would ask again; the listing ends that for reads. It merges into an existing list and
+   needs your yes;
+6. asks for the soft seam threshold, suggesting 200000 with the trade-off, and gives you the `claude plugin configure`
    command to apply it. Setup writes no threshold itself.
 
 **The machine steps write user-level config, wherever you run them:** `settings.json` under `$CLAUDE_CONFIG_DIR`

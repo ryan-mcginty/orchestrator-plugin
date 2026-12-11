@@ -294,6 +294,41 @@ class MergeCase(unittest.TestCase):
         self.run_cli("apply", "set-autocompact", "false")
         self.assertEqual(self.read(legacy), before)
 
+    def test_add_directory_merges_into_the_list(self):
+        self.write(self.user, {"theme": "dark", "permissions": {"allow": ["Bash(ls)"], "additionalDirectories": ["/a"]}})
+        proc = self.run_cli("plan", "add-directory", "/r/records")
+        self.assertIn('+      "/r/records"', proc.stdout)
+        self.assertEqual(len(self.backups(self.user)), 0)
+        self.run_cli("apply", "add-directory", "/r/records")
+        after = json.loads(self.read(self.user))
+        self.assertEqual(after["permissions"]["additionalDirectories"], ["/a", "/r/records"])  # planted: never replaced
+        self.assertEqual(after["permissions"]["allow"], ["Bash(ls)"])
+        self.assertEqual(after["theme"], "dark")
+        self.assertEqual(len(self.backups(self.user)), 1)
+
+    def test_add_directory_creates_missing_keys_and_file(self):
+        self.run_cli("apply", "add-directory", "/r/records")
+        self.assertEqual(json.loads(self.read(self.user)), {"permissions": {"additionalDirectories": ["/r/records"]}})
+
+    def test_add_directory_listed_is_no_change(self):
+        self.write(self.user, {"permissions": {"additionalDirectories": ["/r/records/"]}})
+        proc = self.run_cli("apply", "add-directory", "/r/records")
+        self.assertIn("no change", proc.stdout)
+        self.assertEqual(self.backups(self.user), [])
+
+    def test_add_directory_refusals(self):
+        self.run_cli("plan", "add-directory", "relative/dir", expect=2)
+        self.run_cli("plan", "add-directory", expect=2)
+        self.write(self.user, {"permissions": {"additionalDirectories": "/a"}})
+        self.run_cli("plan", "add-directory", "/r", expect=3)
+        self.write(self.user, {"permissions": []})
+        self.run_cli("plan", "add-directory", "/r", expect=3)
+
+    def test_add_directory_fingerprint_binds_the_path(self):
+        self.write(self.user, {})
+        fp = self.fingerprint_of(self.raw_cli(["plan", "add-directory", "/one"], {}))
+        self.run_cli("apply", "add-directory", "/two", "--fingerprint", fp, fp=None, expect=5)
+
     def test_bad_usage(self):
         self.run_cli("plan", "set-autocompact", "maybe", expect=2)
         self.run_cli("plan", "frobnicate", expect=2)

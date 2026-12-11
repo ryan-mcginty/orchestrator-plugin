@@ -6,6 +6,8 @@
                                   it: a settings file linked or hard-linked to it, or one a managed path links to)
   set-autocompact true|false      set autoCompactEnabled in the user settings.json (~/.claude.json is read, never written:
                                   when it already holds the value and settings.json sets none, `no change` and a `where:` line)
+  add-directory <abs path>        add the folder to permissions.additionalDirectories in the user settings.json, so no
+                                  session asks before reading it; every other entry and key stays (no change when listed)
   write-policy <file>             merge the policy lines in <file> into $CLAUDE_CONFIG_DIR/orchestrator-policy.md
   write-profile <draft>           merge the keyed items in <draft> into the repo's shared profile,
                                   <repo top>/.claude/skills/orchestrator-profile/SKILL.md (a new file gets a skeleton);
@@ -38,7 +40,7 @@ from orchlib import cliargs, config, settingsmerge as sm
 def main(argv):
     parser = cliargs.Parser(prog="orch-settings-merge")
     parser.add_argument("mode", choices=("plan", "apply"))
-    parser.add_argument("op", choices=("retire-hook", "set-autocompact", "write-policy", "write-profile",
+    parser.add_argument("op", choices=("retire-hook", "set-autocompact", "add-directory", "write-policy", "write-profile",
                                          "write-profile-local", "remove-policy"))
     parser.add_argument("value", nargs="?")
     parser.add_argument("--cwd", default=None)
@@ -55,6 +57,8 @@ def main(argv):
         parser.error("retire-hook takes no value")
     if args.op == "set-autocompact" and args.value not in ("true", "false"):
         parser.error("set-autocompact needs true or false")
+    if args.op == "add-directory" and not (args.value and os.path.isabs(args.value)):
+        parser.error("add-directory needs an absolute path")
     if args.op == "write-policy" and not (args.value and os.path.isfile(args.value)):
         parser.error("write-policy needs an existing policy file")
     if args.op in ("write-profile", "write-profile-local", "remove-policy") and not (args.value and os.path.isfile(args.value)):
@@ -73,7 +77,7 @@ def main(argv):
             # A managed file's hooks only ever produce the `managed:` report, never a write, so its scripts stay out.
             editable = [p for p in scanned if sm.managed_alias(p, protected) is None]
             inputs = scanned + sm.handhook.candidate_scripts(editable, base=cwd)
-        elif args.op == "set-autocompact":
+        elif args.op in ("set-autocompact", "add-directory"):
             inputs = [sm.user_settings_path(env)]
         elif args.op == "write-profile":
             inputs = [sm.profile_target(cwd), os.path.realpath(args.value)]
@@ -84,12 +88,14 @@ def main(argv):
             inputs = [sm.policy_path(env), os.path.realpath(args.value)]  # the same file, however it was spelled
         # The operation and its value decide what is written from the same files, so they are part of what was approved:
         # a plan for `set-autocompact false` must not license `set-autocompact true`.
-        what = [args.op] + ([args.value] if args.op == "set-autocompact" else [])
+        what = [args.op] + ([args.value] if args.op in ("set-autocompact", "add-directory") else [])
         before = sm.fingerprint(inputs, what)
         if args.op == "retire-hook":
             edits, managed_found, leftovers = sm.plan_retire_hook(env, cwd, managed)
         elif args.op == "set-autocompact":
             edits = sm.plan_autocompact(env, args.value == "true")
+        elif args.op == "add-directory":
+            edits = sm.plan_add_directory(env, args.value)
         elif args.op == "write-policy":
             edits, kind = sm.plan_policy(env, args.value), "text"
         elif args.op == "write-profile":
