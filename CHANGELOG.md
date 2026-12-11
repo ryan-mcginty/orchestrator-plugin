@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.4.0 (2026-12-11)
+
+### Features
+
+- add --since to orch-pr-watch --until review ([22b4717](https://github.com/ryan-mcginty/orchestrator-plugin/commit/22b47170528e70a28895f63ca969c29124288bb0))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.3.0...v3.4.0
+
 ## 3.3.0 (2026-12-11)
 
 ### Features
