@@ -60,7 +60,8 @@ that lost the rules) is `degraded_box`, which the hand-over path accepts only wi
 needs --continuation. Whether the screen is idle is then proven by reading it twice.
 
 `running` is checked first: `esc to interrupt` in the footer (the lines after the last rule line, or the last 3
-lines when there is no rule), or a spinner line (`<glyph> <word>… (<time>`) among the last 15 lines.
+lines when there is no rule), or a spinner line (`<glyph> <word>… (<time>`) among the last 15 lines. `is_running_wide` adds any spinner-shaped line
+above the input box in those 15 lines (`above_box`): the footer's status rows are not read as a spinner.
 """
 import os
 import re
@@ -118,7 +119,7 @@ MAX_STAMP_AGE = 12 * 3600
 HANDOVER_MAX_AGE = 60 * 60
 SPINNER = re.compile(r"^\s*[^\w\s] \S+… \(\d+[hms]\b")
 # The hand-over path judges liveness from the screen alone, so it uses a wider test: any spinner-shaped line (a glyph,
-# a label of several words, an ellipsis), with or without a timer, in the last 15 lines.
+# a label of several words, an ellipsis), with or without a timer, above the input box in the last 15 lines.
 SPINNER_WIDE = re.compile(r"^\s*[^\w\s] .{1,80}…")
 # Lines the harness itself prints into an idle session, not the agent's output. Two patterns, matched by the fixed
 # prefix and fixed closing words only, never by glyph (any other line is still the agent's); `is_running_wide` reads
@@ -195,9 +196,26 @@ def is_running(lines):
     return any(SPINNER.match(line) for line in lines[-15:])
 
 
+def above_box(lines):
+    """The lines a turn's spinner can be drawn on: the last 15 lines, cut at the input box's top rule. The status
+    line's rows (a PR row with a title cut by `…`) sit under the box and are not a turn's. With a rule line the cut is
+    the box's top rule (two lines above the last rule when a `❯` row sits between them), else the last rule. A screen
+    with no rule that ends in a bare `❯` row (`rules_missing`) is cut at that row. With neither, nothing says where
+    the box is, so the whole tail counts. A footer row that looks like a spinner is judged by `footer_reason` alone."""
+    rule = last_rule(lines)
+    if rule is not None:
+        end = rule - 2 if rule >= 2 and is_rule(lines[rule - 2]) and lines[rule - 1].startswith("❯") else rule
+    elif rules_missing(lines):
+        end = max(i for i, line in enumerate(lines) if line.startswith("❯"))
+    else:
+        end = len(lines)
+    return lines[max(0, len(lines) - 15):max(0, end)]
+
+
 def is_running_wide(lines):
-    """`is_running`, plus any spinner-shaped line in the last 15 lines (the hand-over path's liveness test)."""
-    return is_running(lines) or any(SPINNER_WIDE.match(line) and not is_harness_line(line) for line in lines[-15:])
+    """`is_running`, plus any spinner-shaped line above the input box within the last 15 lines (the hand-over path's
+    liveness test; `above_box` says why the footer is left out)."""
+    return is_running(lines) or any(SPINNER_WIDE.match(line) and not is_harness_line(line) for line in above_box(lines))
 
 
 def hint_in_footer(lines):
