@@ -281,6 +281,34 @@ LEFTOVER_NOTE = ("leftover-note: this tool moves and deletes nothing; the files 
                  "settings or a shell script, still runs them")
 
 
+def plan_add_directory(env, directory):
+    """Add `directory` to permissions.additionalDirectories in the user settings.json, keeping every other entry and
+    key. A path already listed (trailing slash aside) is a no-change plan."""
+    path = user_settings_path(env)
+    old = read_text(path)
+    data = parse_settings(path, old)
+    perms = data.get("permissions", {})
+    if not isinstance(perms, dict):
+        raise Refused("%s: permissions is not an object; not touching it" % path)
+    listed = perms.get("additionalDirectories", [])
+    if not isinstance(listed, list):
+        raise Refused("%s: permissions.additionalDirectories is not a list; not touching it" % path)
+    directory = os.path.normpath(directory)
+    home = env.get("HOME") or os.path.expanduser("~")
+
+    def same(entry):
+        if not isinstance(entry, str):
+            return False
+        if entry == "~" or entry.startswith("~/"):
+            entry = home + entry[1:]
+        return os.path.normpath(entry) == directory
+
+    if any(same(d) for d in listed):
+        return [(path, old, old)]
+    data["permissions"] = dict(perms, additionalDirectories=listed + [directory])
+    return [(path, old, render(data, old))]
+
+
 def plan_autocompact(env, value):
     path = user_settings_path(env)
     old = read_text(path)

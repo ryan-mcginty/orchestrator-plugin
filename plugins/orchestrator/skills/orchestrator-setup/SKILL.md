@@ -169,6 +169,27 @@ the terminal's Option-as-Meta setting; other `alt+` keys may be taken by built-i
 to load the file; and the key fires in the pane that has focus, so it belongs in the orchestrator's pane. Suggest no
 F-key (key delivery for F-keys is unclassified).
 
+### 4b. Let sessions read the records folder
+
+Claude Code asks before a session reads outside its working directory, and the answer "allow reading from this
+folder" lasts one session. Every seat reads its dispatch from the records folder (`<records-root>/<domain>`), which
+sits outside its workspace, so a person whose sessions run with default permissions is asked again in every seat after
+every restart. Listing the records root in `permissions.additionalDirectories` of the user `settings.json` ends the
+read prompt: a headless run on default permissions read a listed folder without asking and was denied an unlisted one
+(`docs/platform-notes.md` § Additional directories). A write there asks as a write in the working directory does, and
+an interactive session was not probed separately. Say this, so the person knows what they are agreeing to; the key
+widens every future session's working scope to that folder.
+
+Resolve the root: the `records-root` answer just given, else its line in the policy file, else `$HOME/orch-records`,
+as an absolute path (expand `$HOME`; never write a variable or `~`; symlinks are not resolved, and whether a listed
+symlink covers its target was not probed). Say that this edits their global settings, then follow the rules above:
+`orch-settings-merge plan add-directory <root>`, the diff in the same message as the question, `apply` with the
+fingerprint after a plain yes. It merges into an existing list and never replaces it. A plan that prints `no change`
+means the root is already listed. A no, or silence, is a complete answer and writes nothing. Setup cannot tell which
+permission mode a person runs in, so it always asks; with permissions bypassed there is no prompt to end. After the
+apply, read `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude`) back and show them the
+`permissions.additionalDirectories` list. It takes effect in sessions started afterwards.
+
 ### 5. The soft seam threshold
 
 Ask for the soft threshold once, and wait for the answer. **Suggest 200000 and give the trade-off:** the manifest
