@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.3.0 (2026-12-11)
+
+### Features
+
+- show a seat waiting on the partner in the orchestrator's footer ([bf27159](https://github.com/ryan-mcginty/orchestrator-plugin/commit/bf27159c2ca8bcd7bffa83590b765b1156a179fa))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.2.0...v3.3.0
+
 ## 3.2.0 (2026-12-11)
 
 ### Features
