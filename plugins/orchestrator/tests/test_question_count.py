@@ -148,14 +148,22 @@ class TableTests(CountCase):
         self.assertEqual(self.seg("seat-session"), "")  # a seat's own pane is in no address
         self.assertEqual(self.seg("s2"), ROW + SEP + "seats waiting on you: 1")  # control
 
-    @unittest.skipIf(os.geteuid() == 0, "chmod 000 does not stop root")
     def test_unlistable_waiting_is_a_question_mark_and_leaves_the_rest(self):
         d = self.domain("a", 1, session="s1")
         self.waiting(d, "seat-a")
-        os.chmod(os.path.join(d, "waiting"), 0)
-        self.addCleanup(os.chmod, os.path.join(d, "waiting"), 0o700)
-        self.assertEqual(self.seg("s1"), ROW + SEP + "questions: 1 here (/orch-questions)" + SEP + "1 across 1"
+        blocked, real = os.path.join(d, "waiting"), os.listdir
+
+        def listdir(path="."):  # a refused listing, faked: chmod 000 does not stop root, who runs the Linux CI
+            if os.fspath(path) == blocked:
+                raise PermissionError(13, "Permission denied", path)
+            return real(path)
+
+        with mock.patch("os.listdir", listdir):
+            got = self.seg("s1")
+        self.assertEqual(got, ROW + SEP + "questions: 1 here (/orch-questions)" + SEP + "1 across 1"
                          + SEP + "seats waiting on you: ?")
+        self.assertEqual(self.seg("s1"), ROW + SEP + "questions: 1 here (/orch-questions)" + SEP + "1 across 1"
+                         + SEP + "seats waiting on you: 1")  # control: listable again, it counts
 
     @unittest.skipIf(os.geteuid() == 0, "chmod 000 does not stop root")
     def test_unlistable_open_is_unreadable_not_zero(self):
