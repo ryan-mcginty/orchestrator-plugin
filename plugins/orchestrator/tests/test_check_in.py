@@ -1765,18 +1765,31 @@ class MarkingTests(World):
         self.state("S-live", terminal=None, cwd=info["worktree"], scratchpad=None)
         self.state("S-other", terminal=None, cwd=info["worktree"], scratchpad=None, event=second_event, at=500)
 
-    def test_ambiguous_worktree_row_marks_nothing_and_prints_the_terminal_hint(self):
+    def test_one_ended_and_one_live_session_marks_the_live_one(self):
         self.two_worktree_states("end")
+        lines, _ = self.run_check()
+        self.assertTrue(self.marked("S-live"))
+        self.assertFalse(self.marked("S-other"))  # the ended one after a clear is not marked
+        self.assertNotIn("ambiguous", self.line(lines, "a"))
+        self.assertNotIn("marker=no", self.line(lines, "a"))
+
+    def test_two_live_sessions_mark_nothing_and_a_plain_worktree_gets_no_terminal_hint(self):
+        self.two_worktree_states("stop")
         lines, _ = self.run_check()
         self.assertFalse(self.marked("S-live") or self.marked("S-other"))
         self.assertIn("ambiguous(2)", self.line(lines, "a"))
-        self.assertIn("terminal=<id>", "\n".join(lines))
-
-    def test_ambiguous_row_prints_marker_no(self):
-        self.two_worktree_states("stop")
-        lines, _ = self.run_check()
         self.assertIn("marker=no", self.line(lines, "a"))
-        self.assertFalse(self.marked("S-live") or self.marked("S-other"))
+        text = "\n".join(lines)
+        self.assertNotIn("terminal=<id>", text)
+        self.assertIn("orch-mark", text)
+
+    def test_two_live_sessions_with_terminals_get_the_terminal_hint(self):
+        info = self.seat("a", terminal="")
+        self.state("S-1", terminal="TT1", cwd=info["worktree"], scratchpad=None)
+        self.state("S-2", terminal="TT2", cwd=info["worktree"], scratchpad=None)
+        lines, _ = self.run_check()
+        self.assertFalse(self.marked("S-1") or self.marked("S-2"))
+        self.assertIn("terminal=<id> (one of: TT1, TT2)", "\n".join(lines))
 
     def test_a_folder_of_worktrees_row_has_no_candidates_and_marks_nothing(self):
         """A row naming a folder with no `.git` that holds two checkouts claims no state file."""
