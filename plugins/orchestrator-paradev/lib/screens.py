@@ -23,7 +23,11 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
      no count, is not counted on the hand-over path once the done-line check holds, and keeps the footer busy on
      the strict path and the degraded box (the hint alone is backed by one report, not a capture)>
 
-Between the path and the rule, in that order only, nothing else is accepted. A notice line is any ` · `-joined
+Between the path and the rule, in that order only, nothing else is accepted. An idle-compaction block may come first
+after the done line and its recap, whole or not at all (`skip_idle_compaction`): one or more `⎿ Referenced file ...` bullets (a normal or
+a non-breaking space after `⎿`; a long path's wrapped lines), at most one `⎿ Skills restored ...` bullet after them, blank
+lines, then the `∷ Compacted while idle ...` line (backed by a peer's report, not a capture; a bullet other than these two, a block under a narrow pane whose closing
+line wraps, and any other order against the survey or the notice are known gaps that read `other`). A notice line is any ` · `-joined
 sequence of these whole segments, each at most once, in any order, with leading whitespace: `new task? /clear to save
 <n>k tokens`; `Plugins updated: <n> plugin(s) · Run /reload-plugins to apply`; and `[✔ ]Update installed · [/]restart
 to <word>` (the harness's wording varies by version: `/restart to apply`, `Restart to update`). What a capture or report
@@ -222,7 +226,9 @@ def above_box(lines):
 def is_running_wide(lines):
     """`is_running`, plus any spinner-shaped line above the input box within the last 15 lines (the hand-over path's
     liveness test; `above_box` says why the footer is left out)."""
-    return is_running(lines) or any(SPINNER_WIDE.match(line) and not is_harness_line(line) for line in above_box(lines))
+    return is_running(lines) or any(
+        SPINNER_WIDE.match(line) and not is_harness_line(line) and not COMPACT_BULLET.match(line)
+        for line in above_box(lines))
 
 
 def hint_in_footer(lines):
@@ -312,12 +318,59 @@ def skip_harness(lines, i, end):
     return i
 
 
+# The block Claude Code draws when it compacts an idle session: `⎿ Referenced file <path>` lines (a long path wraps
+# onto indented lines), an optional `⎿ Skills restored (...)` line, blank lines, then the `∷ Compacted while idle ...`
+# line. Matched by the fixed prefixes only, never the wording after them. The bullet is `⎿` then two characters, each a
+# normal or a non-breaking space (the harness draws the latter). The strings come from a peer's report of an idle
+# seat's screen, not a capture held here.
+COMPACT_BULLET = re.compile(r"^ {2}⎿[ \u00a0]{2}(?P<what>Referenced file\b|Skills restored\b)")
+COMPACT_NOTICE = re.compile(r"^\s*∷ Compacted while idle\b")
+# Where a bullet's text starts (`  ⎿`, then the two-character separator) and where its wrap lines do.
+COMPACT_TEXT_COLUMN = 5
+COMPACT_WRAP_MAX = 6
+COMPACT_SKILLS_WRAP_MAX = 30  # a skills list is long
+
+
+def skip_idle_compaction(lines, i, end):
+    """The index after a whole idle-compaction block at `i` (one or more `Referenced file` bullets with their wrapped
+    lines, at most one `Skills restored` bullet last, blank lines, the `Compacted while idle` line, then the blank lines
+    around it), else `i` unchanged: a bullet block not closed by that line, or a bullet alone, is not skipped, so the
+    caller refuses it."""
+    j, files, skills = i, 0, 0
+    while j < end:
+        found = COMPACT_BULLET.match(lines[j])
+        if found is None or skills:
+            break
+        if found.group("what").startswith("Skills"):
+            skills += 1
+            cap = COMPACT_SKILLS_WRAP_MAX
+        else:
+            files += 1
+            cap = COMPACT_WRAP_MAX
+        j += 1
+        wrapped = 0
+        while (j < end and not is_blank(lines[j]) and len(lines[j]) - len(lines[j].lstrip()) == COMPACT_TEXT_COLUMN
+               and lines[j].lstrip()[0] not in STRUCTURE_GLYPHS + "∷›" and wrapped < cap
+               and not NOTICE_LINE.match(lines[j])):
+            j += 1
+            wrapped += 1
+    if not files:
+        return i
+    while j < end and is_blank(lines[j]):
+        j += 1
+    if j >= end or not COMPACT_NOTICE.match(lines[j]):
+        return i
+    return skip_harness(lines, j + 1, end)
+
+
 def skip_survey_and_notice(lines, i, end):
-    """The index after the optional feedback-survey pair and the optional notice line and usage-credits line (each at
-    most once, in either order) that may follow the done line (and a recap block), with the blank lines around them, and
-    any number of `HARNESS_IDLE_NOTICE` lines between them; `classify` and `done_line_reason` share it, so the strict and
+    """The index after an optional idle-compaction block (`skip_idle_compaction`), the optional feedback-survey pair
+    and the optional notice line and usage-credits line (each at most once, in either order) that may follow the done
+    line (and a recap block), with the blank lines around them, and any number of `HARNESS_IDLE_NOTICE` lines between
+    them; `classify` and `done_line_reason` share it, so the strict and
     the degraded path accept the same tail."""
     i = skip_harness(lines, i, end)
+    i = skip_idle_compaction(lines, i, end)
     if i + 1 < end and SURVEY_QUESTION.match(lines[i]) and SURVEY_OPTIONS.match(lines[i + 1]):
         i = skip_harness(lines, i + 2, end)
     pending = [NOTICE_LINE.match, USAGE_CREDITS_LINE.match]  # each at most once, in either order
@@ -338,7 +391,7 @@ def done_line_reason(lines, paths, end, recap=False):
     `recap` (`orch-seat-reseat`: a seat idle for minutes may show one); without it a screen with one reads `other`.
     Anything else there, such as a later turn, is a reason. The done time is not judged against the hand-over window
     (the hand-over path never does)."""
-    p = path_line(lines[:end], paths)
+    p = turn_path_line(lines, paths, end)
     if p is None or lines[p].lstrip().startswith("❯"):
         return "no continuation path line above the input box"
     i = p + 1
@@ -352,7 +405,8 @@ def done_line_reason(lines, paths, end, recap=False):
 
 def after_done(lines, d, end, recap=False):
     """None when the lines between the done line `lines[d]` and `end` are only blank lines, a recap block (with
-    `recap`), one feedback-survey pair, one notice line and one usage-credits line, in that order: the lines Claude Code
+    `recap`), one idle-compaction block, one feedback-survey pair, one notice line and one usage-credits line, in that
+    order: the lines Claude Code
     draws on its own after a turn ends. Else why not."""
     i = d + 1
     while i < end and is_blank(lines[i]):
@@ -445,6 +499,24 @@ def path_line(lines, paths):
     return found
 
 
+def turn_path_line(lines, paths, end):
+    """`path_line` over the lines above `end`, except that a path line which is the last turn's last line holding it
+    and sits below that turn's `✻ ... · done <time>` line, after a `COMPACT_BULLET` line, is read as the compaction
+    block's listing of the continuation as a referenced file, not the turn's mention: then the search stops above the
+    done line. Any other path below the done line (a recap quoting it) stays the anchor, and so does a path above a
+    later done line (a turn that finished after an earlier compaction)."""
+    p = path_line(lines[:end], paths)
+    if p is None:
+        return None
+    for d in range(end - 1, -1, -1):
+        found = FINISHED_LINE.match(lines[d])
+        if found and found.group("time") is not None:
+            if d < p and any(COMPACT_BULLET.match(l) for l in lines[d + 1:p + 1]):
+                return path_line(lines[:d], paths)
+            break
+    return p
+
+
 def seconds_of(duration):
     unit = {"h": 3600, "m": 60, "s": 1}
     return sum(int(n) * unit[u] for n, u in DURATION_PART.findall(duration))
@@ -503,7 +575,7 @@ def recap_block_end(lines, i, end, width):
     while j < end:
         line = lines[j]
         if (is_blank(line) or NOTICE_LINE.match(line) or USAGE_CREDITS_LINE.match(line)
-                or SURVEY_QUESTION.match(line)):
+                or SURVEY_QUESTION.match(line) or COMPACT_BULLET.match(line)):
             break
         stripped = line.lstrip()
         indent = len(line) - len(stripped)
@@ -533,7 +605,7 @@ def classify(text, continuation, since, no_since="no hand-over time on the addre
     real = os.path.realpath(continuation)
     if real != continuation:
         paths.append(real)
-    p = path_line(lines, paths)
+    p = turn_path_line(lines, paths, len(lines))
     if p is None or lines[p].lstrip().startswith("❯"):
         return "other", None, "no continuation path line"
     end = p + 1

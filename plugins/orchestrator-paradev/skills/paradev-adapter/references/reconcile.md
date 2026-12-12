@@ -63,7 +63,7 @@ Where its class and step 3's list differ, its class decides: it reads a session 
    only for a terminal that was the address's `prev_terminal`); a row without it identifies nothing.
 3. **Close it with `orch-close`, with no question,** only when it is positively identified AND its screen (`terminals
    read`) shows one of: an exited session, a bare shell, that predecessor's finished turn ending with the
-   continuation path you were started from (a feedback survey after the turn's `✻` line is accepted), **or, when
+   continuation path you were started from (a feedback survey, or an idle-compaction block, after the turn's `✻` line is accepted), **or, when
    the address's `prev_terminal` names it, the address is `online` for your own session id with a `handover_since` under an hour old and the
    screen is idle at the input box** (not running, a short footer, no dialog or selection, unchanged across two
    reads: the hand-over path, whatever else the screen shows above the box). Say each close in one line. Anything
