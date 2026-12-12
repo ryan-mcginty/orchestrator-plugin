@@ -14,7 +14,8 @@ git run in the working folders.
 
 The gh reads reach the network, and gh sends a call to whatever host an argument names: `-R <host>/<owner>/<repo>`
 (also as `--repo=`, `-R<value>` or inside a cluster such as `-cR`), a URL, `git@<host>:<owner>/<repo>`, or
-`repo view <host>/<owner>/<repo>`. Each of those forms carries two or more `/` or a `git@`, so the `general` group
+`repo view <host>/<owner>/<repo>`. Each of those forms carries two or more `/`, or an `@` then a `:` then a `/`
+(matched by characters, since quoting can split the word `git@` in the text), so the `general` group
 also writes `permissions.ask` entries for those shapes, and for a `$` (a value built from a variable, which the
 rule text cannot see): ask outranks allow, so such a call still asks while `--repo <owner>/<repo>` does not
 (docs/platform-notes.md § gh reads and other hosts).
@@ -41,7 +42,7 @@ PLUGIN_SAFE = (
 PLUGIN_RISKY = ("close", "reseat", "seat-reseat", "lane run", "nx-lane run", "settings-merge apply",
                 "inbox token", "inbox address set", "questions withdraw", "questions mode", "notify send",
                 "resume-pointer", "migrate keep", "migrate unkeep")
-# `migrate keep` and `unkeep` write a record that ends or brings back a session-start notice. `resume-pointer set` tells the next session started by a /clear in that project, or below it, to read a file and
+# `migrate keep` and `unkeep` write a record that ends or brings back a session-start notice. `resume-pointer set` tells the next session started by a /clear in that project, or below it when it is a repo's root, to read a file and
 # continue from it: an instruction to another session, so it asks.
 
 GH_READS = ("pr view", "pr list", "pr checks", "pr diff", "pr status", "run view", "run list", "issue view",

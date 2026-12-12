@@ -47,7 +47,7 @@ def find(data_dir, cwd, home=None):
     while True:
         root = os.path.exists(os.path.join(here, ".git"))
         path = pointer_path(data_dir, here)
-        if (first or root) and not config.too_broad(here, [home]) and os.path.exists(path):
+        if os.path.exists(path) and (first or root) and not config.too_broad(here, [home]):
             return path
         parent = os.path.dirname(here)
         if parent == here or root:

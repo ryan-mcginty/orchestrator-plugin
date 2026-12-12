@@ -8,7 +8,8 @@ project root as --cwd, not the shell's current directory. The data dir is --data
 skill passes "${CLAUDE_PLUGIN_DATA}"), else the one implied by a cached install layout. `set` refuses a --cwd of `/`,
 $HOME or a folder above $HOME, however spelled (`config.too_broad`): the pointer would reach a /clear in every project
 below it, and the SessionStart hook never reads one there. `clear` accepts them, so such a pointer can still be removed.
-The hook reads the pointer of the session's own folder, else of the repo root above it, and no other.
+The hook reads the pointer of the session's own folder, else of the repo root above it, and no other, so a
+--cwd that holds no .git prints a `note:` line saying only a session started in that folder reads it.
 
 Exit 0 done; 2 bad input (one line on stderr).
 """
@@ -62,6 +63,10 @@ def main(argv):
     marked = activation.is_marked(data_dir, os.environ.get("CLAUDE_CODE_SESSION_ID"))
     pointer.write(data_dir, args.cwd, args.path, marked=marked)
     print("pointer set for %s -> %s" % (os.path.realpath(args.cwd), args.path))
+    if not os.path.exists(os.path.join(args.cwd, ".git")):
+        # Above a session's folder the hook reads only a repo root's pointer (`pointer.find`).
+        print("note: %s holds no .git, so only a session started in that folder itself reads this pointer"
+              % os.path.realpath(args.cwd))
     return 0
 
 

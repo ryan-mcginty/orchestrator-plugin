@@ -81,8 +81,10 @@ class PointerTests(PointerCase):
     def test_session_in_a_subdirectory_finds_the_project_pointer(self):
         sub = os.path.join(self.proj, "packages", "app")
         os.makedirs(sub)
+        self.assertIn("note: %s holds no .git" % self.proj, self.set_pointer().stdout)  # not a repo root: said so
+        self.assertIsNone(pointer.find(self.data, sub, None))
         os.makedirs(os.path.join(self.proj, ".git"))  # the project root is a repo's root
-        self.set_pointer()
+        self.assertNotIn("note:", self.set_pointer().stdout)
         self.assertEqual(self.session_start(cwd=self.other), "")  # control: an unrelated tree finds nothing
         self.assertIn(self.cont, self.context(self.session_start(cwd=sub)))
         self.assertEqual(self.pointer_files(), [])

@@ -27,7 +27,8 @@ path, the project directory and a creation time. `set` refuses a project directo
 `$HOME` (as given, resolved, by device and inode, or on macOS under `/System/Volumes/Data`), and the hook never reads a
 pointer keyed on one, since it would reach a `/clear` in every project below it. From a session's folder the hook reads
 that folder's own pointer, else the pointer of the repo root above it (the first folder up holding `.git`), and no other:
-a pointer set on a folder above a nested repo or a submodule is not found from inside it. `orch-resume-pointer` is not among the commands `orc-settings` pre-allows, nor are `orch-migrate keep`
+a pointer set on a folder above a nested repo or a submodule is not found from inside it. `set` on a folder that holds no
+`.git` prints a `note:` line saying so. `orch-resume-pointer` is not among the commands `orc-settings` pre-allows, nor are `orch-migrate keep`
 and `unkeep` (`orch-migrate list` is). Continuation files are written where the session is told to put them,
 by default outside the worktree under the plugin data directory, and are never committed.
 

@@ -53,7 +53,8 @@ are not resolved, and whether a listed symlink covers its target was not probed)
 either and any folder inside the config folder (exit 2), whichever way the path is spelled (as given, resolved, in
 another letter case, or under `/System/Volumes/Data` on macOS): such a listing would let every session read all of it,
 or the session transcripts and credentials in the config folder; report the refusal and ask for the records
-folder itself. It merges into an existing list and never replaces it. A plan that
+folder itself. It knows no other sensitive folder (`~/.ssh`, a cloud tool's credentials folder), so before the yes,
+say the path aloud and confirm it is the records folder and nothing else. It merges into an existing list and never replaces it. A plan that
 prints `no change` means the root is already listed.
 
 ### 2. The plugin's commands
