@@ -29,7 +29,7 @@ run with nothing new prints `no change` for each group.
 A session-start notice says when to run it again: while a group the person accepted (one of its rules is in the file)
 lacks rules the installed plugin lists, or holds one it dropped, every `startup` and `/clear` says so in one line and names this command, until the person runs it or answers no.
 A no to that group here stops the notice for it (step 4), in this config folder only; it stays quiet when a later
-release only adds rules, and comes back if a later release drops a rule the person still has. Seat sessions are not told.
+release only adds rules, and comes back if a later release drops a rule the person still has. Seat sessions are not told at their start.
 
 ## The rules for every write
 

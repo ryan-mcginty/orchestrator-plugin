@@ -673,6 +673,14 @@ class AllowRulesNoticeTests(DispatcherCase):
         self.start(cwd=self.tmp, sid="22222222-2222-3333-4444-555555555555")  # control: no row claims it
         self.assertEqual(len(self.messages()), 1)
 
+    def test_a_slow_start_leaves_the_rerun_line_out_instead_of_scanning(self):
+        ticks = iter(range(0, 10000, 100))
+        self.start(clock=lambda: next(ticks))
+        self.assertEqual(self.messages(), [])
+        self.out = []
+        self.start()  # control: the same session at normal speed is told
+        self.assertEqual(len(self.messages()), 1)
+
     def test_a_cleared_seat_whose_pointer_was_set_by_a_marked_session_is_not_told(self):
         target = os.path.join(self.tmp, "CONT.md")
         open(target, "w").close()
