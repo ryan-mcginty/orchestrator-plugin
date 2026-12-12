@@ -16,7 +16,7 @@ as `CLAUDE.md` § Before you edit.
 | `tooling` | `tools/**`, `.github/**`, `ruff.toml`, `.gitignore`, `plugins/*/.claude-plugin/**`, `.claude-plugin/**` | § Tooling lens |
 | `doc` | `*.md` and `LICENSE` at the root, `docs/**` | § Doc lens |
 | every path, and the PR title and body | `**` | § Private-material lens |
-| every path | `**` | § Security lens, which says what it reads in each |
+| every path | `**` | § Security lens: what it reads depends on what a change does, not on its class |
 
 Every `tools/test_*.sh` is `test` and `tooling`; a skill's `references/*.md` is `skill`, not `doc`.
 
@@ -106,7 +106,9 @@ reach in words (which folders, sessions or hosts); the reply then quotes that li
 A finding the owner has accepted is recorded as a comment at the line it anchors to, naming this lens's rule and the
 reason; it is not reported again unless a diff widens it. A diff that adds or changes such a comment is itself an
 Important finding naming the comment, so an acceptance reaches `main` only through a merge the owner makes with that
-finding in front of them. No § Register row covers this lens's findings unless the row names this lens.
+finding in front of them. § Release review lists such a comment merged in its range and does not report it again: the
+owner merged it. A file that cannot hold a comment (JSON) records it beside the code that reads that file. No
+§ Register row covers this lens's findings unless the row names this lens.
 
 - **Writes and runs.** A pre-allowed form that writes a path its input names in full; writes a file that unprompted
   code later puts into a session, or that a skill tells a session to follow; writes remote state (a comment, a push, a
@@ -209,9 +211,9 @@ a false positive. Remove `<tmp>` and `<tmp>-gh` after.
 
 A release ships every pull request since the last tag, and some of them met § Security lens late or not at all: two
 pull requests open at once are each reviewed against a base without the other; a per-PR review can be skipped or can
-miss; and changes merged before the lens existed never met it. So when a `release` deployment waits for approval, a
-session runs this review over the release range and gives the owner the findings file, and the owner approves with it
-in hand. `<sha>` is the waiting run's head commit (`gh run view <id> --json headSha`).
+miss; and changes in the range merged before the lens existed never met it. So when a `release` deployment waits
+for approval, a session runs this review over the release range and gives the owner the findings file, and the owner
+approves with it in hand. `<sha>` is the waiting run's head commit (`gh run view <id> --json headSha`).
 
 ```sh
 git clone --quiet https://github.com/ryan-mcginty/orchestrator-plugin.git <tmp>     # <tmp> outside every checkout
@@ -222,14 +224,15 @@ git remote set-url --push origin no-push://
 mkdir <tmp>-gh                                                                  # an empty gh config
 test -n "$last" && env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u SSH_AUTH_SOCK GH_CONFIG_DIR=<tmp>-gh \
     GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-  claude -p "Apply REVIEW.md § Security lens, and no other lens, to git diff $last..<sha>. Your reply's first line is exactly: Release review of $last..<sha>. Then reply as REVIEW.md § Findings says, with $last..<sha> as the range." \
-    --model sonnet --no-session-persistence --output-format stream-json --verbose --setting-sources project \
+  claude -p "Apply REVIEW.md § Security lens, and no other lens, to git diff $last..<sha>. Your reply's first line is exactly: Release review of $last..<sha>. Then reply as REVIEW.md § Findings says, with that line in place of its first line and $last..<sha> as the range." \
+    --model sonnet --no-session-persistence --output-format stream-json --verbose --setting-sources "" \
     --strict-mcp-config --tools 'Bash,Read,Grep,Glob' --disallowedTools 'Bash(gh:*)' Write Edit \
     < /dev/null > <findings file>.jsonl 2> <findings file>.err
 ```
 
-An empty `$last` (no `v<x.y.z>` tag) runs nothing: there is no range. Nothing from the clone runs before the
-environment is cleared; the tag is read with `git` alone.
+The session runs inside the tip, so it loads no settings at all (`--setting-sources ""`): a settings file the range
+added would otherwise run its hooks and allow rules in the review. An empty `$last` (no `v<x.y.z>` tag) runs nothing:
+there is no range. Nothing from the clone runs before the environment is cleared; the tag is read with `git` alone.
 Extract the reply as § Running the review does. Its first line is `Release review of <last>..<sha>` in place of the
 `Followed REVIEW.md` line: check it with both ids as passed. Run § Running the review's coverage check with
 `git diff --name-only $last <sha>` in place of the PR's paths. The working tree is `<sha>`, so files are read in place.

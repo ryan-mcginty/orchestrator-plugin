@@ -79,7 +79,7 @@ Read these before editing a path of the class. A path takes every class it match
 | `tooling` | § Leak check, § Code standards, § Workflow; `REVIEW.md` § Tooling lens |
 | `doc` | § Specs, plans and local files; `REVIEW.md` § Doc lens |
 
-Every class also reads `REVIEW.md` § Security lens: it says which of its rules a change of that class meets.
+Every class also reads `REVIEW.md` § Security lens: what it reads depends on what a change does, not on its class.
 
 ## Testing
 
