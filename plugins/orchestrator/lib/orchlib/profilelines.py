@@ -25,7 +25,7 @@ POLICY_KEYS = frozenset(POLICY_KEY_ORDER)
 PERSONAL_ONLY_KEYS = POLICY_KEYS - {"attribution"}
 # Policy keys the footer and `orch-questions` read from the global policy only, so a personal-file line for one is
 # never applied: (key, what to do instead).
-FOOTER_READ_KEYS = (("ask-mode", "switch per effort with /orch-ask"), ("records-root", "set it in the policy"))
+FOOTER_READ_KEYS = (("ask-mode", "switch per effort with /orch-ask-mode"), ("records-root", "set it in the policy"))
 
 FOOTER_ONLY = frozenset(key for key, _ in FOOTER_READ_KEYS)
 

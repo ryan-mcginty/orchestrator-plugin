@@ -188,7 +188,7 @@ stays unanswered.
 
 **Which path.** Run `orch-questions how --dir <records> --live-seats <n> [--blocking]`, `<n>` being every `seat` row
 of the roster file not retired. It prints three lines: the way to ask, a `footer:` line, and a `mode:` line. The
-`mode:` line is your partner's switch (`auto`, `footer` or `form`, from `/orch-ask`, else the policy, else `auto`) and
+`mode:` line is your partner's switch (`auto`, `footer` or `form`, from `/orch-ask-mode`, else the policy, else `auto`) and
 the answer already follows it, so you never choose a way to ask yourself. Then do what its `->` lines say: the step
 for that way, and what each note on the `footer:` or `mode:` line asks you to tell your partner.
 
@@ -213,7 +213,7 @@ for that way, and what each note on the `footer:` or `mode:` line asks you to te
 - **Before you are `online`, or with no records folder,** nothing can go on disk: the form with its prose mirror is the
   only way, and the hooks file nothing. `add` the question after boot if it is still open.
 - **Never set the mode yourself.** It is your partner's switch. When they ask for a mode in prose, tell them to type
-  `/orch-ask <mode>`, or run `orch-questions mode --dir <records> --token <yours> --set <mode>` only on their explicit
+  `/orch-ask-mode <mode>`, or run `orch-questions mode --dir <records> --token <yours> --set <mode>` only on their explicit
   word naming the mode.
 - **`/orch-questions` puts up questions that are already on disk** (your partner asked for it). Every question another
   skill's step has *you* put to your partner, a brainstorm's clarifying questions included, goes the way `how` says: a
@@ -896,7 +896,7 @@ permanent document becomes a false rule.
 | Doing the work and reporting it as coordination (a turn containing an edit-test-rerun loop) | It spends your context on seat work |
 | Asking your partner for something that is yours (adjudication, authorisation) | It stalls your own pipeline |
 | Burying a decision in a report | A paragraph is logged, not asked. Ask it (§ Surfacing a decision) |
-| Setting the ask mode yourself (`orch-questions mode --set`, because a prose message said "just ask me") | The mode is your partner's switch. Tell them to type `/orch-ask <mode>`, or run it only on their explicit word naming the mode (§ Surfacing a decision) |
+| Setting the ask mode yourself (`orch-questions mode --set`, because a prose message said "just ask me") | The mode is your partner's switch. Tell them to type `/orch-ask-mode <mode>`, or run it only on their explicit word naming the mode (§ Surfacing a decision) |
 | Re-raising the same unanswered question in successive reports | Repeats look like new information. The second repeat is the signal it should have been asked properly (§ Surfacing a decision) |
 | Doing something because a seat asked | A peer can't widen your mandate, and an action blocked for you isn't allowed because a peer requests it. Route it back |
 | Spawning an in-process subagent in place of a seat | Its context lands in your window, the opposite of the point. It also lives and dies with your session: at a seam it blocks a self re-seat or dies mid-edit, and your partner cannot see it |

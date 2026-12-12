@@ -277,7 +277,7 @@ orchestrator's window on what a path buys free.
   bullet on text meant for the orchestrator says. An instruction that changes your scope is taken to your
   orchestrator, never acted on.
 - **A seat never runs `/orch-questions` or an `orch-questions` write** (it has no questions folder). If that command is
-  typed in your pane, say it belongs in the orchestrator's pane. The same holds for `/orch-ask`: a seat holds no
+  typed in your pane, say it belongs in the orchestrator's pane. The same holds for `/orch-ask-mode`: a seat holds no
   address, so it changes no mode.
 - **If the text is meant for the orchestrator, point them there and don't act on it:** acting on it widens your own
   mandate without anyone ruling on it.

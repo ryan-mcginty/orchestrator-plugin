@@ -99,7 +99,7 @@ never picks a model by what it costs: the reason for a model is always the work.
 
 | Plugin | What it adds | Needs |
 | --- | --- | --- |
-| `orchestrator` (the core) | The context-seam hook, the `context-continuation`, `orchestrator`, `orchestrated-seat`, `orchestrator-setup`, `carrying-a-pr`, `orch-questions` and `orch-ask` skills, and the `orch-*` commands (`orch-pr-watch` reads a PR as facts pinned to a head, for a seat's post-readiness watcher and the orchestrator's reads; a signal stops it at once, or when the read in progress returns (each `gh` call ends within 30 s); `orch-questions` records questions for the partner on disk and counts them for a status-line footer; `/orch-questions` answers them; `/orch-ask [auto|footer|form]` switches how the orchestrator asks, live, and with no argument toggles `auto` and `footer`, so a key can be bound to it; `orch-boot` runs the inbox boot in one call (token, online, inbox, questions, `how`), prints what to do beside each result, warns when another records folder names the same session (only one folder drives the `?` mark, the footer's here-part and the form), and shows you the war-chief at the top of this page as a startup banner (only on your screen: the model is not sent it); `orch-skill-diff` prints which sections of a plugin's skills an update changed, names first, text on request; `orch-continuation-lint` warns when a continuation's State or Next step outgrows its limit and `--archive` snapshots them into a history file beside it; `orch-roster` edits the roster file in the records folder, the one home of which seat is where (`check`, `show`, `me`, `add`, `set`, `retire`, `purge`, `pr`); `orch-check-in` prints one line per roster seat and PR saying what each is doing, read from the session-state hook's files rather than screens, and flags what needs a look (exit 1 means flagged, not failed); `orch-notify` writes a finding into other efforts' inboxes under the records root and prints the `SendMessage` lines to send (`send`, `match`, `scope`; exit 1 means some receiver was skipped, not failed)) | nothing |
+| `orchestrator` (the core) | The context-seam hook, the `context-continuation`, `orchestrator`, `orchestrated-seat`, `orchestrator-setup`, `carrying-a-pr`, `orch-questions` and `orch-ask-mode` skills (`orch-ask` and `orc-ask` stay as pointers to the latter), and the `orch-*` commands (`orch-pr-watch` reads a PR as facts pinned to a head, for a seat's post-readiness watcher and the orchestrator's reads; a signal stops it at once, or when the read in progress returns (each `gh` call ends within 30 s); `orch-questions` records questions for the partner on disk and counts them for a status-line footer; `/orch-questions` answers them; `/orch-ask-mode [auto|footer|form]` switches how the orchestrator asks, live, and with no argument toggles `auto` and `footer`, so a key can be bound to it; `orch-boot` runs the inbox boot in one call (token, online, inbox, questions, `how`), prints what to do beside each result, warns when another records folder names the same session (only one folder drives the `?` mark, the footer's here-part and the form), and shows you the war-chief at the top of this page as a startup banner (only on your screen: the model is not sent it); `orch-skill-diff` prints which sections of a plugin's skills an update changed, names first, text on request; `orch-continuation-lint` warns when a continuation's State or Next step outgrows its limit and `--archive` snapshots them into a history file beside it; `orch-roster` edits the roster file in the records folder, the one home of which seat is where (`check`, `show`, `me`, `add`, `set`, `retire`, `purge`, `pr`); `orch-check-in` prints one line per roster seat and PR saying what each is doing, read from the session-state hook's files rather than screens, and flags what needs a look (exit 1 means flagged, not failed); `orch-notify` writes a finding into other efforts' inboxes under the records root and prints the `SendMessage` lines to send (`send`, `match`, `scope`; exit 1 means some receiver was skipped, not failed)) | nothing |
 | `orchestrator-nx` | A machine-wide lane for Nx runs, so parallel runs across worktrees take turns | the core |
 | `orchestrator-paradev` | A Superset/Paradev workspace adapter and the orchestrator's self-re-seat | the core |
 | `orchestrator-superpowers` | A role-to-skill map for users of the `superpowers` plugin | the core |
@@ -107,7 +107,7 @@ never picks a model by what it costs: the reason for a model is always the work.
 Presets declare the core as a dependency, so installing one installs the core too.
 
 **Aliases.** Every `orch-*` command is also `orc-*` (`orc-boot`, `orc-pr-watch`, `orc-nx-lane`), and the slash commands
-`/orch-ask` and `/orch-questions` also answer to `/orc-ask` and `/orc-questions`. `orch-*` is the main name: output,
+`/orch-ask-mode` and `/orch-questions` also answer to `/orc-ask-mode` and `/orc-questions`; `/orch-ask` and `/orc-ask`, the older names of `/orch-ask-mode`, still work. `orch-*` is the main name: output,
 usage lines and the docs say `orch-*` whichever name was typed. An allow rule for `orch-*` does not cover `orc-*`: add
 the `orc-*` rule too if you want the short names allowed. The orchestrator's Paradev workspace is named
 `[orc] <domain>` (`? [orc] <domain>` while questions wait). A `<domain>-orchestrator` workspace from an earlier version
@@ -307,18 +307,18 @@ the skills fall back to conservative defaults: you merge, and nothing is pre-aut
 | `reseat-self` | Whether the orchestrator may re-seat itself at a boundary (off unless you say yes) |
 | `standing-authorisations` | Recurring outward-facing actions authorised in advance |
 | `records-root` | The directory holding each effort's records folder (created at `<root>/<domain>`); default `$HOME/orch-records` |
-| `ask-mode` | How the orchestrator asks you: `auto` (default), `footer` or `form`; `/orch-ask` switches it live per effort |
+| `ask-mode` | How the orchestrator asks you: `auto` (default), `footer` or `form`; `/orch-ask-mode` switches it live per effort |
 | `model-tiers` | Your top, mid and cheapest models, each an alias or a full ID (default `opus`, `sonnet`, `haiku`) |
 | `billing` | Subscription, per-token API or a cloud provider |
 | `attribution` | Which attribution lines go on commits and PR bodies (a repo's own rule overrides it) |
 
-An orchestrator booted before the update shows no mode row until it re-sets its address (the row needs the session id the address records); `/orch-ask` still works in that pane.
+An orchestrator booted before the update shows no mode row until it re-sets its address (the row needs the session id the address records); `/orch-ask`, the older name, still works in that pane, which has not loaded `/orch-ask-mode`.
 
 ### The questions footer
 
 An orchestrator can leave questions for you on disk instead of interrupting you. A status-line segment shows them:
 `questions: N here (/orch-questions)`, the count across every orchestrator, and
-`ask:<mode>` (`/orch-ask` switches how it asks), and `seats waiting on you: N` when a seat asked you something in its
+`ask:<mode>` (`/orch-ask-mode` switches how it asks), and `seats waiting on you: N` when a seat asked you something in its
 own pane and waits (a seat registers with `orch-mark --dir --from`; see the reference; with the Paradev preset the
 waiting seat's own sidebar row also starts with `💬 `), in an orchestrator's own pane
 only: a plain session and a seat's session show nothing. It reads the policy's `records-root` (default `$HOME/orch-records`)

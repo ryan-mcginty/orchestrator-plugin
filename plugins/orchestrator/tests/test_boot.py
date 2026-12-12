@@ -423,7 +423,7 @@ class BootCase(BootHelpers):
         notes = self.notes_before_how(self.boot())
         self.assertEqual(len(notes), 1, notes)
         self.assertTrue(notes[0].startswith("-> the mode is unreadable (file), so it behaves as `auto`"), notes)
-        self.assertIn("/orch-ask auto", notes[0])
+        self.assertIn("/orch-ask-mode auto", notes[0])
 
     def test_boot_no_note_when_seen_and_mode_known(self):
         self.stamp_footer()

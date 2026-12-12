@@ -31,7 +31,7 @@
                                             lines: the step for that way, and what each note means
   mode --dir <records> [--token <t> (--set <auto|footer|form> | --toggle)]
                                             read the ask mode (`mode: <mode> (<source>)`), or switch it. Switching is
-                                            the partner's: `/orch-ask` runs it. The orchestrator runs it only on the
+                                            the partner's: `/orch-ask-mode` runs it. The orchestrator runs it only on the
                                             partner's explicit word naming the mode, never on its own. --toggle goes
                                             auto <-> footer, and from form or ? to auto. The holder only (exit 3
                                             names who holds the address)

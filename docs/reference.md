@@ -104,8 +104,9 @@ An older core keeps `closed_session` and `prev_session` as unknown keys, so its 
 ### The `orc-*` aliases
 
 Every `bin/orch-<x>` has a `bin/orc-<x>` beside it, a symlink to it (a guard checks that every pair exists and that
-nothing else sits in a `bin/` folder), and the skills `orc-ask` and `orc-questions` are one-line pointers to
-`orch-ask` and `orch-questions`. A program's own name stays `orch-*` in its usage line, its messages and these docs. Where
+nothing else sits in a `bin/` folder), and the skills `orc-ask-mode` and `orc-questions` are one-line pointers to
+`orch-ask-mode` and `orch-questions`; `orch-ask` and `orc-ask`, the older names of `/orch-ask-mode`, are pointers to it too, so
+`/orch-ask` and `/orc-ask` still work. A program's own name stays `orch-*` in its usage line, its messages and these docs. Where
 code decides by a command's name (the lane's liveness probe, the Nx wait hook's wrapper and data lists, the watcher
 count, the question-mark hook, the prose-ask excuse) it accepts both names. An allow rule names one of them.
 

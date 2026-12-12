@@ -955,11 +955,11 @@ class HowModeTests(QuestionsCase):
         real_count = subprocess.run([sys.executable, CLI, "count"], capture_output=True, text=True, env=self.env,
                                     input=payload, timeout=60).stdout
         self.assertEqual(real_how[2], "mode: footer (file)")
-        self.assertIn("ask:footer (/orch-ask)", real_count)  # control: unpatched, the file's value shows
+        self.assertIn("ask:footer (/orch-ask-mode)", real_count)  # control: unpatched, the file's value shows
         fake_how = self.patched(["how", "--dir", self.records, "--live-seats", "1"]).stdout.splitlines()
         fake_count = self.patched(["count"], stdin=payload).stdout
         self.assertEqual(fake_how[2], "mode: form (file) (watch gap: seats are running)")
-        self.assertIn("ask:form (/orch-ask)", fake_count)
+        self.assertIn("ask:form (/orch-ask-mode)", fake_count)
 
     def test_how_and_footer_agree(self):
         from orchlib import questioncount
@@ -979,7 +979,7 @@ class HowModeTests(QuestionsCase):
                 with open(os.path.join(self.env["CLAUDE_CONFIG_DIR"], "orchestrator-policy.md"), "w") as fh:
                     fh.write(base + (policy or ""))
                 row = questioncount.segment(self.env, {"session_id": "s1"})
-                self.assertIn("ask:%s (/orch-ask)" % want, row)
+                self.assertIn("ask:%s (/orch-ask-mode)" % want, row)
                 line3 = self.how(1)[2]
                 self.assertTrue(line3.startswith("mode: %s (" % want), line3)
 
@@ -994,7 +994,7 @@ class HowModeTests(QuestionsCase):
         with open(os.path.join(other, "ask-mode"), "w") as fh:
             fh.write("footer\n")
         row = questioncount.segment(self.env, {"session_id": "s1"})
-        self.assertIn("ask:form (/orch-ask)", row)  # the newest `since` is here: self.records
+        self.assertIn("ask:form (/orch-ask-mode)", row)  # the newest `since` is here: self.records
         self.assertTrue(self.how(1)[2].startswith("mode: form ("))
 
 
@@ -1204,7 +1204,7 @@ class HowNextStepTests(NextStepCase):
         hit = [s for s in steps if "unreadable" in s]
         self.assertEqual(len(hit), 1, steps)
         self.assertIn("behaves as `auto`", hit[0])
-        self.assertIn("/orch-ask auto", hit[0])
+        self.assertIn("/orch-ask-mode auto", hit[0])
 
 
 class OutsideRootTests(NextStepCase):
