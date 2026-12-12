@@ -6,8 +6,9 @@ Record (or remove) the pointer that the SessionStart hook injects after a human 
 session (its id in $CLAUDE_CODE_SESSION_ID) also marks the cleared session. Pass the session's
 project root as --cwd, not the shell's current directory. The data dir is --data-dir, else $CLAUDE_PLUGIN_DATA (a
 skill passes "${CLAUDE_PLUGIN_DATA}"), else the one implied by a cached install layout. `set` refuses a --cwd of `/`,
-$HOME or a folder above $HOME, as given or resolved: the pointer would reach a /clear in every project below it, and the
-SessionStart hook never reads one there. `clear` accepts them, so such a pointer can still be removed.
+$HOME or a folder above $HOME, however spelled (`config.too_broad`): the pointer would reach a /clear in every project
+below it, and the SessionStart hook never reads one there. `clear` accepts them, so such a pointer can still be removed.
+The hook reads the pointer of the session's own folder, else of the repo root above it, and no other.
 
 Exit 0 done; 2 bad input (one line on stderr).
 """

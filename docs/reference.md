@@ -24,8 +24,10 @@ The plugins ship ten hooks. None edits a settings file, and none sends anything 
 The resume pointer itself is written by `orch-resume-pointer set` (a command a skill runs, not a hook), as a small JSON
 file under `${CLAUDE_PLUGIN_DATA}/pointers`, named by a hash of the project directory. It holds the continuation file's
 path, the project directory and a creation time. `set` refuses a project directory of `/`, `$HOME` or a folder above
-`$HOME` (as given or resolved), and the hook never reads a pointer keyed on one, since it would reach a `/clear` in every
-project below it. `orch-resume-pointer` is not among the commands `orc-settings` pre-allows, nor are `orch-migrate keep`
+`$HOME` (as given, resolved, by device and inode, or on macOS under `/System/Volumes/Data`), and the hook never reads a
+pointer keyed on one, since it would reach a `/clear` in every project below it. From a session's folder the hook reads
+that folder's own pointer, else the pointer of the repo root above it (the first folder up holding `.git`), and no other:
+a pointer set on a folder above a nested repo or a submodule is not found from inside it. `orch-resume-pointer` is not among the commands `orc-settings` pre-allows, nor are `orch-migrate keep`
 and `unkeep` (`orch-migrate list` is). Continuation files are written where the session is told to put them,
 by default outside the worktree under the plugin data directory, and are never committed.
 
@@ -114,7 +116,8 @@ code decides by a command's name (the lane's liveness probe, the Nx wait hook's 
 count, the question-mark hook, the prose-ask excuse) it accepts both names. An allow rule names one of them: `orc-settings` writes both (`orch-settings-merge plan allow-rules <plugin|general>`; the
 lists are in `lib/orchlib/allowrules.py`). The `general` group also writes `permissions.ask` entries, so a listed `gh`
 read whose text can name another host (two or more `/`, an `@` then a `:` then a `/`, a `$`, a backtick) still asks, and
-`add-directory` refuses `/`, `$HOME`, the config folder and any folder above either.
+`add-directory` refuses `/`, `$HOME`, the config folder, any folder above either and any folder inside the config
+folder, compared as given, resolved, by device and inode (a case variant), and on macOS under `/System/Volumes/Data`.
 
 The orchestrator's workspace is named `[orc] <domain>`, with a leading `? ` while questions wait (`orch-workspace-mark`
 adds and removes the `? `; never type it). `orch-own-workspace --domain <d>` prints `name/tag: ok` for that name,

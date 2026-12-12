@@ -8,8 +8,9 @@
                                   when it already holds the value and settings.json sets none, `no change` and a `where:` line)
   add-directory <abs path>        add the folder to permissions.additionalDirectories in the user settings.json, so no
                                   session asks before reading it; every other entry and key stays (no change when listed).
-                                  `/`, $HOME, the config dir and any folder above either are refused (exit 2), as
-                                  given or resolved
+                                  `/`, $HOME, the config dir, any folder above either and any folder inside the
+                                  config dir are refused (exit 2): as given, resolved, by device and inode (a case
+                                  variant), and on macOS under /System/Volumes/Data
   allow-rules plugin|general      add the group's permission allow rules to permissions.allow in the user settings.json
                                   (`plugin`: the plugin's own commands that act on nothing outside it, under both the
                                   orch- and orc- names; `general`: read-only gh and Paradev CLI commands, plus
@@ -69,12 +70,14 @@ def main(argv):
         parser.error("set-autocompact needs true or false")
     if args.op == "add-directory" and not (args.value and os.path.isabs(args.value)):
         parser.error("add-directory needs an absolute path")
-    if args.op == "add-directory" and config.too_broad(args.value, [config.home_dir(os.environ),
-                                                                     config.config_dir(os.environ)]):
-        # Listing such a folder lets every session read all of $HOME or the config dir without asking. Refused before
-        # the already-listed check, so an earlier listing of one is never reported as fine.
-        parser.error("add-directory: %s is /, $HOME, the config dir or a folder above one; list the records folder itself"
-                     % args.value)
+    cfg = config.config_dir(os.environ)
+    if args.op == "add-directory" and (config.too_broad(args.value, [config.home_dir(os.environ), cfg])
+                                       or config.inside(args.value, cfg)):
+        # Listing such a folder lets every session read all of $HOME, or the config dir or part of it (session
+        # transcripts, credentials), without asking. Refused before the already-listed check, so an earlier listing of
+        # one is never reported as fine.
+        parser.error("add-directory: %s is /, $HOME, a folder above $HOME or the config dir, or in the config dir; "
+                     "list the records folder itself" % args.value)
     if args.op == "allow-rules" and args.value not in allowrules.GROUPS:
         parser.error("allow-rules needs a group: %s" % " or ".join(allowrules.GROUPS))
     if args.op == "write-policy" and not (args.value and os.path.isfile(args.value)):

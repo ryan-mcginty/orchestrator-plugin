@@ -12,14 +12,14 @@ it has no allow rule for. Every seat reads the records folder and runs the plugi
 same things in every seat after every restart. This skill offers three groups, each with its own diff and its own yes:
 
 1. the records folder, so sessions read it without asking;
-2. the plugin's own everyday commands (not those that close or re-seat a session, run a program, point a project's next session at a file, change who holds the address, or message another effort); some of them still write to the records folder or a session's own state, as the step says;
+2. the plugin's own everyday commands (not those that close or re-seat a session, run a program, point a project's next session at a file, change who holds the address, message another effort or answer a migration notice); some of them still write to the records folder or a session's own state, as the step says;
 3. a fixed list of read-only `gh` and Paradev CLI commands, with `ask` entries for the `gh` calls that name another
    host.
 
 It writes only the user `settings.json` of the session's config folder (`$CLAUDE_CONFIG_DIR/settings.json`, default
 `~/.claude/settings.json`). A machine with two config folders runs it once in a session of each. It never sets a
 permission mode, never writes `~/.claude.json`, never writes a project's settings and never allows a command that closes or re-seats a session, runs a
-program, points a project's next session at a file, changes who holds the address or messages another effort: those keep asking. A repo that wants its own commands allowed commits them in its own
+program, points a project's next session at a file, changes who holds the address, messages another effort or answers a migration notice: those keep asking. A repo that wants its own commands allowed commits them in its own
 `.claude/settings.json`.
 
 Run it alone (`/orc-settings`, or `/orch-settings`) whenever you like; setup runs it as one step. Every run asks again:
@@ -49,8 +49,10 @@ scope to that folder.
 Resolve the root: the `records-root` answer setup just collected, when setup runs this, else the `records-root` line in
 the policy file, else `$HOME/orch-records`, as an absolute path (expand `$HOME`; never write a variable or `~`; symlinks
 are not resolved, and whether a listed symlink covers its target was not probed). Then
-`orch-settings-merge plan add-directory <root>`. It refuses `/`, `$HOME`, the config folder and any folder above
-either, as given or resolved (exit 2): such a listing would let every session read all of it; report the refusal and ask for the records
+`orch-settings-merge plan add-directory <root>`. It refuses `/`, `$HOME`, the config folder, any folder above
+either and any folder inside the config folder (exit 2), whichever way the path is spelled (as given, resolved, in
+another letter case, or under `/System/Volumes/Data` on macOS): such a listing would let every session read all of it,
+or the session transcripts and credentials in the config folder; report the refusal and ask for the records
 folder itself. It merges into an existing list and never replaces it. A plan that
 prints `no change` means the root is already listed.
 
@@ -78,6 +80,9 @@ Tell the person why it is shaped this way:
 - Some write fixed-name files outside the working folders without the edit prompt, in the folder a flag names:
   `--data-dir` (mark, boot), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope),
   and `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given.
+- `inbox write --file <path>` copies any file the account can read into the records folder's inbox, which step 1 lets
+  every session read without asking, so a file a session would be asked about before reading can reach a folder it is
+  not asked about, and the orchestrator's session reads it.
 - `prereqs --profile` runs `claude mcp list`, which starts the MCP servers already approved for that folder to check
   them; a repo's `.mcp.json` server that was never approved is not started (`docs/platform-notes.md` § MCP list).
 - A rule names the command as typed, so the `orc-` short name needs its own rule; both are written.
@@ -114,7 +119,8 @@ read to a server of its choosing without asking. The same diff therefore adds `p
 address), a `$` or a backtick still asks. `--repo <owner>/<repo>` stays allowed. The ask entries also apply over any
 broader `gh` rule the person already has, such as `Bash(gh *)`: for these ten commands those calls now ask where they
 ran before. A repo whose own git remote names another host is not covered: `gh` reads the remote, not the command text
-(`docs/platform-notes.md` § gh reads and other hosts). `terminals read` and `snapshot` read any terminal the Paradev account can see, on any host, not only this
+(`docs/platform-notes.md` § gh reads and other hosts), and a session allowed to write files could create a folder whose
+git remote names another host, then run a listed read there. `terminals read` and `snapshot` read any terminal the Paradev account can see, on any host, not only this
 effort's: whatever is on that screen, a secret included.
 
 Then `orch-settings-merge plan allow-rules general`.

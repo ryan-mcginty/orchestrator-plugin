@@ -342,6 +342,16 @@ class MergeCase(unittest.TestCase):
         self.assertIn("+      \"%s\"" % os.path.join(self.tmp, "rec"),
                       self.run_cli("plan", "add-directory", os.path.join(self.tmp, "rec")).stdout)  # control
 
+    def test_add_directory_refuses_a_folder_inside_the_config_dir(self):
+        projects = os.path.join(self.cfg, "projects")
+        os.makedirs(projects)
+        for path in (projects, os.path.join(self.cfg, "not-yet"), os.path.join(projects, "..", "projects")):
+            with self.subTest(path=path):
+                proc = self.run_cli("plan", "add-directory", path, expect=2)
+                self.assertIn("in the config dir", proc.stderr)
+        self.assertIn("+      \"%s\"" % os.path.join(self.tmp, "cfg-records"),
+                      self.run_cli("plan", "add-directory", os.path.join(self.tmp, "cfg-records")).stdout)  # control
+
     def test_add_directory_same_folder_other_spelling_is_no_change(self):
         self.write(self.user, {"permissions": {"additionalDirectories": ["~/rec", "/x//y/../z"]}})
         self.assertIn("no change", self.run_cli("plan", "add-directory", os.path.join(self.tmp, "rec")).stdout)

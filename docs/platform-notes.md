@@ -571,6 +571,11 @@ model's own account).
   `repo view git@h:o/r` and `"git"@h:"o/r"` asked. These ran: `--repo o/r`, `--repo o/r 2>/dev/null`,
   `pr list --search "review-requested:@me"`, `pr list --author @me --repo o/r`, the jq form
   `([.name, .context] | map(values) | .[0])`, and `label list -R git@h:o/r` (no ask entry: the positive control).
+- An env prefix alone, the shipped lists in the user `settings.json`: `GH_HOST=h gh pr view 1`, `GH_HOST=h gh pr list`
+  and `FOO=1 gh pr view 1 --repo o/r` asked, as did `GH_REPO=h/o/r gh pr view 1`. A redirect inside quotes is not
+  stripped: `gh pr view 1 -R "h/o/r 2>/dev/null"` asked, while `--repo o/r 2>/dev/null` ran. `GH_HOST=h gh label list`
+  under its own exact allow rule ran (the positive control: the prefix asks for want of a rule, not because it cannot
+  run).
 
 ## MCP list (probed on 2.1.346)
 

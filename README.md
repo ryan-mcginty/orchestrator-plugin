@@ -279,7 +279,7 @@ same answers reports "no change". It:
    permissions Claude Code asks before each session reads outside its workspace, and the one-session answer is lost on
    every restart, so each seat asks again; the listing ends that read prompt and writes still ask), the plugin's own
    everyday commands (not those that close or re-seat a session, run a program, point a project's next session at a file, change who holds the address, message another effort or answer a migration notice), and a read-only `gh` and Paradev list, both in
-   `permissions.allow`. The `gh` reads reach the network, so that group also adds `permissions.ask` entries: a `gh` call
+   `permissions.allow`. The `gh` reads reach the network, so that group also adds `permissions.ask` entries: a listed `gh` read
    whose text holds two or more `/` (another host, a URL), a `git@<host>:` address, a `$` or a backtick still asks. A rule covers the plain call: a call with a quoted `"${VAR}"` argument or a `> file`
    redirect still asks. Each merges into what is there. Run it again after an update that adds commands;
 5. asks for the soft seam threshold, suggesting 200000 with the trade-off, and gives you the `claude plugin configure`
