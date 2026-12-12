@@ -1,22 +1,33 @@
-"""Settings the plugin used to change and no longer does, and the one notice that asks the person about them.
+"""Settings the plugin used to change and no longer does, and the one notice that asks the person about them; and the
+re-run notice for the permission allow rules `orc-settings` offers.
 
-Today's one migration is `autocompact-global`: older setups of this plugin offered to turn Claude Code's auto-compact
+The first migration is `autocompact-global`: older setups of this plugin offered to turn Claude Code's auto-compact
 off for every session (`autoCompactEnabled: false` in the user settings). The plugin now holds auto-compaction off only
 in orchestrator and seat sessions (`hooks/gate.sh block`), so a global `false` leaves every other session without it.
 A person with that value is told until they revert it or keep it: a keep record under `<data dir>/migrations/` ends the
 notice, and removing the record brings it back. The value is read, never written, here: the setup skill writes it.
+
+The other two idents, `allow-rules-plugin` and `allow-rules-general`, are the `orc-settings` groups. A group is
+pending while the person accepted it (any of its rules is in the user settings) and the installed list has rules the
+file lacks or an outdated rule it still holds. A decline is a keep record bound to the settings file it was made for
+(the name carries a hash of that path): two config dirs can share one plugin data dir, and each answers for itself.
+A decline silences the group for every later list; `unkeep` brings it back.
 
 Nothing here parses arguments or exits: `bin/orch-migrate` and the hooks do that.
 """
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import os
 
-from orchlib import config, sessionstate
+from orchlib import allowrules, config, sessionstate
 
-IDENTS = ("autocompact-global",)
+ALLOW_IDENTS = {"allow-rules-plugin": "plugin", "allow-rules-general": "general"}
+IDENTS = ("autocompact-global",) + tuple(ALLOW_IDENTS)
+ALLOW_LABELS = {"plugin": "the plugin's commands", "general": "the read-only gh and Paradev list"}
+SETTINGS_COMMAND = "/orc-settings"
 KEEP_DIR = "migrations"
 SETUP_COMMAND = "/orchestrator:orchestrator-setup"
 
@@ -36,7 +47,7 @@ def autocompact_global(env):
     """(path, value) of the user's global `autoCompactEnabled`, or None when neither file sets it as a boolean: the
     user `settings.json` decides alone when it sets the key, else the legacy global config does. A managed, project or
     environment layer is not the user's to change and is not looked at here."""
-    path = os.path.join(config.config_dir(env), "settings.json")
+    path = config.user_settings_path(env)
     value = _bool_key(path)
     if value is not None:
         return path, value
@@ -53,14 +64,72 @@ def _overridden(env, managed_path):
     return _bool_key(managed) is not None
 
 
-def keep_path(data_dir, ident):
+def keep_path(data_dir, ident, settings_path=None):
+    """The record of one ident. An allow ident's record is per settings file (`settings_path`, required for it)."""
     _check(ident)
+    if ident in ALLOW_IDENTS:
+        if not settings_path:
+            raise ValueError("%s needs the settings file its record belongs to" % ident)
+        tag = hashlib.sha1(os.path.realpath(settings_path).encode("utf-8")).hexdigest()[:12]
+        return os.path.join(data_dir, KEEP_DIR, "%s.%s.keep" % (ident, tag))
     return os.path.join(data_dir, KEEP_DIR, ident + ".keep")
 
 
-def kept(data_dir, ident):
+def kept(data_dir, ident, settings_path=None):
     """Whether a keep record exists; with no data dir there is nowhere one could be."""
-    return bool(data_dir) and os.path.exists(keep_path(data_dir, ident))
+    return bool(data_dir) and os.path.exists(keep_path(data_dir, ident, settings_path))
+
+
+def _allow_list(env):
+    """`(settings path, the permissions.allow list)`; the list is None when the file or the key is not usable."""
+    path = config.user_settings_path(env)
+    data = config.load_json_object(path)
+    perms = data.get("permissions") if data else None
+    allow = perms.get("allow") if isinstance(perms, dict) else None
+    return path, allow if isinstance(allow, list) else None
+
+
+def allow_groups(env, data_dir):
+    """`(settings path, {ident: (missing, stale)})`: the allow groups the person accepted whose installed list has rules
+    the file lacks (`missing`, the ones a re-run would add) or an outdated rule it holds (`stale`, ones it would remove),
+    minus the ones declined for this settings file. A missing, unreadable or odd file has none."""
+    path, allow = _allow_list(env)
+    out = {}
+    if allow is None:
+        return path, out
+    for ident, group in ALLOW_IDENTS.items():
+        st = allowrules.status(allow, group)
+        if st["accepted"] and (st["missing"] or st["stale"]) and not kept(data_dir, ident, path):
+            out[ident] = (len(st["missing"]), len(st["stale"]))
+    return path, out
+
+
+def ident_state(env, data_dir, ident, managed_path=None):
+    """`pending`, `kept` or `clear` for one ident."""
+    _check(ident)
+    if ident in ALLOW_IDENTS:
+        path, groups = allow_groups(env, data_dir)
+        if ident in groups:
+            return "pending"
+        return "kept" if kept(data_dir, ident, path) else "clear"
+    return "pending" if ident in pending_found(env, data_dir, managed_path)[0] else (
+        "kept" if kept(data_dir, ident) else "clear")
+
+
+def keep_ident(env, data_dir, ident, now, managed_path=None):
+    """Record the person's answer; the text for `orch-migrate keep`. `autocompact-global` records only while it is pending
+    (nothing to keep otherwise: `not pending`). An allow group's decline is written whenever it is made, pending or not:
+    a person with one hand-written rule reads as having accepted a list that a later release extends, and the
+    decline has to be on disk by then. Raises OSError when the record cannot be written."""
+    _check(ident)
+    if ident in ALLOW_IDENTS:
+        keep(data_dir, ident, config.user_settings_path(env), now)
+        return "kept: %s" % ident
+    waiting, found = pending_found(env, data_dir, managed_path)
+    if ident not in waiting or found is None:
+        return "not pending: %s" % ident
+    keep(data_dir, ident, found[0], now)
+    return "kept: %s" % ident
 
 
 def pending_found(env, data_dir, managed_path=None):
@@ -75,14 +144,12 @@ def pending_found(env, data_dir, managed_path=None):
 
 def pending(env, data_dir, managed_path=None):
     """The migrations that still need an answer: the global value is `false`, nothing overrides it and no keep record
-    exists. A revert ends it by changing the value, so there is no done-flag."""
-    return pending_found(env, data_dir, managed_path)[0]
+    exists. A revert ends it by changing the value, so there is no done-flag. The accepted allow groups with rules to
+    re-offer follow."""
+    return pending_found(env, data_dir, managed_path)[0] + list(allow_groups(env, data_dir)[1])
 
 
-def notice(env, data_dir, managed_path=None, lead="orchestrator plugin: "):
-    """The one-line notice while `autocompact-global` is pending, else None. The wording names the file found, so it
-    never claims the setup wrote a value it only offered to write (or one in a file it never touches). `lead` begins
-    the line: `orch-boot` passes its `-> `."""
+def _autocompact_notice(env, data_dir, managed_path, lead):
     idents, found = pending_found(env, data_dir, managed_path)
     if "autocompact-global" not in idents or found is None:
         return None
@@ -93,10 +160,44 @@ def notice(env, data_dir, managed_path=None, lead="orchestrator plugin: "):
             % (lead, path, SETUP_COMMAND))
 
 
+def _allow_notice(env, data_dir, lead):
+    path, groups = allow_groups(env, data_dir)
+    if not groups:
+        return None
+    parts = []
+    for ident, (missing, stale) in groups.items():
+        what = []
+        if missing:
+            what.append("%d to add" % missing)
+        if stale:
+            what.append("%d to remove" % stale)
+        parts.append("%s (%s)" % (ALLOW_LABELS[ALLOW_IDENTS[ident]], ", ".join(what)))
+    return ("%sthis plugin version changes the permission rules you allowed in %s: %s. Run %s to review each diff; "
+            "answering no to a group there stops this notice for it." % (lead, path, "; ".join(parts), SETTINGS_COMMAND))
+
+
+def notice(env, data_dir, managed_path=None, lead="orchestrator plugin: "):
+    """The notice text, one line per pending thing, else None: the auto-compact line while `autocompact-global` is
+    pending, and one line for the allow groups to re-run. The wording names the file found, so it never claims the
+    setup wrote a value it only offered to write (or one in a file it never touches), and it never prints a rule. Each
+    line is built alone: a fault in one leaves the other. `lead` begins each line: `orch-boot` passes its `-> `."""
+    lines = []
+    for build in (lambda: _autocompact_notice(env, data_dir, managed_path, lead),
+                  lambda: _allow_notice(env, data_dir, lead)):
+        try:
+            line = build()
+        except Exception:
+            line = None
+        if line:
+            lines.append(line)
+    return "\n".join(lines) or None
+
+
 def keep(data_dir, ident, seen_path, now):
-    """Record that the person chose to keep the value; returns the record's path. Raises ValueError for an unknown
-    ident and OSError when the record cannot be written."""
-    path = keep_path(data_dir, ident)
+    """Record that the person chose to keep the value (or declined the group); returns the record's path. Raises
+    ValueError for an unknown ident and OSError when the record cannot be written. For an allow ident `seen_path` is
+    the settings file the record belongs to."""
+    path = keep_path(data_dir, ident, seen_path)
     directory = os.path.dirname(path)
     if not sessionstate.safe_dir(directory):
         raise OSError("cannot use %s" % directory)
@@ -116,11 +217,11 @@ def keep(data_dir, ident, seen_path, now):
     return path
 
 
-def unkeep(data_dir, ident):
+def unkeep(data_dir, ident, settings_path=None):
     """Remove the keep record; True when there was one. Raises OSError when it cannot be removed (the data dir's
     `migrations` is not a usable folder, or is read-only)."""
     try:
-        os.remove(keep_path(data_dir, ident))
+        os.remove(keep_path(data_dir, ident, settings_path))
     except (FileNotFoundError, NotADirectoryError):
         return False
     return True

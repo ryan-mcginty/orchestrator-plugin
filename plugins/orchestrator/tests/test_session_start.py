@@ -592,6 +592,77 @@ class NoticeTests(DispatcherCase):
         self.assertNotIn("systemMessage", self.out[0])
 
 
+class AllowRulesNoticeTests(DispatcherCase):
+    """The `/orc-settings` re-run notice rides the same one `systemMessage`. The shipped lists have only v1, so a v2 is
+    patched into the one HISTORY dict every allowrules default points at."""
+
+    def setUp(self):
+        super().setUp()
+        from orchlib import allowrules
+        v1 = ["Bash(orch-boot *)", "Bash(orc-boot *)"]
+        patcher = mock.patch.dict(allowrules.HISTORY, {"plugin": [(1, v1), (2, v1 + ["Bash(orch-mark *)"])],
+                                                       "general": [(1, ["Bash(gh pr view *)"])]}, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"permissions": {"allow": v1}}, fh)
+
+    def env(self, **extra):
+        hook = {"CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"}
+        hook.update(extra)
+        return super().env(**hook)
+
+    def messages(self):
+        return [o.get("systemMessage") for o in self.out if o.get("systemMessage")]
+
+    def test_notice_on_startup_and_clear_only(self):
+        for source in ("startup", "clear"):
+            self.out = []
+            self.start(source=source)
+            self.assertEqual(len(self.messages()), 1, source)
+            self.assertIn("/orc-settings", self.messages()[0])
+        for source in ("resume", "compact"):
+            self.out = []
+            self.start(source=source)
+            self.assertEqual(self.messages(), [], source)
+
+    def test_notice_skipped_for_headless_sessions(self):
+        self.start(env=self.env(CLAUDE_CODE_ENTRYPOINT="sdk-cli"))
+        self.assertEqual(self.messages(), [])
+        self.start()  # control
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_a_decline_stops_it(self):
+        from orchlib import migrations
+        self.start()
+        self.assertEqual(len(self.messages()), 1)  # control
+        migrations.keep_ident(self.env(), self.data, "allow-rules-plugin", 0)
+        self.out = []
+        self.start()
+        self.assertEqual(self.messages(), [])
+
+    def test_it_joins_the_other_notice_in_one_message(self):
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"autoCompactEnabled": False, "permissions": {"allow": ["Bash(orch-boot *)"]}}, fh)
+        self.start()
+        self.assertEqual(len(self.out), 1)
+        text = self.out[0]["systemMessage"]
+        self.assertIn("autoCompactEnabled", text)
+        self.assertIn("/orc-settings", text)
+
+
+class ShippedListsNoticeTests(DispatcherCase):
+    def test_the_real_hook_with_the_shipped_lists_stays_quiet_and_exits_0(self):
+        """Dormant by design while only v1 exists: an accepted, complete group prints nothing. Not a firing proof."""
+        from orchlib import allowrules
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"permissions": {"allow": allowrules.rules("plugin") + allowrules.rules("general")}}, fh)
+        payload = {"hook_event_name": "SessionStart", "source": "startup", "session_id": "s", "cwd": self.tmp}
+        proc = subprocess.run([sys.executable, HOOK], input=json.dumps(payload), capture_output=True, text=True,
+                              env=dict(self.env(), CLAUDE_PLUGIN_DATA=self.data, CLAUDE_CODE_ENTRYPOINT="cli"), timeout=30)
+        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+
+
 class RearmTests(DispatcherCase):
     """A compaction ends the hold: the soft record and the notice tiers of a marked session are removed, so the hold
     is off until the next notice and the notices fire again on the way back up."""
