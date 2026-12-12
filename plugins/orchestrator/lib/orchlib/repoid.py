@@ -74,8 +74,9 @@ _SCP = re.compile(r"^(?:[^@/:\s]+@)?([^@/:\s]+):(?!//)(.+)$")
 _HOST = re.compile(r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
 _SSH_SCHEMES = ("ssh", "git+ssh", "ssh+git")
 # A GitHub `<owner>/<repo>` and nothing more: gh reads `--repo h/o/r`, `git@h:o/r` or a URL as another host, so a value
-# that reaches gh from a file (a roster row) holds no host, no `@`, no `:` and no leading `-`.
-_OWNER_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._][A-Za-z0-9._-]*", re.ASCII)
+# that reaches gh from a file (a roster row) holds no host, no `@`, no `:` and no leading `-`. The owner takes `_`
+# (a GitHub Enterprise Managed User login is `<handle>_<shortcode>`), which means nothing to gh's host parsing.
+_OWNER_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._][A-Za-z0-9._-]*", re.ASCII)
 
 
 def valid_owner_repo(value):

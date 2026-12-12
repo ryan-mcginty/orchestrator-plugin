@@ -560,7 +560,9 @@ Every form that reached `h` has two or more `/`, or an `@`, then a `:`, then a `
 match the argument's shape, not the flag: a flag-shaped rule (`gh * -R *`) misses `-cR` and `repo view h/o/r`. The scp
 shape is matched by characters, not by the word `git@`: quoting can split that word in the text (`gi""t@h:o/r`) while
 the shell still hands gh `git@h:o/r`. gh also takes the host from the git remote of the folder it runs in, which no rule
-on the command text sees.
+on the command text sees. `gh api` does not: in a folder whose `origin` is the scp form of an `.invalid` host, `gh api repos/o/r/pulls/1` (with or without
+`--jq`) and `gh api graphql` aimed at api.github.com, and `pr view 1` there refused the unknown host; the control
+`gh api --hostname h.invalid repos/o/r/pulls/1` aimed at `h.invalid` (same recipe, gh 2.106.1).
 
 Claude Code's permissions page says a `*` "matches any text, including spaces" and that ask is checked before allow.
 Slashes, `$` and quoting are not stated, so they were probed: isolated config, `claude -p --permission-mode default`,

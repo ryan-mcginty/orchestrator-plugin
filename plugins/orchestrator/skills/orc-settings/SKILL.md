@@ -75,8 +75,9 @@ Say what this group allows and what keeps asking. Allowed, each as `Bash(orch-<c
 `reseat`, `seat-reseat`, `lane run` and `nx-lane run` (they run whatever command follows `--`),
 `settings-merge apply`, `boot`, `inbox token`, `inbox address set`, `questions withdraw`, `questions mode` and
 `notify send` (they change who holds the address, withdraw a question, set the notification mode or message another
-session), `questions hook-sync` and `inbox waiting hook-sync` (only hooks run them, and they file and answer questions
-or move a seat's waiting state for whatever session a payload names), `migrate keep` and `migrate unkeep` (they end or
+session), `questions hook-sync` and `inbox waiting hook-sync` (only hooks run them: they file and answer questions
+or move a seat's waiting state for the session a payload on stdin names, and a command line can write that
+payload), `migrate keep` and `migrate unkeep` (they end or
 bring back a session-start notice), and `resume-pointer` (setting a pointer tells the next session started by a /clear
 in that project to read a file and continue from it).
 
@@ -87,15 +88,21 @@ Tell the person why it is shaped this way:
 - `boot` asks once per orchestrator start, a successor's included: it mints a token and goes online over whoever holds
   the address, and `--reopen` reopens a closed effort, so the prompt is where the person sees `--dir`, `--session` and
   `--reopen`. A session that waited for a hand-over's `reseating` could otherwise take the address with no prompt.
-- `mark` (and `boot`, at its prompt) refuse a `--session` naming another session, and `inbox waiting on` and `off`
-  act only for the session they run in.
+  Answer that prompt with a plain yes, never "don't ask again": that saves a rule which lets every later boot,
+  `--reopen` included, run with no prompt. With permissions bypassed there is no prompt at all.
+- `mark` (and `boot`, at its prompt) refuse a `--session` naming another session than the one they run in
+  (`$CLAUDE_CODE_SESSION_ID`; unsetting it takes a prefix the rule does not cover, so that asks). `inbox waiting on`
+  and `off` act only for the session registered as the seat, but `mark --dir <records> --from <seat>` lets any
+  session but the address holder's register as any live seat of a records folder, replacing the seat's entry: it then holds that seat's
+  waiting state, and the real seat's `waiting off` is refused until it runs `orch-mark --dir --from` again.
 - `check-in`, `pr-watch`, `profile-detect` and `prereqs` call `gh`. A repository named by a roster row or `--repo`
-  must be a plain `<owner>/<repo>` (no host), and check-in reads a head through `gh api`, which goes to gh's own host;
+  must be a plain `<owner>/<repo>` (no host), and check-in reads a head through `gh api`, which goes to gh's default
+  host, not the folder's git remote (`docs/platform-notes.md` § gh reads);
   `profile-detect` asks `gh` only about github.com or a host gh already holds an account for.
 - `roster` is allowed whole, its writes included: `set`, `add`, `launched`, `retire`, `purge` and `pr remove` change
   any effort's roster without asking. A close still asks, but it trusts the roster's rows.
 - Some write fixed-name files outside the working folders without the edit prompt, in the folder a flag names:
-  `--data-dir` (mark), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope),
+  `--data-dir` (mark, check-in, pr-watch), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope),
   and `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given.
 - `inbox write --file <path>` copies any file the account can read into the records folder's inbox, which step 1 lets
   every session read without asking, so a file a session would be asked about before reading can reach a folder it is
