@@ -131,6 +131,8 @@ while IFS= read -r entry; do
     else
         verdict "$name" ok
         printf '  %s\n' "$last"
+        # the sharded unit suite's per-shard seconds, so a lopsided split shows in the job log
+        [ "$name" = unit ] && grep -E '^(unit-shards:|shard [0-9]+ done)' "$log"
     fi
 done < "$TMPLIST"
 

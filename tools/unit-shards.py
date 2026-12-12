@@ -68,10 +68,11 @@ def split(mods, times, n):
     return [sorted(s[1]) for s in shards if s[1]]
 
 
-def start(mods, test_dir, tmp):
+def start(mods, test_dir, tmp, out):
+    """One shard's process; its output goes to the file `out`, which survives a hung run."""
     env = dict(os.environ, TMPDIR=tmp)
     return subprocess.Popen([sys.executable, "-B", "-c", BOOT, test_dir] + mods, cwd=REPO, env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+                            stdout=out, stderr=subprocess.STDOUT, universal_newlines=True)
 
 
 def summary(output):
@@ -96,21 +97,35 @@ def run_shards(mods, test_dir, times, n):
     for i, group in enumerate(shards):  # printed first, so a hung run names what each shard held
         print("shard %d: %s" % (i, " ".join(group)), flush=True)
     with tempfile.TemporaryDirectory() as root:
-        procs = []
+        running = {}
         for i, group in enumerate(shards):
             tmp = os.path.join(root, "shard%d" % i)
             os.mkdir(tmp)
-            procs.append((group, start(group, test_dir, tmp)))
-        results = [(group, p.communicate()[0], p.returncode) for group, p in procs]
+            fh = open(os.path.join(root, "out%d.txt" % i), "w")
+            running[i] = (start(group, test_dir, tmp, fh), fh, time.time())
+        secs, codes = {}, {}
+        while running:
+            for i, (p, fh, t1) in list(running.items()):
+                if p.poll() is not None:
+                    fh.close()
+                    secs[i] = time.time() - t1
+                    codes[i] = p.returncode
+                    del running[i]
+            time.sleep(0.2)
+        results = []
+        for i, group in enumerate(shards):
+            with open(os.path.join(root, "out%d.txt" % i)) as fh:
+                results.append((group, fh.read(), secs[i]))
     tests = skipped = 0
     failed = False
-    for i, (_group, out, rc) in enumerate(results):
+    for i, (_group, out, secs_i) in enumerate(results):
         count, skips, passed = summary(out)
         tests += count
         skipped += skips
+        rc = codes[i]
         bad = rc != 0 or count == 0 or not passed
         failed = failed or bad
-        print("shard %d done: %d tests, exit %d%s" % (i, count, rc, "" if passed else ", no OK verdict"))
+        print("shard %d done: %d tests in %.0fs, exit %d%s" % (i, count, secs_i, rc, "" if passed else ", no OK verdict"))
         if bad:
             print("----- shard %d output -----" % i)
             print(out)
@@ -131,9 +146,13 @@ def run_timing(mods, test_dir):
     with tempfile.TemporaryDirectory() as tmp:
         for m in mods:
             t0 = time.time()
-            p = start([m], test_dir, tmp)
-            out = p.communicate()[0]
-            rows.append((time.time() - t0, m, summary(out)[0], p.returncode or (0 if summary(out)[2] else 1)))
+            with tempfile.TemporaryFile("w+") as fh:
+                p = start([m], test_dir, tmp, fh)
+                p.wait()
+                fh.seek(0)
+                out = fh.read()
+            tests, _, passed = summary(out)
+            rows.append((time.time() - t0, m, tests, p.returncode or (0 if passed else 1)))
     for secs, m, count, rc in sorted(rows, reverse=True):
         print("%8.2f %s  # %d tests%s" % (secs, m, count, "" if rc == 0 else ", EXIT %d" % rc))
     print("# total %.1fs over %d files" % (sum(r[0] for r in rows), len(rows)))
