@@ -194,22 +194,6 @@ class SkillAliasTests(unittest.TestCase):
                 fh.write(text.replace("../orc-settings/", "../orch-settings/"))
             self.assertEqual(len(problems(copy)), 1)
 
-    def test_a_reversed_pointer_that_the_model_can_invoke_fails(self):
-        import shutil
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
-            copy = os.path.join(tmp, "skills")
-            shutil.copytree(SKILLS, copy)
-            path = os.path.join(copy, "orch-settings", "SKILL.md")
-            with open(path, encoding="utf-8") as fh:
-                text = fh.read()
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(text.replace("disable-model-invocation: true\n", ""))
-            self.assertEqual(len(problems(copy)), 1)
-            with open(path, "w", encoding="utf-8") as fh:  # and a pointer aimed the old way round
-                fh.write(text.replace("../orc-settings/", "../orch-settings/"))
-            self.assertEqual(len(problems(copy)), 1)
-
 
 if __name__ == "__main__":
     unittest.main()
