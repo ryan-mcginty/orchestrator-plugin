@@ -246,6 +246,11 @@ block, no continuation. Its own failure exits 0 and prints nothing.
 - **Profile drafting is a second entry, per repo.** It detects a repo's facts, drafts the shared profile (keyed items,
   each marked rule or default and sourced) and the person's own per-repo file, and writes each through
   `orch-settings-merge` with a diff and a yes. A personal-only skill goes in the personal file. Setup never commits.
+- Hands permissions to the **`orc-settings`** skill (step 4b; it also runs alone): three groups, each its own diff and
+  yes (the records folder in `additionalDirectories`, the plugin's commands that cannot act on another session or
+  outward, a read-only `gh` and Paradev list), in the user `settings.json` only, through `orch-settings-merge`. A command
+  that can run a program or act on another session is split by subcommand and keeps asking; no git rule is offered
+  (`docs/platform-notes.md` § Bash allow rules).
 - Runs clean twice in a row.
 - **Platforms: macOS and Linux.** The hook, the lane helper and setup's checks are tested on both.
   Windows is a later release; the README says so.

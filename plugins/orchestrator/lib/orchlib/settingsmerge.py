@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 import time
 
-from . import config, handhook, profilelines, repoid
+from . import allowrules, config, handhook, profilelines, repoid
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
@@ -284,12 +284,7 @@ LEFTOVER_NOTE = ("leftover-note: this tool moves and deletes nothing; the files 
 def plan_add_directory(env, directory):
     """Add `directory` to permissions.additionalDirectories in the user settings.json, keeping every other entry and
     key. A path already listed (trailing slash aside) is a no-change plan."""
-    path = user_settings_path(env)
-    old = read_text(path)
-    data = parse_settings(path, old)
-    perms = data.get("permissions", {})
-    if not isinstance(perms, dict):
-        raise Refused("%s: permissions is not an object; not touching it" % path)
+    path, old, data, perms = _user_permissions(env)
     listed = perms.get("additionalDirectories", [])
     if not isinstance(listed, list):
         raise Refused("%s: permissions.additionalDirectories is not a list; not touching it" % path)
@@ -307,6 +302,47 @@ def plan_add_directory(env, directory):
         return [(path, old, old)]
     data["permissions"] = dict(perms, additionalDirectories=listed + [directory])
     return [(path, old, render(data, old))]
+
+
+def _user_permissions(env):
+    """(path, old text, parsed data, permissions object) of the user settings.json; refuses a `permissions` that is not
+    an object."""
+    path = user_settings_path(env)
+    old = read_text(path)
+    data = parse_settings(path, old)
+    perms = data.get("permissions", {})
+    if not isinstance(perms, dict):
+        raise Refused("%s: permissions is not an object; not touching it" % path)
+    return path, old, data, perms
+
+
+def plan_allow_rules(env, group):
+    """Merge the group's allow rules into permissions.allow of the user settings.json (allowrules.merge: missing rules
+    appended, this group's stale ones removed, every other entry and key kept). Nothing to do is a no-change plan."""
+    path, old, data, perms = _user_permissions(env)
+    allow = perms.get("allow", [])
+    if not isinstance(allow, list):
+        raise Refused("%s: permissions.allow is not a list; not touching it" % path)
+    merged, added, removed = allowrules.merge(allow, group)
+    if not added and not removed:
+        return [(path, old, old)]
+    data["permissions"] = dict(perms, allow=merged)
+    return [(path, old, render(data, old))]
+
+
+def allow_conflicts(env, group):
+    """[(rule, key)] for each of the group's rules that the user settings.json also lists under permissions.ask or
+    permissions.deny (in either spelling), which outrank allow. Reads only; a file it cannot parse gives none."""
+    data = config.load_json_object(user_settings_path(env)) or {}
+    perms = data.get("permissions")
+    if not isinstance(perms, dict):
+        return []
+    out = []
+    for key in ("ask", "deny"):
+        listed = perms.get(key)
+        if isinstance(listed, list):
+            out.extend((rule, key) for rule in allowrules.rules(group) if allowrules.listed(rule, listed))
+    return out
 
 
 def plan_autocompact(env, value):

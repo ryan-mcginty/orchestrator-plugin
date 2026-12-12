@@ -8,7 +8,8 @@ description: Use when setting up the orchestrator plugin on a machine, when aske
 ## Overview
 
 Setup has two entries. The machine steps (1-6) write the choices that belong to one person into a policy file, and
-they can retire an older hand-installed seam hook so two warnings never fire. The repo profile entry (§ The repo
+they can retire an older hand-installed seam hook so two warnings never fire; step 4b hands the permission rules to the
+`orc-settings` skill. The repo profile entry (§ The repo
 profile) is per repo: it drafts the repo's shared `orchestrator-profile` skill and the person's own per-repo file from
 what the repo already states. Both edit only through `orch-settings-merge`, and both change nothing without a yes: a
 config file edited without consent is one the person can no longer trust, and a second run must leave every file as the
@@ -169,26 +170,15 @@ the terminal's Option-as-Meta setting; other `alt+` keys may be taken by built-i
 to load the file; and the key fires in the pane that has focus, so it belongs in the orchestrator's pane. Suggest no
 F-key (key delivery for F-keys is unclassified).
 
-### 4b. Let sessions read the records folder
+### 4b. Permissions
 
-Claude Code asks before a session reads outside its working directory, and the answer "allow reading from this
-folder" lasts one session. Every seat reads its dispatch from the records folder (`<records-root>/<domain>`), which
-sits outside its workspace, so a person whose sessions run with default permissions is asked again in every seat after
-every restart. Listing the records root in `permissions.additionalDirectories` of the user `settings.json` ends the
-read prompt: a headless run on default permissions read a listed folder without asking and was denied an unlisted one
-(`docs/platform-notes.md` § Additional directories). A write there asks as a write in the working directory does, and
-an interactive session was not probed separately. Say this, so the person knows what they are agreeing to; the key
-widens every future session's working scope to that folder.
-
-Resolve the root: the `records-root` answer just given, else its line in the policy file, else `$HOME/orch-records`,
-as an absolute path (expand `$HOME`; never write a variable or `~`; symlinks are not resolved, and whether a listed
-symlink covers its target was not probed). Say that this edits their global settings, then follow the rules above:
-`orch-settings-merge plan add-directory <root>`, the diff in the same message as the question, `apply` with the
-fingerprint after a plain yes. It merges into an existing list and never replaces it. A plan that prints `no change`
-means the root is already listed. A no, or silence, is a complete answer and writes nothing. Setup cannot tell which
-permission mode a person runs in, so it always asks; with permissions bypassed there is no prompt to end. After the
-apply, read `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude`) back and show them the
-`permissions.additionalDirectories` list. It takes effect in sessions started afterwards.
+Run the `orc-settings` skill (`/orc-settings`) as this one step, and pass it the `records-root` answer just given, so
+it does not ask again. It offers three groups, each with its own diff and its own yes: the records folder in
+`permissions.additionalDirectories`, the plugin's own commands that cannot act on another session or outward, and a
+read-only `gh` and Paradev list in `permissions.allow`. It follows § The rules for every write above. A no, or silence,
+to any group is a complete answer and writes nothing. Setup cannot tell which permission mode a person runs in, so the
+skill always asks; with permissions bypassed there is no prompt to end. Its report (one line per group) is this step's
+line in the report (step 6).
 
 ### 5. The soft seam threshold
 

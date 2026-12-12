@@ -19,7 +19,7 @@ PLUGIN = os.path.dirname(HERE)
 CLI = os.path.join(PLUGIN, "bin", "orch-settings-merge")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import handhook
+from orchlib import allowrules, handhook
 import orchlib.settingsmerge  # noqa: F401  imported for its side effect of loading the module
 
 SEAM_SCRIPT = "#!/usr/bin/env python3\nSEAM_HARD_THRESHOLD = 1\nprint('[context-seam] write your continuation')\n"
@@ -350,6 +350,69 @@ class MergeCase(unittest.TestCase):
         self.write(self.user, {})
         fp = self.fingerprint_of(self.raw_cli(["plan", "add-directory", "/one"], {}))
         self.run_cli("apply", "add-directory", "/two", "--fingerprint", fp, fp=None, expect=5)
+
+    # allow-rules: the groups `orc-settings` offers (orchlib.allowrules)
+    def allow_list(self):
+        return json.loads(self.read(self.user))["permissions"]["allow"]
+
+    def test_allow_rules_plan_shows_the_rules_and_writes_nothing(self):
+        self.write(self.user, {"theme": "dark"})
+        before = self.read(self.user)
+        out = self.run_cli("plan", "allow-rules", "plugin").stdout
+        self.assertIn('+      "Bash(orch-roster *)",', out)
+        self.assertIn('+      "Bash(orc-roster *)",', out)
+        self.assertNotIn("orch-close", out)
+        self.assertEqual(self.read(self.user), before)
+        self.assertEqual(glob.glob(self.user + ".bak-*"), [])
+
+    def test_allow_rules_apply_adds_the_group_keeps_the_rest_and_a_rerun_is_no_change(self):
+        self.write(self.user, {"theme": "dark", "permissions": {"allow": ["Bash(ls)"], "deny": ["Bash(rm *)"]}})
+        out = self.run_cli("apply", "allow-rules", "plugin").stdout
+        self.assertIn("wrote %s (backup " % self.user, out)
+        data = json.loads(self.read(self.user))
+        self.assertEqual(data["theme"], "dark")
+        self.assertEqual(data["permissions"]["deny"], ["Bash(rm *)"])
+        self.assertEqual(data["permissions"]["allow"], ["Bash(ls)"] + allowrules.rules("plugin"))
+        self.assertIn("no change", self.run_cli("plan", "allow-rules", "plugin").stdout)
+        self.assertIn("no change", self.run_cli("apply", "allow-rules", "plugin").stdout)
+        self.assertEqual(len(glob.glob(self.user + ".bak-*")), 1)
+
+    def test_allow_rules_a_missing_file_is_created(self):
+        self.run_cli("apply", "allow-rules", "general")
+        self.assertEqual(self.allow_list(), allowrules.rules("general"))
+
+    def test_allow_rules_the_groups_are_written_separately(self):
+        self.run_cli("apply", "allow-rules", "general")
+        self.assertFalse([r for r in self.allow_list() if "orch-" in r])
+
+    def test_allow_rules_a_plan_for_one_group_does_not_license_the_other(self):
+        self.write(self.user, {})
+        fp = self.fingerprint_of(self.raw_cli(["plan", "allow-rules", "plugin"], {}))
+        self.run_cli("apply", "allow-rules", "general", "--fingerprint", fp, fp=None, expect=5)
+        self.assertEqual(json.loads(self.read(self.user)), {})
+
+    def test_allow_rules_an_unknown_group_or_none_is_bad_input(self):
+        self.run_cli("plan", "allow-rules", "git", expect=2)
+        self.run_cli("plan", "allow-rules", expect=2)
+
+    def test_allow_rules_an_allow_that_is_not_a_list_is_refused_and_left_alone(self):
+        for bad in ({"permissions": {"allow": "Bash(ls)"}}, {"permissions": []}):
+            self.write(self.user, bad)
+            before = self.read(self.user)
+            self.run_cli("plan", "allow-rules", "plugin", expect=3)
+            self.run_cli("apply", "allow-rules", "plugin", expect=3)
+            self.assertEqual(self.read(self.user), before)
+
+    def test_allow_rules_a_rule_also_under_ask_or_deny_is_noted(self):
+        self.write(self.user, {"permissions": {"ask": ["Bash(orch-roster:*)"], "deny": ["Bash(gh pr view *)"]}})
+        plan = self.run_cli("plan", "allow-rules", "plugin").stdout
+        self.assertIn("note: Bash(orch-roster *) is also in permissions.ask of %s" % self.user, plan)
+        self.run_cli("apply", "allow-rules", "plugin")
+        again = self.run_cli("plan", "allow-rules", "plugin").stdout  # a no-change plan still says it
+        self.assertIn("no change", again)
+        self.assertIn("note: Bash(orch-roster *) is also in permissions.ask", again)
+        general = self.run_cli("plan", "allow-rules", "general").stdout
+        self.assertIn("note: Bash(gh pr view *) is also in permissions.deny", general)
 
     def test_bad_usage(self):
         self.run_cli("plan", "set-autocompact", "maybe", expect=2)
