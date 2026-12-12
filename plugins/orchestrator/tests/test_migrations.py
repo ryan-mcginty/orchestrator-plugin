@@ -299,6 +299,41 @@ class AllowGroupTests(AllowNoticeCase):
         self.allow(PLUGIN_V1 + ["Bash(orch-old *)"])
         self.assertEqual(self.groups(), {"allow-rules-plugin": (0, 1)})
 
+    def ask_history(self):
+        """A general group whose v2 adds an ask rule, and whose v3 drops it again (3-tuples carry the ask list)."""
+        self.allowrules.HISTORY["general"] = [(1, ["Bash(gh pr view *)"]),
+                                              (2, ["Bash(gh pr view *)"], ["Bash(gh pr view */*/*)"]),
+                                              (3, ["Bash(gh pr view *)"], [])]
+
+    def test_a_missing_ask_rule_counts_as_missing_and_a_rerun_silences_it(self):
+        self.ask_history()
+        del self.allowrules.HISTORY["general"][2]
+        self.allow(["Bash(gh pr view *)"])
+        self.assertEqual(self.groups(), {"allow-rules-general": (1, 0)})
+        self.write("settings.json", {"permissions": {"allow": ["Bash(gh pr view *)"], "ask": ["Bash(gh pr view */*/*)"]}})
+        self.assertEqual(self.groups(), {})
+
+    def test_an_ask_entry_a_newer_list_dropped_counts_as_stale(self):
+        self.ask_history()
+        self.write("settings.json", {"permissions": {"allow": ["Bash(gh pr view *)"], "ask": ["Bash(gh pr view */*/*)"]}})
+        self.assertEqual(self.groups(), {"allow-rules-general": (0, 1)})
+
+    def test_a_decline_stays_silent_for_a_missing_ask_rule_but_not_for_a_dropped_one(self):
+        self.ask_history()
+        self.allowrules.HISTORY["general"] = self.allowrules.HISTORY["general"][:2]
+        self.allow(["Bash(gh pr view *)"])
+        migrations.keep_ident(self.env, self.data, "allow-rules-general", 0, managed_path=self.managed)  # declined at v2
+        self.assertEqual(self.groups(), {})
+        self.ask_history()  # v3 drops the ask rule the person holds
+        self.write("settings.json", {"permissions": {"allow": ["Bash(gh pr view *)"], "ask": ["Bash(gh pr view */*/*)"]}})
+        self.assertEqual(self.groups(), {"allow-rules-general": (0, 1)})
+
+    def test_an_ask_list_of_the_wrong_shape_holds_no_protection(self):
+        self.ask_history()
+        del self.allowrules.HISTORY["general"][2]
+        self.write("settings.json", {"permissions": {"allow": ["Bash(gh pr view *)"], "ask": "x"}})
+        self.assertEqual(self.groups(), {"allow-rules-general": (1, 0)})
+
     def test_odd_settings_shapes_are_no_groups(self):
         self.allow(PLUGIN_V1)
         self.assertEqual(len(self.groups()), 1)  # control

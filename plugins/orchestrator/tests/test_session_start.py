@@ -682,13 +682,15 @@ class AllowRulesNoticeTests(DispatcherCase):
         self.assertEqual(len(self.messages()), 1)
 
     def test_a_cleared_seat_whose_pointer_was_set_by_a_marked_session_is_not_told(self):
+        proj = os.path.join(self.tmp, "proj")  # a pointer on HOME itself is never read
+        os.makedirs(proj)
         target = os.path.join(self.tmp, "CONT.md")
         open(target, "w").close()
-        pointer.write(self.data, self.tmp, target, marked=True)
-        self.start(source="clear", cwd=self.tmp)
+        pointer.write(self.data, proj, target, marked=True)
+        self.start(source="clear", cwd=proj)
         self.assertEqual(self.messages(), [])
-        pointer.write(self.data, self.tmp, target, marked=False)  # control: an unmarked pointer is told
-        self.start(source="clear", cwd=self.tmp, sid="22222222-2222-3333-4444-555555555555")
+        pointer.write(self.data, proj, target, marked=False)  # control: an unmarked pointer is told
+        self.start(source="clear", cwd=proj, sid="22222222-2222-3333-4444-555555555555")
         self.assertEqual(len(self.messages()), 1)
 
     def test_a_seat_session_still_gets_the_autocompact_line(self):
@@ -720,15 +722,41 @@ class AllowRulesNoticeTests(DispatcherCase):
 
 
 class ShippedListsNoticeTests(DispatcherCase):
-    def test_the_real_hook_with_the_shipped_lists_stays_quiet_and_exits_0(self):
-        """Dormant by design while only v1 exists: an accepted, complete group prints nothing. Not a firing proof."""
-        from orchlib import allowrules
+    """The real hook with the lists this plugin ships (not a patched history): a person who accepted the first lists
+    is told, and is quiet once the merge a re-run applies has been written."""
+
+    def run_hook(self, allow, ask):
         with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
-            json.dump({"permissions": {"allow": allowrules.rules("plugin") + allowrules.rules("general")}}, fh)
+            json.dump({"permissions": {"allow": allow, "ask": ask}}, fh)
         payload = {"hook_event_name": "SessionStart", "source": "startup", "session_id": "s", "cwd": self.tmp}
         proc = subprocess.run([sys.executable, HOOK], input=json.dumps(payload), capture_output=True, text=True,
                               env=dict(self.env(), CLAUDE_PLUGIN_DATA=self.data, CLAUDE_CODE_ENTRYPOINT="cli"), timeout=30)
-        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+        self.assertEqual(proc.returncode, 0)
+        return json.loads(proc.stdout)["systemMessage"] if proc.stdout else ""
+
+    def test_a_first_list_acceptor_is_told_and_a_rerun_silences_it(self):
+        from orchlib import allowrules
+        v1 = {g: allowrules.HISTORY[g][0][1] for g in allowrules.GROUPS}
+        text = self.run_hook(v1["plugin"] + v1["general"], [])
+        self.assertIn("/orc-settings", text)
+        self.assertIn("the plugin's commands (2 to add, 4 to remove)", text)  # migrate list x2; resume-pointer, migrate x2
+        self.assertIn("(40 to add)", text)  # the general group's ask entries
+        allow, ask = v1["plugin"] + v1["general"], []
+        for group in allowrules.GROUPS:  # what a yes to each group writes
+            allow = allowrules.merge(allow, group)[0]
+            ask = allowrules.merge(ask, group, key="ask")[0]
+        self.assertEqual(self.run_hook(allow, ask), "")
+
+    def test_a_current_acceptor_is_quiet(self):
+        from orchlib import allowrules
+        self.assertEqual(self.run_hook(allowrules.rules("plugin") + allowrules.rules("general"),
+                                       allowrules.rules("general", key="ask")), "")
+
+    def test_a_missing_ask_entry_alone_is_told_and_counts_as_to_add(self):
+        from orchlib import allowrules
+        ask = allowrules.rules("general", key="ask")
+        text = self.run_hook(allowrules.rules("plugin") + allowrules.rules("general"), ask[1:])
+        self.assertIn("(1 to add)", text)
 
 
 class RearmTests(DispatcherCase):

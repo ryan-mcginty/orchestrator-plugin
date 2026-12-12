@@ -83,12 +83,14 @@ def kept(data_dir, ident, settings_path=None):
 
 
 def _allow_list(env):
-    """`(settings path, the permissions.allow list)`; the list is None when the file or the key is not usable."""
+    """`(settings path, the permissions.allow list, the permissions.ask list)`; allow is None when the file or the key
+    is not usable, and ask is [] when it is absent or odd (an ask list that is not a list adds no protection)."""
     path = config.user_settings_path(env)
     data = config.load_json_object(path)
     perms = data.get("permissions") if data else None
-    allow = perms.get("allow") if isinstance(perms, dict) else None
-    return path, allow if isinstance(allow, list) else None
+    perms = perms if isinstance(perms, dict) else {}
+    allow, ask = perms.get("allow"), perms.get("ask")
+    return path, allow if isinstance(allow, list) else None, ask if isinstance(ask, list) else []
 
 
 def _covered_version(data_dir, ident, settings_path, default):
@@ -104,21 +106,25 @@ def _covered_version(data_dir, ident, settings_path, default):
 def allow_groups(env, data_dir):
     """`(settings path, {ident: (missing, stale)})`: the allow groups the person accepted whose installed list has
     rules the file lacks (`missing`, the ones a re-run would add) or an outdated rule it holds (`stale`, ones it would
-    remove). A group declined for this settings file shows again only for a rule dropped by a list newer than the one
-    the decline covered, and then as `(0, stale)`. A missing, unreadable or odd file has none. A rule also listed
-    under `permissions.ask` or `permissions.deny` still counts as missing: the re-run adds it and says so."""
-    path, allow = _allow_list(env)
+    remove). Both counts include the ask list: a missing ask rule is a protection the person lacks, so it counts as
+    missing, and an ask entry a newer list dropped counts as stale. A group declined for this settings file shows
+    again only for a rule dropped by a list newer than the one the decline covered, and then as `(0, stale)`. A
+    missing, unreadable or odd file has none. A rule also listed under `permissions.allow`'s deny twin
+    `permissions.deny` still counts as missing: the re-run adds it and says so."""
+    path, allow, ask = _allow_list(env)
     out = {}
     if allow is None:
         return path, out
     for ident, group in ALLOW_IDENTS.items():
-        st = allowrules.status(allow, group)
-        if not (st["accepted"] and (st["missing"] or st["stale"])):
+        st = allowrules.status(allow, group, ask=ask)
+        missing = len(st["missing"]) + len(st["ask_missing"])
+        stale = len(st["stale"]) + len(st["ask_stale"])
+        if not (st["accepted"] and (missing or stale)):
             continue
         if not kept(data_dir, ident, path):
-            out[ident] = (len(st["missing"]), len(st["stale"]))
-        elif st["stale"] and _covered_version(data_dir, ident, path, st["latest"]) < st["latest"]:
-            out[ident] = (0, len(st["stale"]))
+            out[ident] = (missing, stale)
+        elif stale and _covered_version(data_dir, ident, path, st["latest"]) < st["latest"]:
+            out[ident] = (0, stale)
     return path, out
 
 
@@ -141,7 +147,7 @@ def keep_ident(env, data_dir, ident, now, managed_path=None):
     extends, and the decline has to be on disk by then. Raises OSError when the record cannot be written."""
     _check(ident)
     if ident in ALLOW_IDENTS:
-        path, allow = _allow_list(env)
+        path, allow, _ask = _allow_list(env)
         latest = allowrules.status(allow or [], ALLOW_IDENTS[ident])["latest"]
         keep(data_dir, ident, path, now, latest=latest)
         return "kept: %s" % ident
