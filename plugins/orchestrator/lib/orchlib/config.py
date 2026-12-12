@@ -115,6 +115,14 @@ def too_broad_worktree(path, env=None):
     return too_broad(path, [home_dir(env), config_dir(env)])
 
 
+def matchable_worktree(path, env=None):
+    """Whether a roster row's `worktree=` `path` may claim a session: not `too_broad_worktree`, and a checkout root
+    (it holds a `.git` entry). A folder of worktrees has none, and a row naming it would claim every session below
+    it. Looked at when a session is matched, not when the row is written: a row can precede its worktree."""
+    return (isinstance(path, str) and bool(path) and not too_broad_worktree(path, env)
+            and os.path.lexists(os.path.join(path, ".git")))
+
+
 def inside(path, folder):
     """Whether `path` is `folder` or a folder below it: as given, resolved, or by identity (`too_broad` says why)."""
     if not folder:

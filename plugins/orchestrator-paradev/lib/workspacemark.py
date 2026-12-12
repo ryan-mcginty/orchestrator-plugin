@@ -370,19 +370,26 @@ def run_holder(raw, data, core, hook_script, env):
     failure that needs a fix is said once per session, reason and channel."""
     session, event = data.get("session_id"), data.get("hook_event_name")
     started_at = monotonic()
-    records, line = None, None
+    records, line, unreconciled = None, None, None
     try:
         synced = hook_sync(core, raw, env, context=True, seats=event in TURN_END_EVENTS)
         if synced is None:
             return NOT_HOLDER
         records, count, line, seats = synced
         listing = entries(timeout=HOOK_TIMEOUT)
+        try:  # the entry the reconcile reads, resolved as the mark resolves its own (`find`), not from the env alone
+            own = find(listing, None)
+        except Stop:  # the mark below fails the same way and says why
+            own = None
         try:
             mark(count, None, timeout=HOOK_TIMEOUT, listing=listing)
         finally:  # seats is None off a turn end: the seats line was not asked for
             budget = min(RECONCILE_BUDGET, HOLDER_DEADLINE - (monotonic() - started_at))
-            for wid, _status in reconcile_seats(seats, effort_rows(listing, env.get("SUPERSET_WORKSPACE_ID")), budget):
+            rows = effort_rows(listing, own)
+            for wid, _status in reconcile_seats(seats, rows, budget):
                 drop_row_caches(hook_script, env, wid)  # a seat's cache may hold a state this snapshot raced
+            if seats and not rows:
+                unreconciled = _unreconciled_note(hook_script, env, session, records)
     except Stop as stop:
         if stop.transient:  # a hook-sync that timed out has no records yet: the next hook or turn end tries again
             said = line
@@ -403,7 +410,24 @@ def run_holder(raw, data, core, hook_script, env):
                       "run orch-workspace-mark --dir %s --token <yours> once." % (stop, records or "<records>"))
             return hook_output(event, "%s %s" % (line, failed) if line else failed)
         return hook_output(event, line) if line else None
-    return hook_output(event, line) if line else None
+    said = " ".join(t for t in (line, unreconciled) if t)
+    return hook_output(event, said) if said else None
+
+
+def _unreconciled_note(hook_script, env, session, records):
+    """The one line (once per session) saying the seat rows were not reconciled: the holder's own workspace is not
+    named `[orc] <tag>` and tagged `<tag>`, so no row is known to belong to this effort. None after the first time."""
+    reason = "seat rows not reconciled: the own workspace is not named and tagged for the effort"
+    try:
+        first = report_once(data_dir(hook_script, env), session, "system", reason)
+    except OSError:  # the marker store is unwritable: say it rather than lose it
+        first = True
+    if not first:
+        return None
+    return ("orch-workspace-mark: the seat rows in the sidebar are not kept in step: this session's own workspace is "
+            "not named `[orc] <tag>` and tagged `<tag>`, so no seat's workspace is known to belong to this effort (%s). "
+            "Tag it (`superset workspaces update <id> --local --tag <tag>`) and the next turn end reconciles."
+            % (records or "<records>"))
 
 
 # --- The seat mark: a seat's own row while it waits on the partner. ------------------------------------------------
@@ -458,13 +482,13 @@ def seat_mark(entry, waiting, timeout=60):
     return "unchanged"
 
 
-def effort_rows(listing, own):
-    """The rows of `listing` that carry this effort's tag: the tag `T` of the holder's own workspace `own`, whose name is
+def effort_rows(listing, mine):
+    """The rows of `listing` that carry this effort's tag: the tag `T` of the holder's own workspace entry `mine`
+    (`find`'s answer), whose name is
     `[orc] T` (or the legacy `T-orchestrator`, either with the mark in front) and which is tagged `T`. A roster row's
     `workspace=` is plain text any session can write, so the turn end renames only a row the effort itself created
     (`create.md` tags each seat's workspace); a row naming another workspace is left alone. Empty when the own
     workspace is not in the listing or carries no tag it is named for: nothing is renamed on a guess."""
-    mine = next((e for e in listing if own and e.get("id") == own), None)
     parsed = orcname.parse(mine.get("name")) if mine else None
     if parsed is None or parsed[0] not in tag_set(mine.get("tags")):
         return []

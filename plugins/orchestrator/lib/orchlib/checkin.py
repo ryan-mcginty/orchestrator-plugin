@@ -67,14 +67,14 @@ def candidates(states, row):
     terminal = row.get("terminal")
     worktree = row.get("worktree")
     dispatched = prwatchstate.epoch_or_none(row["dispatched"]) if row.get("dispatched") else None
-    broad = bool(worktree) and config.too_broad_worktree(worktree)  # one look, not one per state file
+    usable = bool(worktree) and config.matchable_worktree(worktree)  # one look, not one per state file
     cands = []
     for st in states:
         if terminal:
             ids = [st.get("terminal")] + [t["id"] for t in _terminals_before(st)]
             if terminal not in ids:
                 continue
-        elif not (worktree and not broad and isinstance(st.get("cwd"), str) and procs.in_tree(st["cwd"], worktree)):
+        elif not (usable and isinstance(st.get("cwd"), str) and procs.in_tree(st["cwd"], worktree)):
             continue
         at = prwatchstate.epoch_or_none(st.get("at"))
         if at is None or (dispatched is not None and at < dispatched):
@@ -327,20 +327,15 @@ def seat_io(row, terminal, runner):
 
 
 def mark_seats(data_dir, states, seats, choices, now):
-    """Mark the session each seat row chose, and in the worktree-ambiguous case (no terminal on the row) every
-    live candidate. `{seat name: True}` when its session was marked: `ok` rows only; a `none` or `ambiguous` row, or
-    a failed mark, reads False (the row prints `marker=no`)."""
+    """Mark the session each seat row chose. `{seat name: True}` when its session was marked: `ok` rows only; a `none`
+    or `ambiguous` row, or a failed mark, reads False (the row prints `marker=no`). An `ambiguous` row marks nothing
+    even when it has no terminal: its worktree may be shared, and marking every candidate would mark a session that is
+    not the seat's; `build_seat` prints the `terminal=` hint that settles it."""
     marked = {}
     for seat, (st, status, _n) in zip(seats, choices):
-        if st is not None:
-            targets = [st]
-        elif status == "ambiguous" and not seat.get("terminal"):
-            targets = [c for c in candidates(states, seat) if c.get("event") != "end"]
-        else:
-            targets = []
         failed = False
-        for target in targets:
-            failed = activation.mark(data_dir, target.get("session"), now) is not None or failed
+        if st is not None:
+            failed = activation.mark(data_dir, st.get("session"), now) is not None
         marked[seat["name"]] = status == "ok" and not failed
     return marked
 
@@ -506,6 +501,8 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
     if moved:
         lines.append("  -> orch-roster set --dir %s %s terminal=%s" % (
             shlex.quote(records), shlex.quote(row["name"]), shlex.quote(moved[1])))
+    elif st is None and status == "ambiguous" and not terminal:
+        lines.append("  -> orch-roster set --dir %s %s terminal=<id>" % (shlex.quote(records), shlex.quote(row["name"])))
     key = {"a": act["kind"], "e": act.get("error"), "bg": bg or 0, "cr": crons or 0, "s": session_kind,
            "p": proc_enum, "r": report_name, "m": list(moved) if moved else None, "mk": marker_ok, "run": run["kind"] + ":" +
            ",".join(run["key"]) if run["kind"] == "ok" else run["kind"], "l": local_kind, "f": flags}

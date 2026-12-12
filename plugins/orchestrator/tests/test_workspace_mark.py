@@ -1161,20 +1161,25 @@ class ReconcileTests(SeatCase):
                                        "ws6": SEAT + "other-effort"})  # the tagged seat is marked; the others are not
         self.assertEqual([u[2] for u in self.updates()], ["ws2"])
 
-    def test_an_own_workspace_with_no_tag_it_is_named_for_reconciles_nothing(self):
+    def test_an_own_workspace_with_no_tag_it_is_named_for_reconciles_nothing_and_says_so_once(self):
         seatwait.move(self.records, "seat-a", "waiting")
         self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt},
                              {"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2", "tags": ["dom"]}])
-        self.holder_stop()
+        first = self.holder_stop()
         self.assertEqual(self.rows()["ws2"], "slice-a")
+        self.assertIn("not kept in step", first)
+        self.assertEqual(self.holder_stop(), "")  # once per session, reason and channel
+        # control: a tagged own workspace says nothing about it
+        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt, "tags": ["dom"]},
+                             {"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2", "tags": ["dom"]}])
+        self.assertNotIn("not kept in step", self.hook({"session_id": "other-session", "hook_event_name": "Stop"}))
 
-    def test_effort_rows_reads_the_tag_from_the_own_workspace(self):
+    def test_effort_rows_reads_the_tag_from_the_own_workspace_entry(self):
         listing = [{"id": "o", "name": "? [orc] dom", "tags": ["x", "dom"]}, {"id": "a", "name": "n", "tags": "dom, y"},
                    {"id": "b", "name": "n", "tags": ["dom2"]}, {"id": "c", "name": "n"}]
-        self.assertEqual([e["id"] for e in workspacemark.effort_rows(listing, "o")], ["o", "a"])
-        self.assertEqual(workspacemark.effort_rows(listing, "a"), [])  # not named for a tag
+        self.assertEqual([e["id"] for e in workspacemark.effort_rows(listing, listing[0])], ["o", "a"])
+        self.assertEqual(workspacemark.effort_rows(listing, listing[1]), [])  # not named for a tag
         self.assertEqual(workspacemark.effort_rows(listing, None), [])
-        self.assertEqual(workspacemark.effort_rows(listing, "zz"), [])
 
     def test_the_orchestrators_own_mark_is_untouched(self):
         self.ask()
@@ -1223,6 +1228,7 @@ class ReconcileTests(SeatCase):
         budgets = []
         self.patched(hook_sync=lambda *a, **k: (self.records, 0, None, {"ws2": True}),
                      entries=lambda **k: [{"id": "ws1", "name": "dom-orchestrator"}],
+                     find=lambda listing, workspace: listing[0],
                      mark=lambda *a, **k: ("unchanged", "dom-orchestrator"),
                      reconcile_seats=lambda seats, listing, budget: budgets.append(budget) or [])
         data = json.dumps({"session_id": SESSION, "hook_event_name": "Stop"})

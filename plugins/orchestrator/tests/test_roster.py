@@ -233,8 +233,8 @@ class BroadWorktreeTests(Records):
         spellings = self.broad() + [home + "/", os.path.join(home, "x", ".."), "/nonexistent/../", "//"]
         for path in spellings:
             r = roster.parse(BASE)
-            for call in (lambda: roster.add(r, "c", {"from": "c", "worktree": path}),
-                         lambda: roster.set_seat(r, "a", {"worktree": path})):
+            for call in (lambda r=r, path=path: roster.add(r, "c", {"from": "c", "worktree": path}),
+                         lambda r=r, path=path: roster.set_seat(r, "a", {"worktree": path})):
                 with self.assertRaises(roster.RosterError, msg=path) as raised:
                     call()
                 self.assertIn("worktree", str(raised.exception))
@@ -255,6 +255,19 @@ class BroadWorktreeTests(Records):
         self.put("seat name=a from=a worktree=/\nseat name=b from=b worktree=/b/wt\n")
         res = self.run_cli("check")
         self.assertEqual((res.returncode, res.stdout.strip()), (0, "roster ok: 2 seats, 0 retired, 0 prs"))
+
+
+class MatchableWorktreeTests(unittest.TestCase):
+    def test_only_a_checkout_root_may_claim_sessions(self):
+        from orchlib import config
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = os.path.join(tmp, "worktrees")
+            os.makedirs(os.path.join(folder, "one", ".git"))
+            self.assertFalse(config.matchable_worktree(folder))  # a folder of worktrees: no `.git` of its own
+            self.assertTrue(config.matchable_worktree(os.path.join(folder, "one")))
+            self.assertFalse(config.matchable_worktree(os.path.join(tmp, "absent")))  # not yet created
+            self.assertFalse(config.matchable_worktree("/"))
 
 
 class DirAfterVerbTests(Records):

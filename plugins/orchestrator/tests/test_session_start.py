@@ -393,9 +393,9 @@ if __name__ == "__main__":
 # ---- the dispatcher's rules --------------------------------------------------------------------------------------
 
 SID = "11111111-2222-3333-4444-555555555555"
-def fresh():
+def fresh(ago=60):
     """A `dispatched` stamp a minute old, read when the test runs: the full suite takes longer than the launch window."""
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago))
 OLD = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3 * 3600))
 
 
@@ -678,11 +678,18 @@ class AllowRulesNoticeTests(DispatcherCase):
 
     def test_a_session_a_roster_row_could_claim_is_not_told_but_an_unlisted_new_seat_is_told_once(self):
         wt = os.path.join(self.tmp, "wt")
-        os.makedirs(wt)
+        os.makedirs(os.path.join(wt, ".git"))
         self.effort("a", rows=[("s", {"worktree": wt})])
         self.start(cwd=wt)
         self.assertEqual(self.messages(), [])  # a seat the roster lists: not told, though not yet marked
         self.start(cwd=self.tmp, sid="22222222-2222-3333-4444-555555555555")  # control: no row claims it
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_a_launch_window_watch_alone_does_not_hide_the_notice(self):
+        """A row with only `dispatched=` opens a C4 watch for a backend session; that is no proof of a seat."""
+        self.effort("a", rows=[("s", {"dispatched": fresh()})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.assertTrue(activation.is_watched(self.data, SID))
         self.assertEqual(len(self.messages()), 1)
 
     def test_a_slow_start_leaves_the_rerun_line_out_instead_of_scanning(self):
@@ -840,6 +847,7 @@ class CandidacyTests(DispatcherCase):
     def test_c3_cwd_in_worktree(self):
         wt = os.path.join(self.tmp, "wt")
         os.makedirs(os.path.join(wt, "sub"))
+        os.makedirs(os.path.join(wt, ".git"))
         self.effort("a", rows=[("s", {"worktree": wt})])
         self.start(cwd=os.path.join(wt, "sub"))
         self.assertEqual(activation.watched(self.data, SID)[0].criterion, "c3")
@@ -885,6 +893,28 @@ class CandidacyTests(DispatcherCase):
         self.effort("a", roster_text="retired name=s terminal=T1\n")
         self.start(env=self.env(SUPERSET_TERMINAL_ID="T1"))
         self.assertEqual(self.watched_paths(), [])
+
+    def test_c4_claims_a_row_for_the_first_session_only(self):
+        """A launch-window match identifies nothing: a second session in a backend terminal is not watched for a row
+        the first one claimed, and the first still is on its own resume."""
+        self.effort("a", rows=[("s", {"dispatched": fresh()})])
+        other = "22222222-2222-3333-4444-555555555555"
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8"))
+        self.assertEqual(self.watched_paths(), ["a"])
+        self.assertEqual(self.watched_paths(other), [])
+        self.assertFalse(activation.is_watched(self.data, other))
+        self.start("resume", env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.assertEqual(self.watched_paths(), ["a"])
+
+    def test_a_new_dispatch_of_the_row_is_a_new_claim(self):
+        """A re-seat or a reused workspace rewrites `dispatched=`; the next session after it may claim the row."""
+        other = "22222222-2222-3333-4444-555555555555"
+        self.effort("a", rows=[("s", {"dispatched": fresh()})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.effort("a", rows=[("s", {"dispatched": fresh(30)})])
+        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8"))
+        self.assertEqual(self.watched_paths(other), ["a"])
 
     def test_c4_origin_is_not_the_launching_effort(self):
         self.effort("a", rows=[("s", {"dispatched": fresh()})])

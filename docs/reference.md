@@ -53,8 +53,10 @@ shell per gated hook and writes nothing.
   (`orch-mark --status` and `--remove` read and undo it). The context-seam, session-state, prose-ask and question
   hooks run in marked sessions.
 - **Watched:** `${CLAUDE_PLUGIN_DATA}/watch/<session id>/` holds one entry per records folder whose roster row could
-  be this session's seat: its terminal is the row's, its working directory is inside the row's worktree, or the row
-  was dispatched in the last 15 minutes and the session runs in a backend terminal. A watched session records its
+  be this session's seat: its terminal is the row's, its working directory is inside the row's worktree (which must be a checkout
+  root: a folder with no `.git`, `/` and `$HOME` match nothing), or the row was dispatched in the last 15 minutes and
+  the session runs in a backend terminal (the first such session claims the row's dispatch under `claim/`; a later one
+  is not watched for it). A watched session records its
   state (so `orch-check-in` can read it) but is not marked, and a headless (`claude -p`) session is never watched. A
   watch ends when `orch-check-in` marks the session or finds no row for it, or after 24 hours.
 - **Fail-open:** when the gate cannot read the session id or the data directory it runs the script, so a plain

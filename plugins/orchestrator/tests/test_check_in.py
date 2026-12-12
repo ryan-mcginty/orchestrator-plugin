@@ -203,7 +203,7 @@ class World(unittest.TestCase):
     def seat(self, name, from_=None, terminal=AUTO, workspace=AUTO, dispatched=3600, report=50, worktree=True,
              extra=""):
         wt = os.path.join(self.tmp, "wt", name)
-        os.makedirs(wt, exist_ok=True)
+        os.makedirs(os.path.join(wt, ".git"), exist_ok=True)  # a row's worktree matches only a checkout root
         terminal = "T-" + name if terminal is AUTO else terminal
         workspace = "W-" + name if workspace is AUTO else workspace
         parts = ["seat", "name=" + name, "from=" + (from_ or name), "session=" + name]
@@ -1765,18 +1765,30 @@ class MarkingTests(World):
         self.state("S-live", terminal=None, cwd=info["worktree"], scratchpad=None)
         self.state("S-other", terminal=None, cwd=info["worktree"], scratchpad=None, event=second_event, at=500)
 
-    def test_ambiguous_worktree_marks_every_live_candidate(self):
+    def test_ambiguous_worktree_row_marks_nothing_and_prints_the_terminal_hint(self):
         self.two_worktree_states("end")
         lines, _ = self.run_check()
-        self.assertTrue(self.marked("S-live"))
-        self.assertFalse(self.marked("S-other"))  # the ended one after a clear is not marked
+        self.assertFalse(self.marked("S-live") or self.marked("S-other"))
         self.assertIn("ambiguous(2)", self.line(lines, "a"))
+        self.assertIn("terminal=<id>", "\n".join(lines))
 
     def test_ambiguous_row_prints_marker_no(self):
         self.two_worktree_states("stop")
         lines, _ = self.run_check()
         self.assertIn("marker=no", self.line(lines, "a"))
-        self.assertTrue(self.marked("S-live") and self.marked("S-other"))
+        self.assertFalse(self.marked("S-live") or self.marked("S-other"))
+
+    def test_a_folder_of_worktrees_row_has_no_candidates_and_marks_nothing(self):
+        """A row naming a folder with no `.git` that holds two checkouts claims no state file."""
+        folder = os.path.join(self.tmp, "folder")
+        for name in ("one", "two"):
+            os.makedirs(os.path.join(folder, name, ".git"))
+        sts = [{"session": n, "cwd": os.path.join(folder, n), "at": iso(self.now - 100), "turn": "closed"}
+               for n in ("one", "two")]
+        row = {"name": "a", "worktree": folder}
+        self.assertEqual(checkin.candidates(sts, row), [])
+        os.makedirs(os.path.join(folder, ".git"))  # control: the same folder as a checkout root claims both
+        self.assertEqual(len(checkin.candidates(sts, row)), 2)
 
     def test_none_row_prints_marker_no(self):
         self.seat("a")

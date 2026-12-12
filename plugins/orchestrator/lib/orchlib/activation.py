@@ -24,6 +24,7 @@ from orchlib import procs
 
 ACTIVE = "active"
 WATCH = "watch"
+CLAIM = "claim"
 SEAM = "seam"
 WATCH_MAX_AGE = 86400
 LAUNCH_WINDOW = 900
@@ -183,6 +184,49 @@ def watch(data_dir, session, origins):
         return exc.strerror or exc.__class__.__name__
 
 
+def _claim_path(data_dir, origin):
+    key = "\0".join((origin.path, origin.row, repr(origin.dispatched)))
+    return os.path.join(data_dir, CLAIM, hashlib.sha256(key.encode("utf-8")).hexdigest()[:32])
+
+
+def _claimant(data_dir, origin):
+    """The session id that holds `origin`'s one launch-window claim, or None when nobody does."""
+    try:
+        with open(_claim_path(data_dir, origin), encoding="utf-8") as fh:
+            return fh.read(128).strip() or None
+    except OSError:
+        return None
+
+
+def claim_c4(data_dir, session, origins):
+    """The `origins` this session may watch: a launch-window (C4) origin identifies nothing, so a row's dispatch
+    opens a watch for at most one session, the first to start after it. Another criterion passes untouched, and so
+    does a C4 origin this session already holds (a resume of the same session). A claim that cannot be written is
+    not given. Never raises."""
+    kept = []
+    for origin in origins:
+        if origin.criterion != "c4":
+            kept.append(origin)
+            continue
+        try:
+            held = _claimant(data_dir, origin)
+            if held is None:
+                if not sessionstate.safe_dir(os.path.join(data_dir, CLAIM)):
+                    continue
+                fd = os.open(_claim_path(data_dir, origin),
+                             os.O_CREAT | os.O_EXCL | os.O_WRONLY | sessionstate.NOFOLLOW, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(session)
+                held = session
+        except FileExistsError:
+            held = _claimant(data_dir, origin)
+        except OSError:
+            continue
+        if held == session:
+            kept.append(origin)
+    return kept
+
+
 def _read_entry(path):
     try:
         with open(path, encoding="utf-8") as fh:
@@ -328,6 +372,7 @@ def prune(data_dir, now, keep, origin_state):
     removed = _age_files(os.path.join(data_dir, ACTIVE), now, sessionstate.PRUNE_AFTER, keep=set(keep))
     removed += _age_files(os.path.join(data_dir, SEAM), now, sessionstate.PRUNE_AFTER)
     removed += _age_files(os.path.join(data_dir, banner.DIR), now, sessionstate.PRUNE_AFTER)
+    removed += _age_files(os.path.join(data_dir, CLAIM), now, WATCH_MAX_AGE)
     root = os.path.join(data_dir, WATCH)
     try:
         names = sorted(os.listdir(root))
@@ -432,7 +477,7 @@ def _match(ident, row, now):
     a backend terminal (C4 identifies nothing; it only opens a watch)."""
     if row.get("terminal") and row["terminal"] in ident["terminals"]:
         return "c1", None
-    if (row.get("worktree") and not config.too_broad_worktree(row["worktree"])
+    if (row.get("worktree") and config.matchable_worktree(row["worktree"])
             and any(procs.in_tree(cwd, row["worktree"]) for cwd in ident["cwds"])):
         return "c3", None
     dispatched = prwatchstate.epoch_or_none(row["dispatched"]) if row.get("dispatched") else None
@@ -483,7 +528,8 @@ def decide(env, payload, data_dir, now, pointer_record=None):
     if payload.get("source") == "clear" and isinstance(pointer_record, dict) and pointer_record.get("marked") is True:
         return Decision("pointer", "the consumed pointer was set by a marked session", [])
     ident = identity(env, payload, sessionstate.load(data_dir, session))
-    origins = candidate(ident, efforts(env), now)
+    origins = [o for o in candidate(ident, efforts(env), now)
+               if o.criterion != "c4" or _claimant(data_dir, o) in (None, session)]
     if origins:
         return Decision("watch", "a roster row could be this session's seat", origins)
     return Decision("none", "plain session", [])
@@ -501,7 +547,8 @@ def pointer_text(record):
 
 def is_seat(payload, env, decider):
     """Whether the session is a seat's, for the one notice that is not meant for seats: marked, or a roster row could
-    claim it (a pointer set by a marked session counts), and no online address names it (that is an orchestrator's).
+    claim it by a terminal or a worktree (a launch-window match alone does not; a pointer set by a marked session
+    counts), and no online address names it (that is an orchestrator's).
     `decider()` returns the session's `Decision`. A brand-new seat that is neither marked nor in a roster row yet is
     not seen as one, and a person's own terminal opened right after a dispatch can read as one. Read only; any
     failure is "not a seat"."""
@@ -509,7 +556,10 @@ def is_seat(payload, env, decider):
         session = payload.get("session_id")
         if not _valid(session) or questioncount.here_records(env, session) is not None:
             return False
-        return decider().kind in ("marked", "pointer", "watch")
+        decision = decider()
+        if decision.kind == "watch":  # a launch-window watch identifies nothing: it does not make the session a seat
+            return any(o.criterion != "c4" for o in decision.origins)
+        return decision.kind in ("marked", "pointer")
     except Exception:
         return False
 
@@ -590,7 +640,8 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
                 if activation_mark is not None:
                     decision = Decision("none", activation_mark, [])
             elif decision.kind == "watch":
-                watch_failure = watch(data_dir, session, decision.origins)
+                origins = claim_c4(data_dir, session, decision.origins)
+                watch_failure = watch(data_dir, session, origins) if origins else "the launch window is claimed"
                 if watch_failure is not None:  # no watch means the state gate never runs: record nothing
                     decision = Decision("none", watch_failure, [])
             elif decision.kind == "marked":
