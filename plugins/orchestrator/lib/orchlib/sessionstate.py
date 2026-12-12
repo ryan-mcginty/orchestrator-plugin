@@ -44,6 +44,12 @@ _CONTROL = re.compile("[\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2
 _PS_ROW = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\w{3} \w{3} +\d{1,2} \d\d:\d\d:\d\d \d{4})\s+(.*)$")
 
 
+def is_session_id(value):
+    """Whether `value` is a session id the plugin's files may be named by: 1-64 letters, digits and hyphens, so it is
+    never a path. `gate.sh` (`named`) holds the same rule in shell."""
+    return isinstance(value, str) and SESSION_ID.fullmatch(value) is not None
+
+
 def is_headless_entrypoint(entry):
     """Whether a `CLAUDE_CODE_ENTRYPOINT` value names a headless (print or SDK) session. The one place the prefix
     is tested, so the seat detection and the migration notice cannot disagree."""
@@ -280,7 +286,7 @@ def record(data_dir, payload, env, now, ps=default_ps, ppid=None):
     if not isinstance(payload, dict):
         return
     sid = payload.get("session_id")
-    if not isinstance(sid, str) or not SESSION_ID.fullmatch(sid):
+    if not is_session_id(sid):
         return
     name = payload.get("hook_event_name")
     if name == "SessionStart":
@@ -348,7 +354,7 @@ safe_dir = private.safe_dir  # one home and one semantic: a symlink or another u
 
 def load(data_dir, session):
     """The session's state file as a dict, or None: no file, an unsafe session id, or a file that does not parse."""
-    if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
+    if not is_session_id(session):
         return None
     return config.load_json_object(os.path.join(sessions_dir(data_dir), session + ".json"))
 
@@ -377,7 +383,7 @@ def drop_process(data_dir, session, tries=20):
 def prompt_at(data_dir, session):
     """When the session's current turn began (the state file's `prompt_at`, `YYYY-MM-DDTHH:MM:SSZ`), or None: no
     file, an unsafe session id, or a value that is not text."""
-    if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
+    if not is_session_id(session):
         return None
     state = config.load_json_object(os.path.join(sessions_dir(data_dir), session + ".json"))
     value = state.get("prompt_at") if state else None

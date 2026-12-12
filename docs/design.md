@@ -155,13 +155,19 @@ skill" table becomes the profile's role map.
 
 Enabling the plugin turns its hooks on in every Claude Code session, but almost every session is neither an
 orchestrator's nor a seat's. The hooks therefore start their Python only where they act, and a plain session pays one
-`sh` start per event and leaves no file.
+`sh` start per gated hook and leaves no file.
 
 - **One rule, in one place.** Each gated hook's command is `sh hooks/gate.sh <mode> <script>`. The gate tests for a
   file under the plugin data directory and `exec`s the script only on a hit; the scripts do not re-check it. Modes:
   `marked` (the marker exists), `state` (marked, or watched), `seam` (marked, or the `seam_all_sessions` option is
-  true). A missing or malformed session id or data directory runs the script: a plain session then gets the behaviour
-  it had before.
+  true), `banner` (`orch-boot` armed this session's startup banner, `banner/<session id>`). A missing or malformed
+  session id or data directory runs the script: a plain session then gets the behaviour it had before. `banner` and
+  the `PreCompact` hold (`block`) are the exceptions and exit 0 then: no flag can exist, and a hold never acts on a
+  guess.
+- **The startup banner** is shown once per `orch-boot` that marks its session: `orch-boot` writes the flag, and the
+  hook after that Bash call (`PostToolUse`, or `PostToolUseFailure` on a non-zero exit) takes it and prints the
+  war-chief as a `systemMessage`, which the partner sees and the model is not sent (docs/platform-notes.md § Hook
+  messages on screen). A seat's `orch-mark` never arms it, and the theme stays out of the skills and rules.
 - **The marker** is `active/<session id>`. The orchestrator's own session is marked by `orch-boot`. A seat's session
   is marked when it is recognised at its start (an `online` address names it, or the resume pointer it consumed was
   set by a marked session), when `orch-check-in` matches it to a roster row, or by `orch-mark`, the seat's own backup.

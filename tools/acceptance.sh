@@ -235,7 +235,9 @@ contains "the dry run reads the default bound from the installed manifest" "$WOR
 
 # The boot commands run from the cache: orch-boot goes online in a fresh records folder, orch-own-workspace answers -h.
 BREC="$WORK/records-boot"; mkdir -p "$BREC"
-env PATH="$CORE/bin:$PATH" orch-boot --dir "$BREC" --name acceptance-boot --live-seats 0 > "$WORK/boot.out" 2>&1
+# Without the caller's session id, as in CI: a run started from a Claude session would otherwise mark that session, and
+# arm its banner, in the config under test. These two checks read only the exit status and the address.
+env -u CLAUDE_CODE_SESSION_ID PATH="$CORE/bin:$PATH" orch-boot --dir "$BREC" --name acceptance-boot --live-seats 0 > "$WORK/boot.out" 2>&1
 rc=$?
 [ "$rc" -eq 0 ] && pass "orch-boot runs from the cache and goes online (exit 0)" || fail "orch-boot runs from the cache and goes online" "exit $rc: $(head -c 300 "$WORK/boot.out")"
 BTOK=$(sed -n 's/^token: //p' "$WORK/boot.out" | head -1)
@@ -434,6 +436,55 @@ PYEOF
 )
     say "INFO  CLAUDE_PLUGIN_* names visible to the Bash tool: $names"
 
+    # The startup banner, end to end from the cache: orch-boot run through the Bash tool marks the session and arms the
+    # flag in the data dir it derives, and the hook after that call (which reads $CLAUDE_PLUGIN_DATA) takes it and
+    # shows the war-chief once: one `informational` record (the systemMessage, docs/platform-notes.md § Hook messages
+    # on screen). The Bash call after the boot shows none, and no flag is left. Control: the `echo hi` session above,
+    # which never ran orch-boot, holds no banner.
+    # The session's PATH starts with the cache's bin, as every direct orch-* call above does: a run started from inside
+    # a Claude session inherits that session's plugin bins ahead of the ones Claude Code adds, so a bare orch-boot would
+    # be the caller's installed copy, not the one under test.
+    BANREC="$WORK/records-banner"; mkdir -p "$BANREC"
+    ( PATH="$CORE/bin:$PATH"; export PATH
+      session "Run these two Bash commands exactly as written between the backticks, one call each, in this order, then reply DONE. First: \`orch-boot --dir $BANREC --name acceptance-banner --live-seats 2\` Second: \`echo after-boot\`" "$WORK/banner.jsonl" )
+    [ -n "${ACCEPTANCE_KEEP_JSONL:-}" ] && mkdir -p "$ACCEPTANCE_KEEP_JSONL" && cp "$WORK/banner.jsonl" "$ACCEPTANCE_KEEP_JSONL/"
+    banner_count() { # banner_count <jsonl>: the informational records holding the banner's last row and status line
+        python3 - "$1" <<'PYEOF'
+import json, sys
+n = 0
+for line in open(sys.argv[1]):
+    try:
+        o = json.loads(line)
+    except ValueError:
+        continue
+    text = o.get("content") if o.get("type") == "system" and o.get("subtype") == "informational" else None
+    if isinstance(text, str) and "(___) (___)" in text and " · 2 seats" in text:
+        n += 1
+print(n)
+PYEOF
+    }
+    [ "$(banner_count "$WORK/banner.jsonl")" = 1 ] && pass "orch-boot through Bash shows the startup banner once" \
+        || fail "orch-boot through Bash shows the startup banner once" "$(banner_count "$WORK/banner.jsonl") banner records; see $WORK/banner.jsonl"
+    contains "the banner session's orch-boot went online (control: the banner was armed)" "$WORK/banner.jsonl" "online: acceptance-banner"
+    contains "the session ran the Bash call after the boot (control for the single banner)" "$WORK/banner.jsonl" "after-boot"
+    if grep -F -q "(___) (___)" "$WORK/on.jsonl"; then fail "no startup banner in a session that never ran orch-boot"; else pass "no startup banner in a session that never ran orch-boot"; fi
+    # Only the banner session's own flag, read from its init record: a flag for any other id is not this check's.
+    BANSID=$(python3 -c 'import json, sys
+for line in open(sys.argv[1]):
+    try:
+        o = json.loads(line)
+    except ValueError:
+        continue
+    if o.get("type") == "system" and o.get("subtype") == "init":
+        print(o.get("session_id") or "")
+        break' "$WORK/banner.jsonl")
+    if [ -z "$BANSID" ]; then
+        fail "the banner flag was taken" "no init record with a session_id in $WORK/banner.jsonl"
+    else
+        left=$(find "$CFG/plugins/data" -path "*/banner/$BANSID" 2>/dev/null | wc -l | tr -d ' ')
+        [ "$left" = 0 ] && pass "the banner flag was taken (none left for the banner session)" || fail "the banner flag was taken" "$left left for $BANSID under $CFG/plugins/data"
+    fi
+
     # Pointer scenarios: a session whose task reaches one pointer must read that pointer's reference. Each runs with
     # only Skill and Read, and is told to run no command: an orchestrator's on the top-tier model, a seat's on the mid
     # tier (a seat runs there as often as not). Pass = a Read whose path ends <skill>/references/<file>.md, whose result
@@ -498,7 +549,7 @@ PYEOF
             slug=$(printf '%s' "$id" | tr '/' '-')
             ( cd "$WORK/session-cwd" && cfgrun claude -p "$3" --model "$model" --allowedTools Skill,Read \
                 --output-format stream-json --verbose </dev/null > "$WORK/pointer-$slug.jsonl" 2>"$WORK/pointer-$slug.err" )
-            # ACCEPTANCE_KEEP_JSONL=<dir> (debug, off by default) copies each pointer session's transcript before cleanup.
+            # ACCEPTANCE_KEEP_JSONL=<dir> (debug, off by default) copies each pointer session's transcript, and the banner session's, before cleanup.
             [ -n "${ACCEPTANCE_KEEP_JSONL:-}" ] && mkdir -p "$ACCEPTANCE_KEEP_JSONL" && cp "$WORK/pointer-$slug.jsonl" "$ACCEPTANCE_KEEP_JSONL/"
             if python3 -I "$WORK/pointer-check.py" "$WORK/pointer-$slug.jsonl" "$key" "$phrase" > "$WORK/pointer-$slug.out" 2>&1; then
                 pass "pointer scenario $id ($2): the session read $key and the result holds the phrase"

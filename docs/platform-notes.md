@@ -227,6 +227,33 @@ What the gate relies on, each probed on Claude Code 2.1.340 (macOS) in child ses
 Recipe: run a throwaway copy of the plugin with `--plugin-dir`, log each python start from a `sitecustomize.py` on
 `PYTHONPATH`, and compare a plain session with the same session marked.
 
+## Hook messages on screen (probed on 2.1.346)
+
+What the startup banner rests on. Probed on Claude Code 2.1.346 (macOS), interactive, in a Paradev terminal of 120
+columns, with a throwaway plugin loaded with `--plugin-dir` in an isolated config dir; each message carried its own
+nonce, and the model was then asked to list every nonce it could see. The raw captures are not kept in this repo.
+
+- **A `systemMessage` is drawn for the partner as `⎿  <event>:<matcher> says: <first line>`** (`SessionStart:startup`,
+  `PostToolUse:Bash`, `PostToolUseFailure:Bash`), under the tool call's collapsed `Ran N shell commands` row. Every
+  later line is drawn indented by 5 columns with its own spacing kept, backslashes included. The first line follows
+  the label, so a picture whose first row is on that line is skewed against the rest; a message that starts with a
+  newline leaves the label alone on its line and every row aligned.
+- **It is not sent to the model.** Asked to list the nonces in its context, the model named only the one sent as
+  `PostToolUse` `additionalContext` (the positive control), none of the four sent as `systemMessage` (one-line and
+  multi-line, `SessionStart` and `PostToolUse`). The transcript agrees: its `api-request-blob` records carry the
+  `additionalContext` nonce and none of the `systemMessage` ones, which are recorded only as `hook_system_message`
+  attachments. The hooks reference says the same ("Warning message shown to the user") and caps the string at 10,000
+  characters.
+- **A Bash call that exits non-zero fires `PostToolUseFailure`, not `PostToolUse`.** Its `systemMessage` is drawn the
+  same way. A background Bash call (`run_in_background`) fires `PostToolUse` when it is launched, before the command
+  has run.
+- **A subagent's Bash call** carries a string `agent_id` in its `PostToolUse` payload, and its `systemMessage` is not
+  drawn in the main view (it is recorded in the subagent's own transcript).
+- **Width:** a terminal narrower than a line plus its 5-column indent wraps that line onto the next row (at 38 columns
+  the three 35-column rows of the banner wrapped). The banner is 35 columns wide, so 40 columns on screen.
+- Not probed: a desktop or IDE client; `source=clear` for a `PostToolUse` message (the banner does not use
+  `SessionStart`); two plugins' `systemMessage`s on one call.
+
 ## Resume pointer and the data dir
 
 `CLAUDE_PLUGIN_DATA` is exported to hooks but not to commands the Bash tool runs, so `orch-resume-pointer` cannot rely

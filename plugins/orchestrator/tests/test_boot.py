@@ -610,6 +610,34 @@ class BootMarkTests(BootHelpers):
         out = self.lines(proc)
         self.assertFalse([l for l in out if l.startswith("active:")], out)
         self.assertTrue([l for l in out if "the hooks read" in l], out)
+        self.assertFalse(os.path.exists(self.flag("sess-1")))  # the hooks would never see it
+        self.assertFalse(os.path.exists(os.path.join(other, "banner")))
+
+    def flag(self, sid):
+        return os.path.join(self.data, "banner", sid)
+
+    def test_boot_arms_the_banner_with_version_and_seats(self):
+        argv = [sys.executable, BOOT, "--dir", self.dir, "--name", "alpha-1a", "--live-seats", "3",
+                "--session", "sess-1", "--data-dir", self.data]
+        self.assertEqual(self.run_cmd(argv).returncode, 0)
+        with open(os.path.join(CORE, ".claude-plugin", "plugin.json")) as fh:
+            version = json.load(fh)["version"]
+        with open(self.flag("sess-1"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "orchestrator v%s · 3 seats" % version)
+
+    def test_boot_that_cannot_mark_arms_no_banner(self):
+        self.boot("--session", "abc_1", "--data-dir", self.data)  # the address accepts it, the marker refuses it
+        self.assertFalse(os.path.exists(os.path.join(self.data, "banner")))
+
+    def test_boot_refused_by_a_closed_address_arms_no_banner(self):
+        token = self.token_of(self.boot("--session", "sess-0", "--data-dir", self.data))
+        os.remove(self.flag("sess-0"))
+        closed = self.run_cmd([sys.executable, INBOX, "address", "set", "--dir", self.dir, "--token", token,
+                               "--epoch", "1", "--state", "closed"])
+        self.assertEqual(closed.returncode, 0, closed.stderr)
+        proc = self.boot("--session", "sess-1", "--data-dir", self.data)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertFalse(os.path.exists(self.flag("sess-1")))
 
     def test_boot_seeds_open_turn(self):
         self.boot("--session", "sess-1", "--data-dir", self.data)

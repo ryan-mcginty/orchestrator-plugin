@@ -159,7 +159,7 @@ def main(argv):
     sys.stdout.flush()
     try:  # after the header: marking this session never changes the boot's output above it or its exit code
         for line in activation.boot_lines(records, pointer.data_dir_for(args.data_dir, os.environ, __file__), session,
-                                          before, os.environ, os.getcwd(), time.time()):
+                                          before, os.environ, os.getcwd(), time.time(), live_seats=args.live_seats):
             print(line)
     except Exception as exc:
         print("-> could not mark this session (%s): run orch-mark --data-dir <dir>" % exc.__class__.__name__)

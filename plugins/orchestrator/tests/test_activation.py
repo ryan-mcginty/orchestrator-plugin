@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import activation, seatwait, sessionstate
+from orchlib import activation, banner, seatwait, sessionstate
 
 SID = "11111111-2222-3333-4444-555555555555"
 OTHER = "aaaaaaaa-2222-3333-4444-555555555555"
@@ -121,6 +121,14 @@ class MarkerTests(ActivationCase):
         activation.prune(self.data, NOW, set(), lambda o: "online")
         self.assertFalse(os.path.exists(old))
         self.assertTrue(os.path.exists(new))
+
+    def test_prune_removes_old_banner_flags(self):
+        banner.arm(self.data, SID, "s")
+        banner.arm(self.data, OTHER, "s")
+        self.age(os.path.join(self.data, banner.DIR, OTHER), sessionstate.PRUNE_AFTER + 10)
+        activation.prune(self.data, NOW, set(), lambda o: "online")
+        self.assertTrue(os.path.exists(os.path.join(self.data, banner.DIR, SID)))
+        self.assertFalse(os.path.exists(os.path.join(self.data, banner.DIR, OTHER)))
 
 
 class WatchTests(ActivationCase):
@@ -342,6 +350,12 @@ class OrchMarkTests(ActivationCase):
         proc = self.run_mark("--data-dir", self.data, env={"CLAUDE_CODE_SESSION_ID": SID})
         self.assertTrue(proc.stdout.startswith("marked: " + SID))
         self.assertTrue(activation.is_marked(self.data, SID))
+
+    def test_orch_mark_never_arms_the_banner(self):
+        # A seat marks itself with orch-mark; the banner is the orchestrator's alone (orch-boot arms it).
+        self.run_mark("--data-dir", self.data, env={"CLAUDE_CODE_SESSION_ID": SID})
+        self.assertTrue(activation.is_marked(self.data, SID))
+        self.assertFalse(os.path.exists(os.path.join(self.data, banner.DIR)))
 
     def test_orch_mark_seeds_state_when_absent(self):
         proc = self.run_mark("--data-dir", self.data, "--session", SID)
