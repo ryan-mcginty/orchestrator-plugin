@@ -52,6 +52,8 @@ Rules for working in this repo. This file is public: it holds rules only, never 
 - Resolve every review thread.
 - A change to what a bin, hook, option or skill does updates its `docs/reference.md` or `README.md` line in the same PR.
 - Run the review as `REVIEW.md` § Running the review says: in a fresh clone at the base, in its own session.
+- When a `release` deployment waits for approval, run `REVIEW.md` § Release review over its range and give the owner
+  the findings file before they approve.
 - Request Copilot by hand, once, when the PR is otherwise ready: gates green, local review adjudicated, threads
   resolved. Not on every push. Each request spends review quota.
 - After Copilot has reviewed a PR, re-request it only when a later push changes behaviour: code logic, test
@@ -76,6 +78,8 @@ Read these before editing a path of the class. A path takes every class it match
 | `test` | § Testing; `REVIEW.md` § Test lens |
 | `tooling` | § Leak check, § Code standards, § Workflow; `REVIEW.md` § Tooling lens |
 | `doc` | § Specs, plans and local files; `REVIEW.md` § Doc lens |
+
+Every class also reads `REVIEW.md` § Security lens: what it reads depends on what a change does, not on its class.
 
 ## Testing
 
