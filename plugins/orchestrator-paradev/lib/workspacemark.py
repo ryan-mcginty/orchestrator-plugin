@@ -428,7 +428,8 @@ def _unreconciled_note(hook_script, env, session, records):
         return None
     return ("orch-workspace-mark: the seat rows in the sidebar are not kept in step: this session's own workspace is "
             "not named `[orc] <tag>` and tagged `<tag>`, so no seat's workspace is known to belong to this effort (%s). "
-            "Name it `[orc] <tag>` and tag it (`superset workspaces update <id> --local --name '[orc] <tag>' --tag <tag>`; `--tag` replaces the whole tag set) and the next turn end reconciles."
+            "Name it `[orc] <tag>` and tag it (`superset workspaces update <id> --local --name <name> --tag <tag>`; "
+            "`--tag` replaces the whole tag set) and the next turn end reconciles."
             % (records or "<records>"))
 
 
