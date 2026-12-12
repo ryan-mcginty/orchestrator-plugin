@@ -499,7 +499,7 @@ def pointer_text(record):
 
 
 def _migration_notice(payload, env, data_dir):
-    """The migration notices (auto-compact, and the `orc-settings` re-run) for a session that renders them: `startup` and `clear` (a `resume` shows no SessionStart
+    """The migration notices (auto-compact, the `orc-settings` re-run) for a session that renders them: `startup` and `clear` (a `resume` shows no SessionStart
     message) in an interactive session (not a headless `claude -p` or SDK one, which nobody reads). The entrypoint is the
     test: `CLAUDE_CODE_CHILD_SESSION` cannot be, because Claude Code sets it for every hook it runs, interactive
     sessions included (docs/platform-notes.md § Hook environment and the SessionStart notice). A read only, so a plain

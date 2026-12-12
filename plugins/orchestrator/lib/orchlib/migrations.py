@@ -90,9 +90,10 @@ def _allow_list(env):
 
 
 def allow_groups(env, data_dir):
-    """`(settings path, {ident: (missing, stale)})`: the allow groups the person accepted whose installed list has rules
-    the file lacks (`missing`, the ones a re-run would add) or an outdated rule it holds (`stale`, ones it would remove),
-    minus the ones declined for this settings file. A missing, unreadable or odd file has none."""
+    """`(settings path, {ident: (missing, stale)})`: the allow groups the person accepted whose installed list has
+    rules the file lacks (`missing`, the ones a re-run would add) or an outdated rule it holds (`stale`, ones it would
+    remove), minus the ones declined for this settings file. A missing, unreadable or odd file has none. A rule also
+    listed under `permissions.ask` or `permissions.deny` still counts as missing: the re-run adds it and says so."""
     path, allow = _allow_list(env)
     out = {}
     if allow is None:
@@ -117,10 +118,10 @@ def ident_state(env, data_dir, ident, managed_path=None):
 
 
 def keep_ident(env, data_dir, ident, now, managed_path=None):
-    """Record the person's answer; the text for `orch-migrate keep`. `autocompact-global` records only while it is pending
-    (nothing to keep otherwise: `not pending`). An allow group's decline is written whenever it is made, pending or not:
-    a person with one hand-written rule reads as having accepted a list that a later release extends, and the
-    decline has to be on disk by then. Raises OSError when the record cannot be written."""
+    """Record the person's answer; the text for `orch-migrate keep`. `autocompact-global` records only while it is
+    pending (nothing to keep otherwise: `not pending`). An allow group's decline is written whenever it is made,
+    pending or not: a person with one hand-written rule reads as having accepted a list that a later release
+    extends, and the decline has to be on disk by then. Raises OSError when the record cannot be written."""
     _check(ident)
     if ident in ALLOW_IDENTS:
         keep(data_dir, ident, config.user_settings_path(env), now)
@@ -172,8 +173,9 @@ def _allow_notice(env, data_dir, lead):
         if stale:
             what.append("%d to remove" % stale)
         parts.append("%s (%s)" % (ALLOW_LABELS[ALLOW_IDENTS[ident]], ", ".join(what)))
-    return ("%sthis plugin version changes the permission rules you allowed in %s: %s. Run %s to review each diff; "
-            "answering no to a group there stops this notice for it." % (lead, path, "; ".join(parts), SETTINGS_COMMAND))
+    return ("%sthe permission rules you allowed in %s are behind this plugin version's lists: %s. Run %s to review "
+            "each diff; answering no to a group there stops this notice for it."
+            % (lead, path, "; ".join(parts), SETTINGS_COMMAND))
 
 
 def notice(env, data_dir, managed_path=None, lead="orchestrator plugin: "):

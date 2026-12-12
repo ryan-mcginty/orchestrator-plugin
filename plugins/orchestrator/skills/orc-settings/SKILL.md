@@ -27,7 +27,7 @@ it cannot tell which permission mode a person runs in, and with permissions bypa
 run with nothing new prints `no change` for each group.
 
 A session-start notice says when to run it again: while a group the person accepted (one of its rules is in the file)
-lacks rules the installed plugin lists, or holds one it dropped, every new session says so once and names this command.
+lacks rules the installed plugin lists, or holds one it dropped, every `startup` and `/clear` says so in one line and names this command, until the person runs it or answers no.
 A no to that group here stops the notice for it (step 4), in this config folder only.
 
 ## The rules for every write
@@ -143,8 +143,8 @@ For the plugin group and the gh and Paradev group, record the answer so the sess
   stands.
 - The commands print one line; relay it only when it is an error. A record that cannot be written (exit 2, for example
   an in-place plugin with no data folder) is one line to the person, and the group's answer stands: go on.
-- The plugin group allows `orch-migrate` itself, so a person who just said no to that group is asked once to approve
-  the `keep` call: say that it only records their no.
+- A person who said no to the plugin group may be asked to approve the `keep` call (that group is what allows
+  `orch-migrate`): say that it only records their no.
 
 Then the report.
 
