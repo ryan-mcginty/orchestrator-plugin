@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.9.0 (2026-12-12)
+
+### Features
+
+- rename /orch-ask to /orch-ask-mode, keeping the old names as pointers ([cc3b929](https://github.com/ryan-mcginty/orchestrator-plugin/commit/cc3b92983ff06f265dc74a90f9f0cb5557853164))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.8.0...v3.9.0
+
 ## 3.8.0 (2026-12-12)
 
 ### Features
