@@ -485,7 +485,7 @@ def how_notes(lines):
                                      "goes by form"))
     if third.startswith("mode: ? "):
         notes.append(("mode-unknown", "-> the mode is unreadable %s, so it behaves as `auto`: tell your partner once "
-                                      "per session which source it is; `/orch-ask auto` clears a file (a directory "
+                                      "per session which source it is; `/orch-ask-mode auto` clears a file (a directory "
                                       "named `ask-mode` is removed by hand), re-running setup clears the policy line"
                       % third[len("mode: ? "):]))  # `?` never carries a note, so the rest is `(<source>)`
     if second.startswith("footer: not seen"):

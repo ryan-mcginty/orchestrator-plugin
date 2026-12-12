@@ -373,7 +373,7 @@ def segment(env, payload, now=None):
             waiting = "?"
         if waiting:
             text = text + SEP + "seats waiting on you: %s" % waiting if text else "seats waiting on you: %s" % waiting
-    row = "ask:%s (/orch-ask)" % ask_mode(env, here.path, policy)[0] if here is not None else "ask:?"
+    row = "ask:%s (/orch-ask-mode)" % ask_mode(env, here.path, policy)[0] if here is not None else "ask:?"
     return row + SEP + text if text else row
 
 

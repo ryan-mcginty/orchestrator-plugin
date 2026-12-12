@@ -314,7 +314,7 @@ class PolicyTests(unittest.TestCase):
     def test_personal_ask_mode_is_warned_as_ignored(self):
         view, warnings = pl.effective(None, "- ask-mode: auto\n", "- ask-mode: form\n")
         self.assertEqual(warnings, ["warning: ignored personal ask-mode: the footer and orch-questions read the "
-                                    "global policy only; switch per effort with /orch-ask"])
+                                    "global policy only; switch per effort with /orch-ask-mode"])
 
     def test_personal_ask_mode_view_shows_the_policy_value(self):
         view, warnings = pl.effective(None, "- ask-mode: auto\n", "- ask-mode: form\n")

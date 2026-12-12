@@ -24,7 +24,7 @@ from orchlib import address, questioncount
 from test_profile_lines import POLICY_SPELLINGS
 
 SEP = " · "
-ROW = "ask:auto (/orch-ask)"
+ROW = "ask:auto (/orch-ask-mode)"
 
 
 class CountCase(unittest.TestCase):
@@ -322,13 +322,13 @@ class FooterRowTests(CountCase):
         d = self.domain("a", 0, session="s1")
         with open(os.path.join(d, "ask-mode"), "w") as fh:
             fh.write("loud\n")
-        self.assertEqual(self.seg("s1"), "ask:? (/orch-ask)")
+        self.assertEqual(self.seg("s1"), "ask:? (/orch-ask-mode)")
 
     def test_here_shows_the_resolved_mode(self):
         d = self.domain("a", 0, session="s1")
         with open(os.path.join(d, "ask-mode"), "w") as fh:
             fh.write("footer\n")
-        self.assertEqual(self.seg("s1"), "ask:footer (/orch-ask)")
+        self.assertEqual(self.seg("s1"), "ask:footer (/orch-ask-mode)")
 
     def test_not_here_nothing_open_prints_nothing(self):  # the control for the row: the row is the here pane's only
         self.domain("a", 0, session="s1")
@@ -358,7 +358,7 @@ class FooterRowTests(CountCase):
         b = self.at("b", "2026-11-22T00:00:00Z")
         with open(os.path.join(b, "ask-mode"), "w") as fh:
             fh.write("form\n")
-        self.assertEqual(self.seg("s1"), "ask:form (/orch-ask)")
+        self.assertEqual(self.seg("s1"), "ask:form (/orch-ask-mode)")
         self.assertTrue(os.path.exists(self.stamp(b)))
         self.assertFalse(os.path.exists(self.stamp(a)))
 

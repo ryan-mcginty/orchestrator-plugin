@@ -12,8 +12,8 @@ When a brainstorm is due and at least one `seat` row is live, ask one question b
 question, the way `orch-questions how` says. Otherwise brainstorm as always and ask nothing. Options, each with its cost:
 
 - "Here, questions on disk": you run it; each question waits on disk; nothing else changes.
-- "Here, conversational: you type `/orch-ask form`": you run it in forms; nothing watches the seats while a form is
-  open; `/orch-ask auto` switches back when it ends. Picking this option is not the mode switch: they type the command.
+- "Here, conversational: you type `/orch-ask-mode form`": you run it in forms; nothing watches the seats while a form is
+  open; `/orch-ask-mode auto` switches back when it ends. Picking this option is not the mode switch: they type the command.
 - "A brainstorm seat": a separate session holds it, your window stays free, and decisions come back as data, recorded
   only on their confirmation (§ Adjudicating a decisions file).
 
@@ -112,7 +112,7 @@ in § The brainstorm and § The stop rule.
    facts; a conflict, or a premise whose re-check failed, is asked as its own question naming the conflict, never
    silently overridden or dropped.
 3. *Outside the brief* is never a ruling from the file. What needs your partner goes to them as an ordinary question (a
-   merge only by § Merging and readiness's own hand-off; a mode only by `/orch-ask`).
+   merge only by § Merging and readiness's own hand-off; a mode only by `/orch-ask-mode`).
 4. **Confirm.** First one single-select: "Record any of the <n> decisions from the <topic> brainstorm as your
    rulings?" with "Pick which to record" / "Not yet: nothing is recorded". On "Pick", a pick list per group of four
    decisions: each option's label is the id only (`D1`), its description the partner's quoted answer and the seat's
