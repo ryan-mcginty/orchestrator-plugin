@@ -11,6 +11,9 @@
 # CI_SUITES_ONLY      newline-separated suites in that form, replacing the default set (the tests inject fakes).
 # CI_REQUIRE_PY      a `<major>.<minor>` the python3 must be (CI sets 3.9); unset = any, the version is only printed.
 # CI_UNIT_FLOOR       fewest unit tests that may run (default 1300; the suite had 1367 when the floor was set).
+# CI_UNIT_SHARDS     how many parallel processes the unit suite runs in (default 1: one process over every file; CI sets more).
+#                     tools/unit-shards.py sums the shards into one `Ran <n> tests` and one `OK (skipped=<k>)` line, so the floor
+#                     and the skip count below judge the whole suite.
 # CI_EXPECT_UNIT_SKIPS, CI_EXPECT_LANE_SKIPS
 #                     the exact skip count the unit or lane suite must report on this platform; unset = not compared.
 # CI_SUITES_SKIP     space-separated suite names not to run (printed as `skipped`; tools/acceptance.sh --suites skips `lane`).
@@ -32,7 +35,7 @@ mkdir -p "$LOGDIR" || { echo "ci-suites: cannot create $LOGDIR" >&2; exit 2; }
 FLOOR=${CI_UNIT_FLOOR:-1300}
 FAILED=0
 
-DEFAULT_SUITES='unit|^OK( \([a-z0-9=, ]+\))?$|python3 -B -m unittest discover -s plugins/orchestrator/tests
+DEFAULT_SUITES='unit|^OK( \([a-z0-9=, ]+\))?$|python3 -B tools/unit-shards.py --shards "${CI_UNIT_SHARDS:-1}"
 lane|^test_lane: [1-9][0-9]* checks, 0 failed, [0-9]+ skipped$|sh plugins/orchestrator/tests/test_lane.sh
 prereqs|^test_prereqs: [1-9][0-9]* checks, 0 failed$|sh plugins/orchestrator/tests/test_prereqs.sh
 leak-check-tests|^[1-9][0-9]* passed, 0 failed$|sh tools/test_leak_check.sh

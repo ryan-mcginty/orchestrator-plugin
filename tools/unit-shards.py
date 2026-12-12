@@ -8,7 +8,8 @@ Default: split the `test*.py` files of DIR (plugins/orchestrator/tests) into N s
 `Ran <n> tests in <s>s`, then `OK` or `OK (skipped=<k>)` (the pass line tools/ci-suites.sh judges), or `FAILED (...)`
 after every failing shard's own output. N=1 is one process over every file, as `unittest discover` runs them.
 --timing: run each file alone, one after another, and print the files by seconds, longest first (the numbers FILE holds).
-Each shard gets its own TMPDIR, so a test that writes its temp folder's top level cannot meet another shard's.
+N is capped at the machine's cpu count. Each shard gets its own TMPDIR, so a test that writes its temp folder's top
+level cannot meet another shard's.
 Bad arguments are one line on stderr and exit 2. Python 3.9, standard library only.
 """
 import argparse
@@ -25,7 +26,11 @@ REPO = os.path.dirname(HERE)
 DEFAULT_DIR = os.path.join(REPO, "plugins", "orchestrator", "tests")
 DEFAULT_TIMES = os.path.join(HERE, "unit-times.txt")
 RAN = re.compile(r"^Ran (\d+) tests? in ([0-9.]+)s$", re.M)
+VERDICT = re.compile(r"^(OK|FAILED)( \((.*)\))?$")
 SKIPPED = re.compile(r"skipped=(\d+)")
+# Puts the tests folder on this process's sys.path, as `unittest discover -s` does, without exporting it to the bins and
+# hooks the tests start (PYTHONPATH would reach every child).
+BOOT = "import sys, unittest; sys.path.insert(0, sys.argv[1]); unittest.main(module=None, argv=['unittest'] + sys.argv[2:])"
 
 
 class Parser(argparse.ArgumentParser):
@@ -64,22 +69,32 @@ def split(mods, times, n):
 
 
 def start(mods, test_dir, tmp):
-    env = dict(os.environ, TMPDIR=tmp, PYTHONPATH=test_dir + os.pathsep + os.environ.get("PYTHONPATH", ""))
-    return subprocess.Popen([sys.executable, "-B", "-m", "unittest"] + mods, cwd=REPO, env=env,
+    env = dict(os.environ, TMPDIR=tmp)
+    return subprocess.Popen([sys.executable, "-B", "-c", BOOT, test_dir] + mods, cwd=REPO, env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
 
 
 def summary(output):
-    """(tests, skipped) read from one unittest run's output; (0, 0) when it printed no `Ran` line."""
-    ran = RAN.findall(output)
-    tail = output.strip().splitlines()[-1] if output.strip() else ""
-    skipped = SKIPPED.search(tail)
-    return (int(ran[-1][0]) if ran else 0), (int(skipped.group(1)) if skipped else 0)
+    """(tests, skipped, passed) from one unittest run's output. The verdict is the first non-empty line after the last
+    `Ran` line, so a line printed after it (an atexit message, a late child write) cannot hide a skip count; with no
+    `Ran` line or no verdict line there, passed is False and tests is 0 or the count read."""
+    ran = list(RAN.finditer(output))
+    if not ran:
+        return 0, 0, False
+    after = [l.strip() for l in output[ran[-1].end():].splitlines() if l.strip()]
+    verdict = VERDICT.match(after[0]) if after else None
+    skipped = SKIPPED.search(verdict.group(3) or "") if verdict else None
+    return int(ran[-1].group(1)), (int(skipped.group(1)) if skipped else 0), bool(verdict and verdict.group(1) == "OK")
 
 
 def run_shards(mods, test_dir, times, n):
     t0 = time.time()
+    # more processes than cores only lets the wall-clock bounds in some tests (a 2 s limit) run late
+    n = max(1, min(n, os.cpu_count() or 1))
     shards = split(mods, times, n)
+    print("unit-shards: %d shards over %d files on %s cpus" % (len(shards), len(mods), os.cpu_count()), flush=True)
+    for i, group in enumerate(shards):  # printed first, so a hung run names what each shard held
+        print("shard %d: %s" % (i, " ".join(group)), flush=True)
     with tempfile.TemporaryDirectory() as root:
         procs = []
         for i, group in enumerate(shards):
@@ -89,17 +104,22 @@ def run_shards(mods, test_dir, times, n):
         results = [(group, p.communicate()[0], p.returncode) for group, p in procs]
     tests = skipped = 0
     failed = False
-    for i, (group, out, rc) in enumerate(results):
-        count, skips = summary(out)
+    for i, (_group, out, rc) in enumerate(results):
+        count, skips, passed = summary(out)
         tests += count
         skipped += skips
-        bad = rc != 0 or count == 0
+        bad = rc != 0 or count == 0 or not passed
         failed = failed or bad
-        print("shard %d: %d files, %d tests, exit %d" % (i, len(group), count, rc))
+        print("shard %d done: %d tests, exit %d%s" % (i, count, rc, "" if passed else ", no OK verdict"))
         if bad:
             print("----- shard %d output -----" % i)
             print(out)
             print("----- end of shard %d -----" % i)
+    # ci-suites.sh shows only the tail of a failed suite, so name each failed test there too
+    digest = [l for _, out, _ in results for l in out.splitlines() if re.match(r"^(FAIL|ERROR): ", l)]
+    if digest:
+        print("\nfailed tests:")
+        print("\n".join(digest))
     print("\n" + "-" * 70)
     print("Ran %d tests in %.3fs\n" % (tests, time.time() - t0))
     print("FAILED (a shard failed)" if failed else ("OK (skipped=%d)" % skipped if skipped else "OK"))
@@ -113,7 +133,7 @@ def run_timing(mods, test_dir):
             t0 = time.time()
             p = start([m], test_dir, tmp)
             out = p.communicate()[0]
-            rows.append((time.time() - t0, m, summary(out)[0], p.returncode))
+            rows.append((time.time() - t0, m, summary(out)[0], p.returncode or (0 if summary(out)[2] else 1)))
     for secs, m, count, rc in sorted(rows, reverse=True):
         print("%8.2f %s  # %d tests%s" % (secs, m, count, "" if rc == 0 else ", EXIT %d" % rc))
     print("# total %.1fs over %d files" % (sum(r[0] for r in rows), len(rows)))
@@ -129,6 +149,7 @@ def main(argv):
     args = ap.parse_args(argv)
     if args.shards < 1:
         ap.error("--shards must be at least 1")
+    args.dir = os.path.abspath(args.dir)
     mods = modules(args.dir)
     if not mods:
         ap.error("no test*.py file in %s" % args.dir)

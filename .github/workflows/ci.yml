@@ -109,14 +109,13 @@ jobs:
       # The lane suite runs in lane-linux, beside this job, so this job's run is not lengthened by it.
       # Skip counts measured on this runner (root user, no node): a different count fails, so a case that stops running is seen.
       # CI_REQUIRE_LINT makes a missing or wrong-version linter fail the lint suite instead of skipping it.
-      - name: Time each unit test file
-        run: python3 -B tools/unit-shards.py --timing
       - name: Run the suites
         env:
           CI_REQUIRE_PY: "3.9"
           CI_REQUIRE_LINT: "1"
           CI_SUITES_SKIP: "lane"
           CI_EXPECT_UNIT_SKIPS: "9"
+          CI_UNIT_SHARDS: "4"
         run: |
           set -eu
           sh tools/ci-suites.sh
@@ -138,13 +137,12 @@ jobs:
           python-version: "3.9"
       # lint is platform-independent and runs on unit-linux, where the pinned tools are installed and required.
       # The lane suite runs in lane-macos, beside this job. CI_EXPECT_UNIT_SKIPS is the skip count measured on this runner.
-      - name: Time each unit test file
-        run: python3 -B tools/unit-shards.py --timing
       - name: Run the suites
         env:
           CI_REQUIRE_PY: "3.9"
           CI_SUITES_SKIP: "lint lane"
           CI_EXPECT_UNIT_SKIPS: "0"
+          CI_UNIT_SHARDS: "4"
         run: |
           set -eu
           sh tools/ci-suites.sh
