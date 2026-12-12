@@ -295,6 +295,14 @@ class DirAfterVerbTests(Records):
         after = self.run_after("set", "b", "slice=x")
         self.assertEqual((before.returncode, after.returncode, self.get()), (0, 0, mid))
 
+    def test_two_different_dirs_after_the_verb_are_refused(self):
+        self.put(BASE)
+        res = self.run_after("set", "b", "slice=x", "--dir", self.dir + "-other")
+        self.assertEqual((res.returncode, "--dir given twice" in res.stderr), (2, True))
+        self.assertEqual(self.get(), BASE)
+        same = self.run_after("set", "b", "slice=x", "--dir", self.dir)  # the same value twice is no conflict
+        self.assertEqual(same.returncode, 0, same.stderr)
+
     def test_a_dir_before_the_verb_survives_a_verb_without_one(self):
         self.put(BASE)
         self.assertEqual(self.run_cli("show").stdout, BASE)  # `--dir` given only before the verb

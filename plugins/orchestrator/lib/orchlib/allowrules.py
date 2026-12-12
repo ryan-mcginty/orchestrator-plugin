@@ -127,9 +127,9 @@ _PLUGIN_V3_SAFE = (
 
 def _roster_ask():
     """The ask rules of v4: each writing verb, and the flag-first spelling (`orch-roster --dir <x> <verb>`), which no
-    verb rule matches: a whole-command rule left in a settings file a re-run does not edit (a project's, or one saved
+    verb rule matches (`pr --dir <x> <verb>` too, as the `pr` group takes `--dir`): a whole-command rule left in a settings file a re-run does not edit (a project's, or one saved
     by a prompt) would otherwise allow every write through that spelling, so it asks whatever the verb."""
-    return (_plugin_rules(ROSTER_WRITES) + ["Bash(%sroster --dir*)" % name for name in ("orch-", "orc-")])
+    return (_plugin_rules(ROSTER_WRITES) + ["Bash(%sroster %s--dir*)" % (name, group) for group in ("", "pr ") for name in ("orch-", "orc-")])
 
 HISTORY = {
     "plugin": [(1, _plugin_v1()), (2, _plugin_rules(_PLUGIN_V2_SAFE)), (3, _plugin_rules(_PLUGIN_V3_SAFE)),

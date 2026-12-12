@@ -1174,6 +1174,22 @@ class ReconcileTests(SeatCase):
                              {"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2", "tags": ["dom"]}])
         self.assertNotIn("not kept in step", self.hook({"session_id": "other-session", "hook_event_name": "Stop"}))
 
+    def test_the_note_is_not_used_up_when_the_mark_fails(self):
+        """A transient Stop in the mark drops the note; the next turn end that completes still says it."""
+        seatwait.move(self.records, "seat-a", "waiting")
+        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt},
+                             {"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2", "tags": ["dom"]}])
+        real = workspacemark.mark
+        data = json.dumps({"session_id": SESSION, "hook_event_name": "Stop"})
+
+        def failing(*_a, **_k):
+            raise workspacemark.Stop(1, "the rename failed", transient=True)
+        self.patched(mark=failing, start_retrier=lambda *_: "started")
+        workspacemark.run_holder(data, json.loads(data), workspacemark.core_bin(PARADEV, self.hook_env()) or "core",
+                                 HOOK, self.hook_env())
+        self.patched(mark=real)
+        self.assertIn("not kept in step", self.holder_stop())
+
     def test_effort_rows_reads_the_tag_from_the_own_workspace_entry(self):
         listing = [{"id": "o", "name": "? [orc] dom", "tags": ["x", "dom"]}, {"id": "a", "name": "n", "tags": "dom, y"},
                    {"id": "b", "name": "n", "tags": ["dom2"]}, {"id": "c", "name": "n"}]

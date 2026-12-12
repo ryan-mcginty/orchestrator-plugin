@@ -304,9 +304,9 @@ class ShippedPluginListTests(MigrationCase):
         st = self.allowrules.status(self.v2, "plugin")
         self.assertEqual(sorted(st["missing"]), sorted(self.added))
         self.assertEqual(sorted(st["stale"]), sorted(self.dropped))
-        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (12 + 20, 8)})
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (12 + 22, 8)})
         text = migrations.notice(self.env, self.data, managed_path=self.managed)
-        self.assertIn("the plugin's commands (32 to add, 8 to remove)", text)
+        self.assertIn("the plugin's commands (34 to add, 8 to remove)", text)
         self.assertIn("/orc-settings", text)
         merged, _added, removed = self.allowrules.merge(list(self.v2), "plugin")
         for rule in self.dropped:
@@ -314,7 +314,7 @@ class ShippedPluginListTests(MigrationCase):
             self.assertNotIn(rule, merged)
         # control: the re-run's result silences the notice, only once its ask entries are written too
         self.write("settings.json", {"permissions": {"allow": merged}})
-        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (20, 0)})
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (22, 0)})
         asks = self.allowrules.merge([], "plugin", key="ask")[0]
         self.write("settings.json", {"permissions": {"allow": merged, "ask": asks}})
         self.assertNotIn("allow-rules-plugin", migrations.allow_groups(self.env, self.data)[1])

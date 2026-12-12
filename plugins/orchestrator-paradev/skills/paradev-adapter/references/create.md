@@ -46,7 +46,7 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    brief as its close-out baseline, and name the file on the roster row as `baseline=<path>` and in your *Carried to the partner*. Never
    start it as a second session in your own workspace: the own-workspace step reports any other terminal there as
    presumed your partner's.
-5. Read the result before anything else. (A workspace the create reused or a session you adopted is not tagged by the create: add `--tag <domain>` to it with `superset workspaces update <id> --local --tag <domain>` before you write its row's `workspace=`, or the turn-end hook never puts its seat mark right and says so once per session.) **`alreadyExists: true` means the create reused the existing workspace that
+5. Read the result before anything else. (A workspace the create reused or a session you adopted is not tagged by the create: add `--tag <domain>` to it with `superset workspaces update <id> --local --tag <domain>` before you write its row's `workspace=`, or the turn-end hook never puts its seat mark right; `--tag` replaces the whole tag set, so pass every tag the workspace should keep.) **`alreadyExists: true` means the create reused the existing workspace that
    holds that branch, and still started your agent in it with your prompt.** Observed: the result carries the
    existing workspace's id and name (your `--name` is dropped) and a new `agents[0].sessionId`, and that session runs
    your prompt in the existing worktree. List its terminals at once (`superset terminals list --workspace <id>

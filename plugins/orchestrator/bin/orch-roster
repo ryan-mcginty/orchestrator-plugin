@@ -65,7 +65,7 @@ def build_parser():
     # by prefix, so the verb must come first for a rule to name it. SUPPRESS keeps a subcommand that was not given
     # `--dir` from overwriting the one given before the verb.
     after = cliargs.Parser(add_help=False, argument_default=argparse.SUPPRESS)
-    after.add_argument("--dir", dest="dir_after")
+    after.add_argument("--dir", dest="dir_after", action="append")
 
     def verb(parent, name, **kwargs):
         kwargs.setdefault("allow_abbrev", False)
@@ -188,10 +188,10 @@ def main(argv=None):
     records = args.dir
     try:
         after = getattr(args, "dir_after", None)
-        if after is not None:
-            if records is not None and records != after:
+        if after:
+            if len({*after, *([records] if records is not None else [])}) > 1:
                 raise Usage("--dir given twice with different values")
-            records = after
+            records = after[0]
         if args.cmd == "find":
             return find(args)
         if records is None:

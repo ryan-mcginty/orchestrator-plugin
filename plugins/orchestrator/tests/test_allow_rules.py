@@ -164,7 +164,8 @@ class AskRuleTests(unittest.TestCase):
         # the plugin group asks only for the roster's writing verbs (no other plugin rule has an ask entry)
         self.assertEqual(ar.rules("plugin", key="ask"),
                          ["Bash(%s%s *)" % (n, e) for e in ar.ROSTER_WRITES for n in ("orch-", "orc-")]
-                         + ["Bash(orch-roster --dir*)", "Bash(orc-roster --dir*)"])
+                         + ["Bash(orch-roster --dir*)", "Bash(orc-roster --dir*)",
+                            "Bash(orch-roster pr --dir*)", "Bash(orc-roster pr --dir*)"])
 
 
 def matches(rule, command):
@@ -197,6 +198,18 @@ FOREIGN = ["gh pr view 1 -R h.invalid/o/r", "gh pr view 1 --repo=h.invalid/o/r",
 # ... and to the default host for these, which stay pre-allowed.
 DEFAULT = ["gh pr view 1 --repo o/r", "gh pr view 1 -R h.invalid/o", "gh pr list --author @me",
            "gh repo view o/r", "gh pr checks 12 --repo o/r --json name"]
+
+
+class RosterSpellingTests(unittest.TestCase):
+    def test_every_spelling_of_a_roster_write_asks(self):
+        """The whole-command rule a settings file may still hold allows every spelling; each write must also hit an ask
+        rule, `pr --dir <x> <verb>` and the flag-first form included."""
+        ask = ar.rules("plugin", key="ask")
+        for name in ("orch-roster", "orc-roster"):
+            for command in ("%s set --dir /r a k=v" % name, "%s --dir /r set a k=v" % name,
+                            "%s pr add --dir /r 9 repo=o/r" % name, "%s pr --dir /r add 9 repo=o/r" % name,
+                            "%s pr --dir /r remove 9" % name, "%s --dir /r pr set 9 ready=yes" % name):
+                self.assertTrue([r for r in ask if matches(r, command)], command)
 
 
 class HostShapeTests(unittest.TestCase):
@@ -249,7 +262,7 @@ class RosterVerbTests(unittest.TestCase):
         v3 = [r for r in ar.rules("plugin") if "roster " not in r] + ["Bash(orch-roster *)", "Bash(orc-roster *)"]
         st = ar.status(v3, "plugin")
         self.assertEqual(st["stale"], ["Bash(orch-roster *)", "Bash(orc-roster *)"])
-        self.assertEqual(len(st["ask_missing"]), 2 * len(ar.ROSTER_WRITES) + 2)
+        self.assertEqual(len(st["ask_missing"]), 2 * len(ar.ROSTER_WRITES) + 4)
         allow, added, removed = ar.merge(v3, "plugin")
         self.assertEqual(removed, ["Bash(orch-roster *)", "Bash(orc-roster *)"])
         self.assertFalse([r for r in allow if r.endswith("roster *)")])

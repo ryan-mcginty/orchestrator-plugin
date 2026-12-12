@@ -370,7 +370,7 @@ def run_holder(raw, data, core, hook_script, env):
     failure that needs a fix is said once per session, reason and channel."""
     session, event = data.get("session_id"), data.get("hook_event_name")
     started_at = monotonic()
-    records, line, unreconciled = None, None, None
+    records, line, unreconciled = None, None, False
     try:
         synced = hook_sync(core, raw, env, context=True, seats=event in TURN_END_EVENTS)
         if synced is None:
@@ -389,7 +389,7 @@ def run_holder(raw, data, core, hook_script, env):
             for wid, _status in reconcile_seats(seats, rows, budget):
                 drop_row_caches(hook_script, env, wid)  # a seat's cache may hold a state this snapshot raced
             if seats and not rows:
-                unreconciled = _unreconciled_note(hook_script, env, session, records)
+                unreconciled = True  # said after the try: a Stop in the mark would drop the line and use up the once
     except Stop as stop:
         if stop.transient:  # a hook-sync that timed out has no records yet: the next hook or turn end tries again
             said = line
@@ -401,32 +401,34 @@ def run_holder(raw, data, core, hook_script, env):
                     said = "%s %s" % (line, note) if line else note
             return hook_output(event, said) if said else None
         channel = "system" if event in TURN_END_EVENTS else "context"
-        try:
-            first = report_once(data_dir(hook_script, env), session, channel, str(stop))
-        except OSError:  # the marker store is unwritable: say it rather than lose it
-            first = True
-        if first:
+        if _first_report(hook_script, env, session, channel, str(stop)):
             failed = ("orch-workspace-mark: the sidebar mark failed: %s. It cannot succeed until that is fixed; then "
                       "run orch-workspace-mark --dir %s --token <yours> once." % (stop, records or "<records>"))
             return hook_output(event, "%s %s" % (line, failed) if line else failed)
         return hook_output(event, line) if line else None
-    said = " ".join(t for t in (line, unreconciled) if t)
+    note = _unreconciled_note(hook_script, env, session, records) if unreconciled else None
+    said = " ".join(t for t in (line, note) if t)
     return hook_output(event, said) if said else None
+
+
+def _first_report(hook_script, env, session, channel, reason):
+    """Whether this session has not yet reported `reason` on `channel`; an unwritable marker store says it again
+    rather than lose it."""
+    try:
+        return report_once(data_dir(hook_script, env), session, channel, reason)
+    except OSError:
+        return True
 
 
 def _unreconciled_note(hook_script, env, session, records):
     """The one line (once per session) saying the seat rows were not reconciled: the holder's own workspace is not
     named `[orc] <tag>` and tagged `<tag>`, so no row is known to belong to this effort. None after the first time."""
     reason = "seat rows not reconciled: the own workspace is not named and tagged for the effort"
-    try:
-        first = report_once(data_dir(hook_script, env), session, "system", reason)
-    except OSError:  # the marker store is unwritable: say it rather than lose it
-        first = True
-    if not first:
+    if not _first_report(hook_script, env, session, "system", reason):
         return None
     return ("orch-workspace-mark: the seat rows in the sidebar are not kept in step: this session's own workspace is "
             "not named `[orc] <tag>` and tagged `<tag>`, so no seat's workspace is known to belong to this effort (%s). "
-            "Tag it (`superset workspaces update <id> --local --tag <tag>`) and the next turn end reconciles."
+            "Name it `[orc] <tag>` and tag it (`superset workspaces update <id> --local --name '[orc] <tag>' --tag <tag>`; `--tag` replaces the whole tag set) and the next turn end reconciles."
             % (records or "<records>"))
 
 
