@@ -91,7 +91,7 @@ def summary(output):
 def run_shards(mods, test_dir, times, n):
     t0 = time.time()
     # more processes than cores only lets the wall-clock bounds in some tests (a 2 s limit) run late
-    n = max(1, min(n, os.cpu_count() or 1))
+    n = max(1, min(n, 2 * (os.cpu_count() or 1)))
     shards = split(mods, times, n)
     print("unit-shards: %d shards over %d files on %s cpus" % (len(shards), len(mods), os.cpu_count()), flush=True)
     for i, group in enumerate(shards):  # printed first, so a hung run names what each shard held
