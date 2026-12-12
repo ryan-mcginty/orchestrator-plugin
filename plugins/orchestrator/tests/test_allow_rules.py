@@ -11,7 +11,7 @@ PLUGIN = os.path.dirname(HERE)
 PLUGINS = os.path.dirname(PLUGIN)
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import allowrules as ar  # noqa: E402
+from orchlib import allowrules as ar
 
 HISTORY = {"plugin": [(1, ["Bash(orch-a *)", "Bash(orc-a *)", "Bash(orch-old *)"]),
                       (2, ["Bash(orch-a *)", "Bash(orc-a *)", "Bash(orch-b *)"])],
