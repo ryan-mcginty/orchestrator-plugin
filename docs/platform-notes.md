@@ -71,7 +71,7 @@ example Claude Code itself refusing) still fails, with planted controls for each
 2026-12-04: CI pins 2.1.337 from today. Its strict validate run exits 1 on the three plugins with `bin/` and passes
 only through `tools/strict-filter.sh`.
 
-2026-12-12: the auto-compact hint's screen layout, replayed from raw logs of Claude Code 2.1.340 (80 columns). It is one row
+2026-12-11: the auto-compact hint's screen layout, replayed from raw logs of a probe run of Claude Code 2.1.340 (80 columns; the logs are kept outside the repo). It is one row
 directly above the input box's top rule, right-aligned to end two columns from the edge: `auto-compact next` after 61
 spaces on an idle screen, `<N>% until auto-compact` after 55 spaces on a busy one (under the spinner row, with `esc to
 interrupt` in the footer), so the hint alone never says idle. The row is shared: a weekly-limit line and an effort line

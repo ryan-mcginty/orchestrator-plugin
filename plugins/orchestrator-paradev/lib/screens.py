@@ -252,7 +252,7 @@ def hint_in_footer(lines):
 # stopped, and the footer cannot say which. Only `orch-seat-reseat --accept-stopped-agents` (the orchestrator's vouch that the
 # list holds stopped or done rows) drops it, and only when it is the one counted segment on its line.
 AGENTS_SEGMENT = re.compile(r"(?:^|(?<=\s))←[ \u00a0]\d+[ \u00a0]agents?(?:[ \u00a0]·[ \u00a0]↓[ \u00a0]to[ \u00a0]manage)?(?=\s*$|\s+·)")
-COUNTED_SEGMENT = re.compile(r"(?:^|·)\s*\d+[ \u00a0][A-Za-z]")
+COUNTED_SEGMENT = re.compile(r"\b\d+[ \u00a0][A-Za-z]")
 
 
 def strip_agents(line):
@@ -429,7 +429,8 @@ def is_tail_notice(line):
 
 def skip_survey_and_notice(lines, i, end):
     """The index after an optional idle-compaction block (`skip_idle_compaction`), the optional feedback-survey pair
-    and the optional notice line and usage-credits line (each at most once, in either order) that may follow the done
+    and the optional notice line, usage-credits line and auto-compact hint line (each at most once, in any order) that may
+    follow the done
     line (and a recap block), with the blank lines around them, and any number of `HARNESS_IDLE_NOTICE` lines between
     them; `classify` and `done_line_reason` share it, so the strict and
     the degraded path accept the same tail."""
@@ -469,8 +470,8 @@ def done_line_reason(lines, paths, end, recap=False):
 
 def after_done(lines, d, end, recap=False):
     """None when the lines between the done line `lines[d]` and `end` are only blank lines, a recap block (with
-    `recap`), one idle-compaction block, one feedback-survey pair, one notice line and one usage-credits line, in that
-    order: the lines Claude Code
+    `recap`), one idle-compaction block, one feedback-survey pair, then one notice line, one usage-credits line and one auto-compact hint line in any order,
+    and wrapped idle-subscription notices between them: the lines Claude Code
     draws on its own after a turn ends. Else why not."""
     i = d + 1
     while i < end and is_blank(lines[i]):

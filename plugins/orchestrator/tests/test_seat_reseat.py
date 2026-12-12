@@ -1000,7 +1000,8 @@ class HintGateTests(SeatReseatCase):
     def test_flag_never_passes_other_busy_footers(self):
         for line in ("  · 1 shell · ← 1 agent · ↓ to manage", "  2 workflows · ← 1 agent · ↓ to manage",
                      "  ← 1 agent · ↓ to manage · 1 monitor", "  ← 1 agent · esc to interrupt · ↓ to manage",
-                     "  1 shell · ↓ to manage", "  ← 1 agent · 3 tasks"):
+                     "  1 shell · ↓ to manage", "  ← 1 agent · 3 tasks", "  3 jobs  ← 1 agent · ↓ to manage",
+                     "  ← 1 agent · ↓ to manage  2 workflows", "  x  2 workflows · ← 1 agent · ↓ to manage"):
             self.assert_refused(self.gate(self.footer(self.screen("finished.txt"), line), "--accept-stopped-agents", "why"),
                                 EXIT_REFUSED)
 
