@@ -66,7 +66,7 @@ prints `no change` means the root is already listed.
 
 Say what this group allows and what keeps asking. Allowed, each as `Bash(orch-<command> *)` and `Bash(orc-<command> *)`:
 `check-in`, `continuation-lint`, `mark`, `migrate list`, `pr-watch`, `prereqs`, `profile-detect`,
-`roster`, `skill-diff`, `inbox write`, `inbox list`, `inbox claim`, `inbox done`, `inbox waiting on`,
+`roster show`, `roster check`, `roster find`, `skill-diff`, `inbox write`, `inbox list`, `inbox claim`, `inbox done`, `inbox waiting on`,
 `inbox waiting off`, `inbox waiting list`, `inbox address get`, `inbox address find`, `inbox address rename`,
 `inbox address wait-online`, `questions add`, `questions list`, `questions answer`, `questions acted`,
 `questions notified`, `questions how`, `questions snippet`, `questions count`, `notify match`, `notify scope`,
@@ -79,7 +79,9 @@ session), `questions hook-sync` and `inbox waiting hook-sync` (only hooks run th
 or move a seat's waiting state for the session a payload on stdin names, and a command line can write that
 payload), `migrate keep` and `migrate unkeep` (they end or
 bring back a session-start notice), and `resume-pointer` (setting a pointer tells the next session started by a /clear
-in that project to read a file and continue from it).
+in that project to read a file and continue from it), and every roster verb that writes: `roster add`, `roster set`,
+`roster me`, `roster launched`, `roster retire`, `roster purge`, `roster pr add`, `roster pr set` and
+`roster pr remove` (a roster row is text that a session-start hook and a turn-end hook later act on).
 
 Tell the person why it is shaped this way:
 
@@ -99,8 +101,12 @@ Tell the person why it is shaped this way:
   must be a plain `<owner>/<repo>` (no host), and check-in reads a head through `gh api`, which goes to gh's default
   host, not the folder's git remote (`docs/platform-notes.md` § gh reads);
   `profile-detect` asks `gh` only about github.com or a host gh already holds an account for.
-- `roster` is allowed whole, its writes included: `set`, `add`, `launched`, `retire`, `purge` and `pr remove` change
-  any effort's roster without asking. A close still asks, but it trusts the roster's rows.
+- `roster` is allowed for its reads only (`show`, `check`, `find`). Every write asks, `me` included, and the group
+  also writes an `ask` entry for each. The rule matches the text as typed, so the verb comes first with `--dir` after
+  it (`orch-roster set --dir <records> <seat> key=value`); the older `orch-roster --dir <records> set` form
+  matches no allow rule and has an `ask` entry of its own, so a whole-command rule kept in a settings file this run does not edit cannot allow it. A person who accepted the group before this change has the whole-command
+  `roster` rule; this run removes it and adds the ask entries, and the session-start notice names this command until
+  then. A close still asks, but it trusts the roster's rows.
 - Some write fixed-name files outside the working folders without the edit prompt, in the folder a flag names:
   `--data-dir` (mark, check-in, pr-watch), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope),
   and `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given.

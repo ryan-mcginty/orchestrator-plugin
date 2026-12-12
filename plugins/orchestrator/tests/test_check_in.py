@@ -393,7 +393,7 @@ class SessionChoiceTests(World):
         text = "\n".join(lines)
         self.assertIn("s2-last", text)
         self.assertIn("moved T-a -> T9", text)
-        self.assertIn("-> orch-roster --dir %s set a terminal=T9" % self.records, text)
+        self.assertIn("-> orch-roster set --dir %s a terminal=T9" % self.records, text)
         self.assertIn(("W-a", "T9"), self.liveness_calls)
         self.assertNotIn(("W-a", "T-a"), self.liveness_calls)
         self.assertNotIn("ended", text)
@@ -513,6 +513,21 @@ class SessionChoiceTests(World):
         lines, _ = self.run_check()
         self.assertIn("activity=ambiguous(2)", self.line(lines, "a"))
 
+    def test_a_broad_worktree_row_has_no_candidates(self):
+        """A row `worktree=/` would make every live session a candidate, and `mark_seats` marks each candidate of an
+        ambiguous row."""
+        info = self.seat("a", terminal=False)
+        sts = [{"session": "S1", "cwd": info["worktree"], "at": iso(self.now - 100), "turn": "closed"},
+               {"session": "S2", "cwd": "/somewhere/else", "at": iso(self.now - 100), "turn": "closed"}]
+        self.assertEqual(checkin.candidates(sts, {"name": "a", "worktree": "/"}), [])
+        # control: the same states match a project worktree
+        self.assertEqual([c["session"] for c in checkin.candidates(sts, {"name": "a", "worktree": info["worktree"]})],
+                         ["S1"])
+        marked = []
+        with mock.patch.object(checkin.activation, "mark", lambda *a, **k: marked.append(a[1]) or None):
+            checkin.mark_seats(self.data, sts, [{"name": "a", "worktree": "/"}], [(None, "ambiguous", 2)], self.now)
+        self.assertEqual(marked, [])
+
     def test_no_terminal_cwd_fallback_two_files_ambiguous(self):
         info = self.seat("a", terminal=False)
         self.state("S1", terminal=None, cwd=info["worktree"] + "/sub", at=100)
@@ -535,7 +550,7 @@ class SessionChoiceTests(World):
         lines, _ = self.run_check()
         self.assertEqual(self.liveness_calls, [("W-a", "T9")])
         text = "\n".join(lines)
-        self.assertIn("  -> orch-roster --dir %s set a terminal=T9" % self.records, text)
+        self.assertIn("  -> orch-roster set --dir %s a terminal=T9" % self.records, text)
         self.assertIn("moved", flags_of(self.line(lines, "a")))
 
 
@@ -1682,8 +1697,8 @@ class ErrorAndTextTests(World):
         lines, code = self.run_check()
         self.assertEqual(code, 2)
         text = "\n".join(lines)
-        self.assertIn("orch-roster --dir %s me" % self.records, text)
-        self.assertIn("orch-roster --dir %s add" % self.records, text)
+        self.assertIn("orch-roster me --dir %s" % self.records, text)
+        self.assertIn("orch-roster add --dir %s" % self.records, text)
 
     def test_cli_runs_end_to_end(self):
         self.basic("a")

@@ -131,6 +131,37 @@ class MarkerTests(ActivationCase):
         self.assertFalse(os.path.exists(os.path.join(self.data, banner.DIR, OTHER)))
 
 
+class BroadWorktreeTests(ActivationCase):
+    """A roster row whose worktree is `/` (or home, or the config dir) is text any session could write; it must not
+    claim every session's cwd."""
+
+    def ident(self, cwd):
+        return activation.identity({}, {"cwd": cwd}, None)
+
+    def test_a_broad_worktree_row_matches_no_session(self):
+        for path in ("/", os.path.dirname(os.path.expanduser("~")), os.path.expanduser("~")):
+            row = {"name": "s", "worktree": path}
+            self.assertIsNone(activation._match(self.ident(self.tmp), row, NOW), path)
+
+    def test_a_broad_row_hides_no_other_seat_of_the_effort(self):
+        """Through `candidate` over a roster file on disk: the broad row is skipped, the good seat is still found."""
+        records = os.path.join(self.tmp, "records")
+        os.makedirs(records)
+        project = os.path.join(self.tmp, "proj")
+        os.makedirs(project)
+        with open(os.path.join(records, "roster"), "w") as fh:
+            fh.write("seat name=bad from=bad worktree=/\nseat name=good from=good worktree=%s\n" % project)
+        found = activation.candidate(self.ident(project), [(records, "online")], NOW)
+        self.assertEqual([(o.row, o.criterion) for o in found], [("good", "c3")])
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(elsewhere)
+        self.assertEqual(activation.candidate(self.ident(elsewhere), [(records, "online")], NOW), [])
+
+    def test_control_a_project_worktree_still_matches_by_cwd(self):
+        row = {"name": "s", "worktree": self.tmp}
+        self.assertEqual(activation._match(self.ident(os.path.join(self.tmp, "sub")), row, NOW), ("c3", None))
+
+
 class WatchTests(ActivationCase):
     def watch_dir(self, sid=SID):
         return os.path.join(self.data, "watch", sid)

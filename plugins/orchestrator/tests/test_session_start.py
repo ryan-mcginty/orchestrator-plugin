@@ -751,9 +751,10 @@ class ShippedListsNoticeTests(DispatcherCase):
         v1 = {g: allowrules.HISTORY[g][0][1] for g in allowrules.GROUPS}
         text = self.run_hook(v1["plugin"] + v1["general"], [])
         self.assertIn("/orc-settings", text)
-        # to add: migrate list and inbox waiting on|off|list (x2 spellings); to remove: v1's resume-pointer and migrate,
-        # and v3's dropped boot, inbox waiting and questions hook-sync (x2)
-        self.assertIn("the plugin's commands (8 to add, 10 to remove)", text)
+        # to add: migrate list, inbox waiting on|off|list and roster show|check|find (x2 spellings) plus 20 ask entries
+        # (the roster's writes and the flag-first spelling); to remove: v1's resume-pointer and migrate, v3's dropped
+        # boot, inbox waiting and questions hook-sync, and the whole `roster` rule (x2)
+        self.assertIn("the plugin's commands (34 to add, 12 to remove)", text)
         self.assertIn("(40 to add)", text)  # the general group's ask entries
         allow, ask = v1["plugin"] + v1["general"], []
         for group in allowrules.GROUPS:  # what a yes to each group writes
@@ -764,7 +765,8 @@ class ShippedListsNoticeTests(DispatcherCase):
     def test_a_current_acceptor_is_quiet(self):
         from orchlib import allowrules
         self.assertEqual(self.run_hook(allowrules.rules("plugin") + allowrules.rules("general"),
-                                       allowrules.rules("general", key="ask")), "")
+                                       allowrules.rules("plugin", key="ask") + allowrules.rules("general", key="ask")),
+                         "")
 
     def test_a_missing_ask_entry_alone_is_told_and_counts_as_to_add(self):
         from orchlib import allowrules

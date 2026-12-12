@@ -67,13 +67,14 @@ def candidates(states, row):
     terminal = row.get("terminal")
     worktree = row.get("worktree")
     dispatched = prwatchstate.epoch_or_none(row["dispatched"]) if row.get("dispatched") else None
+    broad = bool(worktree) and config.too_broad_worktree(worktree)  # one look, not one per state file
     cands = []
     for st in states:
         if terminal:
             ids = [st.get("terminal")] + [t["id"] for t in _terminals_before(st)]
             if terminal not in ids:
                 continue
-        elif not (worktree and isinstance(st.get("cwd"), str) and procs.in_tree(st["cwd"], worktree)):
+        elif not (worktree and not broad and isinstance(st.get("cwd"), str) and procs.in_tree(st["cwd"], worktree)):
             continue
         at = prwatchstate.epoch_or_none(st.get("at"))
         if at is None or (dispatched is not None and at < dispatched):
@@ -503,7 +504,7 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
         head += " flags=" + ",".join(flags)
     lines.append(("! " if flags else "") + head)
     if moved:
-        lines.append("  -> orch-roster --dir %s set %s terminal=%s" % (
+        lines.append("  -> orch-roster set --dir %s %s terminal=%s" % (
             shlex.quote(records), shlex.quote(row["name"]), shlex.quote(moved[1])))
     key = {"a": act["kind"], "e": act.get("error"), "bg": bg or 0, "cr": crons or 0, "s": session_kind,
            "p": proc_enum, "r": report_name, "m": list(moved) if moved else None, "mk": marker_ok, "run": run["kind"] + ":" +
@@ -633,9 +634,9 @@ def read_pr(records, row, now, runner):
 def _no_roster(records):
     path = roster.path(records)
     return ["no roster file at %s" % path,
-            "  -> orch-roster --dir %s me --name <orchestrator session> --terminal <terminal id> "
+            "  -> orch-roster me --dir %s --name <orchestrator session> --terminal <terminal id> "
             "--workspace \"$SUPERSET_WORKSPACE_ID\"" % shlex.quote(records),
-            "  -> orch-roster --dir %s add <seat> from=<--from name> terminal=<terminal id> worktree=<absolute path> "
+            "  -> orch-roster add --dir %s <seat> from=<--from name> terminal=<terminal id> worktree=<absolute path> "
             "dispatched=now" % shlex.quote(records)]
 
 

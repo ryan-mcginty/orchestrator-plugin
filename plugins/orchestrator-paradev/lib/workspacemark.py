@@ -19,7 +19,7 @@ import time
 
 import orcname
 import privatefs
-from paradevws import EXIT_FAILED, EXIT_REFUSED, Stop, entries, find, run
+from paradevws import EXIT_FAILED, EXIT_REFUSED, Stop, entries, find, run, tag_set
 
 PREFIX = orcname.MARK
 SEAT_MARK = orcname.SEAT_MARK
@@ -381,7 +381,7 @@ def run_holder(raw, data, core, hook_script, env):
             mark(count, None, timeout=HOOK_TIMEOUT, listing=listing)
         finally:  # seats is None off a turn end: the seats line was not asked for
             budget = min(RECONCILE_BUDGET, HOLDER_DEADLINE - (monotonic() - started_at))
-            for wid, _status in reconcile_seats(seats, listing, budget):
+            for wid, _status in reconcile_seats(seats, effort_rows(listing, env.get("SUPERSET_WORKSPACE_ID")), budget):
                 drop_row_caches(hook_script, env, wid)  # a seat's cache may hold a state this snapshot raced
     except Stop as stop:
         if stop.transient:  # a hook-sync that timed out has no records yet: the next hook or turn end tries again
@@ -456,6 +456,19 @@ def seat_mark(entry, waiting, timeout=60):
         rename(entry, bare, timeout)
         return "unmarked"
     return "unchanged"
+
+
+def effort_rows(listing, own):
+    """The rows of `listing` that carry this effort's tag: the tag `T` of the holder's own workspace `own`, whose name is
+    `[orc] T` (or the legacy `T-orchestrator`, either with the mark in front) and which is tagged `T`. A roster row's
+    `workspace=` is plain text any session can write, so the turn end renames only a row the effort itself created
+    (`create.md` tags each seat's workspace); a row naming another workspace is left alone. Empty when the own
+    workspace is not in the listing or carries no tag it is named for: nothing is renamed on a guess."""
+    mine = next((e for e in listing if own and e.get("id") == own), None)
+    parsed = orcname.parse(mine.get("name")) if mine else None
+    if parsed is None or parsed[0] not in tag_set(mine.get("tags")):
+        return []
+    return [e for e in listing if parsed[0] in tag_set(e.get("tags"))]
 
 
 def reconcile_seats(seats, listing, budget=RECONCILE_BUDGET, clock=time.monotonic):

@@ -107,6 +107,14 @@ def too_broad(path, protected):
     return mine in {_identity(a) for p in _spellings(protected) for a in _ancestors(p)}
 
 
+def too_broad_worktree(path, env=None):
+    """Whether a roster row's `worktree=` `path` is `/`, `$HOME`, the config dir or a folder above one. A row is plain
+    text any session can write, and a watch or a mark keyed on such a worktree reaches every session below it, so
+    the roster parser refuses it and the SessionStart match and check-in's candidates skip it (`too_broad`)."""
+    env = os.environ if env is None else env
+    return too_broad(path, [home_dir(env), config_dir(env)])
+
+
 def inside(path, folder):
     """Whether `path` is `folder` or a folder below it: as given, resolved, or by identity (`too_broad` says why)."""
     if not folder:

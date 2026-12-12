@@ -432,7 +432,8 @@ def _match(ident, row, now):
     a backend terminal (C4 identifies nothing; it only opens a watch)."""
     if row.get("terminal") and row["terminal"] in ident["terminals"]:
         return "c1", None
-    if row.get("worktree") and any(procs.in_tree(cwd, row["worktree"]) for cwd in ident["cwds"]):
+    if (row.get("worktree") and not config.too_broad_worktree(row["worktree"])
+            and any(procs.in_tree(cwd, row["worktree"]) for cwd in ident["cwds"])):
         return "c3", None
     dispatched = prwatchstate.epoch_or_none(row["dispatched"]) if row.get("dispatched") else None
     if dispatched is not None and ident["backend"] and now - dispatched <= LAUNCH_WINDOW:
