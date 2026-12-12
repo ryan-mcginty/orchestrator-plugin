@@ -585,6 +585,26 @@ model's own account).
   under its own exact allow rule ran (the positive control: the prefix asks for want of a rule, not because it cannot
   run).
 
+## Paradev reads in the general group (help text, CLI 2.0.16)
+
+What the `general` group's `Bash(superset <read> *)` and `Bash(paradev <read> *)` rules let a session run with no
+prompt, from each read's own `--help` on CLI 2.0.16 (the help text only: no read was probed against another host or
+account).
+
+| Read | What it returns | Flags that pick what it reads |
+| --- | --- | --- |
+| `workspaces list` | the account's workspaces: the cloud ones when the account has any, else this machine's | `--host <machineId or cloud>`, `--local` |
+| `terminals list` | the live terminal sessions in a workspace | `--workspace`, `--host`, `--local` |
+| `terminals read` | a terminal's current screen, as text | `--workspace`, `--terminal`, `--host`, `--local`, `--max-lines` |
+| `panes list` | a workspace's tabs, in the main area and the right sidebar, and the split tree of panes in each | `--workspace`, `--host` |
+| `snapshot` | one view of a host: every workspace, its terminals, the agent in each and its state, and the pane layout | `--host` (`cloud` with `--workspace`), `--workspace` |
+
+Each also takes the global `--json`, `--quiet` and `--api-key <key>`: a Paradev API key (`sk_live_…`) used in place of
+the OAuth login, also read from `$PARADEV_API_KEY` or `$SUPERSET_API_KEY`. So the rules reach every workspace and
+terminal of the logged-in account on each of its hosts, `snapshot` all of one host at once, and with `--api-key` the
+same of any account whose key the session holds; a key typed into the command lands in the transcript. No help text
+names a write.
+
 ## MCP list (probed on 2.1.346)
 
 `orch-prereqs --profile` runs `claude mcp list` to see which MCP servers are configured. Isolated config, a scratch

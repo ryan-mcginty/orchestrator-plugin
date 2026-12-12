@@ -447,6 +447,26 @@ class OrchMarkTests(ActivationCase):
             self.assertNotIn("Traceback", proc.stderr)
         self.run_mark("--data-dir", self.data, expect=2)  # no session at all
 
+    def test_orch_mark_refuses_another_sessions_id(self):
+        """Inside a session, `--session` naming another one is exit 2 and writes nothing: a pre-allowed rule must
+        not mark, unmark or register a session the command does not run in. `--status` only reads, so it stays.
+        Control: the same flags naming this session work."""
+        rec = self.records()
+        env = {"CLAUDE_CODE_SESSION_ID": "this-sess"}
+        activation.mark(self.data, SID)
+        for args in ((), ("--remove",), ("--dir", rec, "--from", "seat-a")):
+            proc = self.run_mark("--data-dir", self.data, "--session", SID, *args, env=env, expect=2)
+            self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+            self.assertIn("not this session", proc.stderr)
+        self.assertTrue(activation.is_marked(self.data, SID))
+        self.assertFalse(activation.is_marked(self.data, "this-sess"))
+        self.assertEqual(seatwait.entries(rec), [])
+        self.assertEqual(self.run_mark("--status", "--data-dir", self.data, "--session", SID, env=env).stdout.strip(),
+                         "status: marked " + SID)
+        # control: this session, by flag or by the variable
+        self.run_mark("--data-dir", self.data, "--session", "this-sess", "--dir", rec, "--from", "seat-a", env=env)
+        self.assertTrue(activation.is_marked(self.data, "this-sess"))
+
     def test_orch_mark_no_data_dir_exit_2(self):
         proc = self.run_mark("--session", SID, expect=2)
         self.assertIn("cannot find the plugin data dir; pass --data-dir <dir>", proc.stderr)

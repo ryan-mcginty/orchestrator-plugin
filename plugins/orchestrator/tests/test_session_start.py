@@ -317,6 +317,18 @@ class TooBroadTests(unittest.TestCase):
         self.assertFalse(config.too_broad(self.proj, [self.home]))
         self.assertFalse(config.too_broad(self.home + "x", [self.home]))  # a sibling sharing the prefix
 
+    def test_listing_refused_covers_home_both_config_dirs_and_inside_them(self):
+        """The add-directory guard: `$HOME`, anything above it, `$CLAUDE_CONFIG_DIR` and `~/.claude` (which keeps
+        credentials and transcripts whatever the variable says), and anything inside either config dir."""
+        cfg = os.path.join(self.tmp, "cfg")
+        env = {"HOME": self.home, "CLAUDE_CONFIG_DIR": cfg}
+        default = os.path.join(self.home, ".claude")
+        for path in (os.sep, self.home, self.tmp, cfg, os.path.join(cfg, "projects"), default,
+                     os.path.join(default, "projects")):
+            self.assertTrue(config.listing_refused(path, env), path)
+        for path in (self.proj, os.path.join(self.home, ".claude-records"), cfg + "-records"):
+            self.assertFalse(config.listing_refused(path, env), path)  # control: siblings sharing a prefix
+
     def test_symlinks_resolve_both_ways(self):
         link = os.path.join(self.tmp, "link")
         os.symlink(self.home, link)

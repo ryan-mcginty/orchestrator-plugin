@@ -54,8 +54,8 @@ scope to that folder.
 Resolve the root: the `records-root` answer setup just collected, when setup runs this, else the `records-root` line in
 the policy file, else `$HOME/orch-records`, as an absolute path (expand `$HOME`; never write a variable or `~`; symlinks
 are not resolved, and whether a listed symlink covers its target was not probed). Then
-`orch-settings-merge plan add-directory <root>`. It refuses `/`, `$HOME`, the config folder, any folder above
-either and any folder inside the config folder (exit 2), whichever way the path is spelled (as given, resolved, in
+`orch-settings-merge plan add-directory <root>`. It refuses `/`, `$HOME`, the config folder (`$CLAUDE_CONFIG_DIR` and
+`~/.claude` both), any folder above them and any folder inside a config folder (exit 2), whichever way the path is spelled (as given, resolved, in
 another letter case, or under `/System/Volumes/Data` on macOS): such a listing would let every session read all of it,
 or the session transcripts and credentials in the config folder; report the refusal and ask for the records
 folder itself. It knows no other sensitive folder (`~/.ssh`, a cloud tool's credentials folder), so before the yes,
@@ -65,26 +65,37 @@ prints `no change` means the root is already listed.
 ### 2. The plugin's commands
 
 Say what this group allows and what keeps asking. Allowed, each as `Bash(orch-<command> *)` and `Bash(orc-<command> *)`:
-`boot`, `check-in`, `continuation-lint`, `mark`, `migrate list`, `pr-watch`, `prereqs`, `profile-detect`,
-`roster`, `skill-diff`, `inbox write`, `inbox list`, `inbox claim`, `inbox done`, `inbox waiting`, `inbox address get`,
-`inbox address find`, `inbox address rename`, `inbox address wait-online`, `questions add`, `questions list`,
-`questions answer`, `questions acted`, `questions notified`, `questions how`, `questions snippet`, `questions count`,
-`questions hook-sync`, `notify match`, `notify scope`, `lane busy`, `lane wait`, `settings-merge plan`, `nx-lane busy`,
-`nx-lane wait`, `nx-lane names-nx`, `own-workspace`, `session-alive` and `workspace-mark`. They keep asking: `close`,
+`check-in`, `continuation-lint`, `mark`, `migrate list`, `pr-watch`, `prereqs`, `profile-detect`,
+`roster`, `skill-diff`, `inbox write`, `inbox list`, `inbox claim`, `inbox done`, `inbox waiting on`,
+`inbox waiting off`, `inbox waiting list`, `inbox address get`, `inbox address find`, `inbox address rename`,
+`inbox address wait-online`, `questions add`, `questions list`, `questions answer`, `questions acted`,
+`questions notified`, `questions how`, `questions snippet`, `questions count`, `notify match`, `notify scope`,
+`lane busy`, `lane wait`, `settings-merge plan`, `nx-lane busy`, `nx-lane wait`, `nx-lane names-nx`,
+`own-workspace`, `session-alive` and `workspace-mark`. They keep asking: `close`,
 `reseat`, `seat-reseat`, `lane run` and `nx-lane run` (they run whatever command follows `--`),
-`settings-merge apply`, `inbox token`, `inbox address set`, `questions withdraw`, `questions mode` and `notify send`
-(they change who holds the address, withdraw a question, set the notification mode or message another session),
-`migrate keep` and `migrate unkeep` (they end or bring back a session-start notice), and `resume-pointer` (setting a
-pointer tells the next session started by a /clear in that project to read a file and continue from it).
+`settings-merge apply`, `boot`, `inbox token`, `inbox address set`, `questions withdraw`, `questions mode` and
+`notify send` (they change who holds the address, withdraw a question, set the notification mode or message another
+session), `questions hook-sync` and `inbox waiting hook-sync` (only hooks run them, and they file and answer questions
+or move a seat's waiting state for whatever session a payload names), `migrate keep` and `migrate unkeep` (they end or
+bring back a session-start notice), and `resume-pointer` (setting a pointer tells the next session started by a /clear
+in that project to read a file and continue from it).
 
 Tell the person why it is shaped this way:
 
 - The group means the everyday commands, not read-only ones: some write under the records folder (inbox write,
-  questions answer, mark), one sets a session's sidebar mark (workspace-mark) and boot goes online as the orchestrator.
+  questions answer, mark) and one sets a session's sidebar mark (workspace-mark).
+- `boot` asks once per orchestrator start, a successor's included: it mints a token and goes online over whoever holds
+  the address, and `--reopen` reopens a closed effort, so the prompt is where the person sees `--dir`, `--session` and
+  `--reopen`. A session that waited for a hand-over's `reseating` could otherwise take the address with no prompt.
+- `mark` (and `boot`, at its prompt) refuse a `--session` naming another session, and `inbox waiting on` and `off`
+  act only for the session they run in.
+- `check-in`, `pr-watch`, `profile-detect` and `prereqs` call `gh`. A repository named by a roster row or `--repo`
+  must be a plain `<owner>/<repo>` (no host), and check-in reads a head through `gh api`, which goes to gh's own host;
+  `profile-detect` asks `gh` only about github.com or a host gh already holds an account for.
 - `roster` is allowed whole, its writes included: `set`, `add`, `launched`, `retire`, `purge` and `pr remove` change
   any effort's roster without asking. A close still asks, but it trusts the roster's rows.
 - Some write fixed-name files outside the working folders without the edit prompt, in the folder a flag names:
-  `--data-dir` (mark, boot), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope),
+  `--data-dir` (mark), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope),
   and `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given.
 - `inbox write --file <path>` copies any file the account can read into the records folder's inbox, which step 1 lets
   every session read without asking, so a file a session would be asked about before reading can reach a folder it is

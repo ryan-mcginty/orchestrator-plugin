@@ -244,6 +244,19 @@ class CliTests(Records):
             self.assertEqual(res.returncode, 2, repo)
             self.assertIn("repo must be owner/name", res.stderr + res.stdout)
 
+    def test_repo_naming_another_host_refused(self):
+        """A pre-allowed `pr add` must not plant a repo that `gh --repo` reads as another host (`git@h:o/r`, a URL)
+        or as an option: check-in passes the row's repo to gh. Control: a plain owner/repo with dots, dashes and
+        underscores in the name stays valid."""
+        for repo in ("git@h:x/r", "https://evil.example/x/r", "h:x/r", "-x/r", "x/-r", "a@b/r", "x/r?y",
+                     "x_y/r", "x/r%2f"):
+            self.put("pr number=1 repo=%s\n" % repo)
+            res = self.run_cli("check")
+            self.assertEqual(res.returncode, 2, repo)
+            self.assertIn("repo must be owner/name", res.stderr + res.stdout)
+        self.put("pr number=1 repo=my-org/my_repo.v2-x\n")
+        self.assertEqual(self.run_cli("check").returncode, 0)
+
     def test_me_keeps_terminal_workspace_pane(self):
         res = self.run_cli("me", "--name", "orch", "--terminal", "T1", "--workspace", "W1", "--pane", "P1")
         self.assertEqual(res.returncode, 0, res.stderr)
