@@ -2,6 +2,18 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.8.0 (2026-12-12)
+
+### Features
+
+- show a startup banner when orch-boot starts an orchestrator ([1cf9d42](https://github.com/ryan-mcginty/orchestrator-plugin/commit/1cf9d42f7823c5b1488b37b804a3f77415f1af03))
+
+### Fixes
+
+- accept an idle-compaction block after a seat's done line at the re-seat gate ([314a765](https://github.com/ryan-mcginty/orchestrator-plugin/commit/314a7651587ad00a0a7d1f4642d6a15fe7aa2f1f))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.7.0...v3.8.0
+
 ## 3.7.0 (2026-12-12)
 
 ### Features
