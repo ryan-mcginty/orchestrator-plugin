@@ -41,6 +41,8 @@ def _gated(mode, script, timeout=None):
 EXPECTED_ENTRIES = {
     ("orchestrator", "PostToolUse", None): [_gated("seam", "context_seam.py")],
     ("orchestrator", "PostToolUse", "AskUserQuestion"): [_gated("marked", "question_form.py", 15)],
+    ("orchestrator", "PostToolUse", "Bash"): [_gated("banner", "banner.py", 5)],
+    ("orchestrator", "PostToolUseFailure", "Bash"): [_gated("banner", "banner.py", 5)],
     ("orchestrator", "PreToolUse", "AskUserQuestion"): [_gated("marked", "question_form.py", 15)],
     ("orchestrator", "PreCompact", "auto"): [{"type": "command", "command": "sh", "args": [GATE, "block"],
                                               "timeout": 5}],
@@ -57,6 +59,7 @@ EXPECTED_ENTRIES = {
     ("orchestrator-paradev", "PostToolUse", "Bash"): [_gated("marked", "question_mark.py", 30)],
     ("orchestrator-paradev", "Stop", None): [_gated("marked", "question_mark.py", 30)],
     ("orchestrator-paradev", "StopFailure", None): [_gated("marked", "question_mark.py", 30)],
+    ("orchestrator-paradev", "UserPromptSubmit", None): [_gated("marked", "question_mark.py", 30)],
     ("orchestrator-nx", "PreToolUse", "Bash"): [{"type": "command", "command": "sh",
                                                  "args": [GATE, "${CLAUDE_PLUGIN_ROOT}/hooks/nx_wait.py"],
                                                  "timeout": 90}],

@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 import time
 
-from . import config, handhook, profilelines, repoid
+from . import allowrules, config, handhook, profilelines, repoid
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
@@ -127,7 +127,7 @@ def render(data, old_text):
 
 
 def user_settings_path(env):
-    return os.path.join(config.config_dir(env), "settings.json")
+    return config.user_settings_path(env)
 
 
 def policy_path(env):
@@ -279,6 +279,76 @@ LEFTOVER_NOTE = ("leftover-note: this tool moves and deletes nothing; the files 
                  "delete. Only the settings files it scans (the user file, this folder's project and project-local "
                  "files, and the managed file) were checked, so ask whether anything else, such as another repo's "
                  "settings or a shell script, still runs them")
+
+
+def plan_add_directory(env, directory):
+    """Add `directory` to permissions.additionalDirectories in the user settings.json, keeping every other entry and
+    key. A path already listed (trailing slash aside) is a no-change plan. The bin refuses a folder that covers $HOME
+    or the config dir before this runs (`config.too_broad`)."""
+    home = config.home_dir(env)
+    path, old, data, perms = _user_permissions(env)
+    listed = perms.get("additionalDirectories", [])
+    if not isinstance(listed, list):
+        raise Refused("%s: permissions.additionalDirectories is not a list; not touching it" % path)
+    directory = os.path.normpath(directory)
+
+    def same(entry):
+        if not isinstance(entry, str):
+            return False
+        if entry == "~" or entry.startswith("~/"):
+            entry = home + entry[1:]
+        return os.path.normpath(entry) == directory
+
+    if any(same(d) for d in listed):
+        return [(path, old, old)]
+    data["permissions"] = dict(perms, additionalDirectories=listed + [directory])
+    return [(path, old, render(data, old))]
+
+
+def _user_permissions(env):
+    """(path, old text, parsed data, permissions object) of the user settings.json; refuses a `permissions` that is not
+    an object."""
+    path = user_settings_path(env)
+    old = read_text(path)
+    data = parse_settings(path, old)
+    perms = data.get("permissions", {})
+    if not isinstance(perms, dict):
+        raise Refused("%s: permissions is not an object; not touching it" % path)
+    return path, old, data, perms
+
+
+def plan_allow_rules(env, group):
+    """Merge the group's rules into permissions.allow and permissions.ask of the user settings.json, in one edit
+    (allowrules.merge for each key: missing rules appended, this group's stale ones removed, every other entry and key
+    kept). A key the file lacks is created only when it gets a rule. Nothing to do is a no-change plan."""
+    path, old, data, perms = _user_permissions(env)
+    changed = {}
+    for key in allowrules.KEYS:
+        entries = perms.get(key, [])
+        if not isinstance(entries, list):
+            raise Refused("%s: permissions.%s is not a list; not touching it" % (path, key))
+        merged, added, removed = allowrules.merge(entries, group, key=key)
+        if added or removed:
+            changed[key] = merged
+    if not changed:
+        return [(path, old, old)]
+    data["permissions"] = dict(perms, **changed)
+    return [(path, old, render(data, old))]
+
+
+def allow_conflicts(env, group):
+    """[(rule, key)] for each of the group's rules that the user settings.json also lists under permissions.ask or
+    permissions.deny (in either spelling), which outrank allow. Reads only; a file it cannot parse gives none."""
+    data = config.load_json_object(user_settings_path(env)) or {}
+    perms = data.get("permissions")
+    if not isinstance(perms, dict):
+        return []
+    out = []
+    for key in ("ask", "deny"):
+        listed = perms.get(key)
+        if isinstance(listed, list):
+            out.extend((rule, key) for rule in allowrules.rules(group) if allowrules.listed(rule, listed))
+    return out
 
 
 def plan_autocompact(env, value):

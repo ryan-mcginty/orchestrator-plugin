@@ -17,7 +17,8 @@ Rules for working in this repo. This file is public: it holds rules only, never 
   - Squash merges write the PR title and body into `main`, so an attribution line in a PR body lands there.
   - A trailer carries an email address, which matches the leak check's email pattern.
 - **One exception to the owner as author:** the release workflow's `chore(release): v<x.y.z>` commits and `v<x.y.z>`
-  tags are made by a GitHub App's bot identity, not the owner. They are the only commits not by the owner.
+  tags are made by a GitHub App's bot identity, not the owner. They are the only commits not by the owner. The same App
+  also moves the `stable` branch, in the same push.
 
 ## Private material
 
@@ -51,6 +52,8 @@ Rules for working in this repo. This file is public: it holds rules only, never 
 - Resolve every review thread.
 - A change to what a bin, hook, option or skill does updates its `docs/reference.md` or `README.md` line in the same PR.
 - Run the review as `REVIEW.md` § Running the review says: in a fresh clone at the base, in its own session.
+- When a `release` deployment waits for approval, run `REVIEW.md` § Release review over its range and give the owner
+  the findings file before they approve.
 - Request Copilot by hand, once, when the PR is otherwise ready: gates green, local review adjudicated, threads
   resolved. Not on every push. Each request spends review quota.
 - After Copilot has reviewed a PR, re-request it only when a later push changes behaviour: code logic, test
@@ -60,8 +63,8 @@ Rules for working in this repo. This file is public: it holds rules only, never 
   The PR is ready when Copilot reviewed the last behaviour-changing commit and every later commit is on that list.
 - Merging is always the owner's. Never merge your own PR.
 - **One exception to "through pull requests":** the release workflow pushes its `chore(release)` commit and tag
-  straight to `main` as a GitHub App, which is the only bypass actor of the ruleset holding the pull-request rule. Every
-  other change to `main` is a squash-merged pull request.
+  straight to `main` (and moves `stable`) as a GitHub App, which is the only bypass actor of the ruleset holding the
+  pull-request rule. Every other change to `main` is a squash-merged pull request.
 
 ## Before you edit
 
@@ -75,6 +78,8 @@ Read these before editing a path of the class. A path takes every class it match
 | `test` | § Testing; `REVIEW.md` § Test lens |
 | `tooling` | § Leak check, § Code standards, § Workflow; `REVIEW.md` § Tooling lens |
 | `doc` | § Specs, plans and local files; `REVIEW.md` § Doc lens |
+
+Every class also reads `REVIEW.md` § Security lens: what it reads depends on what a change does, not on its class.
 
 ## Testing
 

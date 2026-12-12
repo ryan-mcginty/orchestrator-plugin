@@ -19,7 +19,7 @@ PLUGIN = os.path.dirname(HERE)
 CLI = os.path.join(PLUGIN, "bin", "orch-settings-merge")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import handhook
+from orchlib import allowrules, handhook
 import orchlib.settingsmerge  # noqa: F401  imported for its side effect of loading the module
 
 SEAM_SCRIPT = "#!/usr/bin/env python3\nSEAM_HARD_THRESHOLD = 1\nprint('[context-seam] write your continuation')\n"
@@ -293,6 +293,183 @@ class MergeCase(unittest.TestCase):
         self.write(self.user, {})
         self.run_cli("apply", "set-autocompact", "false")
         self.assertEqual(self.read(legacy), before)
+
+    def test_add_directory_merges_into_the_list(self):
+        self.write(self.user, {"theme": "dark", "permissions": {"allow": ["Bash(ls)"], "additionalDirectories": ["/a"]}})
+        proc = self.run_cli("plan", "add-directory", "/r/records")
+        self.assertIn('+      "/r/records"', proc.stdout)
+        self.assertEqual(len(self.backups(self.user)), 0)
+        self.run_cli("apply", "add-directory", "/r/records")
+        after = json.loads(self.read(self.user))
+        self.assertEqual(after["permissions"]["additionalDirectories"], ["/a", "/r/records"])  # planted: never replaced
+        self.assertEqual(after["permissions"]["allow"], ["Bash(ls)"])
+        self.assertEqual(after["theme"], "dark")
+        self.assertEqual(len(self.backups(self.user)), 1)
+
+    def test_add_directory_creates_missing_keys_and_file(self):
+        self.run_cli("apply", "add-directory", "/r/records")
+        self.assertEqual(json.loads(self.read(self.user)), {"permissions": {"additionalDirectories": ["/r/records"]}})
+
+    def test_add_directory_listed_is_no_change(self):
+        self.write(self.user, {"permissions": {"additionalDirectories": ["/r/records/"]}})
+        proc = self.run_cli("apply", "add-directory", "/r/records")
+        self.assertIn("no change", proc.stdout)
+        self.assertEqual(self.backups(self.user), [])
+
+    def test_add_directory_refusals(self):
+        self.run_cli("plan", "add-directory", "relative/dir", expect=2)
+        self.run_cli("plan", "add-directory", expect=2)
+        self.write(self.user, {"permissions": {"additionalDirectories": "/a"}})
+        self.run_cli("plan", "add-directory", "/r", expect=3)
+        self.write(self.user, {"permissions": []})
+        self.run_cli("plan", "add-directory", "/r", expect=3)
+
+    def test_add_directory_refuses_a_folder_covering_home_or_the_config_dir(self):
+        # HOME is self.tmp, the config dir self.cfg (below it), so self.tmp's parent is above both.
+        link = os.path.join(self.proj, "root-link")
+        os.symlink(os.sep, link)
+        self.write(self.user, {"permissions": {"additionalDirectories": [self.tmp]}})  # already listed: still refused
+        before = self.read(self.user)
+        for path in (os.sep, self.tmp, self.cfg, os.path.dirname(self.tmp), link, self.tmp + os.sep):
+            with self.subTest(path=path):
+                for mode in ("plan", "apply"):
+                    proc = self.run_cli(mode, "add-directory", path, fp="0" * 64, expect=2)
+                    self.assertEqual(proc.stdout, "")
+                    self.assertIn("list the records folder itself", proc.stderr)
+                    self.assertEqual(len([l for l in proc.stderr.splitlines() if l.strip()]), 1, proc.stderr)
+        self.assertEqual(self.read(self.user), before)
+        self.assertEqual(self.backups(self.user), [])
+        self.assertIn("+      \"%s\"" % os.path.join(self.tmp, "rec"),
+                      self.run_cli("plan", "add-directory", os.path.join(self.tmp, "rec")).stdout)  # control
+
+    def test_add_directory_refuses_a_folder_inside_the_config_dir(self):
+        projects = os.path.join(self.cfg, "projects")
+        os.makedirs(projects)
+        for path in (projects, os.path.join(self.cfg, "not-yet"), os.path.join(projects, "..", "projects")):
+            with self.subTest(path=path):
+                proc = self.run_cli("plan", "add-directory", path, expect=2)
+                self.assertIn("in the config dir", proc.stderr)
+        self.assertIn("+      \"%s\"" % os.path.join(self.tmp, "cfg-records"),
+                      self.run_cli("plan", "add-directory", os.path.join(self.tmp, "cfg-records")).stdout)  # control
+
+    def test_add_directory_same_folder_other_spelling_is_no_change(self):
+        self.write(self.user, {"permissions": {"additionalDirectories": ["~/rec", "/x//y/../z"]}})
+        self.assertIn("no change", self.run_cli("plan", "add-directory", os.path.join(self.tmp, "rec")).stdout)
+        self.assertIn("no change", self.run_cli("plan", "add-directory", "/x/z").stdout)
+        self.run_cli("apply", "add-directory", "/r/../r2")
+        self.assertIn("/r2", json.loads(self.read(self.user))["permissions"]["additionalDirectories"])
+
+    def test_add_directory_never_edits_managed_settings(self):
+        self.write(self.managed, {"permissions": {}})
+        os.remove(self.user) if os.path.exists(self.user) else None
+        os.symlink(self.managed, self.user)
+        before = self.read(self.managed)
+        proc = self.run_cli("plan", "add-directory", "/r", expect=3)
+        self.assertIn("managed:", proc.stdout)
+        self.assertEqual(self.read(self.managed), before)
+
+    def test_add_directory_stale_plan_is_refused(self):
+        self.write(self.user, {})
+        fp = self.fingerprint_of(self.raw_cli(["plan", "add-directory", "/r"], {}))
+        self.write(self.user, {"theme": "light"})
+        self.run_cli("apply", "add-directory", "/r", "--fingerprint", fp, fp=None, expect=5)
+
+    def test_add_directory_fingerprint_binds_the_path(self):
+        self.write(self.user, {})
+        fp = self.fingerprint_of(self.raw_cli(["plan", "add-directory", "/one"], {}))
+        self.run_cli("apply", "add-directory", "/two", "--fingerprint", fp, fp=None, expect=5)
+
+    # allow-rules: the groups `orc-settings` offers (orchlib.allowrules)
+    def allow_list(self):
+        return json.loads(self.read(self.user))["permissions"]["allow"]
+
+    def test_allow_rules_plan_shows_the_rules_and_writes_nothing(self):
+        self.write(self.user, {"theme": "dark"})
+        before = self.read(self.user)
+        out = self.run_cli("plan", "allow-rules", "plugin").stdout
+        self.assertIn('+      "Bash(orch-roster *)",', out)
+        self.assertIn('+      "Bash(orc-roster *)",', out)
+        self.assertNotIn("orch-close", out)
+        self.assertEqual(self.read(self.user), before)
+        self.assertEqual(glob.glob(self.user + ".bak-*"), [])
+
+    def test_allow_rules_apply_adds_the_group_keeps_the_rest_and_a_rerun_is_no_change(self):
+        self.write(self.user, {"theme": "dark", "permissions": {"allow": ["Bash(ls)"], "deny": ["Bash(rm *)"]}})
+        out = self.run_cli("apply", "allow-rules", "plugin").stdout
+        self.assertIn("wrote %s (backup " % self.user, out)
+        data = json.loads(self.read(self.user))
+        self.assertEqual(data["theme"], "dark")
+        self.assertEqual(data["permissions"]["deny"], ["Bash(rm *)"])
+        self.assertEqual(data["permissions"]["allow"], ["Bash(ls)"] + allowrules.rules("plugin"))
+        self.assertIn("no change", self.run_cli("plan", "allow-rules", "plugin").stdout)
+        self.assertIn("no change", self.run_cli("apply", "allow-rules", "plugin").stdout)
+        self.assertEqual(len(glob.glob(self.user + ".bak-*")), 1)
+
+    def test_allow_rules_a_missing_file_is_created(self):
+        self.run_cli("apply", "allow-rules", "general")
+        self.assertEqual(self.allow_list(), allowrules.rules("general"))
+
+    def test_allow_rules_the_groups_are_written_separately(self):
+        self.run_cli("apply", "allow-rules", "general")
+        self.assertFalse([r for r in self.allow_list() if "orch-" in r])
+
+    def test_allow_rules_a_plan_for_one_group_does_not_license_the_other(self):
+        self.write(self.user, {})
+        fp = self.fingerprint_of(self.raw_cli(["plan", "allow-rules", "plugin"], {}))
+        self.run_cli("apply", "allow-rules", "general", "--fingerprint", fp, fp=None, expect=5)
+        self.assertEqual(json.loads(self.read(self.user)), {})
+
+    def test_allow_rules_an_unknown_group_or_none_is_bad_input(self):
+        self.run_cli("plan", "allow-rules", "git", expect=2)
+        self.run_cli("plan", "allow-rules", expect=2)
+
+    def test_allow_rules_an_allow_that_is_not_a_list_is_refused_and_left_alone(self):
+        for bad in ({"permissions": {"allow": "Bash(ls)"}}, {"permissions": []}):
+            self.write(self.user, bad)
+            before = self.read(self.user)
+            self.run_cli("plan", "allow-rules", "plugin", expect=3)
+            self.run_cli("apply", "allow-rules", "plugin", expect=3)
+            self.assertEqual(self.read(self.user), before)
+
+    def test_allow_rules_general_writes_the_ask_entries_and_keeps_the_rest(self):
+        self.write(self.user, {"permissions": {"ask": ["Bash(npm publish *)"], "deny": ["Bash(rm *)"]}})
+        self.run_cli("apply", "allow-rules", "general")
+        perms = json.loads(self.read(self.user))["permissions"]
+        self.assertEqual(perms["ask"], ["Bash(npm publish *)"] + allowrules.rules("general", key="ask"))
+        self.assertEqual(len(allowrules.rules("general", key="ask")), 40)
+        self.assertEqual(perms["deny"], ["Bash(rm *)"])
+        self.assertEqual(perms["allow"], allowrules.rules("general"))
+        self.assertIn("no change", self.run_cli("apply", "allow-rules", "general").stdout)
+        self.run_cli("apply", "allow-rules", "plugin")  # the plugin group has no ask entries and leaves these alone
+        self.assertEqual(json.loads(self.read(self.user))["permissions"]["ask"], perms["ask"])
+
+    def test_allow_rules_an_ask_that_is_not_a_list_is_refused_and_left_alone(self):
+        self.write(self.user, {"permissions": {"ask": "Bash(ls)"}})
+        before = self.read(self.user)
+        self.run_cli("plan", "allow-rules", "general", expect=3)
+        self.run_cli("apply", "allow-rules", "general", expect=3)
+        self.assertEqual(self.read(self.user), before)
+
+    def test_allow_rules_a_re_run_drops_the_rules_an_earlier_version_allowed(self):
+        old = ["Bash(orch-resume-pointer *)", "Bash(orc-resume-pointer *)", "Bash(orch-migrate *)", "Bash(orc-migrate:*)"]
+        self.write(self.user, {"permissions": {"allow": ["Bash(ls)"] + old}})
+        plan = self.run_cli("plan", "allow-rules", "plugin").stdout
+        self.assertIn('-      "Bash(orch-resume-pointer *)",', plan)
+        self.run_cli("apply", "allow-rules", "plugin")
+        allow = self.allow_list()
+        self.assertEqual(allow, ["Bash(ls)"] + allowrules.rules("plugin"))
+        self.assertFalse(set(old) & set(allow))
+
+    def test_allow_rules_a_rule_also_under_ask_or_deny_is_noted(self):
+        self.write(self.user, {"permissions": {"ask": ["Bash(orch-roster:*)"], "deny": ["Bash(gh pr view *)"]}})
+        plan = self.run_cli("plan", "allow-rules", "plugin").stdout
+        self.assertIn("note: Bash(orch-roster *) is also in permissions.ask of %s" % self.user, plan)
+        self.run_cli("apply", "allow-rules", "plugin")
+        again = self.run_cli("plan", "allow-rules", "plugin").stdout  # a no-change plan still says it
+        self.assertIn("no change", again)
+        self.assertIn("note: Bash(orch-roster *) is also in permissions.ask", again)
+        general = self.run_cli("plan", "allow-rules", "general").stdout
+        self.assertIn("note: Bash(gh pr view *) is also in permissions.deny", general)
 
     def test_bad_usage(self):
         self.run_cli("plan", "set-autocompact", "maybe", expect=2)

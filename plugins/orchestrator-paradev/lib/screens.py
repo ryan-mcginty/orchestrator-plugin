@@ -12,7 +12,8 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
     [ONE feedback-survey block: `⏺ How is Claude doing this session?[ (optional)]` and, on the next line, its
      `<digit>: <Word>` options]                                            <- Claude Code's survey, one capture
     <blank lines>
-    [ONE notice line and ONE usage-credits line, either order, the last non-blank lines before the rule]
+    [ONE notice line, ONE usage-credits line and ONE auto-compact hint line (`<N>% until auto-compact` or `auto-compact next`,
+     after at least 20 spaces; REAL captures), any order, the last non-blank lines before the rule]
                                               <- right-aligned harness notices; the usage-credits line is the exact
                                                  `Now using usage credits` after at least 20 spaces (a narrower pane
                                                  reads `other`)
@@ -23,7 +24,11 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
      no count, is not counted on the hand-over path once the done-line check holds, and keeps the footer busy on
      the strict path and the degraded box (the hint alone is backed by one report, not a capture)>
 
-Between the path and the rule, in that order only, nothing else is accepted. A notice line is any ` · `-joined
+Between the path and the rule, in that order only, nothing else is accepted. An idle-compaction block may come first
+after the done line and its recap, whole or not at all (`skip_idle_compaction`): one or more `⎿ Referenced file ...` bullets (a normal or
+a non-breaking space after `⎿`; a long path's wrapped lines), at most one `⎿ Skills restored ...` bullet after them, blank
+lines, then the `∷ Compacted while idle ...` line (backed by a peer's report, not a capture; a bullet other than these two, a block under a narrow pane whose closing
+line wraps, and any other order against the survey or the notice are known gaps that read `other`). A notice line is any ` · `-joined
 sequence of these whole segments, each at most once, in any order, with leading whitespace: `new task? /clear to save
 <n>k tokens`; `Plugins updated: <n> plugin(s) · Run /reload-plugins to apply`; and `[✔ ]Update installed · [/]restart
 to <word>` (the harness's wording varies by version: `/restart to apply`, `Restart to update`). What a capture or report
@@ -111,6 +116,12 @@ NOTICE_LINE = NoticeLine()
 # The status line Claude Code right-aligns above the input box once the weekly window is spent. Matched by its whole
 # known wording AND a wide left margin (a line that merely contains the words, or sits at the margin, is the agent's).
 USAGE_CREDITS_LINE = re.compile(r"^ {20,}Now using usage credits\s*$")
+# The hint Claude Code right-aligns on the one row above the input box's top rule when a session nears its auto-compact
+# threshold: `<N>% until auto-compact` (REAL, v2.1.340, drawn 55 spaces in at 80 columns) or `auto-compact next` (REAL, 61
+# spaces in). It is drawn on busy screens too (above the box, under a spinner row), so it proves nothing about idleness:
+# it is only skipped in the notice slot, where any other line still refuses. Whole-line wording after the same wide margin
+# as USAGE_CREDITS_LINE.
+AUTO_COMPACT_HINT = re.compile(r"^ {20,}(?:\d{1,3}% until auto-compact|auto-compact next)\s*$")
 STRUCTURE_GLYPHS = "❯⏺✻⎿※"
 RECAP_CAP = 440
 WINDOW_MINUTES = 5
@@ -134,7 +145,11 @@ SPINNER_WIDE = re.compile(r"^\s*[^\w\s] .{1,80}…")
 #    (`∷ ... asked to be told when this session is next idle`). It starts no turn, so it may sit between the done line and
 #    the input box (`skip_harness`).
 HARNESS_ECHO = re.compile(r"^\s*› Message from @\S")
-HARNESS_IDLE_NOTICE = re.compile(r"^\s*∷ .*asked to be told when this session is next idle\s*$")
+# Newer harness text ends the first line ` —` and wraps the rest (`it will get one automated status notice; ...`) onto
+# indented continuation lines (REPORTED, v2.1.346, never captured here; `skip_harness` reads the wrap).
+HARNESS_IDLE_NOTICE = re.compile(r"^\s*∷ .*asked to be told when this session is next idle(?P<dash>\s+—)?\s*$")
+IDLE_NOTICE_WRAP = re.compile(r"^\s+it will get one automated status notice\b")
+IDLE_NOTICE_WRAP_MORE = 2
 MESSAGE_AFTER_TURN = "a message arrived after the last turn; its turn may not have started"
 
 
@@ -222,7 +237,9 @@ def above_box(lines):
 def is_running_wide(lines):
     """`is_running`, plus any spinner-shaped line above the input box within the last 15 lines (the hand-over path's
     liveness test; `above_box` says why the footer is left out)."""
-    return is_running(lines) or any(SPINNER_WIDE.match(line) and not is_harness_line(line) for line in above_box(lines))
+    return is_running(lines) or any(
+        SPINNER_WIDE.match(line) and not is_harness_line(line) and not COMPACT_BULLET.match(line)
+        for line in above_box(lines))
 
 
 def hint_in_footer(lines):
@@ -231,7 +248,28 @@ def hint_in_footer(lines):
     return r is not None and any(TASKS_HINT.match(line) for line in lines[r + 1:])
 
 
-def footer_reason(lines, hint_ok=False):
+# The footer's agents segment (`← <n> agent[s] · ↓ to manage`, REPORTED by a peer, not captured): a subagent exists, running or
+# stopped, and the footer cannot say which. Only `orch-seat-reseat --accept-stopped-agents` (the orchestrator's vouch that the
+# list holds stopped or done rows) drops it, and only when it is the one counted segment on its line.
+AGENTS_SEGMENT = re.compile(r"(?:^|(?<=\s))←[ \u00a0]\d+[ \u00a0]agents?(?:[ \u00a0]·[ \u00a0]↓[ \u00a0]to[ \u00a0]manage)?(?=\s*$|\s+·)")
+COUNTED_SEGMENT = re.compile(r"\b\d+[ \u00a0][A-Za-z]")
+
+
+def strip_agents(line):
+    """(the line without its agents segments, the segments dropped). A counted segment of any other noun on the line
+    (`2 workflows · ← 1 agent · ↓ to manage`) keeps the line whole, so its `to manage` still refuses it."""
+    rest = AGENTS_SEGMENT.sub("", line)
+    if COUNTED_SEGMENT.search(rest):
+        return line, []
+    return rest, [m.group(0) for m in AGENTS_SEGMENT.finditer(line)]
+
+
+def agents_segments(lines):
+    """The agents segments `footer_reason(agents_ok=True)` drops from the footer `lines`, in order."""
+    return [seg for line in lines for seg in strip_agents(line)[1]]
+
+
+def footer_reason(lines, hint_ok=False, agents_ok=False):
     """Why the lines after the input box are not an idle footer, or None: at most FOOTER_MAX non-blank lines, none
     naming a shell, a task, a monitor or a selection. The bare `/tasks to see subagents` hint names a task, so it
     keeps the footer busy unless `hint_ok`: only the hand-over path passes that, and only after `done_line_reason`
@@ -241,6 +279,8 @@ def footer_reason(lines, hint_ok=False):
         return "the footer says esc to interrupt: a turn is running"
     if len(footer) > FOOTER_MAX:
         return "more than %d lines after the input box" % FOOTER_MAX
+    if agents_ok:  # after `esc to interrupt` and the line count, which judged the unstripped lines
+        footer = [strip_agents(line)[0] for line in footer]
     if any(FOOTER_BUSY.search(line) for line in footer):
         return "the footer names a shell, task or monitor"
     if any(FOOTER_SELECTION.search(line) for line in footer):
@@ -248,7 +288,7 @@ def footer_reason(lines, hint_ok=False):
     return None
 
 
-def idle_tail(lines, hint_ok=False):
+def idle_tail(lines, hint_ok=False, agents_ok=False):
     """(top rule index, prompt row text, None) when the screen ends idle at Claude Code's input box, else (None, None,
     why). The ONE definition of that tail, shared by the strict path and the hand-over path: `r` is the last rule line,
     `lines[r-1]` starts with `❯` (not a numbered choice), `lines[r-2]` is a rule, and the lines after `r` are a short
@@ -261,7 +301,7 @@ def idle_tail(lines, hint_ok=False):
         return None, None, NO_BOX
     if PROMPT_NUMBERED.match(prompt):
         return None, None, "the `❯` row is a numbered choice, not the input box"
-    why = footer_reason(lines[r + 1:], hint_ok)
+    why = footer_reason(lines[r + 1:], hint_ok, agents_ok)
     if why:
         return None, None, why
     return r - 2, prompt[1:], None
@@ -305,22 +345,100 @@ def prompt_text(lines):
 
 
 def skip_harness(lines, i, end):
-    """The index after any `HARNESS_IDLE_NOTICE` lines at `i` and the blank lines around them. An echo is not skipped:
-    below the done line it is a pending turn (`after_done`)."""
-    while i < end and (HARNESS_IDLE_NOTICE.match(lines[i]) or is_blank(lines[i])):
-        i += 1
+    """The index after any `HARNESS_IDLE_NOTICE` lines at `i` and the blank lines around them. A notice whose first line
+    ends ` —` is followed by its wrap: a line starting with the stable words `it will get one automated status notice`,
+    then at most `IDLE_NOTICE_WRAP_MORE` adjacent lines of the same indent that start with no structure glyph and are
+    not spinner-shaped; a dash-ended notice without that wrap is not skipped, so the caller refuses it. An echo is not
+    skipped: below the done line it is a pending turn (`after_done`)."""
+    while i < end:
+        found = HARNESS_IDLE_NOTICE.match(lines[i])
+        if found is None:
+            if not is_blank(lines[i]):
+                break
+            i += 1
+            continue
+        if found.group("dash") is None:
+            i += 1
+            continue
+        j = i + 1
+        if j >= end or not IDLE_NOTICE_WRAP.match(lines[j]):
+            break
+        indent = len(lines[j]) - len(lines[j].lstrip())
+        j += 1
+        more = 0
+        while (j < end and more < IDLE_NOTICE_WRAP_MORE and not is_blank(lines[j])
+               and len(lines[j]) - len(lines[j].lstrip()) == indent
+               and lines[j].lstrip()[0] not in STRUCTURE_GLYPHS + "∷›"
+               and not SPINNER_WIDE.match(lines[j]) and not is_tail_notice(lines[j])):
+            j += 1
+            more += 1
+        i = j
     return i
 
 
+# The block Claude Code draws when it compacts an idle session: `⎿ Referenced file <path>` lines (a long path wraps
+# onto indented lines), an optional `⎿ Skills restored (...)` line, blank lines, then the `∷ Compacted while idle ...`
+# line. Matched by the fixed prefixes only, never the wording after them. The bullet is `⎿` then two characters, each a
+# normal or a non-breaking space (the harness draws the latter). The strings come from a peer's report of an idle
+# seat's screen, not a capture held here.
+COMPACT_BULLET = re.compile(r"^ {2}⎿[ \u00a0]{2}(?P<what>Referenced file\b|Skills restored\b)")
+COMPACT_NOTICE = re.compile(r"^\s*∷ Compacted while idle\b")
+# Where a bullet's text starts (`  ⎿`, then the two-character separator) and where its wrap lines do.
+COMPACT_TEXT_COLUMN = 5
+COMPACT_WRAP_MAX = 6
+COMPACT_SKILLS_WRAP_MAX = 30  # a skills list is long
+
+
+def skip_idle_compaction(lines, i, end):
+    """The index after a whole idle-compaction block at `i` (one or more `Referenced file` bullets with their wrapped
+    lines, at most one `Skills restored` bullet last, blank lines, the `Compacted while idle` line, then the blank lines
+    around it), else `i` unchanged: a bullet block not closed by that line, or a bullet alone, is not skipped, so the
+    caller refuses it."""
+    j, files, skills = i, 0, 0
+    while j < end:
+        found = COMPACT_BULLET.match(lines[j])
+        if found is None or skills:
+            break
+        if found.group("what").startswith("Skills"):
+            skills += 1
+            cap = COMPACT_SKILLS_WRAP_MAX
+        else:
+            files += 1
+            cap = COMPACT_WRAP_MAX
+        j += 1
+        wrapped = 0
+        while (j < end and not is_blank(lines[j]) and len(lines[j]) - len(lines[j].lstrip()) == COMPACT_TEXT_COLUMN
+               and lines[j].lstrip()[0] not in STRUCTURE_GLYPHS + "∷›" and wrapped < cap
+               and not NOTICE_LINE.match(lines[j])):
+            j += 1
+            wrapped += 1
+    if not files:
+        return i
+    while j < end and is_blank(lines[j]):
+        j += 1
+    if j >= end or not COMPACT_NOTICE.match(lines[j]):
+        return i
+    return skip_harness(lines, j + 1, end)
+
+
+def is_tail_notice(line):
+    """True for a right-aligned harness line the notice slot accepts (a notice line, the usage-credits line or the
+    auto-compact hint); `skip_survey_and_notice` and `recap_block_end` share it so a new shape is added once."""
+    return bool(NOTICE_LINE.match(line) or USAGE_CREDITS_LINE.match(line) or AUTO_COMPACT_HINT.match(line))
+
+
 def skip_survey_and_notice(lines, i, end):
-    """The index after the optional feedback-survey pair and the optional notice line and usage-credits line (each at
-    most once, in either order) that may follow the done line (and a recap block), with the blank lines around them, and
-    any number of `HARNESS_IDLE_NOTICE` lines between them; `classify` and `done_line_reason` share it, so the strict and
+    """The index after an optional idle-compaction block (`skip_idle_compaction`), the optional feedback-survey pair
+    and the optional notice line, usage-credits line and auto-compact hint line (each at most once, in any order) that may
+    follow the done
+    line (and a recap block), with the blank lines around them, and any number of `HARNESS_IDLE_NOTICE` lines between
+    them; `classify` and `done_line_reason` share it, so the strict and
     the degraded path accept the same tail."""
     i = skip_harness(lines, i, end)
+    i = skip_idle_compaction(lines, i, end)
     if i + 1 < end and SURVEY_QUESTION.match(lines[i]) and SURVEY_OPTIONS.match(lines[i + 1]):
         i = skip_harness(lines, i + 2, end)
-    pending = [NOTICE_LINE.match, USAGE_CREDITS_LINE.match]  # each at most once, in either order
+    pending = [NOTICE_LINE.match, USAGE_CREDITS_LINE.match, AUTO_COMPACT_HINT.match]  # each at most once, in any order
     while i < end:
         hit = next((m for m in pending if m(lines[i])), None)
         if hit is None:
@@ -338,7 +456,7 @@ def done_line_reason(lines, paths, end, recap=False):
     `recap` (`orch-seat-reseat`: a seat idle for minutes may show one); without it a screen with one reads `other`.
     Anything else there, such as a later turn, is a reason. The done time is not judged against the hand-over window
     (the hand-over path never does)."""
-    p = path_line(lines[:end], paths)
+    p = turn_path_line(lines, paths, end)
     if p is None or lines[p].lstrip().startswith("❯"):
         return "no continuation path line above the input box"
     i = p + 1
@@ -352,7 +470,8 @@ def done_line_reason(lines, paths, end, recap=False):
 
 def after_done(lines, d, end, recap=False):
     """None when the lines between the done line `lines[d]` and `end` are only blank lines, a recap block (with
-    `recap`), one feedback-survey pair, one notice line and one usage-credits line, in that order: the lines Claude Code
+    `recap`), one idle-compaction block, one feedback-survey pair, then one notice line, one usage-credits line and one auto-compact hint line in any order,
+    and wrapped idle-subscription notices between them: the lines Claude Code
     draws on its own after a turn ends. Else why not."""
     i = d + 1
     while i < end and is_blank(lines[i]):
@@ -445,6 +564,24 @@ def path_line(lines, paths):
     return found
 
 
+def turn_path_line(lines, paths, end):
+    """`path_line` over the lines above `end`, except that a path line which is the last turn's last line holding it
+    and sits below that turn's `✻ ... · done <time>` line, after a `COMPACT_BULLET` line, is read as the compaction
+    block's listing of the continuation as a referenced file, not the turn's mention: then the search stops above the
+    done line. Any other path below the done line (a recap quoting it) stays the anchor, and so does a path above a
+    later done line (a turn that finished after an earlier compaction)."""
+    p = path_line(lines[:end], paths)
+    if p is None:
+        return None
+    for d in range(end - 1, -1, -1):
+        found = FINISHED_LINE.match(lines[d])
+        if found and found.group("time") is not None:
+            if d < p and any(COMPACT_BULLET.match(l) for l in lines[d + 1:p + 1]):
+                return path_line(lines[:d], paths)
+            break
+    return p
+
+
 def seconds_of(duration):
     unit = {"h": 3600, "m": 60, "s": 1}
     return sum(int(n) * unit[u] for n, u in DURATION_PART.findall(duration))
@@ -502,8 +639,8 @@ def recap_block_end(lines, i, end, width):
     j = i + 1
     while j < end:
         line = lines[j]
-        if (is_blank(line) or NOTICE_LINE.match(line) or USAGE_CREDITS_LINE.match(line)
-                or SURVEY_QUESTION.match(line)):
+        if (is_blank(line) or is_tail_notice(line)
+                or SURVEY_QUESTION.match(line) or COMPACT_BULLET.match(line)):
             break
         stripped = line.lstrip()
         indent = len(line) - len(stripped)
@@ -533,7 +670,7 @@ def classify(text, continuation, since, no_since="no hand-over time on the addre
     real = os.path.realpath(continuation)
     if real != continuation:
         paths.append(real)
-    p = path_line(lines, paths)
+    p = turn_path_line(lines, paths, len(lines))
     if p is None or lines[p].lstrip().startswith("❯"):
         return "other", None, "no continuation path line"
     end = p + 1

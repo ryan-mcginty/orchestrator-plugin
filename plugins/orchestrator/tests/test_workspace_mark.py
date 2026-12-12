@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.join(PARADEV, "lib"))
 sys.path.insert(0, os.path.join(CORE, "lib"))
 
 import workspacemark
-from orchlib import address
+from orchlib import address, seatreg, seatwait
 
 SESSION = "sess-1"
 
@@ -625,7 +625,8 @@ class CopilotRoundTests(HookCase):
     def failing_mark(self, count, line=None):
         def mark(*_a, **_k):
             raise workspacemark.Stop(1, "the rename failed", transient=True)
-        self.patched(core_bin=lambda *_: "core", hook_sync=lambda *_a, **_k: (self.records, count, line), mark=mark)
+        self.patched(core_bin=lambda *_: "core", hook_sync=lambda *_a, **_k: (self.records, count, line, None),
+                     mark=mark, entries=lambda **_k: [])
 
     def test_4_a_retrier_that_cannot_start_is_said_even_without_the_report_store(self):
         self.failing_mark(1)
@@ -674,7 +675,7 @@ class CopilotRoundTests(HookCase):
         out = workspacemark.run_hook(self.raw(self.form("PreToolUse")), HOOK, PARADEV, {})
         self.assertEqual(out["hookSpecificOutput"]["additionalContext"], "LINE FOR THE MODEL")
 
-    def test_8_hook_sync_reads_two_lines_or_three(self):
+    def test_8_hook_sync_reads_two_lines_three_or_four(self):
         calls = []
 
         class Proc:
@@ -683,14 +684,20 @@ class CopilotRoundTests(HookCase):
 
             def __init__(self, out):
                 self.stdout = out
-        for out, want in (("r\n2\n", ("r", 2, None)), ("r\n2\n" + json.dumps("said") + "\n", ("r", 2, "said"))):
+        seats = json.dumps({"ws2": True, "ws3": False, "bad": "yes"})
+        for out, want in (("r\n2\n", ("r", 2, None, None)), ("r\n2\n" + json.dumps("said") + "\n", ("r", 2, "said", None)),
+                          ("r\n2\n" + seats + "\n", ("r", 2, None, {"ws2": True, "ws3": False})),
+                          ("r\n2\n" + json.dumps("said") + "\n" + seats + "\n",
+                           ("r", 2, "said", {"ws2": True, "ws3": False}))):
             real = workspacemark.subprocess.run
             workspacemark.subprocess.run = lambda *a, _out=out, **k: calls.append(k) or Proc(_out)
             self.addCleanup(setattr, workspacemark.subprocess, "run", real)
             self.assertEqual(workspacemark.hook_sync("core", "{}", {}), want)
         self.assertNotIn("ORCH_HOOK_SYNC_CONTEXT", calls[0]["env"])
-        workspacemark.hook_sync("core", "{}", {}, context=True)
+        self.assertNotIn("ORCH_HOOK_SYNC_SEATS", calls[0]["env"])
+        workspacemark.hook_sync("core", "{}", {}, context=True, seats=True)
         self.assertEqual(calls[-1]["env"].get("ORCH_HOOK_SYNC_CONTEXT"), "1")
+        self.assertEqual(calls[-1]["env"].get("ORCH_HOOK_SYNC_SEATS"), "1")
 
 
 class BinRetrierLineTests(HookCase):
@@ -857,6 +864,357 @@ class RetryLoopTests(unittest.TestCase):
         from_bin = workspacemark.retry_lock_path(hook, {}, os.path.join(tmp, "link"), "s")
         self.assertEqual(from_hook, from_bin)
         self.assertTrue(from_hook.startswith(os.path.join(os.sep, "x", "cfg", "plugins", "data")))
+
+
+SEAT_SESSION = "seat-sess"
+SEAT = "\U0001F4AC "
+
+
+class SeatCase(HookCase):
+    """A seat registered in the records under the root: roster row `slice-a` (from `seat-a`) on workspace ws2, its
+    entry written for SEAT_SESSION. The orchestrator's row is ws1; the hook runs as the seat, in ws2."""
+
+    def setUp(self):
+        HookCase.setUp(self)
+        with open(os.path.join(self.records, "roster"), "w") as fh:
+            fh.write("seat name=slice-a from=seat-a workspace=ws2\nretired name=old workspace=ws3\n")
+        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt},
+                             {"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2"},
+                             {"id": "ws3", "name": "old-seat", "worktreePath": self.wt + "3"}])
+        seatwait.register(self.records, "seat-a", SEAT_SESSION, "ask")
+
+    def rows(self):
+        with open(self.workspaces) as fh:
+            return {row["id"]: row["name"] for row in json.load(fh)}
+
+    def seat_hook(self, data, ws="ws2"):
+        return self.hook(data, SUPERSET_WORKSPACE_ID=ws)
+
+    def seat_event(self, name, **extra):
+        data = {"session_id": SEAT_SESSION, "hook_event_name": name}
+        data.update(extra)
+        return data
+
+    def seat_form(self, event):
+        return dict(self.form(event, session=SEAT_SESSION), **({"tool_response": {"answers": {}}}
+                                                               if event == "PostToolUse" else {}))
+
+
+class SeatPathTests(SeatCase):
+    def test_a_form_marks_the_seats_own_row_and_its_answer_strips_it(self):
+        self.assertEqual(self.seat_hook(self.seat_form("PreToolUse")), "")
+        self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")
+        self.assertEqual(seatwait.read(self.records, "seat-a")[0], "waiting")  # the hook applied the event itself
+        self.seat_hook(self.seat_form("PostToolUse"))
+        self.assertEqual(self.rows(), {"ws1": "dom-orchestrator", "ws2": "slice-a", "ws3": "old-seat"})
+
+    def test_a_prompt_strips_the_mark(self):
+        self.seat_hook(self.seat_form("PreToolUse"))
+        self.seat_hook(self.seat_event("UserPromptSubmit", prompt="the answer"))
+        self.assertEqual(self.rows()["ws2"], "slice-a")
+        self.assertEqual(seatwait.read(self.records, "seat-a")[0], "idle")
+
+    def test_a_notification_prompt_leaves_the_mark(self):
+        self.seat_hook(self.seat_form("PreToolUse"))
+        self.seat_hook(self.seat_event("UserPromptSubmit", prompt="<task-notification>x</task-notification>"))
+        self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")
+
+    def test_an_explicit_waiting_on_is_mirrored_after_the_bash_call(self):
+        seatwait.move(self.records, "seat-a", "waiting")  # what `orch-inbox waiting on` did
+        self.seat_hook(self.bash("orch-inbox waiting on --dir x --from seat-a", session=SEAT_SESSION))
+        self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")
+        seatwait.move(self.records, "seat-a", "idle")
+        self.seat_hook(self.bash("orc-inbox waiting off --dir x --from seat-a", session=SEAT_SESSION))
+        self.assertEqual(self.rows()["ws2"], "slice-a")
+
+    def test_a_bash_call_without_orch_inbox_waiting_runs_nothing(self):
+        seatwait.move(self.records, "seat-a", "waiting")
+        self.seat_hook(self.bash("orch-inbox list --dir x", session=SEAT_SESSION))
+        self.assertEqual(self.calls(), [])
+
+    def test_the_mirror_cache_saves_the_superset_call_when_nothing_changed(self):
+        self.seat_hook(self.seat_form("PreToolUse"))
+        before = len(self.calls())
+        self.seat_hook(self.seat_event("Stop"))  # an ask-mode seat stays waiting at its turn end
+        self.assertEqual(len(self.calls()), before)
+        shutil.rmtree(os.path.join(self.data, "seat-mark"))  # control: without the cache the same Stop lists
+        self.seat_hook(self.seat_event("Stop"))
+        self.assertGreater(len(self.calls()), before)
+
+    def test_a_prompt_with_idle_cached_asks_nothing(self):
+        calls = []
+        self.patched(waiting_sync=lambda *a, **k: calls.append(a) or None)
+        data = self.seat_event("UserPromptSubmit", prompt="hi")
+        env = self.hook_env(SUPERSET_WORKSPACE_ID="ws2")
+        cache = workspacemark.seat_cache_path(HOOK, env, "ws2", SEAT_SESSION)
+        workspacemark.write_cache(cache, "idle")
+        workspacemark.run_hook(json.dumps(data), HOOK, PARADEV, env)
+        self.assertEqual(calls, [])
+        workspacemark.write_cache(cache, "waiting")  # control: a marked row asks
+        workspacemark.run_hook(json.dumps(data), HOOK, PARADEV, env)
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(os.path.exists(cache))  # the failed ask dropped the cache: unknown, so the next prompt asks
+        workspacemark.run_hook(json.dumps(data), HOOK, PARADEV, env)
+        self.assertEqual(len(calls), 2)
+
+    def test_a_mark_the_reconcile_put_on_is_stripped_at_the_seats_prompt(self):
+        self.seat_hook(self.seat_event("Stop"))  # an idle turn end: the cache says idle
+        cache = workspacemark.seat_cache_path(HOOK, self.hook_env(SUPERSET_WORKSPACE_ID="ws2"), "ws2", SEAT_SESSION)
+        self.assertEqual(workspacemark.read_cache(cache), "idle")
+        self.hook(self.seat_form("PreToolUse"), SUPERSET_WORKSPACE_ID="ws2", STUB_MODE="update-fails")
+        self.assertEqual(self.rows()["ws2"], "slice-a")  # the seat's own rename failed
+        self.hook({"session_id": SESSION, "hook_event_name": "Stop"})  # the orchestrator's turn end
+        self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")
+        self.seat_hook(self.seat_event("UserPromptSubmit", prompt="the answer"))
+        self.assertEqual(self.rows()["ws2"], "slice-a")
+
+    def test_a_session_that_is_not_a_seat_asks_once_then_not_at_its_prompts(self):
+        asked = []
+        real = workspacemark.waiting_sync
+        self.patched(waiting_sync=lambda *a, **k: asked.append(1) or real(*a, **k))
+        plain = {"session_id": "plain", "hook_event_name": "Stop"}
+        self.hook(plain, SUPERSET_WORKSPACE_ID="ws2")  # a child process: what it learnt is read from the cache
+        cache = workspacemark.seat_cache_path(HOOK, self.hook_env(SUPERSET_WORKSPACE_ID="ws2"), "ws2", "plain")
+        self.assertEqual(workspacemark.read_cache(cache), "idle")
+        self.assertIsNone(workspacemark.read_cache(
+            workspacemark.seat_cache_path(HOOK, self.hook_env(SUPERSET_WORKSPACE_ID="ws2"), "ws2", SEAT_SESSION)))
+        env = self.hook_env(SUPERSET_WORKSPACE_ID="ws2")
+        workspacemark.run_hook(json.dumps(dict(plain, hook_event_name="UserPromptSubmit", prompt="x")), HOOK,
+                               PARADEV, env)
+        self.assertEqual(asked, [])
+        os.unlink(cache)  # control: without the cache the same prompt asks
+        workspacemark.run_hook(json.dumps(dict(plain, hook_event_name="UserPromptSubmit", prompt="x")), HOOK,
+                               PARADEV, env)
+        self.assertEqual(len(asked), 1)
+
+    def test_a_session_in_another_row_marks_nothing(self):
+        # ws4 is a seat-shaped row the seat mark could land on: only the roster's row matching the session's is marked
+        self.set_workspaces([{"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2"},
+                             {"id": "ws4", "name": "slice-b", "worktreePath": self.wt + "4"}])
+        self.seat_hook(self.seat_form("PreToolUse"), ws="ws4")
+        self.assertEqual(self.updates(), [])
+        self.assertEqual(self.rows(), {"ws2": "slice-a", "ws4": "slice-b"})
+        self.seat_hook(self.seat_form("PreToolUse"), ws="ws2")  # control: the seat's own row takes the mark
+        self.assertEqual(self.rows(), {"ws2": SEAT + "slice-a", "ws4": "slice-b"})
+
+    def test_an_orchestrator_row_is_refused(self):
+        with open(os.path.join(self.records, "roster"), "w") as fh:
+            fh.write("seat name=slice-a from=seat-a workspace=ws1\n")
+        self.seat_hook(self.seat_form("PreToolUse"), ws="ws1")
+        self.assertEqual(self.updates(), [])
+        listed = len(self.calls())
+        self.assertEqual(listed, 1)
+        self.seat_hook(self.seat_event("Stop"), ws="ws1")  # still waiting: the refusal is cached, no second listing
+        self.assertEqual(len(self.calls()), listed)
+
+    def test_a_seats_own_mark_on_a_row_it_no_longer_holds_is_taken_off(self):
+        self.seat_hook(self.seat_form("PreToolUse"))
+        self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")
+        self.hook({"session_id": "plain", "hook_event_name": "Stop"}, SUPERSET_WORKSPACE_ID="ws2")
+        self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")  # control: another session there never strips it
+        with open(os.path.join(self.records, "roster"), "w") as fh:
+            fh.write("seat name=slice-a from=seat-a workspace=ws4\n")  # the seat's row moved
+        self.seat_hook(self.seat_event("Stop"))
+        self.assertEqual(self.rows()["ws2"], "slice-a")
+
+    def test_a_session_that_is_not_a_seat_marks_nothing(self):
+        self.hook({"session_id": "plain", "hook_event_name": "Stop"}, SUPERSET_WORKSPACE_ID="ws2")
+        self.assertEqual(self.calls(), [])
+
+    def test_an_archived_rows_cache_is_dropped_not_retried(self):
+        env = self.hook_env(SUPERSET_WORKSPACE_ID="ws2")
+        cache = workspacemark.seat_cache_path(HOOK, env, "ws2", SEAT_SESSION)
+        workspacemark.write_cache(cache, "idle")
+        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt}])
+        self.seat_hook(self.seat_form("PreToolUse"))
+        self.assertEqual(self.updates(), [])
+        self.assertFalse(os.path.exists(cache))
+
+    def test_dropping_row_caches_never_raises_on_an_unsafe_data_dir(self):
+        # It runs in a `finally`: an OSError there would replace the holder's own Stop and lose its report.
+        env = self.hook_env(SUPERSET_WORKSPACE_ID="ws2")
+        cache = workspacemark.seat_cache_path(HOOK, env, "ws2", SEAT_SESSION)
+        workspacemark.write_cache(cache, "idle")
+        workspacemark.drop_row_caches(HOOK, env, "ws2")  # control: the same call drops a cache it can reach
+        self.assertFalse(os.path.exists(cache))
+        with mock.patch.object(workspacemark, "data_dir", side_effect=OSError("unsafe")):
+            self.assertIsNone(workspacemark.drop_row_caches(HOOK, env, "ws2"))
+
+    def test_both_hook_orders_on_one_prompt_end_idle_and_unmarked(self):
+        for core_first in (True, False):
+            self.seat_hook(self.seat_form("PreToolUse"))
+            self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")
+            prompt = self.seat_event("UserPromptSubmit", prompt="the answer")
+            if core_first:
+                seatreg.sync({"HOME": self.tmp, "CLAUDE_CONFIG_DIR": os.path.join(self.tmp, "cfg")}, prompt)
+            self.seat_hook(prompt)
+            if not core_first:
+                seatreg.sync({"HOME": self.tmp, "CLAUDE_CONFIG_DIR": os.path.join(self.tmp, "cfg")}, prompt)
+            self.assertEqual((seatwait.read(self.records, "seat-a")[0], self.rows()["ws2"]), ("idle", "slice-a"),
+                             core_first)
+
+    def test_an_older_core_without_the_subcommand_is_silent(self):
+        class Proc:
+            returncode, stdout, stderr = 2, "", "orch-inbox: invalid choice: 'hook-sync'\n"
+        real = workspacemark.subprocess.run
+        workspacemark.subprocess.run = lambda *a, **k: Proc()
+        self.addCleanup(setattr, workspacemark.subprocess, "run", real)
+        self.assertEqual(workspacemark.waiting_sync("core", "{}", {}), workspacemark.NOT_SEAT)
+        Proc.returncode = 1  # a failure is not "not a seat": the state is unknown
+        self.assertIsNone(workspacemark.waiting_sync("core", "{}", {}))
+        Proc.returncode, Proc.stdout = 0, "waiting ws2\n"  # control: the same reader takes a good answer
+        self.assertEqual(workspacemark.waiting_sync("core", "{}", {}), ("waiting", "ws2"))
+        Proc.stdout = "waiting -\n"
+        self.assertEqual(workspacemark.waiting_sync("core", "{}", {}), ("waiting", None))
+
+    def test_a_missing_core_and_an_unwritable_cache_exit_0_silently(self):
+        self.patched(core_bin=lambda *_: None)
+        env = self.hook_env(SUPERSET_WORKSPACE_ID="ws2")
+        for event in ("UserPromptSubmit", "Stop"):
+            self.assertIsNone(workspacemark.run_hook(json.dumps(self.seat_event(event, prompt="x")), HOOK, PARADEV,
+                                                     env), event)
+        self.assertEqual(self.calls(), [])
+        os.makedirs(self.data, exist_ok=True)
+        with open(os.path.join(self.data, "seat-mark"), "w") as fh:
+            fh.write("a file where the cache folder goes")
+        self.assertEqual(self.seat_hook(self.seat_form("PreToolUse")), "")
+        self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")  # the mark still lands; only the cache is lost
+
+    def test_the_core_data_dir_follows_the_gate_rule(self):
+        base = os.path.join(os.sep, "c", "plugins", "data")
+        cases = ((os.path.join(base, "orchestrator-paradev-mkt"), os.path.join(base, "orchestrator-mkt")),
+                 (os.path.join(base, "orchestrator-paradev-inline"), os.path.join(base, "orchestrator-inline")),
+                 (os.path.join(base, "other-plugin"), None), ("", None))
+        for given, want in cases:
+            self.assertEqual(workspacemark.core_data_dir({"CLAUDE_PLUGIN_DATA": given}), want, given)
+
+    def test_the_core_is_asked_in_its_own_data_dir(self):  # where a prompt's pending cron digests are
+        seen = []
+
+        class Proc:
+            returncode, stdout, stderr = 3, "", ""
+        real = workspacemark.subprocess.run
+        workspacemark.subprocess.run = lambda *a, **k: seen.append(k["env"]) or Proc()
+        self.addCleanup(setattr, workspacemark.subprocess, "run", real)
+        base = os.path.join(os.sep, "c", "plugins", "data")
+        workspacemark.waiting_sync("core", "{}", {"CLAUDE_PLUGIN_DATA": os.path.join(base, "orchestrator-paradev-m")})
+        workspacemark.waiting_sync("core", "{}", {"CLAUDE_PLUGIN_DATA": os.path.join(base, "other")})
+        self.assertEqual(seen[0].get("CLAUDE_PLUGIN_DATA"), os.path.join(base, "orchestrator-m"))
+        self.assertNotIn("CLAUDE_PLUGIN_DATA", seen[1])  # never this plugin's own data dir
+
+
+class SeatMarkRuleTests(unittest.TestCase):
+    def test_marks_strips_and_leaves(self):
+        renamed = []
+        real = workspacemark.rename
+        workspacemark.rename = lambda entry, name, timeout=60: renamed.append(name)
+        self.addCleanup(setattr, workspacemark, "rename", real)
+        self.assertEqual(workspacemark.seat_mark({"name": "slice-a"}, True), "marked")
+        self.assertEqual(workspacemark.seat_mark({"name": SEAT + "slice-a"}, False), "unmarked")
+        self.assertEqual(workspacemark.seat_mark({"name": SEAT + "slice-a"}, True), "unchanged")
+        self.assertEqual(workspacemark.seat_mark({"name": "slice-a"}, False), "unchanged")
+        self.assertEqual(renamed, [SEAT + "slice-a", "slice-a"])
+
+    def test_refuses_a_row_that_is_not_a_seats(self):
+        for name in ("[orc] dom", "dom-orchestrator", "? [orc] dom", "? slice", "-x", SEAT + "? slice",
+                     SEAT + "[orc] dom", SEAT, None):
+            for waiting in (True, False):
+                with self.assertRaises(workspacemark.Stop, msg=repr(name)):
+                    workspacemark.seat_mark({"name": name}, waiting)
+
+    def test_the_seat_mark_is_the_speech_balloon(self):
+        self.assertEqual(workspacemark.SEAT_MARK.encode("utf-8"), b"\xf0\x9f\x92\xac ")
+
+
+class ReconcileTests(SeatCase):
+    """The orchestrator's turn end puts every seat row right from the core's `seats` line."""
+
+    def holder_stop(self):
+        return self.hook({"session_id": SESSION, "hook_event_name": "Stop"})
+
+    def test_a_waiting_seat_is_marked_and_a_dead_seats_mark_is_stripped(self):
+        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt},
+                             {"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2"},
+                             {"id": "ws3", "name": SEAT + "old-seat", "worktreePath": self.wt + "3"}])
+        seatwait.move(self.records, "seat-a", "waiting")
+        self.holder_stop()
+        self.assertEqual(self.rows(), {"ws1": "dom-orchestrator", "ws2": SEAT + "slice-a", "ws3": "old-seat"})
+        seatwait.move(self.records, "seat-a", "idle")  # the check-in moved a dead seat's entry
+        self.holder_stop()
+        self.assertEqual(self.rows()["ws2"], "slice-a")
+
+    def test_the_orchestrators_own_mark_is_untouched(self):
+        self.ask()
+        self.holder_stop()
+        self.assertEqual(self.rows()["ws1"], "? dom-orchestrator")
+        self.holder_stop()
+        self.assertEqual([u for u in self.updates() if u[2] == "ws1"], [["workspaces", "update", "ws1", "--local",
+                                                                        "--name", "? dom-orchestrator", "--json"]])
+
+    def test_one_list_serves_the_mark_and_the_reconcile(self):
+        seatwait.move(self.records, "seat-a", "waiting")
+        self.holder_stop()
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["workspaces", "list"]]), 1)
+
+    def test_a_failing_row_never_stops_the_rest(self):
+        seen = []
+
+        def seat_mark(entry, waiting, timeout=60):
+            seen.append(entry["id"])
+            raise workspacemark.Stop(1, "the rename failed", transient=True)
+        self.patched(seat_mark=seat_mark)
+        listing = [{"id": "a", "name": "x"}, {"id": "b", "name": "y"}, {"id": "c", "name": "z"}]
+        self.assertEqual(workspacemark.reconcile_seats({"a": True, "b": False}, listing), [])
+        self.assertEqual(seen, ["a", "b"])
+
+    def test_the_question_tools_hooks_do_not_reconcile(self):
+        seatwait.move(self.records, "seat-a", "waiting")
+        self.hook(self.form("PreToolUse"))
+        self.assertEqual(self.rows()["ws2"], "slice-a")
+        self.holder_stop()  # control: the turn end does
+        self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")
+
+    def test_a_reconcile_rename_makes_the_seat_look_again(self):
+        self.seat_hook(self.seat_event("UserPromptSubmit", prompt="x"))
+        seatwait.move(self.records, "seat-a", "waiting")  # what `orch-inbox waiting on` did
+        self.seat_hook(self.bash("orch-inbox waiting on --dir x --from seat-a", session=SEAT_SESSION))
+        self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")
+        seatwait.move(self.records, "seat-a", "idle")  # the orchestrator's snapshot, read before the seat's ask
+        self.holder_stop()
+        self.assertEqual(self.rows()["ws2"], "slice-a")  # the stale snapshot stripped a waiting seat's mark
+        seatwait.move(self.records, "seat-a", "waiting")
+        self.seat_hook(self.seat_event("Stop"))  # the seat's own turn end puts it back
+        self.assertEqual(self.rows()["ws2"], SEAT + "slice-a")
+
+    def test_the_reconcile_gets_what_is_left_of_the_deadline(self):
+        budgets = []
+        self.patched(hook_sync=lambda *a, **k: (self.records, 0, None, {"ws2": True}),
+                     entries=lambda **k: [{"id": "ws1", "name": "dom-orchestrator"}],
+                     mark=lambda *a, **k: ("unchanged", "dom-orchestrator"),
+                     reconcile_seats=lambda seats, listing, budget: budgets.append(budget) or [])
+        data = json.dumps({"session_id": SESSION, "hook_event_name": "Stop"})
+        for elapsed in (20, 1):
+            ticks = iter([100, 100 + elapsed])
+            self.patched(monotonic=lambda ticks=ticks: next(ticks))
+            workspacemark.run_holder(data, json.loads(data), "core", HOOK, self.hook_env())
+        self.assertEqual(budgets, [workspacemark.HOLDER_DEADLINE - 20, workspacemark.RECONCILE_BUDGET])
+
+    def test_the_renames_share_one_budget(self):
+        seen = []
+
+        def seat_mark(entry, waiting, timeout=60):
+            seen.append((entry["id"], timeout))
+            return "marked"
+        self.patched(seat_mark=seat_mark)
+        ticks = iter([100, 100, 105, 107.5])
+        listing = [{"id": "a", "name": "x"}, {"id": "b", "name": "y"}, {"id": "c", "name": "z"}]
+        done = workspacemark.reconcile_seats({"a": True, "b": True, "c": True}, listing, budget=8,
+                                             clock=lambda: next(ticks))
+        self.assertEqual(seen, [("a", 8), ("b", 3)])  # c had half a second left: the next turn end takes it
+        self.assertEqual(done, [("a", "marked"), ("b", "marked")])
+
+    def test_no_seats_line_reconciles_nothing(self):
+        self.assertEqual(workspacemark.reconcile_seats(None, [{"id": "ws2", "name": SEAT + "x"}]), [])
 
 
 if __name__ == "__main__":

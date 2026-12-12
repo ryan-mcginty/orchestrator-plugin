@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """orch-own-workspace: read this session's own workspace after a boot, classify the predecessor's terminal, and print
-(never run) the close command where the rules allow one. It only reads: it closes, sends, creates and updates nothing.
+(never run) the close command where the rules allow one, and the `orch-roster me` line for the own terminal
+(`roster:`, with `--pane` when one pane shows it; fill in `--name`). It only reads: it closes, sends, creates and
+updates nothing.
 
   orch-own-workspace --dir <records> [--continuation <path>] [--workspace <id>] [--terminal <own id>]
                      [--domain <domain>] [--wait <seconds>] [--wait-interval <seconds>] [--session <id>]
@@ -47,8 +49,8 @@ lines (no rule line anywhere on the screen) AND all of these hold: the pane list
 terminal with a Claude agent `idle`, on a listing taken before the first read AND on a fresh one taken after the
 second (the agent state is the host's, which a stale buffer cannot fake); two reads `--read-gap` apart match above the
 row (a guard against a half-drawn screen, not against a stale buffer); the screen above the row shows the continuation
-path, directly after it the `✻ ... · done <time>` line, and nothing between that line and the row but a feedback-survey
-pair and one notice line (a recap block reads `other`); and the footer names no shell, task, monitor or selection, never
+path, directly after it the `✻ ... · done <time>` line, and nothing between that line and the row but an idle-compaction block, a feedback-survey
+pair and the right-aligned harness lines (one notice line, one usage-credits line, one auto-compact hint, the wrapped idle-subscription notice; a recap block reads `other`); and the footer names no shell, task, monitor or selection, never
 says `esc to interrupt`, and holds at most `screens.FOOTER_MAX` lines. The `by:` line then ends `input box rules missing
 from the read, accepted on corroboration`. Any one missing reads `other`; this run never focuses the pane.
 

@@ -1,9 +1,14 @@
 """The orchestrator's Paradev workspace name: `[orc] <domain>`, with the `<domain>-orchestrator` form it replaced
-still recognised. Every name check and every printed name goes through here, so the form lives in one place."""
+still recognised, and the two marks a sidebar row can carry. Every name check and every printed name goes through
+here, so the forms live in one place."""
 
 LABEL = "[orc] "
 LEGACY_SUFFIX = "-orchestrator"
 MARK = "? "
+# A seat's own row while it waits on the partner (the speech balloon, U+1F4AC, and a space). Distinct from `MARK`, so
+# the two marks never strip each other, and not dropped by `parse`: a seat mark on an orchestrator row is a name
+# fault the own-workspace check reports with its rename fix. Every other file takes it from here.
+SEAT_MARK = "\U0001F4AC "
 
 
 def workspace_name(domain):

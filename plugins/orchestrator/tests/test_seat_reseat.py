@@ -914,6 +914,134 @@ class RunTests(SeatReseatCase):
         self.assertIn("successor=%s" % SUCC, again.stderr)
 
 
+DONE = "✻ Worked for 2m 24s · done 6:39 AM"
+HINT_PCT = " " * 55 + "6% until auto-compact"      # REAL layout (2.1.340, 80 columns): 55 spaces, `<N>% until auto-compact`
+HINT_NEXT = " " * 61 + "auto-compact next"        # REAL layout: 61 spaces
+IDLE_DASH = "∷ A process claiming the address uds:/x… asked to be told when this session is next idle —"
+IDLE_WRAP = "  it will get one automated status notice; it replies on its own"  # REPORTED (2.1.346), never captured
+AGENTS_FOOTER = "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent · ↓ to manage"
+
+
+class HintGateTests(SeatReseatCase):
+    """The auto-compact hint, the wrapped idle-subscription notice and the stopped-agents footer at the gate."""
+
+    def after_done(self, *extra):
+        return self.screen("finished.txt").replace(DONE, DONE + "\n\n" + "\n".join(extra))
+
+    def footer(self, text, line=AGENTS_FOOTER):
+        return text.replace("  ⏵⏵ bypass permissions on (shift+tab to cycle)", line)
+
+    def gate(self, text, *extra):
+        self.world(pred=[text, text])
+        return self.run_cmd(*extra)
+
+    def assert_passes(self, proc):
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def dry(self, text, *extra):
+        """The gate alone, repeatable inside one test: a full run replaces the row's terminal."""
+        return self.gate(text, "--dry-run", *extra)
+
+    def test_hint_wordings_pass(self):
+        for hint in (HINT_PCT, HINT_NEXT, " " * 55 + "100% until auto-compact"):
+            self.assert_passes(self.dry(self.after_done(hint)))
+
+    def test_hint_with_the_other_notices_in_any_order_passes(self):
+        usage = " " * 100 + "Now using usage credits"
+        self.assert_passes(self.dry(self.after_done(HINT_PCT, usage)))
+        self.assert_passes(self.dry(self.after_done(usage, HINT_NEXT)))
+
+    def test_hint_after_a_recap_passes(self):
+        text = self.after_done("※ recap: did the thing", HINT_PCT)
+        self.assert_passes(self.dry(text))
+
+    def test_hint_above_a_spinner_row_refuses(self):
+        """Busy control (the real busy layout: spinner row, then the hint above the box)."""
+        self.assert_refused(self.gate(self.after_done("✻ Crunching… (3s)", HINT_PCT)), EXIT_REFUSED, "running")
+
+    def test_hint_with_esc_to_interrupt_refuses(self):
+        text = self.footer(self.after_done(HINT_PCT), "  ⏵⏵ bypass permissions on · esc to interrupt")
+        self.assert_refused(self.gate(text), EXIT_REFUSED, "running")
+
+    def test_hint_twice_a_narrow_margin_and_other_wordings_refuse(self):
+        for lines in ((HINT_PCT, HINT_NEXT), ("   6% until auto-compact",), (" " * 55 + "6% until auto-compact soon",),
+                      (" " * 55 + "auto-compact next now",)):
+            self.assert_refused(self.gate(self.after_done(*lines)), EXIT_REFUSED, "unrecognised line")
+
+    def test_hint_above_the_done_line_is_not_the_slot(self):
+        text = self.screen("finished.txt").replace(DONE, HINT_PCT + "\n" + DONE)
+        self.assert_refused(self.gate(text), EXIT_REFUSED, "continuation path")
+
+    def test_wrapped_idle_notice_passes(self):
+        self.assert_passes(self.dry(self.after_done(IDLE_DASH, IDLE_WRAP)))
+        self.assert_passes(self.dry(self.after_done(IDLE_DASH, IDLE_WRAP, "  and one more wrapped line", HINT_PCT)))
+
+    def test_wrapped_idle_notice_busy_controls_refuse(self):
+        for lines in ((IDLE_DASH,), (IDLE_WRAP,), (IDLE_DASH, "⏺ Running tool"), (IDLE_DASH, IDLE_WRAP, "✻ Crunching… (3s)"),
+                      (IDLE_DASH, IDLE_WRAP, "  a", "  b", "  too many wrapped lines")):
+            self.assert_refused(self.gate(self.after_done(*lines)), EXIT_REFUSED)
+
+    def test_agents_footer_refuses_without_the_flag_and_passes_with_it(self):
+        text = self.footer(self.screen("finished.txt"))
+        self.assert_refused(self.gate(text), EXIT_REFUSED, "shell, task or monitor")
+        proc = self.gate(text, "--accept-stopped-agents", "list shows one stopped row")
+        self.assert_passes(proc)
+        self.assertIn("--accept-stopped-agents: list shows one stopped row; ← 1 agent · ↓ to manage", proc.stdout)
+        saved = [f for f in os.listdir(os.path.join(self.records, "seat-reseat"))]
+        self.assertEqual(len(saved), 1, saved)
+        with open(os.path.join(self.records, "seat-reseat", saved[0])) as fh:
+            self.assertIn("accept-stopped-agents reason: list shows one stopped row", fh.read())
+
+    def test_flag_with_nothing_to_drop_claims_nothing(self):
+        proc = self.gate(self.screen("finished.txt"), "--accept-stopped-agents", "why")
+        self.assert_passes(proc)
+        self.assertNotIn("accept-stopped-agents", proc.stdout)
+
+    def test_flag_never_passes_other_busy_footers(self):
+        for line in ("  · 1 shell · ← 1 agent · ↓ to manage", "  2 workflows · ← 1 agent · ↓ to manage",
+                     "  ← 1 agent · ↓ to manage · 1 monitor", "  ← 1 agent · esc to interrupt · ↓ to manage",
+                     "  1 shell · ↓ to manage", "  ← 1 agent · 3 tasks", "  3 jobs  ← 1 agent · ↓ to manage",
+                     "  ← 1 agent · ↓ to manage  2 workflows", "  x  2 workflows · ← 1 agent · ↓ to manage"):
+            self.assert_refused(self.gate(self.footer(self.screen("finished.txt"), line), "--accept-stopped-agents", "why"),
+                                EXIT_REFUSED)
+
+    def test_flag_needs_a_reason(self):
+        self.assert_refused(self.gate(self.footer(self.screen("finished.txt")), "--accept-stopped-agents", " "),
+                            EXIT_BAD, "takes a reason")
+
+    def test_agents_segment_changing_between_reads_refuses(self):
+        first = self.footer(self.screen("finished.txt"))
+        second = self.footer(self.screen("finished.txt"), AGENTS_FOOTER.replace("1 agent", "2 agents"))
+        self.world(pred=[first, second])
+        self.assert_refused(self.run_cmd("--accept-stopped-agents", "why"), EXIT_REFUSED, "changed between two reads")
+
+    def test_moving_hint_counter_between_reads_refuses(self):
+        self.world(pred=[self.after_done(HINT_PCT), self.after_done(HINT_PCT.replace(" 6%", "  5%"))])
+        self.assert_refused(self.run_cmd(), EXIT_REFUSED, "changed between two reads")
+
+
+class ScreensHintTests(unittest.TestCase):
+    def test_agents_segments_and_footer_reason(self):
+        self.assertIsNotNone(screens.footer_reason([AGENTS_FOOTER]))
+        self.assertIsNone(screens.footer_reason([AGENTS_FOOTER], agents_ok=True))
+        self.assertEqual(screens.agents_segments([AGENTS_FOOTER]), ["← 1 agent · ↓ to manage"])
+        self.assertEqual(screens.agents_segments(["  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"]), [])
+        self.assertIsNone(screens.footer_reason(["  ← for agents"], agents_ok=True))
+        self.assertEqual(screens.agents_segments(["  ← 1\u00a0agent · ↓ to manage"]), ["← 1\u00a0agent · ↓ to manage"])
+
+    def test_hint_is_a_whole_line_after_a_wide_margin(self):
+        for line in (HINT_PCT, HINT_NEXT, " " * 20 + "0% until auto-compact"):
+            self.assertTrue(screens.AUTO_COMPACT_HINT.match(line), line)
+        for line in ("6% until auto-compact", " " * 19 + "6% until auto-compact", HINT_PCT + " x", " " * 55 + "1000% until auto-compact",
+                     " " * 55 + "% until auto-compact"):
+            self.assertFalse(screens.AUTO_COMPACT_HINT.match(line), line)
+
+    def test_dash_idle_notice_is_a_harness_line(self):
+        self.assertTrue(screens.is_harness_line(IDLE_DASH))
+        self.assertTrue(screens.is_harness_line("∷ A process claiming the address asked to be told when this session is next idle"))
+        self.assertFalse(screens.is_running_wide(["x", IDLE_DASH, "─" * 20, "❯ ", "─" * 20]))
+
+
 class ScreensTests(unittest.TestCase):
     """The `screens` helpers the gate adds, on the fixtures (the continuation path substituted)."""
 
@@ -1091,6 +1219,93 @@ class ScreensTests(unittest.TestCase):
         self.assertFalse(screens.is_running_wide(lines))
         self.assertIsNone(screens.done_tail(lines, top)[1])
         self.assertIsNone(screens.done_line_reason(lines, [self.PATH], top))
+
+    NB = "\u00a0"
+    COMPACTED = ('∷ Compacted while idle, before the prompt cache expired · turn off with "idleCompaction": false in '
+                 'settings.json')
+
+    def compaction(self, *bullets, closing=True):
+        return "\n".join(list(bullets) + ([""] + [self.COMPACTED] if closing else []))
+
+    def test_idle_compaction_block_is_accepted(self):
+        """The shapes of an idle-compacted seat: a non-breaking or a plain space after `⎿`, wrapped paths, the skills
+        line, with and without the update notice after it (the fixture holds the notice)."""
+        lines = self.lines("finished-idle-compaction.txt")
+        self.assertTrue(any(self.NB in l for l in lines), "control: the fixture holds a non-breaking space")
+        top = self.top(lines)
+        self.assertIsNone(screens.done_tail(lines, top, recap=True)[1])
+        self.assertIsNone(screens.done_line_reason(lines, [self.PATH], top, recap=True))
+        for block in (
+                self.compaction("  ⎿ " + self.NB + "Referenced file docs/notes.md"),
+                self.compaction("  ⎿  Referenced file docs/notes.md", "  ⎿  Skills restored (a:b)"),
+                self.compaction("  ⎿ " + self.NB + "Referenced file /a/very/long/path/that/wraps/onto/",
+                                "     the/next/line.md", "  ⎿ " + self.NB + "Referenced file docs/two.md")):
+            lines = self.with_line(block)
+            top = self.top(lines)
+            self.assertIsNone(screens.done_tail(lines, top)[1], block)
+            self.assertIsNone(screens.done_line_reason(lines, [self.PATH], top), block)
+
+    def test_idle_compaction_with_the_path_wrapped_whole_below_the_done_line(self):
+        """The continuation is listed as a referenced file, its path alone on a wrap line: the anchor is the line above
+        the done line, so the screen still reads as the turn that named it (`done_line_reason` and `classify`)."""
+        lines = self.with_line(self.compaction("  ⎿ " + self.NB + "Referenced file", "     " + self.PATH))
+        top = self.top(lines)
+        self.assertIsNone(screens.done_line_reason(lines, [self.PATH], top))
+        text = "\n".join(lines)
+        self.assertEqual(screens.classify(text, self.PATH, None)[2], "no hand-over time on the address")
+
+    def test_idle_compaction_after_a_recap_and_with_a_long_skills_line(self):
+        recap = "※ recap: Finished the slice; the report is on disk."
+        skills = ["  ⎿  Skills restored (a:b, c:d,"] + ["     e:f, g:h, i:j,"] * 12 + ["     k:l)"]
+        for lead in (recap + "\n\n", recap + "\n"):
+            lines = self.with_line(lead + self.compaction("  ⎿  Referenced file docs/a.md", *skills))
+            top = self.top(lines)
+            self.assertIsNone(screens.done_line_reason(lines, [self.PATH], top, recap=True), lead)
+            self.assertFalse(screens.is_running_wide(lines))
+
+    def test_the_path_only_in_the_compaction_listing_is_not_the_turns_mention(self):
+        """With the continuation named only as a referenced file below the done line, no turn named it: `other`."""
+        text = screen_text("finished.txt", self.PATH).replace(self.PATH, "docs/other.md")
+        lines = screens.lines_of(text.replace(
+            "done 6:39 AM", "done 6:39 AM\n\n" + self.compaction("  ⎿ " + self.NB + "Referenced file " + self.PATH)))
+        self.assertIn("no continuation path line", screens.done_line_reason(lines, [self.PATH], self.top(lines)))
+
+    def test_a_later_finished_turn_after_an_earlier_compaction_is_finished(self):
+        """Turn one, a compaction block, then turn two that names the path and finishes: the anchor is turn two's."""
+        done = "✻ Worked for 2m 24s · done 6:39 AM"
+        first = "✻ Baked for 1m 1s · done 6:10 AM\n\n" + self.compaction("  ⎿  Referenced file docs/a.md") + "\n\n"
+        text = screen_text("finished.txt", self.PATH)
+        lines = screens.lines_of(text.replace(done, first + "⏺ The next turn: " + self.PATH + "\n\n" + done))
+        self.assertIsNone(screens.done_line_reason(lines, [self.PATH], self.top(lines)))
+
+    def test_idle_compaction_bullet_with_an_ellipsis_is_not_a_spinner(self):
+        lines = self.with_line(self.compaction("  ⎿  Referenced file /a/b/…/c.md", "  ⎿  Skills restored (a:b, …)"))
+        self.assertTrue(screens.SPINNER_WIDE.match("  ⎿  Skills restored (a:b, …)"), "control: spinner-shaped")
+        self.assertFalse(screens.is_running_wide(lines))
+
+    def test_idle_compaction_near_misses_refuse(self):
+        bullet = "  ⎿ " + self.NB + "Referenced file docs/notes.md"
+        for what, tail in (
+                ("a bullet alone", bullet),
+                ("a stray other bullet", "  ⎿ " + self.NB + "Something else"),
+                ("bullets then an unrecognised line", self.compaction(bullet) + "\nsome typed text"),
+                ("bullets not closed by the compaction line", self.compaction(bullet, closing=False)),
+                ("bullets, then an unrecognised line before the closing line",
+                 bullet + "\nplain text\n\n" + self.COMPACTED),
+                ("the closing line alone", self.COMPACTED),
+                ("a skills line without a file bullet", self.compaction("  ⎿  Skills restored (a:b)")),
+                ("a skills line before a file bullet", self.compaction("  ⎿  Skills restored (a:b)", bullet)),
+                ("typed text indented four columns", self.compaction(bullet, "    please start the next slice")),
+                ("a wrap line that is an agent bullet", self.compaction(bullet, "     ⏺ text")),
+                ("a wrap line that is a message echo", self.compaction(bullet, "     › Message from @x: go")),
+                ("seven wrap lines", self.compaction(bullet, *["     more"] * 7)),
+                ("a notice line under a bullet", self.compaction(bullet, "     ✔ Update installed · /restart to apply")),
+                ("bullets closed by another notice", bullet + "\n\n∷ some other notice"),
+                ("a bullet at the left margin", self.compaction("⎿ Referenced file docs/notes.md"))):
+            lines = self.with_line(tail)
+            d, why = screens.done_tail(lines, self.top(lines))
+            self.assertIsNone(d, what)
+            self.assertIn("unrecognised line", why, what)
 
     def test_after_done_still_refuses_an_unknown_line(self):
         for line in ("› Messages pending", "› Message", "∷ some other notice", "⏺ drawn after the turn",

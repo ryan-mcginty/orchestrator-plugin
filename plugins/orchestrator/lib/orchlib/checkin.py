@@ -16,7 +16,8 @@ import sys
 import tempfile
 import time
 
-from orchlib import activation, address, config, ghrun, inbox, private, procs, prwatchstate, roster, sessionstate
+from orchlib import (activation, address, config, ghrun, inbox, private, procs, prwatchstate, roster, seatreg,
+                     seatwait, sessionstate)
 
 PROC_ROOT = "/proc"
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -367,7 +368,28 @@ def release_watches(records, data_dir, states, ros, now):
                 activation.release(data_dir, sid, origin.path)
 
 
-def build_seat(row, records, states_choice, snap, reports, io, prior_identities, now, limits, marker_ok=True):
+def ended_sessions(states, snap):
+    """The session ids whose seat can no longer be waiting on its partner: the session ended other than by a `/clear`
+    (whose seat re-registers), or its process is gone."""
+    out = set()
+    for st in states:
+        sid = st.get("session")
+        if not isinstance(sid, str):
+            continue
+        if st.get("event") == "end" and st.get("reason") != "clear":
+            out.add(sid)
+        elif st.get("pid") is not None and procs.proc_state(snap, st.get("pid"), st.get("pid_start")) == "gone":
+            out.add(sid)
+    return out
+
+
+def waiting_since(records):
+    """`{from: mtime}` for each seat waiting on its partner in `records`; empty when the folder cannot be read."""
+    return {seat: mtime for seat, state, _fields, mtime in seatwait.entries(records) if state == "waiting"}
+
+
+def build_seat(row, records, states_choice, snap, reports, io, prior_identities, now, limits, marker_ok=True,
+               waiting=None):
     long_s, idle_s, quiet_s = limits
     name = _clean(row["name"], 64)
     st, status, n = states_choice
@@ -460,7 +482,10 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
     bg, crons = (_count(st.get("background_tasks")), _count(st.get("session_crons"))) if st else (None, None)
     if bg or crons:
         parts.append("bg=%d crons=%d" % (bg or 0, crons or 0))
-    parts += ["proc=" + proc_text, "session=" + session, "report=" + report_text, run["text"]]
+    parts += ["proc=" + proc_text, "session=" + session, "report=" + report_text]
+    if waiting is not None:  # outside the key: its age changes every run
+        parts.append("partner=waiting " + _age(now - waiting))
+    parts.append(run["text"])
     if run["watch"]:
         parts.append("watch=" + run["watch"])
     if run["other"]:
@@ -502,15 +527,30 @@ def _int(value):
         return None
 
 
-def _green_unreported(store, head):
+def _green_unreported(store, head, bangs):
     """True when this reader's stored read of `head` shows every check context settled green: the structured fields, not
-    line 1's text. A missing record or field, or one that does not parse, is "no"."""
+    line 1's text. A missing record or field, or one that does not parse, is "no". A read from Actions (`src=runs`) is
+    green only when it saw every context: `unseen=0` and no `src=runs/` flag on this read (`bangs`)."""
     try:
         fields = store.load()["readers"]["check-in"]["fields"]
         total, pending, failing = (_int(fields.get(k)) for k in ("all-total", "all-pending", "all-failing"))
+        if fields.get("src", "rollup") != "rollup" and (fields.get("unseen") != "0"
+                                                         or any(b.startswith("src=runs/") for b in bangs)):
+            return False
         return (fields.get("head") == head[:7] and total is not None and total > 0 and pending == 0 and failing == 0)
     except (ValueError, KeyError, TypeError, OSError, AttributeError):
         return False
+
+
+def _bangs(token, ready):
+    """Whether a `!` line of `orch-pr-watch` (by its first token) flags the PR. The `src=runs` label never does: on a
+    repo whose token cannot read check runs it never ends. What that read cannot see (`src=runs/...`) and a missing
+    baseline flag only a PR reported ready."""
+    if token == "src=runs":
+        return False
+    if token.startswith("src=runs/") or token.startswith("baseline=none"):
+        return ready
+    return True
 
 
 def read_pr(records, row, now, runner):
@@ -566,7 +606,7 @@ def read_pr(records, row, now, runner):
     flags = []
     if triggers:
         flags.append("trigger")
-    if any(not b.startswith("baseline=none") or ready for b in bangs):
+    if any(_bangs(b.split(" ")[0], ready) for b in bangs):
         flags.append("bang")
     if fails:
         flags.append("pr-fail")
@@ -575,7 +615,7 @@ def read_pr(records, row, now, runner):
     # green with nobody waiting on it: not reported ready (no baseline armed on the head: arming is the ready report), no
     # trigger, no live watcher of any mode, and this very read completed (a failed read leaves the previous fields stored)
     if (not ready and armed is None and proc.returncode == 0 and not triggers and not view.startswith("running")
-            and _green_unreported(store, head)):
+            and _green_unreported(store, head, bangs)):
         flags.append("green-unreported")
     items = triggers + fails + ["[%s]" % b for b in bangs] + (["[green-unreported]"] if "green-unreported" in flags else [])
     items = items or ["ok"]
@@ -667,6 +707,14 @@ def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes,
         activation.prune(data_dir, now, keep, origin_state)
     except Exception:
         pass
+    try:  # the seats' waiting entries: a dead seat's goes idle, a retired or unknown `from`'s goes
+        seatreg.prune(records, ended_sessions(states, snap), now)
+    except Exception:
+        pass
+    try:
+        waits = waiting_since(records)
+    except Exception:
+        waits = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
         seat_futures = []
         for seat, choice in zip(ros.seats, choices):
@@ -683,7 +731,8 @@ def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes,
     for seat, choice, io in zip(ros.seats, choices, ios):
         prior = prior_detached.get(seat["name"])
         prior = [i for i in prior if isinstance(i, list) and len(i) == 2] if isinstance(prior, list) else []
-        row = build_seat(seat, records, choice, snap, reports, io, prior, now, limits, marked.get(seat["name"], False))
+        row = build_seat(seat, records, choice, snap, reports, io, prior, now, limits, marked.get(seat["name"], False),
+                         waits.get(seat.get("from")))
         seat_rows[seat["name"]] = row
         detached[seat["name"]] = row["identities"]
 

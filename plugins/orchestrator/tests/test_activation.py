@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import activation, sessionstate
+from orchlib import activation, banner, seatwait, sessionstate
 
 SID = "11111111-2222-3333-4444-555555555555"
 OTHER = "aaaaaaaa-2222-3333-4444-555555555555"
@@ -121,6 +121,14 @@ class MarkerTests(ActivationCase):
         activation.prune(self.data, NOW, set(), lambda o: "online")
         self.assertFalse(os.path.exists(old))
         self.assertTrue(os.path.exists(new))
+
+    def test_prune_removes_old_banner_flags(self):
+        banner.arm(self.data, SID, "s")
+        banner.arm(self.data, OTHER, "s")
+        self.age(os.path.join(self.data, banner.DIR, OTHER), sessionstate.PRUNE_AFTER + 10)
+        activation.prune(self.data, NOW, set(), lambda o: "online")
+        self.assertTrue(os.path.exists(os.path.join(self.data, banner.DIR, SID)))
+        self.assertFalse(os.path.exists(os.path.join(self.data, banner.DIR, OTHER)))
 
 
 class WatchTests(ActivationCase):
@@ -343,6 +351,12 @@ class OrchMarkTests(ActivationCase):
         self.assertTrue(proc.stdout.startswith("marked: " + SID))
         self.assertTrue(activation.is_marked(self.data, SID))
 
+    def test_orch_mark_never_arms_the_banner(self):
+        # A seat marks itself with orch-mark; the banner is the orchestrator's alone (orch-boot arms it).
+        self.run_mark("--data-dir", self.data, env={"CLAUDE_CODE_SESSION_ID": SID})
+        self.assertTrue(activation.is_marked(self.data, SID))
+        self.assertFalse(os.path.exists(os.path.join(self.data, banner.DIR)))
+
     def test_orch_mark_seeds_state_when_absent(self):
         proc = self.run_mark("--data-dir", self.data, "--session", SID)
         self.assertIn("seeded: sessions/%s.json" % SID, proc.stdout)
@@ -375,6 +389,41 @@ class OrchMarkTests(ActivationCase):
     def test_orch_mark_transcript_flag(self):
         self.run_mark("--data-dir", self.data, "--session", SID, "--transcript", "/t/x.jsonl")
         self.assertEqual(self.state()["transcript_path"], "/t/x.jsonl")
+
+    def records(self, roster="seat name=slice-a from=seat-a\n", session="orch-sess"):
+        rec = os.path.join(self.tmp, "orch-records", "effort")
+        os.makedirs(rec)
+        with open(os.path.join(rec, "ORCHESTRATOR"), "w") as fh:
+            fh.write("orch-name\nstate: online\nsession: %s\n" % session)
+        with open(os.path.join(rec, "roster"), "w") as fh:
+            fh.write(roster)
+        return rec
+
+    def test_orch_mark_registers_a_seat(self):
+        rec = self.records()
+        proc = self.run_mark("--data-dir", self.data, "--session", SID, "--dir", rec, "--from", "seat-a",
+                             "--every-turn")
+        self.assertIn("marked: " + SID, proc.stdout)
+        self.assertIn("registered: seat-a (every-turn)", proc.stdout)
+        state, fields, _ = seatwait.read(rec, "seat-a")
+        self.assertEqual((state, fields["session"], fields["mode"]), ("idle", SID, "every-turn"))
+
+    def test_orch_mark_registration_refused_is_exit_3_after_the_mark(self):
+        rec = self.records(session=SID)
+        proc = self.run_mark("--data-dir", self.data, "--session", SID, "--dir", rec, "--from", "seat-a", expect=3)
+        self.assertIn("marked: " + SID, proc.stdout)
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertIn("orchestrator's", proc.stderr)
+        self.assertTrue(activation.is_marked(self.data, SID))
+        self.assertIsNone(seatwait.read(rec, "seat-a"))
+
+    def test_orch_mark_registration_flags_go_together(self):
+        rec = self.records()
+        for args in (("--dir", rec), ("--from", "seat-a"), ("--every-turn",), ("--remove", "--dir", rec, "--from",
+                     "seat-a"), ("--dir", rec, "--from", "../x")):
+            proc = self.run_mark("--data-dir", self.data, "--session", SID, *args, expect=2)
+            self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertEqual(seatwait.entries(rec), [])
 
     def test_orch_mark_remove(self):
         activation.mark(self.data, SID)

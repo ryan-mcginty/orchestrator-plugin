@@ -12,8 +12,8 @@ When a brainstorm is due and at least one `seat` row is live, ask one question b
 question, the way `orch-questions how` says. Otherwise brainstorm as always and ask nothing. Options, each with its cost:
 
 - "Here, questions on disk": you run it; each question waits on disk; nothing else changes.
-- "Here, conversational: you type `/orch-ask form`": you run it in forms; nothing watches the seats while a form is
-  open; `/orch-ask auto` switches back when it ends. Picking this option is not the mode switch: they type the command.
+- "Here, conversational: you type `/orch-ask-mode form`": you run it in forms; nothing watches the seats while a form is
+  open; `/orch-ask-mode auto` switches back when it ends. Picking this option is not the mode switch: they type the command.
 - "A brainstorm seat": a separate session holds it, your window stays free, and decisions come back as data, recorded
   only on their confirmation (§ Adjudicating a decisions file).
 
@@ -26,7 +26,9 @@ already verified, each stamped (principal, resource, command, when) and marked f
 of deliverables, never whole files, and each other repo's checkout path in a multi-repo effort; the settled rulings not
 to reopen, cited by path; the decisions file's absolute path, `<records>/brainstorms/<topic>-<n>.md` (`<n>` is the
 stretch, 1 first; a later stretch cites the earlier file), or with no records folder an absolute path outside every
-worktree, which the seat sends as its message; the exploration skill by name with its excluded steps by name; the stop
+worktree, which the seat sends as its message; its first command,
+`orch-mark --dir <records> --from <seat> --every-turn`, so each turn it ends on a question counts in your footer as
+`seats waiting on you`; the exploration skill by name with its excluded steps by name; the stop
 rule. Drop the `orchestrator` § Dispatching items that assume a build: items 1, 5, 12, 13, 14, 15 and 17 (item 1's "report once" is replaced by the stop rule); item 16 holds.
 
 ### Starting it
@@ -85,7 +87,8 @@ what they just said (under *Outside the brief* when it is off the brief, else *O
 
 ### Departures for the seat
 
-You hold a long exploration with your partner, at your own pane, and your only output is a decisions file. These are
+You hold a long exploration with your partner, at your own pane, and your only output is a decisions file (the
+waiting entry `orch-mark --dir --from --every-turn` registers is state the hooks keep, not output). These are
 the departures from the `orchestrated-seat` skill's sections; they replace the sections they name, and the rest of
 that skill holds. Read-only, *Outside the brief*, a wrong brief, the `cause:` first line and the seam-stop append are
 in § The brainstorm and § The stop rule.
@@ -109,7 +112,7 @@ in § The brainstorm and § The stop rule.
    facts; a conflict, or a premise whose re-check failed, is asked as its own question naming the conflict, never
    silently overridden or dropped.
 3. *Outside the brief* is never a ruling from the file. What needs your partner goes to them as an ordinary question (a
-   merge only by § Merging and readiness's own hand-off; a mode only by `/orch-ask`).
+   merge only by § Merging and readiness's own hand-off; a mode only by `/orch-ask-mode`).
 4. **Confirm.** First one single-select: "Record any of the <n> decisions from the <topic> brainstorm as your
    rulings?" with "Pick which to record" / "Not yet: nothing is recorded". On "Pick", a pick list per group of four
    decisions: each option's label is the id only (`D1`), its description the partner's quoted answer and the seat's
@@ -132,7 +135,8 @@ Your *Carried to the partner* names the brainstorm: seat, brief, decisions file,
 Its `seat` row counts as a live seat, so your own questions go to disk while they are at the other pane. **Never message
 a brainstorm seat while its brainstorm is open:** a brief correction is made in the file and told to them as a to-do,
 for them to tell the seat. `idle-no-report` is expected, and `quiet` on an open turn is the partner reading; read its
-screen if anything. The decisions file's modification time is the progress read.
+screen if anything. Between turns it reads `partner=waiting <age>` in the check-in and counts in your footer's
+`seats waiting on you`. The decisions file's modification time is the progress read.
 
 ### Closing it out
 

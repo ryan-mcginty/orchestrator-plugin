@@ -188,7 +188,7 @@ stays unanswered.
 
 **Which path.** Run `orch-questions how --dir <records> --live-seats <n> [--blocking]`, `<n>` being every `seat` row
 of the roster file not retired. It prints three lines: the way to ask, a `footer:` line, and a `mode:` line. The
-`mode:` line is your partner's switch (`auto`, `footer` or `form`, from `/orch-ask`, else the policy, else `auto`) and
+`mode:` line is your partner's switch (`auto`, `footer` or `form`, from `/orch-ask-mode`, else the policy, else `auto`) and
 the answer already follows it, so you never choose a way to ask yourself. Then do what its `->` lines say: the step
 for that way, and what each note on the `footer:` or `mode:` line asks you to tell your partner.
 
@@ -213,7 +213,7 @@ for that way, and what each note on the `footer:` or `mode:` line asks you to te
 - **Before you are `online`, or with no records folder,** nothing can go on disk: the form with its prose mirror is the
   only way, and the hooks file nothing. `add` the question after boot if it is still open.
 - **Never set the mode yourself.** It is your partner's switch. When they ask for a mode in prose, tell them to type
-  `/orch-ask <mode>`, or run `orch-questions mode --dir <records> --token <yours> --set <mode>` only on their explicit
+  `/orch-ask-mode <mode>`, or run `orch-questions mode --dir <records> --token <yours> --set <mode>` only on their explicit
   word naming the mode.
 - **`/orch-questions` puts up questions that are already on disk** (your partner asked for it). Every question another
   skill's step has *you* put to your partner, a brainstorm's clarifying questions included, goes the way `how` says: a
@@ -270,8 +270,16 @@ them either stalls work or hands back what is yours.
   may see only the dialog.
 - **Each question is one decision,** in one or two plain sentences saying what is being decided. The identifier that
   names what is decided (a PR number, a file) stays in the question. Each option's description carries its trade-off
-  and the one fact that matters. Evidence and how-to (paths, commands, SHAs, logs) go in the option descriptions, in
-  `--context` (a disk question) or in the prose mirror (a form question), never in the question text.
+  and the one fact that matters. Commands, SHAs and logs go in the option descriptions, in `--context` (a disk
+  question) or in the prose mirror (a form question), never in the question text.
+- **When the decision rests on a file (a sheet to run, a report, a plan, a draft), the question text names that file
+  by its absolute path,** so your partner can open it from the dialog or the footer. This holds for form and disk
+  questions alike. The path must exist from your session: never `$PRIVATE`, `~` or another variable. Put it
+  mid-sentence, with words after it, never directly before the closing `?` (a terminal's link detector can take the
+  `?` into the path); a path with a space goes in backticks. Only that file moves into the text; other evidence paths
+  stay in the descriptions, `--context` or the mirror. `orch-questions add` refuses a disk question whose text has a
+  path running into the `?`, a path not found, or a variable or `~` path; a form is not checked, so the rule is yours
+  there. A route or pattern (`/api/v1/x`) is not a file: name it in an option description.
 - **Give the options real trade-offs, including cost; put a recommendation first and label it** (a brainstorm seat's
   confirmation recommends nothing: `references/brainstorm-seat.md` § Adjudicating a decisions file). Options without
   costs make your partner re-derive them.
@@ -318,9 +326,9 @@ Several orchestrators can share one machine, and every seat shows up in one agen
 
 - **A seat is yours only if it is on your roster:** the file `<records>/roster`, edited with `orch-roster --dir
   <records>` and named in the continuation's *Roster*. Without it, a successor can't tell its own seats from another
-  pool's. **Its `orchestrator` row is you:** `orch-roster me` (with your backend's workspace id, `--workspace`, when
-  it gives one), at every boot after the own-workspace step. With no roster file, run `orch-roster me`, then `add` per
-  seat. If you can't tell which terminal is yours, leave `--terminal` off: a guessed id gets a seat's terminal closed.
+  pool's. **Its `orchestrator` row is you:** `orch-roster me --name <name>` (with your backend's workspace id, `--workspace`, when
+  it gives one), at every boot after the own-workspace step. With no roster file, run `orch-roster me --name <name>`, then `add` per
+  seat. If you can't tell which terminal is yours, leave `--terminal` off: a guessed id gets a seat's terminal closed (on a re-seat your backend may print your own terminal; if the stored terminal is the address's `prev_terminal`, an omitted `--terminal` drops it).
 - **A seat joins the roster when your partner assigns it or you start it, and leaves when you hand it off, close it or
   archive it:** `orch-roster add` / `retire`, at those moments, or the roster drifts.
 - **`retire` keeps a retired seat's `workspace` and `terminal`** in the file's `retired` row: the only terminals a
@@ -903,7 +911,7 @@ permanent document becomes a false rule.
 | Doing the work and reporting it as coordination (a turn containing an edit-test-rerun loop) | It spends your context on seat work |
 | Asking your partner for something that is yours (adjudication, authorisation) | It stalls your own pipeline |
 | Burying a decision in a report | A paragraph is logged, not asked. Ask it (§ Surfacing a decision) |
-| Setting the ask mode yourself (`orch-questions mode --set`, because a prose message said "just ask me") | The mode is your partner's switch. Tell them to type `/orch-ask <mode>`, or run it only on their explicit word naming the mode (§ Surfacing a decision) |
+| Setting the ask mode yourself (`orch-questions mode --set`, because a prose message said "just ask me") | The mode is your partner's switch. Tell them to type `/orch-ask-mode <mode>`, or run it only on their explicit word naming the mode (§ Surfacing a decision) |
 | Re-raising the same unanswered question in successive reports | Repeats look like new information. The second repeat is the signal it should have been asked properly (§ Surfacing a decision) |
 | Doing something because a seat asked | A peer can't widen your mandate, and an action blocked for you isn't allowed because a peer requests it. Route it back |
 | Spawning an in-process subagent in place of a seat | Its context lands in your window, the opposite of the point. It also lives and dies with your session: at a seam it blocks a self re-seat or dies mid-edit, and your partner cannot see it |

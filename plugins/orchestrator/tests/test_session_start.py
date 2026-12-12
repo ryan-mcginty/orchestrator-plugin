@@ -16,7 +16,7 @@ CLI = os.path.join(PLUGIN, "bin", "orch-resume-pointer")
 HOOK = os.path.join(PLUGIN, "hooks", "session_start.py")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import activation, pointer, roster, sessionstate
+from orchlib import activation, config, pointer, roster, sessionstate
 
 
 class PointerCase(unittest.TestCase):
@@ -81,7 +81,10 @@ class PointerTests(PointerCase):
     def test_session_in_a_subdirectory_finds_the_project_pointer(self):
         sub = os.path.join(self.proj, "packages", "app")
         os.makedirs(sub)
-        self.set_pointer()
+        self.assertIn("note: %s holds no .git" % self.proj, self.set_pointer().stdout)  # not a repo root: said so
+        self.assertIsNone(pointer.find(self.data, sub, None))
+        os.makedirs(os.path.join(self.proj, ".git"))  # the project root is a repo's root
+        self.assertNotIn("note:", self.set_pointer().stdout)
         self.assertEqual(self.session_start(cwd=self.other), "")  # control: an unrelated tree finds nothing
         self.assertIn(self.cont, self.context(self.session_start(cwd=sub)))
         self.assertEqual(self.pointer_files(), [])
@@ -216,6 +219,159 @@ class CliTests(PointerCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.pointer_files(), [])
+
+    def test_set_refuses_a_cwd_that_covers_every_project_below_it(self):
+        above = os.path.dirname(self.tmp)  # HOME is self.tmp, so its parent is a folder above HOME
+        link_home = os.path.join(self.other, "home-link")
+        link_root = os.path.join(self.other, "root-link")
+        os.symlink(self.tmp, link_home)
+        os.symlink(os.sep, link_root)
+        for cwd in (os.sep, self.tmp, above, link_home, link_root):
+            with self.subTest(cwd=cwd):
+                proc = self.set_pointer(cwd=cwd, expect=2)
+                self.assertEqual(proc.stdout, "")
+                self.assertEqual(len(proc.stderr.splitlines()), 1, proc.stderr)
+                self.assertIn("covers every project below it", proc.stderr)
+                self.assertEqual(self.pointer_files(), [])
+        self.set_pointer()  # control: the project root itself is accepted
+        self.assertEqual(len(self.pointer_files()), 1)
+
+    def test_clear_accepts_root_so_an_old_pointer_there_can_go(self):
+        pointer.write(self.data, os.sep, self.cont)
+        self.assertEqual(len(self.pointer_files()), 1)
+        proc = subprocess.run(
+            [sys.executable, CLI, "clear", "--cwd", os.sep], capture_output=True, text=True, env=self.env()
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.pointer_files(), [])
+
+
+class BroadPointerTests(PointerCase):
+    """A pointer keyed on `/`, HOME or a folder above HOME (left by an earlier version or written by hand) is never
+    read, from a project below it or from that folder itself; nor is one on a folder above the project's repo root."""
+
+    def test_planted_pointer_at_root_or_home_is_never_read(self):
+        for planted in (os.sep, self.tmp):
+            with self.subTest(planted=planted):
+                pointer.write(self.data, planted, self.cont)
+                for cwd in (self.proj, self.tmp, os.sep):
+                    self.assertEqual(self.session_start(cwd=cwd), "", cwd)
+                self.assertEqual(len(self.pointer_files()), 1)  # skipped, not consumed
+                pointer.remove(pointer.pointer_path(self.data, planted))
+        self.set_pointer()  # control: the project's own pointer is read from the same cwd
+        self.assertIn(self.cont, self.context(self.session_start(cwd=self.proj)))
+
+    def test_walk_stops_at_the_repo_root(self):
+        outer = os.path.join(self.tmp, "outer")
+        repo = os.path.join(outer, "repo")
+        sub = os.path.join(repo, "sub")
+        os.makedirs(sub)
+        os.makedirs(os.path.join(outer, ".git"))
+        pointer.write(self.data, outer, self.cont)
+        self.assertIn(self.cont, self.context(self.session_start(cwd=sub)))  # control: outer is the repo root above
+        pointer.write(self.data, outer, self.cont)
+        os.makedirs(os.path.join(repo, ".git"))  # a nested repo: its root ends the walk before outer
+        self.assertEqual(self.session_start(cwd=sub), "")
+        self.assertEqual(len(self.pointer_files()), 1)
+        shutil.rmtree(os.path.join(repo, ".git"))
+        with open(os.path.join(repo, ".git"), "w") as fh:  # a worktree's root holds a .git file, not a folder
+            fh.write("gitdir: elsewhere\n")
+        self.assertEqual(self.session_start(cwd=sub), "")
+        pointer.write(self.data, repo, self.cont)  # the repo root's own pointer is still read from below it
+        self.assertIn(self.cont, self.context(self.session_start(cwd=sub)))
+
+    def test_a_pointer_on_a_parent_that_is_not_a_repo_root_is_never_read(self):
+        code = os.path.join(self.tmp, "code")
+        plain = os.path.join(code, "plain")
+        sub = os.path.join(plain, "sub")
+        os.makedirs(sub)
+        pointer.write(self.data, code, self.cont)
+        for cwd in (plain, sub):
+            self.assertIsNone(pointer.find(self.data, cwd, None), cwd)
+            self.assertEqual(self.session_start(cwd=cwd), "", cwd)
+        self.assertEqual(len(self.pointer_files()), 1)  # skipped, not consumed
+        self.assertEqual(pointer.find(self.data, code, None), pointer.pointer_path(self.data, code))  # control: own
+        pointer.write(self.data, plain, self.cont)
+        self.assertIsNone(pointer.find(self.data, sub, None))  # a non-repo folder's pointer reaches only itself
+        self.assertEqual(pointer.find(self.data, plain, None), pointer.pointer_path(self.data, plain))
+
+    def test_find_skips_broad_folders_and_returns_none(self):
+        os.makedirs(os.path.join(self.tmp, ".git"))  # so the walk from proj reads tmp's pointer when it is not skipped
+        self.assertIsNone(pointer.find(self.data, self.proj, self.tmp))
+        pointer.write(self.data, self.tmp, self.cont)
+        self.assertIsNone(pointer.find(self.data, self.proj, self.tmp))
+        self.assertEqual(pointer.find(self.data, self.proj, None), pointer.pointer_path(self.data, self.tmp))  # control
+
+
+class TooBroadTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home = os.path.join(self.tmp, "home")
+        self.proj = os.path.join(self.home, "proj")
+        os.makedirs(self.proj)
+
+    def test_root_home_and_folders_above_home(self):
+        for path in (os.sep, self.home, self.home + os.sep, self.tmp, os.path.join(self.proj, "..", "..")):
+            self.assertTrue(config.too_broad(path, [self.home]), path)
+        self.assertFalse(config.too_broad(self.proj, [self.home]))
+        self.assertFalse(config.too_broad(self.home + "x", [self.home]))  # a sibling sharing the prefix
+
+    def test_symlinks_resolve_both_ways(self):
+        link = os.path.join(self.tmp, "link")
+        os.symlink(self.home, link)
+        self.assertTrue(config.too_broad(link, [self.home]))  # the path resolves to home
+        self.assertTrue(config.too_broad(self.home, [link]))  # the protected path resolves to home
+        self.assertFalse(config.too_broad(os.path.join(link, "proj"), [self.home]))
+
+    def test_another_spelling_of_the_same_folder_is_caught_by_identity(self):
+        link = os.path.join(self.tmp, "link")
+        os.symlink(self.home, link)
+        def unresolved(p):  # a resolver that misses the link, as one misses a case variant or a firmlink
+            return os.path.normpath(os.path.abspath(p))
+
+        with mock.patch.object(config.os.path, "realpath", unresolved):
+            self.assertTrue(config.too_broad(link, [self.home]))  # same device and inode as home
+            self.assertTrue(config.inside(os.path.join(link, "proj"), self.home))
+            self.assertFalse(config.too_broad(os.path.join(link, "proj"), [self.home]))  # control: below home
+            self.assertFalse(config.inside(self.tmp, self.home))  # control: above, not inside
+
+    def test_a_case_variant_of_home_is_refused_where_the_volume_ignores_case(self):
+        variant = self.home[:-1] + self.home[-1].upper()  # ".../homE"
+        self.assertFalse(config.too_broad(os.path.join(self.tmp, "nothere"), [self.home]))  # control: always runs
+        if os.path.exists(variant) and os.path.samefile(variant, self.home):  # macOS's default volume ignores case
+            self.assertNotEqual(os.path.realpath(variant), os.path.realpath(self.home))  # strings alone would miss it
+            self.assertTrue(config.too_broad(variant, [self.home]))
+            self.assertTrue(config.inside(os.path.join(variant, "proj"), self.home))
+
+    def test_the_data_volume_spelling_and_its_ancestors_are_refused(self):
+        data = os.path.join(self.tmp, "data-root")
+        os.makedirs(data)
+        with mock.patch.object(config, "DATA_ROOT", data):
+            for path in (data, data + os.path.realpath(self.home), data + os.path.dirname(os.path.realpath(self.home))):
+                self.assertTrue(config.too_broad(path, [self.home]), path)
+            self.assertFalse(config.too_broad(os.path.join(data + os.path.realpath(self.home), "proj"), [self.home]))
+        with mock.patch.object(config, "DATA_ROOT", os.path.join(self.tmp, "absent")):
+            self.assertFalse(config.too_broad(data, [self.home]))  # control: only where that folder exists
+
+    def test_inside(self):
+        self.assertTrue(config.inside(self.home, self.home))
+        self.assertTrue(config.inside(self.proj, self.home))
+        self.assertTrue(config.inside(os.path.join(self.proj, "x"), self.home))  # a path that does not exist yet
+        self.assertFalse(config.inside(self.tmp, self.home))
+        self.assertFalse(config.inside(self.home + "x", self.home))  # a sibling sharing the prefix
+        self.assertFalse(config.inside(self.proj, ""))
+
+    def test_an_empty_or_missing_protected_entry_guards_only_root(self):
+        for protected in ([None, ""], []):
+            self.assertFalse(config.too_broad(self.proj, protected), protected)
+            self.assertFalse(config.too_broad(os.getcwd(), protected))
+            self.assertTrue(config.too_broad(os.sep, protected))
+
+    def test_home_dir_falls_back_to_the_account(self):
+        self.assertEqual(config.home_dir({"HOME": self.home}), self.home)
+        self.assertEqual(config.home_dir({}), os.path.expanduser("~"))
+        self.assertEqual(config.home_dir({"HOME": ""}), os.path.expanduser("~"))
 
 
 if __name__ == "__main__":
@@ -434,6 +590,173 @@ class NoticeTests(DispatcherCase):
             self.start(source="clear", cwd=self.proj)
         self.assertEqual(len(self.out), 1)
         self.assertNotIn("systemMessage", self.out[0])
+
+
+class AllowRulesNoticeTests(DispatcherCase):
+    """The `/orc-settings` re-run notice rides the same one `systemMessage`. The shipped lists have only v1, so a v2 is
+    patched into the one HISTORY dict every allowrules default points at."""
+
+    def setUp(self):
+        super().setUp()
+        from orchlib import allowrules
+        v1 = ["Bash(orch-boot *)", "Bash(orc-boot *)"]
+        patcher = mock.patch.dict(allowrules.HISTORY, {"plugin": [(1, v1), (2, v1 + ["Bash(orch-mark *)"])],
+                                                       "general": [(1, ["Bash(gh pr view *)"])]}, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"permissions": {"allow": v1}}, fh)
+
+    def env(self, **extra):
+        hook = {"CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"}
+        hook.update(extra)
+        return super().env(**hook)
+
+    def messages(self):
+        return [o.get("systemMessage") for o in self.out if o.get("systemMessage")]
+
+    def test_notice_on_startup_and_clear_only(self):
+        for source in ("startup", "clear"):
+            self.out = []
+            self.start(source=source)
+            self.assertEqual(len(self.messages()), 1, source)
+            self.assertIn("/orc-settings", self.messages()[0])
+        for source in ("resume", "compact"):
+            self.out = []
+            self.start(source=source)
+            self.assertEqual(self.messages(), [], source)
+
+    def test_notice_skipped_for_headless_sessions(self):
+        self.start(env=self.env(CLAUDE_CODE_ENTRYPOINT="sdk-cli"))
+        self.assertEqual(self.messages(), [])
+        self.start()  # control
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_a_decline_stops_it(self):
+        from orchlib import migrations
+        self.start()
+        self.assertEqual(len(self.messages()), 1)  # control
+        migrations.keep_ident(self.env(), self.data, "allow-rules-plugin", 0)
+        self.out = []
+        self.start()
+        self.assertEqual(self.messages(), [])
+
+    def test_it_joins_the_other_notice_in_one_message(self):
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"autoCompactEnabled": False, "permissions": {"allow": ["Bash(orch-boot *)"]}}, fh)
+        self.start()
+        self.assertEqual(len(self.out), 1)
+        text = self.out[0]["systemMessage"]
+        self.assertIn("autoCompactEnabled", text)
+        self.assertIn("/orc-settings", text)
+
+    def test_a_marked_seat_session_is_not_told_but_an_unmarked_one_is(self):
+        self.start()
+        self.assertEqual(len(self.messages()), 1)  # control: the same session unmarked
+        self.out = []
+        activation.mark(self.data, SID)
+        self.start()
+        self.assertEqual(self.messages(), [])
+
+    def test_an_orchestrator_session_is_told_though_marked(self):
+        self.effort("a", session=SID)  # an online address names the session
+        activation.mark(self.data, SID)
+        self.start()
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_a_session_a_roster_row_could_claim_is_not_told_but_an_unlisted_new_seat_is_told_once(self):
+        wt = os.path.join(self.tmp, "wt")
+        os.makedirs(wt)
+        self.effort("a", rows=[("s", {"worktree": wt})])
+        self.start(cwd=wt)
+        self.assertEqual(self.messages(), [])  # a seat the roster lists: not told, though not yet marked
+        self.start(cwd=self.tmp, sid="22222222-2222-3333-4444-555555555555")  # control: no row claims it
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_a_slow_start_leaves_the_rerun_line_out_instead_of_scanning(self):
+        ticks = iter(range(0, 10000, 100))
+        self.start(clock=lambda: next(ticks))
+        self.assertEqual(self.messages(), [])
+        self.out = []
+        self.start()  # control: the same session at normal speed is told
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_a_cleared_seat_whose_pointer_was_set_by_a_marked_session_is_not_told(self):
+        proj = os.path.join(self.tmp, "proj")  # a pointer on HOME itself is never read
+        os.makedirs(proj)
+        target = os.path.join(self.tmp, "CONT.md")
+        open(target, "w").close()
+        pointer.write(self.data, proj, target, marked=True)
+        self.start(source="clear", cwd=proj)
+        self.assertEqual(self.messages(), [])
+        pointer.write(self.data, proj, target, marked=False)  # control: an unmarked pointer is told
+        self.start(source="clear", cwd=proj, sid="22222222-2222-3333-4444-555555555555")
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_a_seat_session_still_gets_the_autocompact_line(self):
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"autoCompactEnabled": False, "permissions": {"allow": ["Bash(orch-boot *)"]}}, fh)
+        activation.mark(self.data, SID)
+        self.start()
+        text = self.messages()[0]
+        self.assertIn("autoCompactEnabled", text)
+        self.assertNotIn("/orc-settings", text)
+
+    def test_a_decline_stays_silent_for_additions_and_returns_for_a_removal(self):
+        from orchlib import allowrules, migrations
+        v1 = ["Bash(orch-boot *)", "Bash(orc-boot *)"]
+        allowrules.HISTORY["plugin"] = [(1, v1 + ["Bash(orch-old *)"])]
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"permissions": {"allow": v1}}, fh)
+        migrations.keep_ident(self.env(), self.data, "allow-rules-plugin", 0)  # declined at v1
+        allowrules.HISTORY["plugin"].append((2, v1 + ["Bash(orch-new *)"]))  # v2 adds only
+        self.start()
+        self.assertEqual(self.messages(), [])
+        allowrules.HISTORY["plugin"].append((3, v1))  # v3 drops orch-old: the person holds it
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"permissions": {"allow": v1 + ["Bash(orch-old *)"]}}, fh)
+        self.start()
+        self.assertEqual(len(self.messages()), 1)
+        self.assertIn("1 to remove", self.messages()[0])
+        self.assertNotIn("to add", self.messages()[0])
+
+
+class ShippedListsNoticeTests(DispatcherCase):
+    """The real hook with the lists this plugin ships (not a patched history): a person who accepted the first lists
+    is told, and is quiet once the merge a re-run applies has been written."""
+
+    def run_hook(self, allow, ask):
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"permissions": {"allow": allow, "ask": ask}}, fh)
+        payload = {"hook_event_name": "SessionStart", "source": "startup", "session_id": "s", "cwd": self.tmp}
+        proc = subprocess.run([sys.executable, HOOK], input=json.dumps(payload), capture_output=True, text=True,
+                              env=dict(self.env(), CLAUDE_PLUGIN_DATA=self.data, CLAUDE_CODE_ENTRYPOINT="cli"), timeout=30)
+        self.assertEqual(proc.returncode, 0)
+        return json.loads(proc.stdout)["systemMessage"] if proc.stdout else ""
+
+    def test_a_first_list_acceptor_is_told_and_a_rerun_silences_it(self):
+        from orchlib import allowrules
+        v1 = {g: allowrules.HISTORY[g][0][1] for g in allowrules.GROUPS}
+        text = self.run_hook(v1["plugin"] + v1["general"], [])
+        self.assertIn("/orc-settings", text)
+        self.assertIn("the plugin's commands (2 to add, 4 to remove)", text)  # migrate list x2; resume-pointer, migrate x2
+        self.assertIn("(40 to add)", text)  # the general group's ask entries
+        allow, ask = v1["plugin"] + v1["general"], []
+        for group in allowrules.GROUPS:  # what a yes to each group writes
+            allow = allowrules.merge(allow, group)[0]
+            ask = allowrules.merge(ask, group, key="ask")[0]
+        self.assertEqual(self.run_hook(allow, ask), "")
+
+    def test_a_current_acceptor_is_quiet(self):
+        from orchlib import allowrules
+        self.assertEqual(self.run_hook(allowrules.rules("plugin") + allowrules.rules("general"),
+                                       allowrules.rules("general", key="ask")), "")
+
+    def test_a_missing_ask_entry_alone_is_told_and_counts_as_to_add(self):
+        from orchlib import allowrules
+        ask = allowrules.rules("general", key="ask")
+        text = self.run_hook(allowrules.rules("plugin") + allowrules.rules("general"), ask[1:])
+        self.assertIn("(1 to add)", text)
 
 
 class RearmTests(DispatcherCase):
@@ -728,7 +1051,8 @@ class SubprocessTests(DispatcherCase):
         sys.path.insert(0, HERE)
         import test_manifests
         return [(k, h) for k, hooks in test_manifests.EXPECTED_ENTRIES.items() if k[0] == "orchestrator"
-                for h in hooks if h["command"] == "sh" and h["args"][-1] != "block"]  # block runs no script
+                for h in hooks if h["command"] == "sh" and h["args"][-1] != "block"  # block runs no script
+                and h["args"][1] != "banner"]  # banner runs on orch-boot's flag, not the mark (test_hook_gate)
 
     def entry_runs(self, hook, sid, extra_env=None):
         """True when the entry's gate starts python: a planted script stands in for the real one."""

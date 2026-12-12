@@ -1,8 +1,10 @@
 """The footer's view of the open questions. Light on purpose: it runs on every status-line render.
 
 It reads the policy's `records-root` and `ask-mode` (one read), lists each domain's `questions/open/` and reads
-each `ORCHESTRATOR` address file, and it opens no question file and takes no lock. It imports only `calendar`, `json`, `os`, `re`, `stat`, `sys`, `time`
-and `orchlib.config`, so a status line never pays for (or breaks on) the lock, the inbox or the policy writer. Its
+each `ORCHESTRATOR` address file, and in the orchestrator's own pane lists its `waiting/` (the seats waiting on the
+partner); it opens no question file and takes no lock. It imports only `calendar`, `json`, `os`, `re`, `stat`, `sys`,
+`time`, `orchlib.config`, `orchlib.private` and `orchlib.seatwait`, so a status line never pays for (or breaks on) the
+lock, the inbox, the roster or the policy writer. Its
 address reader is its own and small; `tests/test_question_count.py` holds it to `address.parse` on shared fixtures.
 """
 from __future__ import annotations
@@ -15,7 +17,7 @@ import stat
 import sys
 import time
 
-from . import config, private
+from . import config, private, seatwait
 
 ID_RE = re.compile(r"^q-\d{8}T\d{6}\.\d{6}Z-\d+-[0-9a-f]{8}\.json$")
 FOLDERS = ("open", "answered", "acted", "withdrawn")
@@ -195,7 +197,9 @@ def here_records(env, session):
 def hook_sync_main(raw, env):
     """`orch-questions hook-sync` on the hook payload `raw`: `(exit code, stdout, stderr)`. 0 with two lines (the
     records folder, its open count) when the payload's session is here, and a third, the model's line as a JSON
-    string, when the preset asked for it (`ORCH_HOOK_SYNC_CONTEXT`) and this call said it first; 3 and nothing when it is not; 2 for a payload
+    string, when the preset asked for it (`ORCH_HOOK_SYNC_CONTEXT`) and this call said it first, then, when the preset
+    asked for it (`ORCH_HOOK_SYNC_SEATS`), `{workspace id: waiting}` for the roster's seat rows as a JSON object
+    (`seathook.seats_waiting`); 3 and nothing when it is not; 2 for a payload
     that is not a JSON object; 1 and one line for any other failure, so a preset's hook reads a reason, never a
     traceback. The question module loads only once the session is here: this runs at every turn end."""
     try:
@@ -217,6 +221,13 @@ def hook_sync_main(raw, env):
     out = "%s\n%d\n" % synced[:2]
     if synced[2] and env.get("ORCH_HOOK_SYNC_CONTEXT"):  # a third line only for a preset that asks: an older one reads two
         out += json.dumps(synced[2]) + "\n"
+    if env.get("ORCH_HOOK_SYNC_SEATS"):  # a JSON object, told from the model's line (a JSON string) by its type
+        try:
+            from orchlib import seathook
+
+            out += json.dumps(seathook.seats_waiting(synced[0]), sort_keys=True) + "\n"
+        except Exception:  # the seats line is extra: the holder's own count and line stand without it
+            pass
     return 0, out, ""
 
 
@@ -355,7 +366,14 @@ def segment(env, payload, now=None):
         text = "questions: %d across %d" % (total, with_questions)
     if unreadable:
         text = text + SEP + "%d unreadable" % unreadable if text else "questions: %d unreadable" % unreadable
-    row = "ask:%s (/orch-ask)" % ask_mode(env, here.path, policy)[0] if here is not None else "ask:?"
+    if here is not None:
+        try:
+            waiting = seatwait.count_waiting(here.path)
+        except OSError:
+            waiting = "?"
+        if waiting:
+            text = text + SEP + "seats waiting on you: %s" % waiting if text else "seats waiting on you: %s" % waiting
+    row = "ask:%s (/orch-ask-mode)" % ask_mode(env, here.path, policy)[0] if here is not None else "ask:?"
     return row + SEP + text if text else row
 
 

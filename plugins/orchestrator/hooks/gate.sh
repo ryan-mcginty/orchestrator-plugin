@@ -8,10 +8,12 @@
 #           marked and its soft seam notice has fired (<data dir>/seam/<session id>.soft exists), the option
 #           autocompact_hold is not false, and the compaction is not a subagent's (its stdin names a string agent_id).
 #           It never starts python: it runs before every model call once past the compaction threshold.
+#   banner  run when `orch-boot` has armed this session's startup banner (<data dir>/banner/<session id> exists). It
+#           runs after every Bash call, so it never starts python without the flag.
 # The data dir is $CLAUDE_PLUGIN_DATA and the session id $CLAUDE_CODE_SESSION_ID, both in every hook's environment.
 # When either is missing, or the id is not one the markers can name, the script runs: a plain session then gets the
-# behaviour it had before the gate; block never holds on a guess and exits 0. An unknown mode exits 0. `exec` keeps
-# python's parent the Claude process.
+# behaviour it had before the gate; block never holds on a guess and banner has no flag to show, so both exit 0. An
+# unknown mode exits 0. `exec` keeps python's parent the Claude process.
 
 mode=$1
 script=$2
@@ -35,15 +37,25 @@ run() {
     exec python3 "$script"
 }
 
+# named: the data dir and session id are set and the id is one a marker can name.
+named() {
+    [ -n "$d" ] && [ -n "$s" ] || return 1
+    case $s in *[!A-Za-z0-9-]*) return 1 ;; esac
+    [ "${#s}" -le 64 ]
+}
+
 case $mode in
-    marked | seam | state | block) ;;
+    marked | seam | state | block | banner) ;;
     *) exit 0 ;;
 esac
 
+if [ "$mode" = banner ]; then
+    named && [ -e "$d/banner/$s" ] && run
+    exit 0
+fi
+
 if [ "$mode" = block ]; then
-    [ -n "$d" ] && [ -n "$s" ] || exit 0
-    case $s in *[!A-Za-z0-9-]*) exit 0 ;; esac
-    [ "${#s}" -le 64 ] || exit 0
+    named || exit 0
     [ -e "$d/active/$s" ] && [ -e "$d/seam/$s.soft" ] || exit 0
     opt_is "$CLAUDE_PLUGIN_OPTION_AUTOCOMPACT_HOLD" false && exit 0
     # A subagent's compaction carries the parent's session id and a string agent_id; a main session's has no such key.
@@ -53,9 +65,7 @@ if [ "$mode" = block ]; then
     exit 2
 fi
 
-[ -n "$d" ] && [ -n "$s" ] || run
-case $s in *[!A-Za-z0-9-]*) run ;; esac
-[ "${#s}" -le 64 ] || run
+named || run
 
 [ -e "$d/active/$s" ] && run
 case $mode in

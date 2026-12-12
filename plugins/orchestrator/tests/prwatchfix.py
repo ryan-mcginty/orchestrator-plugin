@@ -166,3 +166,74 @@ class Sleeper:
 
     def __call__(self, s):
         self.calls.append(s)
+
+
+# --- the Actions reads the fallback makes when check runs are refused (REST shapes; anonymised, synthetic ids) ---------
+
+ACTIONS_APP_ID = 15368  # `GET apps/github-actions` .id, read live on 2026-12-11 (public data)
+_RUN_IDS = itertools.count(1000)
+
+
+def run_obj(name="CI", event="pull_request", status="completed", conclusion="success", workflow_id=7, run_id=None,
+            suite=None, started="2026-12-01T00:00:00Z", attempt=1, head=HEAD):
+    """One entry of `actions/runs?head_sha=`'s `workflow_runs` (the fields the fallback reads)."""
+    rid = next(_RUN_IDS) if run_id is None else run_id
+    return {"id": rid, "name": name, "event": event, "status": status, "conclusion": conclusion,
+            "workflow_id": workflow_id, "check_suite_id": suite if suite is not None else 50000 + rid,
+            "run_started_at": started, "run_attempt": attempt, "head_sha": head}
+
+
+def job_obj(name="build", status="completed", conclusion="success", started="2026-12-01T00:00:01Z", job_id=None):
+    """One entry of `actions/runs/<id>/jobs?filter=latest`'s `jobs`."""
+    return {"id": next(_RUN_IDS) if job_id is None else job_id, "name": name, "status": status,
+            "conclusion": conclusion, "started_at": started}
+
+
+def runs_pages(*runs):
+    return [{"total_count": len(runs), "workflow_runs": list(runs)}]
+
+
+def jobs_pages(*jobs):
+    return [{"total_count": len(jobs), "jobs": list(jobs)}]
+
+
+def status_body(*statuses):
+    """`commits/<sha>/status`: `state` is "pending" with `total_count` 0 when the commit has no statuses (read live)."""
+    return {"state": "pending" if not statuses else "success", "total_count": len(statuses), "statuses": list(statuses)}
+
+
+def rest_status(context="ci/x", state="success", created="2026-12-01T00:00:00Z"):
+    return {"context": context, "state": state, "created_at": created}
+
+
+def refusal_body(n=2, **kw):
+    """The core query's answer when the token may not read check runs: exit 1, the PR in `data` with its rollup's nodes
+    null, one FORBIDDEN error per context node. Copied from a live fine-grained token read on 2026-12-11, anonymised."""
+    body = core(contexts=[None] * n, **kw)
+    roll = body["data"]["repository"]["pullRequest"]["head"]["nodes"][0]["commit"]["statusCheckRollup"]
+    roll["state"] = "SUCCESS"
+    body["errors"] = [{"type": "FORBIDDEN", "path": ["repository", "pullRequest", "head", "nodes", 0, "commit",
+                                                     "statusCheckRollup", "contexts", "nodes", i],
+                       "extensions": {"saml_failure": False, "ip_allow_list_failure": False},
+                       "locations": [{"line": 1, "column": 481}],
+                       "message": "Resource not accessible by personal access token"} for i in range(n)]
+    return body
+
+
+def refusal(n=2, **kw):
+    """A fakegh `_fail` item for the refused core call (gh prints the first error, then each message, on stderr)."""
+    return {"_fail": {"rc": 1, "stdout": json.dumps(refusal_body(n, **kw)),
+                      "stderr": "gh: Resource not accessible by personal access token\n"
+                                + "Resource not accessible by personal access token\n" * (n - 1)}}
+
+
+def core_lite(count=2, state="SUCCESS", roll=True, bare=False, **kw):
+    """The core query without the rollup's nodes: the rollup's `state` and `contexts.totalCount` only (`roll=False`: a
+    head with no rollup; `bare`: the query that reads the head's oid only)."""
+    body = core(**kw)
+    commit = body["data"]["repository"]["pullRequest"]["head"]["nodes"][0]["commit"]
+    if bare:
+        del commit["statusCheckRollup"]
+    else:
+        commit["statusCheckRollup"] = {"state": state, "contexts": {"totalCount": count}} if roll else None
+    return body

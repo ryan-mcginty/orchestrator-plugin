@@ -953,5 +953,179 @@ class ReleaseNotesCliTests(RunCase):
         self.assertEqual(cli("release-notes", "--root", self.work, "--tag", "v1.0.1", "--out", out).returncode, 1)
 
 
+class StableBranchTests(RunCase):
+    """`run` moves `stable` in the same atomic push as main and the tag; `bump` decides without pushing."""
+
+    def setUp(self):
+        RunCase.setUp(self)
+        self.tag_released("1.0.0")
+
+    def remote_stable(self):
+        out = git(self.remote, "rev-parse", "--verify", "-q", "refs/heads/stable", check=False).stdout.strip()
+        return out or None
+
+    def seed_stable(self, ref="v1.0.0^{commit}"):
+        git(self.work, "push", "-q", "origin", "%s:refs/heads/stable" % ref)
+
+    def bump(self, sha=None, out=None):
+        env = dict(self.env)
+        if out:
+            env["GITHUB_OUTPUT"] = out
+        return cli("bump", "--remote", self.remote, "--sha", sha or self.head(), "--repo-url", URL, cwd=self.work, env=env)
+
+    def test_the_first_release_creates_stable_at_the_release_commit(self):
+        self.commit("fix: repair it")
+        self.assertIsNone(self.remote_stable())
+        self.assertEqual(self.run_release().returncode, 0)
+        self.assertEqual(self.remote_stable(), self.remote_main())
+
+    def test_a_later_release_fast_forwards_stable_with_main_and_the_tag(self):
+        self.seed_stable()
+        old = self.remote_stable()
+        self.commit("feat: add a thing")
+        r = self.run_release()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotEqual(self.remote_stable(), old)
+        self.assertEqual(self.remote_stable(), self.remote_main())
+        self.assertEqual(git(self.remote, "rev-parse", "v1.1.0^{commit}").stdout.strip(), self.remote_main())
+
+    def test_a_no_bump_run_leaves_stable_alone(self):
+        self.seed_stable()
+        old = self.remote_stable()
+        self.commit("docs: words")
+        self.assertEqual(self.run_release().returncode, 0)
+        self.assertEqual(self.remote_stable(), old)
+
+    def test_a_refused_stable_update_takes_nothing_with_it(self):
+        # planted: the remote refuses stable only; the atomic push must leave main and the tag unmoved
+        self.seed_stable()
+        sha = self.commit("fix: repair it")
+        hook = os.path.join(self.remote, "hooks", "update")
+        with open(hook, "w") as fh:
+            fh.write('#!/bin/sh\n[ "$1" = refs/heads/stable ] && { echo rejected by the test hook >&2; exit 1; }\nexit 0\n')
+        os.chmod(hook, 0o755)
+        r = self.run_release()
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.remote_main(), self.remote_tags()), (sha, ["v1.0.0"]))
+        self.assertEqual(self.head(), sha)
+
+    def test_a_diverged_stable_fails_the_push_and_names_stable(self):
+        other = os.path.join(self.tmp, "other")
+        git(self.tmp, "clone", "-q", self.remote, other)
+        self.write(other, "s.txt", "s\n")
+        git(other, "add", "-A")
+        git(other, "commit", "-q", "-m", "chore: off to the side")
+        git(other, "push", "-q", "origin", "HEAD:refs/heads/stable")
+        sha = self.commit("fix: repair it")
+        r = self.run_release()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("stable", r.stderr)
+        self.assertEqual((self.remote_main(), self.remote_tags()), (sha, ["v1.0.0"]))
+
+    def test_a_diverged_stable_is_not_mistaken_for_main_having_moved(self):
+        # planted: main also looks moved when the refused push is examined; the diverged stable is the cause and exits 1
+        other = os.path.join(self.tmp, "other")
+        git(self.tmp, "clone", "-q", self.remote, other)
+        self.write(other, "s.txt", "s\n")
+        git(other, "add", "-A")
+        git(other, "commit", "-q", "-m", "chore: off to the side")
+        git(other, "push", "-q", "origin", "HEAD:refs/heads/stable")
+        sha = self.commit("fix: repair it")
+        calls = []
+
+        def remote_main(remote, root):
+            calls.append(1)
+            return sha if len(calls) == 1 else "9" * 40
+
+        argv = ["run", "--root", self.work, "--remote", self.remote, "--sha", sha, "--date", "2026-01-02",
+                "--repo-url", URL, "--notes-file", os.path.join(self.tmp, "n.md"), "--bot-name", BOT_NAME,
+                "--bot-email", BOT_EMAIL]
+        with mock.patch.object(release, "remote_main", remote_main), mock.patch("sys.stderr", io.StringIO()) as se:
+            code = release.main(argv)
+        self.assertEqual(code, 1)
+        self.assertIn("not an ancestor", se.getvalue())
+
+    def test_bump_prints_each_level(self):
+        for subject, want in (("fix: a", "patch"), ("feat: b", "minor"), ("feat!: c", "major")):
+            self.commit(subject)
+            out = os.path.join(self.tmp, "out-" + want)
+            r = self.bump(out=out)
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, want), r.stderr)
+            self.assertEqual(slurp(out), "bump=%s\n" % want)
+
+    def test_bump_is_empty_for_a_docs_range(self):
+        self.commit("docs: words")
+        out = os.path.join(self.tmp, "out")
+        r = self.bump(out=out)
+        self.assertEqual((r.returncode, r.stdout.strip(), slurp(out)), (0, "", "bump=\n"), r.stderr)
+
+    def test_bump_is_empty_over_the_release_commit_itself(self):
+        self.commit("fix: repair it")
+        self.assertEqual(self.run_release().returncode, 0)
+        git(self.work, "pull", "-q", "origin", "main")
+        out = os.path.join(self.tmp, "out")
+        r = self.bump(out=out)
+        self.assertEqual((r.returncode, slurp(out)), (0, "bump=\n"), r.stdout + r.stderr)
+
+    def test_bump_is_empty_when_main_has_moved(self):
+        stale = self.commit("fix: repair it")
+        self.commit("docs: newer")
+        out = os.path.join(self.tmp, "out")
+        r = self.bump(sha=stale, out=out)
+        self.assertEqual((r.returncode, slurp(out)), (0, "bump=\n"), r.stdout + r.stderr)
+        self.assertIn("nothing to release here", r.stdout)
+
+    def test_bump_is_initial_before_the_first_tag(self):
+        git(self.remote, "tag", "-d", "v1.0.0")
+        r = self.bump()
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "initial"), r.stderr)
+
+    def test_bump_pushes_and_writes_nothing(self):
+        sha = self.commit("fix: repair it")
+        before = (self.remote_main(), self.remote_tags(), git(self.work, "status", "--porcelain").stdout)
+        self.assertEqual(self.bump().returncode, 0)
+        self.assertEqual((self.remote_main(), self.remote_tags(), git(self.work, "status", "--porcelain").stdout), before)
+        self.assertIsNone(self.remote_stable())
+        self.assertEqual(self.head(), sha)
+
+    def test_bump_fails_on_a_rule_failure_so_release_is_skipped(self):
+        self.commit("not a conventional subject")
+        r = self.bump()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_bump_fails_when_stable_is_not_an_ancestor(self):
+        other = os.path.join(self.tmp, "other")
+        git(self.tmp, "clone", "-q", self.remote, other)
+        self.write(other, "s.txt", "s\n")
+        git(other, "add", "-A")
+        git(other, "commit", "-q", "-m", "chore: off to the side")
+        git(other, "push", "-q", "origin", "HEAD:refs/heads/stable")
+        self.commit("fix: repair it")
+        r = self.bump()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("not an ancestor", r.stderr)
+        # control: with stable back on the tag's commit the same range plans a patch
+        git(self.work, "push", "-q", "-f", "origin", "v1.0.0^{commit}:refs/heads/stable")
+        r = self.bump()
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "patch"), r.stderr)
+
+
+class ReleaseNotesFromTagTests(RunCase):
+    def test_notes_come_from_the_tag_when_the_tree_is_older(self):
+        self.tag_released("1.0.0")
+        old = self.commit("chore: before the release")
+        self.commit("fix: repair it")
+        self.assertEqual(self.run_release().returncode, 0)
+        git(self.work, "fetch", "-q", "origin", "--tags")
+        git(self.work, "checkout", "-q", old)
+        out = os.path.join(self.tmp, "n.md")
+        r = cli("release-notes", "--root", self.work, "--tag", "v1.0.1", "--out", out)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("- repair it", slurp(out))
+        # control: without the tag in the clone, an older tree has no section
+        git(self.work, "tag", "-d", "v1.0.1")
+        self.assertEqual(cli("release-notes", "--root", self.work, "--tag", "v1.0.1", "--out", out).returncode, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

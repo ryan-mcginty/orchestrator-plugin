@@ -139,6 +139,47 @@ class AddTests(QuestionsCase):
         self.add_q(dict(good, options=[{"label": "Null check, line 40", "description": "d"},
                                        {"label": "B", "description": "d"}]), "tok", 0)  # a comma is fine single-select
 
+    def test_add_checks_paths_named_in_the_question(self):
+        real = os.path.join(self.tmp, "plan.md")
+        spaced = os.path.join(self.tmp, "My Docs", "a.md")
+        os.makedirs(os.path.dirname(spaced))
+        for f in (real, spaced):
+            open(f, "w").close()
+        missing = os.path.join(self.tmp, "gone.md")
+        bad = {
+            "path runs into the closing ?": ("Is the sheet %s?" % real, "runs into a question mark"),
+            "path runs into an interior ?": ("Approve %s? It replaces the old one, right?" % real,
+                                             "runs into a question mark"),
+            "path that does not exist": ("Does %s hold the answer here?" % missing, "was not found"),
+            "nonexistent path in backticks": ("Does `%s` hold the answer here?" % missing, "was not found"),
+            "good path then a missing one": ("Does %s or %s hold it?" % (real, missing), "was not found"),
+            "a line suffix on a missing file": ("Is %s:12 the line to fix?" % missing, "was not found"),
+            "a route is refused too": ("Serve /api/v1/users from cache?", "was not found"),
+            "tilde path": ("Is ~/notes/plan.md the sheet to run?", "does not resolve"),
+            "variable path": ("Is $PRIVATE/plan.md the sheet to run?", "does not resolve"),
+            "braced variable path": ("Is ${PRIVATE}/plan.md the sheet to run?", "does not resolve"),
+            "variable path in curly quotes": ("Is \u201c$PRIVATE/plan.md\u201d the sheet?", "does not resolve"),
+        }
+        for label, (text, reason) in bad.items():
+            with self.subTest(label):
+                proc = self.cli("add", "--token", "tok", "--file", "-", input=json.dumps(question(text=text)), expect=EXIT_BAD)
+                self.assertEqual(self.names("open"), [])
+                self.assertIn(reason, proc.stderr)
+        good = {
+            "existing path mid-sentence": "Does %s hold the answer, or is it stale?" % real,
+            "existing path then a comma": "Is %s, the draft, ready?" % real,
+            "existing path with a line suffix": "Is %s:12 the line to fix?" % real,
+            "path in parentheses before the ?": "Is the sheet (%s)?" % real,
+            "path with a space in backticks": "Is `%s` the sheet to run?" % spaced,
+            "path in backticks before the ?": "Is the sheet `%s`?" % real,
+            "slash command": "Run /clear before the next stretch?",
+            "and/or": "Merge and/or hold this?",
+            "a URL": "Is https://example.com/a/b the right link to use?",
+        }
+        for label, text in good.items():
+            with self.subTest(label):
+                self.add_q(question(text=text), "tok", 0)
+
     def test_add_wrong_token_refused(self):
         self.add_q(question(), "not-the-holder", EXIT_REFUSED)
         self.assertEqual(self.names("open"), [])
@@ -914,11 +955,11 @@ class HowModeTests(QuestionsCase):
         real_count = subprocess.run([sys.executable, CLI, "count"], capture_output=True, text=True, env=self.env,
                                     input=payload, timeout=60).stdout
         self.assertEqual(real_how[2], "mode: footer (file)")
-        self.assertIn("ask:footer (/orch-ask)", real_count)  # control: unpatched, the file's value shows
+        self.assertIn("ask:footer (/orch-ask-mode)", real_count)  # control: unpatched, the file's value shows
         fake_how = self.patched(["how", "--dir", self.records, "--live-seats", "1"]).stdout.splitlines()
         fake_count = self.patched(["count"], stdin=payload).stdout
         self.assertEqual(fake_how[2], "mode: form (file) (watch gap: seats are running)")
-        self.assertIn("ask:form (/orch-ask)", fake_count)
+        self.assertIn("ask:form (/orch-ask-mode)", fake_count)
 
     def test_how_and_footer_agree(self):
         from orchlib import questioncount
@@ -938,7 +979,7 @@ class HowModeTests(QuestionsCase):
                 with open(os.path.join(self.env["CLAUDE_CONFIG_DIR"], "orchestrator-policy.md"), "w") as fh:
                     fh.write(base + (policy or ""))
                 row = questioncount.segment(self.env, {"session_id": "s1"})
-                self.assertIn("ask:%s (/orch-ask)" % want, row)
+                self.assertIn("ask:%s (/orch-ask-mode)" % want, row)
                 line3 = self.how(1)[2]
                 self.assertTrue(line3.startswith("mode: %s (" % want), line3)
 
@@ -953,7 +994,7 @@ class HowModeTests(QuestionsCase):
         with open(os.path.join(other, "ask-mode"), "w") as fh:
             fh.write("footer\n")
         row = questioncount.segment(self.env, {"session_id": "s1"})
-        self.assertIn("ask:form (/orch-ask)", row)  # the newest `since` is here: self.records
+        self.assertIn("ask:form (/orch-ask-mode)", row)  # the newest `since` is here: self.records
         self.assertTrue(self.how(1)[2].startswith("mode: form ("))
 
 
@@ -1163,7 +1204,7 @@ class HowNextStepTests(NextStepCase):
         hit = [s for s in steps if "unreadable" in s]
         self.assertEqual(len(hit), 1, steps)
         self.assertIn("behaves as `auto`", hit[0])
-        self.assertIn("/orch-ask auto", hit[0])
+        self.assertIn("/orch-ask-mode auto", hit[0])
 
 
 class OutsideRootTests(NextStepCase):

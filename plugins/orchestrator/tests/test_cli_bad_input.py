@@ -43,7 +43,8 @@ NO_ARGS_IS_A_RUN = {
 }
 # An error a subcommand's own parser raises, one row per bin with subcommands.
 SUBCOMMAND_ROWS = {
-    "orch-inbox": (["address", "set"], ["address", "wait-online", "--interval", "x"], ["address"]),
+    "orch-inbox": (["address", "set"], ["address", "wait-online", "--interval", "x"], ["address"],
+                   ["waiting", "on"]),
     "orch-notify": (["send"],),
     "orch-questions": (["mode"],),
     "orch-resume-pointer": (["set"],),

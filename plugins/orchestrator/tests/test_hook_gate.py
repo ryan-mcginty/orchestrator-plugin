@@ -170,6 +170,50 @@ class CoreGateTests(GateCase):
                 self.assertEqual(self.ran(), want, "%r under %s" % (value, shell))
 
 
+class BannerModeTests(GateCase):
+    """`banner` starts its script only while `orch-boot` has armed this session's flag: it runs after every Bash call
+    of every session, so a marked session without the flag must not start python either."""
+
+    def arm(self, sid=SID):
+        os.makedirs(os.path.join(self.data, "banner"), exist_ok=True)
+        open(os.path.join(self.data, "banner", sid), "w").close()
+
+    def test_runs_with_the_flag_and_not_without(self):
+        self.mark()
+
+        def go(shell):
+            proc = self.run_gate(shell, CORE_GATE, "banner", self.script, env=self.env())
+            self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+            self.assertFalse(self.ran())  # marked, no flag
+            self.arm()
+            proc = self.run_gate(shell, CORE_GATE, "banner", self.script, env=self.env())
+            self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "ran"))
+            self.assertTrue(self.ran())
+            os.remove(os.path.join(self.data, "banner", SID))
+        self.each(go)
+
+    def test_another_sessions_flag_does_not_run(self):
+        self.arm("aaaaaaaa-2222-3333-4444-555555555555")
+
+        def go(shell):
+            self.run_gate(shell, CORE_GATE, "banner", self.script, env=self.env())
+            self.assertFalse(self.ran())
+        self.each(go)
+
+    def test_without_ids_it_exits_0_without_python(self):
+        # Unlike marked/seam/state, banner does not fail open: with no data dir or a bad id no flag can exist.
+        self.arm()
+        cases = [{"CLAUDE_CODE_SESSION_ID": SID}, {"CLAUDE_PLUGIN_DATA": self.data},
+                 self.env(CLAUDE_CODE_SESSION_ID="../" + SID), self.env(CLAUDE_CODE_SESSION_ID="a" * 65)]
+
+        def go(shell):
+            for env in cases:
+                proc = self.run_gate(shell, CORE_GATE, "banner", self.script, env=env)
+                self.assertEqual((proc.returncode, proc.stdout), (0, ""), env)
+                self.assertFalse(self.ran(), env)
+        self.each(go)
+
+
 class BlockModeTests(GateCase):
     """`gate.sh block`: the PreCompact hold. Exit 2 with one stderr line only in a marked session whose soft seam
     notice has fired, with the option not false, and not for a subagent's compaction."""

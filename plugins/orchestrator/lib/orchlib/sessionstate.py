@@ -14,7 +14,7 @@ import re
 import subprocess
 import time
 
-from . import config, private
+from . import config, private, seatwait
 
 VERSION = 1
 SESSION_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
@@ -26,6 +26,10 @@ LOCK_TRIES = 200
 LOCK_WAIT = 0.01  # about 2 s in all: a dropped stop or prompt leaves the turn wrong until the next event
 MAX_COUNT = 10 ** 6
 NOFOLLOW = private.NOFOLLOW
+# The latest Stop's pending cron prompts, kept as digests: a later prompt equal to one is a timer fire, not the partner
+# (docs/platform-notes.md, "Turn starts"). Capped so a session with many crons keeps a small file.
+CRON_PROMPTS_KEPT = 20
+_DIGEST = re.compile(r"[0-9a-f]{40}")
 
 START_EVENTS = {"startup": "start", "resume": "resume", "clear": "clear", "compact": "compact", "fork": "fork"}
 HOOK_EVENTS = {
@@ -38,6 +42,12 @@ _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|
 # C0 and C1 controls, bidi overrides and isolates, line and paragraph separators, zero-width and BOM characters
 _CONTROL = re.compile("[\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\ufeff]")
 _PS_ROW = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\w{3} \w{3} +\d{1,2} \d\d:\d\d:\d\d \d{4})\s+(.*)$")
+
+
+def is_session_id(value):
+    """Whether `value` is a session id the plugin's files may be named by: 1-64 letters, digits and hyphens, so it is
+    never a path. `gate.sh` (`named`) holds the same rule in shell."""
+    return isinstance(value, str) and SESSION_ID.fullmatch(value) is not None
 
 
 def is_headless_entrypoint(entry):
@@ -152,6 +162,11 @@ def _normalise(prior):
         value = prior.get(key)
         if isinstance(value, int) and not isinstance(value, bool):
             out[key] = value
+    crons = prior.get("cron_prompts")
+    if isinstance(crons, list):
+        kept = [h for h in crons if isinstance(h, str) and _DIGEST.fullmatch(h)][:CRON_PROMPTS_KEPT]
+        if kept:
+            out["cron_prompts"] = kept
     before = prior.get("terminals_before")
     if isinstance(before, list):
         kept = [{"id": sanitise(t["id"], 128), "until": t["until"]} for t in before
@@ -215,6 +230,13 @@ def _build(prior, payload, env, at, event, found):
                 state.pop(key, None)
             else:
                 state[key] = count
+        crons = payload.get("session_crons")
+        digests = [seatwait.prompt_hash(c["prompt"]) for c in crons if isinstance(c, dict)
+                   and isinstance(c.get("prompt"), str)] if isinstance(crons, list) else []
+        if digests:
+            state["cron_prompts"] = digests[:CRON_PROMPTS_KEPT]
+        else:
+            state.pop("cron_prompts", None)
 
     if isinstance(payload.get("transcript_path"), str):
         # kept as given (a path is compared and opened later), length-capped; the check-in sanitises it on print
@@ -264,7 +286,7 @@ def record(data_dir, payload, env, now, ps=default_ps, ppid=None):
     if not isinstance(payload, dict):
         return
     sid = payload.get("session_id")
-    if not isinstance(sid, str) or not SESSION_ID.fullmatch(sid):
+    if not is_session_id(sid):
         return
     name = payload.get("hook_event_name")
     if name == "SessionStart":
@@ -332,7 +354,7 @@ safe_dir = private.safe_dir  # one home and one semantic: a symlink or another u
 
 def load(data_dir, session):
     """The session's state file as a dict, or None: no file, an unsafe session id, or a file that does not parse."""
-    if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
+    if not is_session_id(session):
         return None
     return config.load_json_object(os.path.join(sessions_dir(data_dir), session + ".json"))
 
@@ -361,7 +383,7 @@ def drop_process(data_dir, session, tries=20):
 def prompt_at(data_dir, session):
     """When the session's current turn began (the state file's `prompt_at`, `YYYY-MM-DDTHH:MM:SSZ`), or None: no
     file, an unsafe session id, or a value that is not text."""
-    if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
+    if not is_session_id(session):
         return None
     state = config.load_json_object(os.path.join(sessions_dir(data_dir), session + ".json"))
     value = state.get("prompt_at") if state else None

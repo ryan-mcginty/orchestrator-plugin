@@ -45,8 +45,9 @@ needs a plugin path writes `${CLAUDE_PLUGIN_ROOT}` in its Markdown body, which C
 ## Version
 
 The four plugins carry one shared `version` in each `plugin.json` (the marketplace entries carry none), and
-`.github/workflows/ci.yml` moves it: a merged `fix`, `feat`, `revert` or breaking change releases a new version
-(CONTRIBUTING.md, Releases). **An update reaches users only when the version moves.** Probed 2026-12-03 against a
+`.github/workflows/ci.yml` moves it: a merged `fix`, `feat`, `revert` or breaking change releases a new version once
+the repository owner approves it, and the release also moves the `stable` branch that installs follow
+(CONTRIBUTING.md, Releases; README, The `stable` branch). **An update reaches users only when the version moves.** Probed 2026-12-03 against a
 marketplace served over smart HTTP, in a throwaway config dir: with the manifests at `1.0.0`, a docs-only commit leaves
 `claude plugin update` at "already at the latest version"; bumping to `1.0.1` updates; the same plugin with no
 `version` updates on every commit, because its version is then the source commit SHA shortened to 12 characters; an
@@ -69,6 +70,14 @@ example Claude Code itself refusing) still fails, with planted controls for each
 
 2026-12-04: CI pins 2.1.337 from today. Its strict validate run exits 1 on the three plugins with `bin/` and passes
 only through `tools/strict-filter.sh`.
+
+2026-12-11: the auto-compact hint's screen layout, replayed from raw logs of a probe run of Claude Code 2.1.340 (80 columns; the logs are kept outside the repo). It is one row
+directly above the input box's top rule, right-aligned to end two columns from the edge: `auto-compact next` after 61
+spaces on an idle screen, `<N>% until auto-compact` after 55 spaces on a busy one (under the spinner row, with `esc to
+interrupt` in the footer), so the hint alone never says idle. The row is shared: a weekly-limit line and an effort line
+were seen in the same place and are not accepted by the re-seat gate. `orch-seat-reseat` skips the hint in the notice slot
+after the done line (`screens.AUTO_COMPACT_HINT`). The wrapped idle-subscription notice (first line ending ` —`, then
+`it will get one automated status notice; ...`) is a peer's report (2.1.346), not a capture.
 
 ## userConfig delivery
 
@@ -108,7 +117,7 @@ config, haiku via `--model`. The raw lines are in `plugins/orchestrator/tests/fi
 | Interactive, typed turn | `SessionStart`, `UserPromptSubmit`, `Stop` fire. `scratchpad_dir` is in stdin of every interactive event; `CLAUDE_CODE_ENTRYPOINT` is `cli`. `model` is on the interactive `SessionStart` only |
 | Headless (`claude -p`, `--resume`, `stream-json`, and one started from an interactive session's own Bash tool) | `scratchpad_dir` absent from every event; `CLAUDE_CODE_ENTRYPOINT` is `sdk-cli`; `SessionEnd` `reason` is `other`. The hook inherits the parent environment, so the launching terminal's backend terminal id is in a headless child's hook |
 | Marker | `scratchpad_dir` separates every interactive event from every headless one on this version, so the hook uses it. The entrypoint also separates them here, but an IDE or desktop entrypoint was not probed |
-| Turn starts | `UserPromptSubmit` fires for a launch-time positional prompt, a peer message (`<cross-session-message ...>`), a session timer fire and a background task's exit (`<task-notification>`) |
+| Turn starts | `UserPromptSubmit` fires for a launch-time positional prompt, a peer message (`<cross-session-message ...>`), a session timer fire and a background task's exit (`<task-notification>`). On 2.1.345 a `CronCreate` one-shot's fire carries the cron's own prompt verbatim, with the same payload keys as a typed prompt, and the transcript entry that labels it scheduled is written after the hook; the `Stop` before the fire lists it in `session_crons` (with its `prompt`), the one after does not. So a seat's waiting entry is not cleared by a prompt equal to one the previous `Stop` listed. Not covered: a `ScheduleWakeup` (`/loop`) fire and a recurring cron (unprobed), and a partner who types a pending cron's exact text (not cleared); an `--every-turn` seat waits again at that turn's `Stop` anyway |
 | `--resume <id>` | `SessionStart` `source: resume`, the same session id, a NEW backend terminal id, and a transcript touch at `SessionStart`; extra stdin keys `seconds_since_last_response`, `context_tokens`, `prompt_cache_likely_expired`, `estimated_cache_write_usd` |
 | `/clear` | `SessionEnd` (`reason: clear`) fires for the OLD session id, then `SessionStart` `source: clear` with a new session id; same process and terminal |
 | `Stop` stdin | includes `background_tasks` (a list of `{id, type, status, description, command}`; empty when none), `session_crons`, `stop_hook_active`, `last_assistant_message` |
@@ -225,6 +234,33 @@ What the gate relies on, each probed on Claude Code 2.1.340 (macOS) in child ses
 
 Recipe: run a throwaway copy of the plugin with `--plugin-dir`, log each python start from a `sitecustomize.py` on
 `PYTHONPATH`, and compare a plain session with the same session marked.
+
+## Hook messages on screen (probed on 2.1.346)
+
+What the startup banner rests on. Probed on Claude Code 2.1.346 (macOS), interactive, in a Paradev terminal of 120
+columns, with a throwaway plugin loaded with `--plugin-dir` in an isolated config dir; each message carried its own
+nonce, and the model was then asked to list every nonce it could see. The raw captures are not kept in this repo.
+
+- **A `systemMessage` is drawn for the partner as `⎿  <event>:<matcher> says: <first line>`** (`SessionStart:startup`,
+  `PostToolUse:Bash`, `PostToolUseFailure:Bash`), under the tool call's collapsed `Ran N shell commands` row. Every
+  later line is drawn indented by 5 columns with its own spacing kept, backslashes included. The first line follows
+  the label, so a picture whose first row is on that line is skewed against the rest; a message that starts with a
+  newline leaves the label alone on its line and every row aligned.
+- **It is not sent to the model.** Asked to list the nonces in its context, the model named only the one sent as
+  `PostToolUse` `additionalContext` (the positive control), none of the four sent as `systemMessage` (one-line and
+  multi-line, `SessionStart` and `PostToolUse`). The transcript agrees: its `api-request-blob` records carry the
+  `additionalContext` nonce and none of the `systemMessage` ones, which are recorded only as `hook_system_message`
+  attachments. The hooks reference says the same ("Warning message shown to the user") and caps the string at 10,000
+  characters.
+- **A Bash call that exits non-zero fires `PostToolUseFailure`, not `PostToolUse`.** Its `systemMessage` is drawn the
+  same way. A background Bash call (`run_in_background`) fires `PostToolUse` when it is launched, before the command
+  has run.
+- **A subagent's Bash call** carries a string `agent_id` in its `PostToolUse` payload, and its `systemMessage` is not
+  drawn in the main view (it is recorded in the subagent's own transcript).
+- **Width:** a terminal narrower than a line plus its 5-column indent wraps that line onto the next row (at 38 columns
+  the three 35-column rows of the banner wrapped). The banner is 35 columns wide, so 40 columns on screen.
+- Not probed: a desktop or IDE client; `source=clear` for a `PostToolUse` message (the banner does not use
+  `SessionStart`); two plugins' `systemMessage`s on one call.
 
 ## Resume pointer and the data dir
 
@@ -411,13 +447,34 @@ throwaway PR for the mergeability sequence; the raw runs are not kept in this re
   for 600 s ends NO-CHECKS. The `gh` retry wait is capped at 300 s, so at the default interval a watcher survives about
   43 minutes of outage; past the deadline a retrying watcher ends TIMEOUT, while a permanent failure or the
   allowed number of failures still ends GH-FAIL.
+- **Checks refused to a token** (probed 2026-12-10 and 2026-12-11 UTC, read-only: a fine-grained token on a private
+  repository, the owner's login on this repository as control). The token is refused the rollup's contexts: the core
+  query exits 1 with the PR in `data`, the context nodes null and one error per node, each `FORBIDDEN` with the message
+  `Resource not accessible by personal access token` and a path under `statusCheckRollup.contexts.nodes`; REST check
+  runs and annotations answer 403. The rollup's own `state` and `contexts.totalCount`, the PR's merge facts,
+  `actions/runs?head_sha=`, `runs/<id>/jobs?filter=latest`, `commits/<sha>/status`, `rules/branches/<b>`,
+  `branches/<b>`, `apps/github-actions` and the activity and reviews reads all answer. `mergeStateStatus` read the same
+  with the token as with the owner's login on five PRs (none UNSTABLE). A job's id, name and check suite are its check
+  run's, and `jobs?filter=latest` over every run of a head plus its statuses count what the rollup lists, on 12 of 13
+  heads of this repository with superseded runs and re-run attempts; the 13th held a check from another app. Runs
+  whose `event` is `dynamic` (a review bot, dependency updates, the dependency graph) were in no rollup (9 runs on 8
+  heads), so they are not read (`runsread.is_read`). `orch-pr-watch` detects the refusal structurally
+  (`prwatch.checks_refused`), confirms it once, and reads Actions (`src=runs`, `runsread`), with required checks from
+  the base branch's rules (`branchrules.required_checks`). The rollup's `state` read `FAILURE` on a green head beside a
+  superseded cancelled run, so a FAILURE never ends the wait CHECK. **Not probed:** a head with a commit status (the
+  status leg rests on the schema), a check from another app on the private repository, reusable-workflow job names,
+  what the jobs read lists in a re-run's first seconds. Residual: when only `mergeStateStatus` can vouch, whether CLEAN
+  excludes a pending non-required check is GitHub's documented wording, not probed.
 - **A review's `commit_id` is not always the commit it was given on** (probed 2026-12-08, read-only REST and GraphQL).
   In this repo, 35 of 35 `COMMENTED` reviews followed by a force-push kept the pre-push commit. On public repositories,
   11 of 13 approvals followed by a force-push kept theirs, and 2 named a commit first pushed after the approval was
   submitted (one approval named a commit created 8 minutes after it). What moves an approval is not characterised; it is
   not limited to rebase-only pushes. So a review is of the head only when its commit is the head AND its `submitted_at`
   is after the head arrived, as `orch-pr-watch` checks (`prwatch.review_is_of_head`); the commit alone never shows it
-  (`carrying-a-pr` § GitHub commands).
+  (`carrying-a-pr` § GitHub commands). `orch-pr-watch --until review --since <time>` adds one bound: strictly after `<time>`,
+  for a reviewer re-run by a PR comment, which (not probed: taken from the issue's timeline, not from a recorded run) adds
+  no `ReviewRequestedEvent`. A reviewer that edits its earlier review in place instead of submitting a new one never
+  ends such a wait.
 - **A squash merge given no message takes the repository's setting** (`squash_merge_commit_title`,
   `squash_merge_commit_message`). `COMMIT_MESSAGES` lists the branch's commit messages, trailers included; observed on
   two public repositories (2026-12-07): squash commits on the default branch carried 13 and 46 `Co-authored-by:` lines
@@ -452,6 +509,92 @@ Probed in the isolated config, Claude Code 2.1.328, with a throwaway plugin hook
 variable in `settings.json`'s `env` block is seen by a Bash tool call and by a plugin PreToolUse hook (`CLAUDE_CONFIG_DIR`
 was the control, present in both). That is how `ORCH_NX_LANE_SLOTS` reaches `orch-nx-lane` from a Bash call and from the
 wait hook. An installed (not in-place) hook was not probed separately.
+
+## Additional directories (probed on 2.1.345)
+
+Isolated config, `claude -p --permission-mode default`, cwd a scratch directory, target file in a sibling directory
+outside it (`settings.json` restored and diffed after).
+
+| Case | Result |
+| --- | --- |
+| Read outside the cwd, no setting | denied (the control) |
+| Same Read, that directory in `permissions.additionalDirectories` | succeeds, no permission denial |
+| Write there with the setting | denied, as is a Write inside the cwd: a headless run has no one to answer the edit prompt, so this shows nothing about the key. The key widens the working scope; it does not turn off the edit prompt |
+
+`orch-settings-merge add-directory` writes this key; `orc-settings` offers it for the records root (setup step 4b runs that skill).
+
+## Bash allow rules (probed on 2.1.346)
+
+Isolated config, `claude -p --permission-mode default`, the rules passed with `--settings`, a throwaway `orch-probe` bin
+that logs its own arguments, so "ran" is what the program did. A headless run denies a command that would prompt.
+
+| Case | Result |
+| --- | --- |
+| `Bash(orch-probe *)`: the command with extra flags, and the bare command | allowed; `Bash(orch-probe:*)` behaves the same |
+| `Bash(orch-probe plan *)`: `orch-probe apply`, `orch-probe planx` | ask; only the listed subcommand is covered |
+| Another command chained after an allowed one (`&&`, `;`, `\|`, `\|\|`, a subshell, `$(...)`, backticks, `<(...)`) | asks; nothing ran. Two allowed commands chained run |
+| `bash -c '<allowed command>'`, an env prefix (`FOO=1 cmd`), an absolute path to the command | ask |
+| A rule on `orch-x` against the `orc-x` symlink, and the reverse | neither covers the other: both names need a rule |
+| An argument holding a quoted `"${VAR}"`; output redirected to a file (`> gate.log 2>&1`, in the working folder too) | ask under the rule. An unquoted `$HOME` and a pipe to a read-only command (`\| tail`) run |
+| `Bash(git diff *)` against `git diff --output=<path outside the working folders>` | ran, and wrote the file. With no rule the built-in read-only check refused that flag and still ran plain `git log` |
+| `Bash(gh pr view *)`, `Bash(superset workspaces list *)` | allowed |
+
+A prefix rule therefore allows every flag of its command. `orc-settings` lists no git rule, and splits a plugin command
+by subcommand where a flag or subcommand runs a program or acts on another session (`lane run`, `notify send`). The
+rules were probed on a headless run; an interactive prompt was not.
+
+## gh reads and other hosts (probed on gh 2.106.1 and Claude Code 2.1.346)
+
+What the `general` group's ask entries rest on. gh was run with `GH_DEBUG=api` behind a proxy on a closed local port, an
+empty `GH_CONFIG_DIR` and a dummy token, against `.invalid` hosts only, so no request left the machine; the debug
+line names the host gh aimed at.
+
+| Argument form | Host gh aimed at |
+| --- | --- |
+| `-R h/o/r`, `--repo=h/o/r`, `-Rh/o/r`, `-cR h/o/r` (a shorthand cluster), `-R https://h/o/r`, `-R ssh://git@h/o/r`, `-R git@h:o/r`, on every listed read | `h` |
+| A PR or issue URL to `pr view`, `pr checks`, `pr diff`, `issue view`; `repo view h/o/r`, `repo view git@h:o/r`, `repo view https://h/o/r` | `h` |
+| `-R o/r`, `-R h/o`, `-R h:o/r`, `-R foo@h:o/r`, `repo view git@h:o` | api.github.com |
+| `-R https:h/o/r`, `-R ssh:h/o`, `-R git+ssh:h:o/r`, a run URL to `run view`, `h/o/r/pull/<n>` as a PR | none (an error) |
+
+Every form that reached `h` has two or more `/`, or an `@`, then a `:`, then a `/` (the scp form), so the ask entries
+match the argument's shape, not the flag: a flag-shaped rule (`gh * -R *`) misses `-cR` and `repo view h/o/r`. The scp
+shape is matched by characters, not by the word `git@`: quoting can split that word in the text (`gi""t@h:o/r`) while
+the shell still hands gh `git@h:o/r`. gh also takes the host from the git remote of the folder it runs in, which no rule
+on the command text sees.
+
+Claude Code's permissions page says a `*` "matches any text, including spaces" and that ask is checked before allow.
+Slashes, `$` and quoting are not stated, so they were probed: isolated config, `claude -p --permission-mode default`,
+`gh` a stub first on `PATH` that logs its arguments, each call's result read from the stream-json output (not from the
+model's own account).
+
+- First probe, the ask entries passed with `--settings` on `pr view` and `repo view`: these asked and did not run:
+  `-R h/o/r`, `-cR h/o/r`, a PR URL, `-R git@h:o/r`, `repo view h/o/r`, `-R $V`, `-R ${V}`, `-R "h/o/r"`,
+  `--repo=h/o/r` and `-R h\/o\/r`. These ran: `pr view 1 -R o/r`, `repo view o/r`, `pr list --author @me`, and
+  `pr list -R h/o/r`, the same shape on a command with no ask entry (the positive control).
+- The shipped `general` lists written to the user `settings.json`: these asked as well: `` -R `cat f` ``, `-R $(cat f)`,
+  a value split by a backslash-newline, a newline before the value, `gh  pr` (two spaces), a `GH_REPO=` prefix,
+  `export GH_HOST=... && gh ...`, and a jq filter holding `//`. Brace expansion was refused outright.
+- An ask entry ending in `:*` is read as the legacy prefix form: with `*@*:*`, the quoted forms `gi""t@h:o/r`,
+  `git\@h:o/r`, `'git'@h:o/r` and `g'i't@h:o/r` ran. With the shipped `*@*:*/*`, those four, `-R git@h:o/r`,
+  `repo view git@h:o/r` and `"git"@h:"o/r"` asked. These ran: `--repo o/r`, `--repo o/r 2>/dev/null`,
+  `pr list --search "review-requested:@me"`, `pr list --author @me --repo o/r`, the jq form
+  `([.name, .context] | map(values) | .[0])`, and `label list -R git@h:o/r` (no ask entry: the positive control).
+- An env prefix alone, the shipped lists in the user `settings.json`: `GH_HOST=h gh pr view 1`, `GH_HOST=h gh pr list`
+  and `FOO=1 gh pr view 1 --repo o/r` asked, as did `GH_REPO=h/o/r gh pr view 1`. A redirect inside quotes is not
+  stripped: `gh pr view 1 -R "h/o/r 2>/dev/null"` asked, while `--repo o/r 2>/dev/null` ran. `GH_HOST=h gh label list`
+  under its own exact allow rule ran (the positive control: the prefix asks for want of a rule, not because it cannot
+  run).
+
+## MCP list (probed on 2.1.346)
+
+`orch-prereqs --profile` runs `claude mcp list` to see which MCP servers are configured. Isolated config, a scratch
+project whose `.mcp.json` names a stdio server that appends to a marker file: in an untrusted folder, and in a trusted
+folder with the server not approved, the list showed it as pending approval and the marker stayed absent; once the
+project approved it, in `.claude.json` or in the project's committed `.claude/settings.json` (`enabledMcpjsonServers`),
+the list started it (marker written). A folder below that trusted project, holding its own `.mcp.json` and its own
+`.claude/settings.json` approving that server, run from there: both servers showed pending approval and neither
+started. The command's own help says the same, and it takes no `--strict-mcp-config`. So the list starts only servers
+already approved for that folder, which a session started there starts too.
 
 ## Auto-compact setting location (read from the bundle, not observed)
 
@@ -672,6 +815,11 @@ Superset.app 2.0.14, CLI 2.0.14, Claude Code 2.1.337. Read in the app's bundled 
   a scratch workspace that was then archived: `superset workspaces update <id> --local --name '[orc] probe' --json` echoed
   `[orc] probe`, `workspaces list --local --json` returned it, and the same for `? [orc] probe` and back). How the label
   looks in a narrow sidebar panel, and where it sorts inside the tag folder, is unverified: the owner's look.
+- **The seat mark `💬 ` (U+1F4AC and a space) round-trips byte for byte** (probed on Paradev CLI 2.0.16, 2026-12-11, on
+  a scratch workspace that was then archived; the names built and passed by `python3` + `subprocess`, never typed in
+  a shell): `workspaces update <id> --local --name <name> --json` echoed, and `workspaces list --local --json`
+  returned, the exact UTF-8 bytes sent for `💬 probe`, `💬 ? probe`, `? 💬 probe`, and `probe` after the strip. How
+  the glyph renders in the sidebar is unverified: the owner's look.
 - The question tool fires `PermissionRequest` (probed, § The question tool's hooks), so the host's mapping sees it
   while a form is up; the dot itself was not watched. A session that ends its turn after recording a question on disk
   shows ready-for-review, then idle, never "Needs input", and no CLI command sets the dot. The plugin relies on the

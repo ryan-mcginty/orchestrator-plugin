@@ -8,7 +8,8 @@ description: Use when setting up the orchestrator plugin on a machine, when aske
 ## Overview
 
 Setup has two entries. The machine steps (1-6) write the choices that belong to one person into a policy file, and
-they can retire an older hand-installed seam hook so two warnings never fire. The repo profile entry (§ The repo
+they can retire an older hand-installed seam hook so two warnings never fire; step 4b hands the permission rules to the
+`orc-settings` skill. The repo profile entry (§ The repo
 profile) is per repo: it drafts the repo's shared `orchestrator-profile` skill and the person's own per-repo file from
 what the repo already states. Both edit only through `orch-settings-merge`, and both change nothing without a yes: a
 config file edited without consent is one the person can no longer trust, and a second run must leave every file as the
@@ -85,7 +86,7 @@ still works. Every other session keeps Claude Code's auto-compact. State this to
 on a 200k window with the default tiers the notice never fires, so the hold never engages there (lower `seam_soft` and
 `seam_hard` in `/plugin configure` to use it).
 
-Then run `orch-migrate list`. When it prints `autocompact-global: pending`, an earlier setup (or the person) turned
+Then run `orch-migrate list autocompact-global` (a bare `list` also prints the two `allow-rules-*` lines, which belong to `orc-settings`: do not relay them). When it prints `autocompact-global: pending`, an earlier setup (or the person) turned
 auto-compact off in the user settings (so off everywhere a project's own settings do not turn it on), which the plugin no longer does. Say where the value is set (the `where:` or
 `autoCompactEnabled is set to false in <path>` line), and ask: revert it, or keep it off. It is the person's call; and
 "leave it" is a complete answer that needs no write (the notice then returns at the next session start).
@@ -117,7 +118,7 @@ the same key and keeping every other line.
 | `reseat-self` | May the orchestrator re-seat itself at a boundary, so nobody has to `/clear` it? It needs a backend that launches sessions. | (a) no. (b) yes; recommend it, and list it first, when a backend preset that launches sessions is installed |
 | `standing-authorisations` | Which recurring outward-facing actions, each with a fixed format and trigger, are authorised in advance? | (a) none. (b) a list, one line per action with its trigger |
 | `records-root` | Where do efforts keep their records folders (one per effort, created at `<root>/<domain>`)? | (a) `$HOME/orch-records`. (b) a directory of your own, outside any repo |
-| `ask-mode` | How should the orchestrator ask you a question by default? You can switch it live with `/orch-ask`. | (a) `auto`: the form when no seat is running, otherwise on disk with the footer row, plus one notification when the question blocks or the footer is not showing; writes `- ask-mode: auto`. (b) `footer`: always on disk, the form only when no seat runs and the footer is not showing; writes `- ask-mode: footer`. (c) `form`: always the form, even with seats running, so nothing watches the seats while a form is open (a to-do of your partner's is still filed on disk); writes `- ask-mode: form` |
+| `ask-mode` | How should the orchestrator ask you a question by default? You can switch it live with `/orch-ask-mode`. | (a) `auto`: the form when no seat is running, otherwise on disk with the footer row, plus one notification when the question blocks or the footer is not showing; writes `- ask-mode: auto`. (b) `footer`: always on disk, the form only when no seat runs and the footer is not showing; writes `- ask-mode: footer`. (c) `form`: always the form, even with seats running, so nothing watches the seats while a form is open (a to-do of your partner's is still filed on disk); writes `- ask-mode: form` |
 | `model-tiers` | Which models are your top, mid and cheapest tiers (an alias or a full ID each)? | (a) the plugin's defaults, top `opus`, mid `sonnet`, cheapest `haiku`; writes `- model-tiers: top opus, mid sonnet, cheapest haiku`. Each alias follows the newest model in its family, and a newer family is not picked up. (b) your own three, an alias or a full ID each |
 | `billing` | How is your usage billed? | (a) subscription with a shared usage window. (b) per-token API. (c) a cloud provider, whose model-ID form differs |
 | `attribution` | What attribution lines go on commits and PR bodies? | (a) none in commits, the harness default in PR bodies. (b) the harness defaults in both. (c) your own lines. A repo's own rule (its CLAUDE.md or profile) overrides this answer |
@@ -135,12 +136,12 @@ again.
 ### 4a. The questions footer
 
 The orchestrator can leave questions on disk, and a status-line segment shows how many wait, in an orchestrator's own
-pane only (always with how it asks, `ask:<mode> (/orch-ask)`). A plain session and a seat's session show nothing. Say
+pane only (always with how it asks, `ask:<mode> (/orch-ask-mode)`). A plain session and a seat's session show nothing. Say
 what it reads: the policy's `records-root` (the folder you just wrote, or `$HOME/orch-records`). Check it:
 `orch-questions list --all` exits 2 with `no records root found` when that folder does not exist (and prints nothing
 when it does and no question is open); if it exits 2, say so and offer to create the folder. The segment itself prints
 nothing outside an orchestrator's pane, so `orch-questions count </dev/null` cannot show the folder is missing. To
-confirm a pasted snippet works, look for the `ask:<mode> (/orch-ask)` row in a booted orchestrator's pane: a plain
+confirm a pasted snippet works, look for the `ask:<mode> (/orch-ask-mode)` row in a booted orchestrator's pane: a plain
 pane staying empty is the correct state, and so cannot prove it.
 
 Then print the snippet and where it goes; **never edit the script or `settings.json`**. Read the person's status-line
@@ -154,20 +155,30 @@ runs the snippet. The footer shows nothing in a `--plugin-dir` session, nor for 
 snippet reads the user-scope entry only).
 
 Then print a key binding for the switch; **never write `keybindings.json`**. Suggest `alt+j` bound to
-`command:orchestrator:orch-ask` in the `Chat` context, the shape the probe used:
+`command:orchestrator:orch-ask-mode` in the `Chat` context, the shape the probe used:
 
 ```json
 {
   "bindings": [
-    { "context": "Chat", "bindings": { "alt+j": "command:orchestrator:orch-ask" } }
+    { "context": "Chat", "bindings": { "alt+j": "command:orchestrator:orch-ask-mode" } }
   ]
 }
 ```
 
-Say: a bound key passes no argument, so it toggles `auto` and `footer` (`/orch-ask form` is typed); `alt+` keys need
+Say: a bound key passes no argument, so it toggles `auto` and `footer` (`/orch-ask-mode form` is typed); `alt+` keys need
 the terminal's Option-as-Meta setting; other `alt+` keys may be taken by built-ins (not checked); the session restarts
 to load the file; and the key fires in the pane that has focus, so it belongs in the orchestrator's pane. Suggest no
 F-key (key delivery for F-keys is unclassified).
+
+### 4b. Permissions
+
+Run the `orc-settings` skill (`/orc-settings`) as this one step, and pass it the `records-root` answer just given, so
+it does not ask again. It offers three groups, each with its own diff and its own yes: the records folder in
+`permissions.additionalDirectories`, the plugin's own everyday commands (not those that close or re-seat a session, run a program, change who holds the address or message another effort), and a
+read-only `gh` and Paradev list in `permissions.allow`. It follows § The rules for every write above. A no, or silence,
+to any group is a complete answer and writes nothing. Setup cannot tell which permission mode a person runs in, so the
+skill always asks; with permissions bypassed there is no prompt to end. Its report (one line per group) is this step's
+line in the report (step 6).
 
 ### 5. The soft seam threshold
 

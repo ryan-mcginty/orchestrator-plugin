@@ -4,7 +4,9 @@
   add --dir <records> --token <t> --file <json|-> [--blocking] [--context <text>]
                                             record one question (the form's own shape: question, header, options,
                                             multiSelect true only for a pick list); prints the path, and on stderr its next steps (the
-                                            notify step when it blocks or the footer is not seen). The holder only
+                                            notify step when it blocks or the footer is not seen). The holder only.
+                                            Exit 2 when the text names an absolute path that is not found, one that
+                                            runs straight into the closing `?`, or a `~` or `$VAR` path
   list --dir <records>                      open questions oldest first, then `answered` rows (act on them, then
                                             `acted`) and `orphan-withdrawn` rows (say what was taken, then `acted`)
   list --dir <records> --count              one integer: how many open questions, by the footer's own name scan (an
@@ -29,7 +31,7 @@
                                             lines: the step for that way, and what each note means
   mode --dir <records> [--token <t> (--set <auto|footer|form> | --toggle)]
                                             read the ask mode (`mode: <mode> (<source>)`), or switch it. Switching is
-                                            the partner's: `/orch-ask` runs it. The orchestrator runs it only on the
+                                            the partner's: `/orch-ask-mode` runs it. The orchestrator runs it only on the
                                             partner's explicit word naming the mode, never on its own. --toggle goes
                                             auto <-> footer, and from form or ? to auto. The holder only (exit 3
                                             names who holds the address)
@@ -37,7 +39,9 @@
   hook-sync                                 for a backend preset's hook: a hook payload on stdin. When its session is
                                             the online holder the footer's lookup finds, files or records the question
                                             tool's call as the core question hook does, then prints the records dir
-                                            and the open count, one per line (exit 0); otherwise exit 3, no output;
+                                            and the open count, one per line (exit 0), then, with
+                                            ORCH_HOOK_SYNC_SEATS=1, one JSON object `{workspace id: waiting}` for the
+                                            roster's seat rows (a retired row's workspace is false); otherwise exit 3, no output;
                                             exit 1 with one line when it fails. The session id is the gate: it names
                                             the holder's own session
   snippet [--payload-var <name>] [--leading-newline]

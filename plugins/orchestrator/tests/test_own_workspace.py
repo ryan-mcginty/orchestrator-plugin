@@ -763,6 +763,10 @@ class OwnCase(unittest.TestCase):
                 lines = self.out(self.run_own())
                 head = [l for l in lines if l.startswith("own terminal:")][0]
                 self.assertEqual(head, "own terminal: %s ($SUPERSET_TERMINAL_ID) shown in %d pane(s)" % (OWN, count))
+                roster_line = [l for l in lines if l.startswith("  roster: ")]
+                self.assertEqual(len(roster_line), 1, lines)
+                self.assertIn("me --name <name> --workspace %s --terminal %s" % (WS, OWN), roster_line[0])
+                self.assertEqual(roster_line[0].endswith(" --pane %s" % PANE_OWN), count == 1, roster_line[0])
                 after = lines[lines.index(head) + 1]
                 if count == 0:
                     self.assertTrue(after.startswith("  show it: superset panes new-tab --workspace %s --terminal %s "
@@ -928,6 +932,10 @@ class OwnCase(unittest.TestCase):
     def test_update_notice_after_done_line_is_finished(self):
         """Capture 1's shape: `✻ ... done`, then the update notice alone, then the rule."""
         self.assert_class(self.screen("finished-update-notice.txt"), "finished")
+
+    def test_idle_compaction_block_after_done_line_is_finished(self):
+        """A seat Claude Code compacted while idle: the same recogniser serves the predecessor read."""
+        self.assert_class(self.screen("finished-idle-compaction.txt"), "finished")
 
     def test_capture_1_values_with_since_in_the_same_minute(self):
         """Capture 1's times: done 10:03 PM (1m 44s), address since 08:03:46Z = 22:03:46 local. A done time
@@ -2168,6 +2176,32 @@ class OwnCase(unittest.TestCase):
         reads the finished predecessor as `finished`."""
         # the capture's done time moved into the test address's window; the five-minute rule is judged elsewhere
         self.assert_finished_text(self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM"))
+
+    def test_auto_compact_hint_on_the_strict_screen_path_is_finished(self):
+        """The auto-compact hint (REAL layout, 2.1.340: 55 / 61 spaces at 80 columns) in the credits line's slot reads
+        `finished` on the strict path; a busy look-alike and the near misses read `other`."""
+        real = self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM")
+        credits = re.search(r"\n( +Now using usage credits)\n", real).group(1)
+        for hint in (" " * 55 + "6% until auto-compact", " " * 61 + "auto-compact next"):
+            with self.subTest(hint=hint):
+                self.assert_finished_text(real.replace(credits, hint, 1))
+        hint = " " * 55 + "6% until auto-compact"
+        for wrong in (hint + hint, "   6% until auto-compact", hint + " soon"):
+            with self.subTest(wrong=wrong):
+                self.assert_other_text(real.replace(credits, wrong, 1))
+        self.world(reads={PREV: [real.replace(credits, "✻ Crunching… (3s)\n" + hint, 1)]})  # busy: a spinner row above the hint
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": running"), block)
+        self.assertFalse([l for l in block if "close:" in l], block)
+
+    def test_wrapped_idle_notice_on_the_strict_screen_path_is_finished(self):
+        """The dash-ended idle-subscription notice and its wrap line (REPORTED shape, never captured)."""
+        real = self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM")
+        credits = re.search(r"\n( +Now using usage credits)\n", real).group(1)
+        first = "∷ A process claiming the address uds:/x… asked to be told when this session is next idle —"
+        wrap = "  it will get one automated status notice; it replies on its own"
+        self.assert_finished_text(real.replace(credits, first + "\n" + wrap + "\n" + credits, 1))
+        self.assert_other_text(real.replace(credits, first + "\n" + credits, 1))
 
     def test_usage_credits_near_misses_stay_other(self):
         """Control: only the known wording is skipped, whatever the alignment; each variant reads `other`."""

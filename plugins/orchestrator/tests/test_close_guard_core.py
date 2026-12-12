@@ -381,7 +381,7 @@ class LaunchedVerb(Root):
         self.assertRegex(rows[1], r"^retired-terminal terminal=TL of=o workspace=W1 "
                                   r"launched=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         row = dict(t.split("=", 1) for t in rows[1].split()[1:])
-        self.assertTrue(roster._iso(row["launched"]))
+        self.assertTrue(roster.valid_iso(row["launched"]))
 
     def test_workspace_is_optional(self):
         out = self.roster(self.r, "launched", "TL", "of=a")

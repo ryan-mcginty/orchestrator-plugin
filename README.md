@@ -1,3 +1,22 @@
+```text
+     (\           /)
+      \\   _^_   //
+       \\_/___\_//          .---.
+        /=======\          / o o \
+       | \o   o/ |        | o   o |
+       |    v    |         \ o o /
+       | ^\___/^ |          '| |'
+   .--. \_______/ .--.       | |
+  (####)/       \(####)=====(###)
+   '--'|  \ | /  |'--'       | |
+    || |   \|/   |           '-'
+    || |===(@)===|
+   (##)|/\/\/\/\/|
+        |  | |  |
+        |  | |  |
+       (___) (___)
+```
+
 # orchestrator
 
 A Claude Code plugin for running a team of sessions on work too big for one. One session, the **orchestrator**, holds
@@ -80,7 +99,7 @@ never picks a model by what it costs: the reason for a model is always the work.
 
 | Plugin | What it adds | Needs |
 | --- | --- | --- |
-| `orchestrator` (the core) | The context-seam hook, the `context-continuation`, `orchestrator`, `orchestrated-seat`, `orchestrator-setup`, `carrying-a-pr`, `orch-questions` and `orch-ask` skills, and the `orch-*` commands (`orch-pr-watch` reads a PR as facts pinned to a head, for a seat's post-readiness watcher and the orchestrator's reads; a signal stops it at once, or when the read in progress returns (each `gh` call ends within 30 s); `orch-questions` records questions for the partner on disk and counts them for a status-line footer; `/orch-questions` answers them; `/orch-ask [auto|footer|form]` switches how the orchestrator asks, live, and with no argument toggles `auto` and `footer`, so a key can be bound to it; `orch-boot` runs the inbox boot in one call (token, online, inbox, questions, `how`), prints what to do beside each result, and warns when another records folder names the same session (only one folder drives the `?` mark, the footer's here-part and the form); `orch-skill-diff` prints which sections of a plugin's skills an update changed, names first, text on request; `orch-continuation-lint` warns when a continuation's State or Next step outgrows its limit and `--archive` snapshots them into a history file beside it; `orch-roster` edits the roster file in the records folder, the one home of which seat is where (`check`, `show`, `me`, `add`, `set`, `retire`, `purge`, `pr`); `orch-check-in` prints one line per roster seat and PR saying what each is doing, read from the session-state hook's files rather than screens, and flags what needs a look (exit 1 means flagged, not failed); `orch-notify` writes a finding into other efforts' inboxes under the records root and prints the `SendMessage` lines to send (`send`, `match`, `scope`; exit 1 means some receiver was skipped, not failed)) | nothing |
+| `orchestrator` (the core) | The context-seam hook, the `context-continuation`, `orchestrator`, `orchestrated-seat`, `orchestrator-setup`, `carrying-a-pr`, `orch-questions`, `orch-ask-mode` and `orc-settings` skills (`orch-ask` and `orc-ask` stay as pointers to the latter), and the `orch-*` commands (`orch-pr-watch` reads a PR as facts pinned to a head, for a seat's post-readiness watcher and the orchestrator's reads; a signal stops it at once, or when the read in progress returns (each `gh` call ends within 30 s); `orch-questions` records questions for the partner on disk and counts them for a status-line footer; `/orch-questions` answers them; `/orc-settings` offers, group by group and each with its own diff and yes, to list the records folder, allow the plugin's everyday commands, and allow a read-only `gh` and Paradev list, in your user `settings.json` (once you have accepted a group, a session-start notice tells you to re-run it while an update has added rules to it or dropped one, until you answer no to that group (it then returns only if a later update drops a rule you still have; seat sessions are not told at their start); `orch-migrate keep|unkeep allow-rules-plugin|allow-rules-general` records that answer for this config folder); `/orch-ask-mode [auto|footer|form]` switches how the orchestrator asks, live, and with no argument toggles `auto` and `footer`, so a key can be bound to it; `orch-boot` runs the inbox boot in one call (token, online, inbox, questions, `how`), prints what to do beside each result, warns when another records folder names the same session (only one folder drives the `?` mark, the footer's here-part and the form), and shows you the war-chief at the top of this page as a startup banner (only on your screen: the model is not sent it); `orch-skill-diff` prints which sections of a plugin's skills an update changed, names first, text on request; `orch-continuation-lint` warns when a continuation's State or Next step outgrows its limit and `--archive` snapshots them into a history file beside it; `orch-roster` edits the roster file in the records folder, the one home of which seat is where (`check`, `show`, `me`, `add`, `set`, `retire`, `purge`, `pr`); `orch-check-in` prints one line per roster seat and PR saying what each is doing, read from the session-state hook's files rather than screens, and flags what needs a look (exit 1 means flagged, not failed); `orch-notify` writes a finding into other efforts' inboxes under the records root and prints the `SendMessage` lines to send (`send`, `match`, `scope`; exit 1 means some receiver was skipped, not failed)) | nothing |
 | `orchestrator-nx` | A machine-wide lane for Nx runs, so parallel runs across worktrees take turns | the core |
 | `orchestrator-paradev` | A Superset/Paradev workspace adapter and the orchestrator's self-re-seat | the core |
 | `orchestrator-superpowers` | A role-to-skill map for users of the `superpowers` plugin | the core |
@@ -88,9 +107,9 @@ never picks a model by what it costs: the reason for a model is always the work.
 Presets declare the core as a dependency, so installing one installs the core too.
 
 **Aliases.** Every `orch-*` command is also `orc-*` (`orc-boot`, `orc-pr-watch`, `orc-nx-lane`), and the slash commands
-`/orch-ask` and `/orch-questions` also answer to `/orc-ask` and `/orc-questions`. `orch-*` is the main name: output,
-usage lines and the docs say `orch-*` whichever name was typed. An allow rule for `orch-*` does not cover `orc-*`: add
-the `orc-*` rule too if you want the short names allowed. The orchestrator's Paradev workspace is named
+`/orch-ask-mode` and `/orch-questions` also answer to `/orc-ask-mode` and `/orc-questions`, and `/orc-settings` to `/orch-settings`; `/orch-ask` and `/orc-ask`, the older names of `/orch-ask-mode`, still work. `orch-*` is the main name: output,
+usage lines and the docs say `orch-*` whichever name was typed. An allow rule for `orch-*` does not cover `orc-*`: `/orc-settings`
+writes both, and by hand you add the `orc-*` rule too. The orchestrator's Paradev workspace is named
 `[orc] <domain>` (`? [orc] <domain>` while questions wait). A `<domain>-orchestrator` workspace from an earlier version
 is renamed at the orchestrator's next boot; until then the close guard and the name check accept it. A session on an
 older plugin version refuses `orch-close --archive` for a workspace already named `[orc] <domain>`: rename it back to
@@ -126,7 +145,7 @@ the core and the presets you use. A `file://` URL is rejected ("Invalid
 marketplace source format"), and a plain dumb-HTTP file server fails on the shallow clone:
 
 ```sh
-claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugin.git
+claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugin.git#stable
 claude plugin install orchestrator@orchestrator-marketplace
 claude plugin install orchestrator-nx@orchestrator-marketplace          # optional
 claude plugin install orchestrator-paradev@orchestrator-marketplace     # optional
@@ -136,10 +155,31 @@ claude plugin install orchestrator-superpowers@orchestrator-marketplace  # optio
 Each plugin carries a `version` (all four share it), and `claude plugin update` picks up a new release when the version moves; see Versions and releases below.
 Installing writes only Claude Code's own plugin records (the enabled plugin and the marketplace entry in `settings.json`) and edits no other config file. Enabling the plugin is the opt-in: it turns on the warning hook. It also turns on the question hooks, which file each form question on disk and record its reply (`docs/reference.md` § What each hook reads and stores).
 
+### The `stable` branch
+
+The command above follows `stable`, a branch that moves only when a release is approved: each release moves `main`, the
+`v<x.y.z>` tag and `stable` together, so `stable` is always the newest release. `main` can hold commits made after the
+last release, and an install that follows `main` (the command without `#stable`, which earlier versions of this README
+gave) gets them unreviewed. Nothing reaches such an install to make it switch.
+
+**Switching an existing install.** Run this with no Claude session running: a session that starts while its config
+directory's declaration differs from the shared plugins folder's record rewrites the record to its own declaration, and
+the plugins of every other config directory then show "failed to load".
+
+1. In every `settings.json` that declares the marketplace, add `"ref": "stable"` to
+   `extraKnownMarketplaces.orchestrator-marketplace.source`. Do not run `claude plugin marketplace update` yet: until
+   the record is re-pointed it fails ("Marketplace 'orchestrator-marketplace' not found") and that directory's plugins
+   fail to load.
+2. Run `claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugin.git#stable` once, from any
+   one of those config directories. It re-clones on `stable` and keeps the installs, options and data.
+
+(Probed with Claude Code 2.1.337 and 2.1.341.) **Do not run `claude plugin marketplace remove` to switch.** It
+uninstalls the plugins and deletes their options and data for every config directory that shares the plugins folder;
+only the version cache stays.
+
 ### Pinning to a release
 
-The command above follows `main`, which can hold commits made after the last release. To install a reviewed release,
-add the marketplace at a tag or at a full commit SHA instead (the ref goes after a `#`):
+To install a reviewed release instead, add the marketplace at a tag or at a full commit SHA (the ref goes after a `#`):
 
 ```sh
 claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugin.git#v<x.y.z>
@@ -147,8 +187,8 @@ claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugi
 ```
 
 Both forms install that release (checked with Claude Code 2.1.341), and `claude plugin marketplace update` keeps the
-ref you added rather than moving to `main`. A tag can still be moved by the repository owner until a tag ruleset
-protects it; a full commit SHA cannot move. Pin to the SHA when that matters.
+ref you added rather than moving to another one (the `#stable` form follows `stable` the same way). A tag can still be moved by the repository owner until a tag
+ruleset protects it; a full commit SHA cannot move. Pin to the SHA when that matters.
 
 ### Updating
 
@@ -169,11 +209,12 @@ marketplace), not this README's own probing.
 
 ### Versions and releases
 
-Releases are automatic. When a pull request is squash merged to `main`, CI tests the merge commit and then the
-release job reads the commit subjects since the last tag: a `fix` or `revert` is a patch bump, a `feat` a minor
+When a pull request is squash merged to `main`, CI tests the merge commit and then a `plan` job reads the commit
+subjects since the last tag. When they release something, the `release` job waits for the repository owner's approval;
+nothing else asks. The levels are: a `fix` or `revert` is a patch bump, a `feat` a minor
 bump, a `!` after the type or a `BREAKING CHANGE:` line a major bump; `docs`, `chore`, `test`, `ci`, `refactor`, `style`, `build` and
-`perf` release nothing. A release sets the version in all four manifests, adds a section to `CHANGELOG.md`, tags
-`v<x.y.z>` and publishes a GitHub Release. The table of types is in `CONTRIBUTING.md`.
+`perf` release nothing. An approved release sets the version in all four manifests, adds a section to `CHANGELOG.md`, tags
+`v<x.y.z>`, moves `stable` to the release commit in the same push as `main` and the tag, and publishes a GitHub Release. The table of types is in `CONTRIBUTING.md`.
 
 ### Options (`userConfig`)
 
@@ -231,9 +272,16 @@ same answers reports "no change". It:
 3. states the auto-compact hold (the plugin no longer turns auto-compact off for every session) and, when your user
    settings or the legacy `~/.claude.json` still hold `autoCompactEnabled: false`, asks whether to revert it or keep
    it (`orch-migrate keep autocompact-global`). The same value is also noted at session startup and `/clear`, and by
-   `orch-boot`, until you answer. "Leave it" needs no write, and the legacy file is read, never written;
+   `orch-boot`, until you answer. "Leave it" needs no write, and the legacy file is read, never written. A second line, for `/orc-settings` groups you accepted (`orch-migrate list` names them: `allow-rules-plugin`, `allow-rules-general`), appears the same way while an update has added rules to a group or dropped one; a no to the group ends it;
 4. asks the policy questions and writes your answers to `$CLAUDE_CONFIG_DIR/orchestrator-policy.md` (default
-   `~/.claude/orchestrator-policy.md`);
+   `~/.claude/orchestrator-policy.md`). It then runs `orc-settings` (step 4b), which offers three
+   groups, each with its own diff and your yes: your records folder in `permissions.additionalDirectories` (on default
+   permissions Claude Code asks before each session reads outside its workspace, and the one-session answer is lost on
+   every restart, so each seat asks again; the listing ends that read prompt and writes still ask), the plugin's own
+   everyday commands (not those that close or re-seat a session, run a program, point a project's next session at a file, change who holds the address, message another effort or answer a migration notice), and a read-only `gh` and Paradev list, both in
+   `permissions.allow`. The `gh` reads reach the network, so that group also adds `permissions.ask` entries: a listed `gh` read
+   whose text holds two or more `/` (another host, a URL), a `git@<host>:` address, a `$` or a backtick still asks. A rule covers the plain call: a call with a quoted `"${VAR}"` argument or a `> file`
+   redirect still asks. Each merges into what is there. Run it again after an update that adds commands;
 5. asks for the soft seam threshold, suggesting 200000 with the trade-off, and gives you the `claude plugin configure`
    command to apply it. Setup writes no threshold itself.
 
@@ -263,19 +311,21 @@ the skills fall back to conservative defaults: you merge, and nothing is pre-aut
 | `reseat-self` | Whether the orchestrator may re-seat itself at a boundary (off unless you say yes) |
 | `standing-authorisations` | Recurring outward-facing actions authorised in advance |
 | `records-root` | The directory holding each effort's records folder (created at `<root>/<domain>`); default `$HOME/orch-records` |
-| `ask-mode` | How the orchestrator asks you: `auto` (default), `footer` or `form`; `/orch-ask` switches it live per effort |
+| `ask-mode` | How the orchestrator asks you: `auto` (default), `footer` or `form`; `/orch-ask-mode` switches it live per effort |
 | `model-tiers` | Your top, mid and cheapest models, each an alias or a full ID (default `opus`, `sonnet`, `haiku`) |
 | `billing` | Subscription, per-token API or a cloud provider |
 | `attribution` | Which attribution lines go on commits and PR bodies (a repo's own rule overrides it) |
 
-An orchestrator booted before the update shows no mode row until it re-sets its address (the row needs the session id the address records); `/orch-ask` still works in that pane.
+An orchestrator booted before the update shows no mode row until it re-sets its address (the row needs the session id the address records); `/orch-ask`, the older name, still works in that pane, which has not loaded `/orch-ask-mode`.
 
 ### The questions footer
 
 An orchestrator can leave questions for you on disk instead of interrupting you. A status-line segment shows them:
 `questions: N here (/orch-questions)`, the count across every orchestrator, and
-`ask:<mode>` (`/orch-ask` switches how it asks), in an orchestrator's own pane only: a plain session and a seat's
-session show nothing. It reads the policy's `records-root` (default `$HOME/orch-records`)
+`ask:<mode>` (`/orch-ask-mode` switches how it asks), and `seats waiting on you: N` when a seat asked you something in its
+own pane and waits (a seat registers with `orch-mark --dir --from`; see the reference; with the Paradev preset the
+waiting seat's own sidebar row also starts with `💬 `), in an orchestrator's own pane
+only: a plain session and a seat's session show nothing. It reads the policy's `records-root` (default `$HOME/orch-records`)
 and counts only folders that hold an `ORCHESTRATOR` file or a `questions/` folder.
 
 The plugin never edits your status line, so an existing install adds the segment by hand. Print the lines to paste:

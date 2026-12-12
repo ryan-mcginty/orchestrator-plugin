@@ -1,4 +1,6 @@
-"""The `? ` on the orchestrator's own sidebar row: the gate, the mark, the hook's run, the retrier and its lock.
+"""The `? ` on the orchestrator's own sidebar row: the gate, the mark, the hook's run, the retrier and its lock. Also
+the seat mark (`orcname.SEAT_MARK`) on a waiting seat's own row: the seat's hook mirrors its own state, and the
+orchestrator's hook puts every seat row right at its own turn end.
 
 `bin/orch-workspace-mark` (by hand) and `hooks/question_mark.py` (the hooks and the retrier) both call this; the bin
 and the hook print. A failure is `paradevws.Stop`; `transient` says whether trying again later can fix it (the
@@ -20,6 +22,7 @@ import privatefs
 from paradevws import EXIT_FAILED, EXIT_REFUSED, Stop, entries, find, run
 
 PREFIX = orcname.MARK
+SEAT_MARK = orcname.SEAT_MARK
 HOOK_TIMEOUT = 8
 RETRY_INTERVAL = 60
 RETRY_ATTEMPTS = 240
@@ -67,10 +70,11 @@ def rename(entry, name, timeout=60):
         raise Stop(EXIT_FAILED, "the update did not confirm the name %r" % name, transient=True)
 
 
-def mark(count, workspace=None, timeout=60):
+def mark(count, workspace=None, timeout=60, listing=None):
     """Make the row match the count: `? ` in front while `count` > 0, stripped at 0. Returns `(status, name)` with
-    status `marked`, `unmarked` or `unchanged`. The tag set is never passed, so it is never replaced."""
-    entry = find(entries(timeout=timeout), workspace)
+    status `marked`, `unmarked` or `unchanged`. The tag set is never passed, so it is never replaced. `listing` is a
+    `workspaces list` the caller already holds (the hook's, shared with the seat reconcile)."""
+    entry = find(entries(timeout=timeout) if listing is None else listing, workspace)
     name = entry.get("name")
     if not isinstance(name, str):
         raise Stop(EXIT_FAILED, "the workspace has no name")
@@ -136,7 +140,7 @@ def retry_lock_path(script_path, env, records, session, workspace=None):
     key = "%s\0%s" % (os.path.realpath(records), session)
     if workspace:
         key += "\0" + workspace
-    digest = hashlib.sha1(key.encode("utf-8")).hexdigest()
+    digest = _digest(key)
     return os.path.join(data_dir(script_path, env), "mark-retry", digest + ".lock")
 
 
@@ -203,13 +207,18 @@ def core_bin(plugin_root, env, marker="orch-questions"):
     return sibling if os.path.isfile(os.path.join(sibling, marker)) else None
 
 
-def hook_sync(core, payload_text, env, timeout=10, context=False):
+def hook_sync(core, payload_text, env, timeout=10, context=False, seats=False):
     """Run the core's `orch-questions hook-sync` by its full path with `payload_text` on stdin. Returns
-    `(records, count, line)` when this session is the online holder (`line`: the model's line for a form question
-    when `context` asked for it and this call said it first, else None); None when it is not (exit 3). Raises Stop for an exit
-    2 (an older core without the subcommand, or a payload it cannot read) or anything else unreadable."""
+    `(records, count, line, seats)` when this session is the online holder (`line`: the model's line for a form
+    question when `context` asked for it and this call said it first, else None; `seats`: `{workspace id: waiting}`
+    when `seats` asked for it and the core printed it, else None: an older core omits it); None when it is not (exit
+    3). The lines after the count are JSON, told apart by type: a string is the model's line, an object the seats.
+    Raises Stop for an exit 2 (an older core without the subcommand, or a payload it cannot read) or anything else
+    unreadable."""
     if context:
         env = dict(env, ORCH_HOOK_SYNC_CONTEXT="1")
+    if seats:
+        env = dict(env, ORCH_HOOK_SYNC_SEATS="1")
     try:
         proc = subprocess.run([sys.executable, os.path.join(core, "orch-questions"), "hook-sync"], input=payload_text,
                               capture_output=True, text=True, timeout=timeout, env=env)
@@ -221,12 +230,18 @@ def hook_sync(core, payload_text, env, timeout=10, context=False):
         return None
     lines = proc.stdout.splitlines()
     said = proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else ""
-    if proc.returncode == 0 and len(lines) in (2, 3) and lines[1].strip().isdigit():
-        try:
-            line = json.loads(lines[2]) if len(lines) == 3 else None
-        except ValueError:
-            line = None
-        return lines[0], int(lines[1]), line if isinstance(line, str) else None
+    if proc.returncode == 0 and 2 <= len(lines) <= 4 and lines[1].strip().isdigit():
+        line, rows = None, None
+        for extra in lines[2:]:
+            try:
+                value = json.loads(extra)
+            except ValueError:
+                continue
+            if isinstance(value, str):
+                line = value
+            elif isinstance(value, dict):
+                rows = {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, bool)}
+        return lines[0], int(lines[1]), line, rows
     if proc.returncode in (0, 2):  # an older core without the subcommand, or output it cannot parse
         raise Stop(EXIT_FAILED, "the core plugin at %s gave no hook-sync answer (exit %s%s): update it"
                    % (core, proc.returncode, ": " + said if said else ""))
@@ -288,19 +303,25 @@ def wanted(data):
     return False
 
 
+def prune_older(folder, keep_seconds, now):
+    """Delete the files in `folder` last changed more than `keep_seconds` before `now`; a file that goes meanwhile or
+    cannot be removed is skipped."""
+    for name in os.listdir(folder):
+        try:
+            if now - os.path.getmtime(os.path.join(folder, name)) > keep_seconds:
+                os.unlink(os.path.join(folder, name))
+        except OSError:
+            pass
+
+
 def report_once(folder_root, session, channel, reason, now=None):
     """True the first time this session reports this reason on this channel (an O_EXCL marker); prunes markers older
     than 14 days."""
     folder = os.path.join(folder_root, "mark-reported")
     privatefs.make_dirs(folder)
     now = time.time() if now is None else now
-    for name in os.listdir(folder):
-        try:
-            if now - os.path.getmtime(os.path.join(folder, name)) > REPORTED_KEEP_SECONDS:
-                os.unlink(os.path.join(folder, name))
-        except OSError:
-            pass
-    key = hashlib.sha1(("%s\0%s\0%s" % (session, channel, reason)).encode("utf-8")).hexdigest()
+    prune_older(folder, REPORTED_KEEP_SECONDS, now)
+    key = _digest("%s\0%s\0%s" % (session, channel, reason))
     try:
         os.close(privatefs.open_new(os.path.join(folder, key)))
     except FileExistsError:
@@ -317,23 +338,51 @@ def hook_output(event, text):
 
 
 def run_hook(raw, hook_script, plugin_root, env):
-    """One hook payload (`raw`, the stdin text): the object to print, or None. Marks every time it is the holder's
-    session (the mark is idempotent and bounded); a transient failure starts the retrier, and a failure that needs a
-    fix is said once per session, reason and channel."""
+    """One hook payload (`raw`, the stdin text): the object to print, or None. The holder's path first: when this
+    session is the online holder it marks its own row (and puts the seat rows right), every time. Not the holder:
+    the seat path mirrors this session's own seat state onto its row, and prints nothing."""
     data = json.loads(raw)
-    if not isinstance(data, dict) or not wanted(data):
+    if not isinstance(data, dict):
         return None
-    session, event = data.get("session_id"), data.get("hook_event_name")
+    holder, seat = wanted(data), seat_wanted(data)
+    if not (holder or seat):
+        return None
+    session = data.get("session_id")
     core = core_bin(plugin_root, env)
     if not core or not isinstance(session, str) or not session:
         return None
+    if holder:
+        out = run_holder(raw, data, core, hook_script, env)
+        if out is not NOT_HOLDER:
+            return out
+    if seat:
+        run_seat(raw, data, core, hook_script, env)
+    return None
+
+
+NOT_HOLDER = object()
+
+
+def run_holder(raw, data, core, hook_script, env):
+    """The holder's path: the object to print, None, or NOT_HOLDER when this session is not the online holder. Marks
+    every time (the mark is idempotent and bounded), then, at a turn end only, reconciles the seat rows from the same
+    listing, so the question tool's hooks add only a bounded listing-and-rename pass at a turn end; a transient failure starts the retrier, and a
+    failure that needs a fix is said once per session, reason and channel."""
+    session, event = data.get("session_id"), data.get("hook_event_name")
+    started_at = monotonic()
     records, line = None, None
     try:
-        synced = hook_sync(core, raw, env, context=True)
+        synced = hook_sync(core, raw, env, context=True, seats=event in TURN_END_EVENTS)
         if synced is None:
-            return None
-        records, count, line = synced
-        mark(count, None, timeout=HOOK_TIMEOUT)
+            return NOT_HOLDER
+        records, count, line, seats = synced
+        listing = entries(timeout=HOOK_TIMEOUT)
+        try:
+            mark(count, None, timeout=HOOK_TIMEOUT, listing=listing)
+        finally:  # seats is None off a turn end: the seats line was not asked for
+            budget = min(RECONCILE_BUDGET, HOLDER_DEADLINE - (monotonic() - started_at))
+            for wid, _status in reconcile_seats(seats, listing, budget):
+                drop_row_caches(hook_script, env, wid)  # a seat's cache may hold a state this snapshot raced
     except Stop as stop:
         if stop.transient:  # a hook-sync that timed out has no records yet: the next hook or turn end tries again
             said = line
@@ -355,6 +404,216 @@ def run_hook(raw, hook_script, plugin_root, env):
             return hook_output(event, "%s %s" % (line, failed) if line else failed)
         return hook_output(event, line) if line else None
     return hook_output(event, line) if line else None
+
+
+# --- The seat mark: a seat's own row while it waits on the partner. ------------------------------------------------
+
+SEAT_EVENTS = TURN_END_EVENTS + ("UserPromptSubmit",)
+SEAT_CACHE = "seat-mark"
+SEAT_CACHE_KEEP_SECONDS = 14 * 86400
+SEAT_STATES = ("waiting", "idle")
+# All the seat renames of one turn end share at most RECONCILE_BUDGET seconds, and only what is left of
+# HOLDER_DEADLINE after hook-sync (up to 10 s), the listing and the holder's own rename (up to HOOK_TIMEOUT each): the
+# holder path's worst case, which stays inside the hook's 30 s timeout. Rows left over wait for the next one.
+RECONCILE_BUDGET = HOOK_TIMEOUT
+HOLDER_DEADLINE = 10 + 2 * HOOK_TIMEOUT
+NOT_SEAT = "not-seat"
+monotonic = time.monotonic  # a module name, so a test can move the clock without touching `time`
+
+
+def seat_wanted(data):
+    """Whether this payload is one the seat path follows: a turn end, a prompt, the question tool (not a subagent's),
+    or a Bash call that ran `orch-inbox waiting` (a prose ask's explicit on or off)."""
+    event, tool = data.get("hook_event_name"), data.get("tool_name")
+    if event in SEAT_EVENTS:
+        return True
+    if event not in CONTEXT_EVENTS:
+        return False
+    if tool == FORM_TOOL:
+        return not data.get("agent_id")
+    if tool == "Bash" and event == "PostToolUse":
+        command = (data.get("tool_input") or {}).get("command") if isinstance(data.get("tool_input"), dict) else None
+        return isinstance(command, str) and re.search(r"orch?-inbox\s+waiting", command) is not None
+    return False
+
+
+def seat_mark(entry, waiting, timeout=60):
+    """Make a seat's row match `waiting`: one `SEAT_MARK` in front while it waits, stripped when not. Returns `marked`,
+    `unmarked` or `unchanged`. Refuses (Stop, not transient) a row that is not a seat's: an orchestrator's name, one
+    carrying the orchestrator's `? `, or one starting with `-`, with or without the seat mark in front. Never touches
+    `? `, so a seat's unmark can never strip the orchestrator's mark."""
+    name = entry.get("name")
+    if not isinstance(name, str):
+        raise Stop(EXIT_FAILED, "the workspace has no name")
+    has = name.startswith(SEAT_MARK)
+    bare = name[len(SEAT_MARK):] if has else name
+    if not bare or orcname.parse(bare) is not None or bare.startswith(PREFIX) or bare.startswith("-"):
+        raise Stop(EXIT_REFUSED, "%r is not a seat's row: the seat mark is not put on or taken off it" % name)
+    if waiting and not has:
+        rename(entry, SEAT_MARK + name, timeout)
+        return "marked"
+    if not waiting and has:
+        rename(entry, bare, timeout)
+        return "unmarked"
+    return "unchanged"
+
+
+def reconcile_seats(seats, listing, budget=RECONCILE_BUDGET, clock=time.monotonic):
+    """The orchestrator's turn end: make every listed seat row match `seats` (`{workspace id: waiting}` from the core),
+    so a mark a seat's own hook missed, or one left on a seat that died, is put right. Every rename shares `budget`
+    seconds; no rename starts with less than one left. Never raises: a row that fails or is left over is tried again
+    at the next turn end. Returns `[(workspace id, status)]` for each row it renamed."""
+    done = []
+    if not seats:
+        return done
+    end = clock() + budget
+    for entry in listing:
+        wid = entry.get("id")
+        if not isinstance(wid, str) or wid not in seats:
+            continue
+        left = end - clock()
+        if left < 1:
+            break
+        try:
+            status = seat_mark(entry, seats[wid], min(HOOK_TIMEOUT, left))
+        except Stop:
+            continue
+        if status != "unchanged":
+            done.append((wid, status))
+    return done
+
+
+def core_data_dir(env):
+    """The core plugin's data dir, from this plugin's (`.../orchestrator-paradev-<marketplace>` ->
+    `.../orchestrator-<marketplace>`, the rule `hooks/gate.sh` uses), or None. The core's `waiting hook-sync` reads
+    its session state there (a prompt's pending cron digests)."""
+    head, sep, tail = (env.get("CLAUDE_PLUGIN_DATA") or "").rpartition(os.sep + "orchestrator-paradev-")
+    return head + os.sep + "orchestrator-" + tail if sep and tail and os.sep not in tail else None
+
+
+def waiting_sync(core, payload_text, env, timeout=10):
+    """Run the core's `orch-inbox waiting hook-sync` by its full path with `payload_text` on stdin, in the core's data
+    dir. Returns `(state, workspace)` (`workspace` None when the roster row names none) when this session is a
+    registered seat; NOT_SEAT when it is not (exit 3), or the core is older than the subcommand (exit 2); None for a
+    failure or a timeout, when the seat's state is unknown. Each is silent."""
+    child = {k: v for k, v in env.items() if k != "CLAUDE_PLUGIN_DATA"}
+    data = core_data_dir(env)
+    if data:
+        child["CLAUDE_PLUGIN_DATA"] = data
+    try:
+        proc = subprocess.run([sys.executable, os.path.join(core, "orch-inbox"), "waiting", "hook-sync"],
+                              input=payload_text, capture_output=True, text=True, timeout=timeout, env=child)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if proc.returncode in (2, 3):
+        return NOT_SEAT
+    words = proc.stdout.split()
+    if proc.returncode != 0 or len(words) != 2 or words[0] not in SEAT_STATES:
+        return None
+    return words[0], (None if words[1] == "-" else words[1])
+
+
+def _digest(text):
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+
+def seat_cache_path(hook_script, env, workspace, session):
+    """The mirror cache of `session` for `workspace`'s row: the state this session last put on it, or `idle` for a
+    session that is not a seat there. Per session, so a second session in the same workspace never overwrites the
+    seat's; the workspace's digest first, so `drop_row_caches` finds a row's caches. Named by digests, so no id is
+    ever a path."""
+    return os.path.join(data_dir(hook_script, env), SEAT_CACHE, "%s-%s" % (_digest(workspace), _digest(session)))
+
+
+def drop_row_caches(hook_script, env, workspace):
+    """Forget every session's cached state for `workspace`'s row, after the orchestrator's reconcile renamed it: its
+    snapshot may have raced a seat's own rename, and a seat whose cache matches its state would never look again."""
+    prefix = _digest(workspace) + "-"
+    try:  # an unsafe data dir raises too: this runs in a `finally` and must not replace the holder's own result
+        folder = os.path.join(data_dir(hook_script, env), SEAT_CACHE)
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        if name.startswith(prefix):
+            drop_cache(os.path.join(folder, name))
+
+
+def read_cache(path):
+    """The cached state, or None: missing, a link, unreadable or not a state."""
+    try:
+        fd = os.open(path, os.O_RDONLY | privatefs.NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "rb") as fh:
+            text = fh.read(64).decode("utf-8", "replace").strip()
+    except OSError:
+        return None
+    return text if text in SEAT_STATES else None
+
+
+def write_cache(path, state, now=None):
+    """Store `state` for the row; prunes entries older than 14 days (a workspace archived long ago). A cache that
+    cannot be written costs one `superset` listing per hook, nothing else."""
+    try:
+        folder = os.path.dirname(path)
+        privatefs.make_dirs(folder)
+        prune_older(folder, SEAT_CACHE_KEEP_SECONDS, time.time() if now is None else now)
+        privatefs.write_replace(path, state.encode("utf-8"))
+    except OSError:
+        pass
+
+
+def drop_cache(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def run_seat(raw, data, core, hook_script, env):
+    """The seat path: ask the core for this session's seat state and the roster row's workspace, and make that row
+    match, only when it is the row this session runs in (`SUPERSET_WORKSPACE_ID`): the row the roster gives the seat
+    AND the session's own, so no session marks another's row. A `superset` call only when the state differs from the
+    mirror cache. A prompt only ever answers, so it skips the core only when the cache says `idle`: a missing cache
+    (a failure dropped it, the prune, or the orchestrator's reconcile) asks, so a mark the reconcile put on is still
+    stripped. A session whose own mark is on a row it no longer holds takes it off; it never strips one it did not
+    put on. Silent on every path: the orchestrator's turn end puts a missed row right."""
+    here, session = env.get("SUPERSET_WORKSPACE_ID"), data.get("session_id")
+    if not here:
+        return
+    cache = seat_cache_path(hook_script, env, here, session)
+    cached = read_cache(cache)
+    if data.get("hook_event_name") == "UserPromptSubmit" and cached == "idle":
+        return
+    got = waiting_sync(core, raw, env)
+    if got is None:
+        drop_cache(cache)  # the state is unknown: the next prompt asks again
+        return
+    if got == NOT_SEAT or got[1] != here:
+        if cached != "waiting":  # nothing of this session's on this row, so a prompt here asks nothing
+            if cached != "idle":
+                write_cache(cache, "idle")
+            return
+        state = "idle"  # this session's own mark on a row it no longer holds (retired, or its row moved): take it off
+    else:
+        state = got[0]
+    if cached == state:
+        return
+    try:
+        listing = entries(timeout=HOOK_TIMEOUT)
+        if not any(e.get("id") == here for e in listing):
+            drop_cache(cache)  # archived or gone: nothing to mirror
+            return
+        seat_mark(find(listing, here), state == "waiting", HOOK_TIMEOUT)
+    except Stop as stop:
+        if stop.code == EXIT_REFUSED:  # not a seat's row: no rename can change that, so do not list again
+            write_cache(cache, state)
+        else:
+            drop_cache(cache)  # unknown: the next event, a prompt included, tries again
+        return
+    write_cache(cache, state)
 
 
 def run_retrier(records, hook_script, plugin_root, env, sleep=time.sleep):

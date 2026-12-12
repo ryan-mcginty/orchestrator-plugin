@@ -2,6 +2,78 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.9.0 (2026-12-12)
+
+### Features
+
+- rename /orch-ask to /orch-ask-mode, keeping the old names as pointers ([cc3b929](https://github.com/ryan-mcginty/orchestrator-plugin/commit/cc3b92983ff06f265dc74a90f9f0cb5557853164))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.8.0...v3.9.0
+
+## 3.8.0 (2026-12-12)
+
+### Features
+
+- show a startup banner when orch-boot starts an orchestrator ([1cf9d42](https://github.com/ryan-mcginty/orchestrator-plugin/commit/1cf9d42f7823c5b1488b37b804a3f77415f1af03))
+
+### Fixes
+
+- accept an idle-compaction block after a seat's done line at the re-seat gate ([314a765](https://github.com/ryan-mcginty/orchestrator-plugin/commit/314a7651587ad00a0a7d1f4642d6a15fe7aa2f1f))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.7.0...v3.8.0
+
+## 3.7.0 (2026-12-12)
+
+### Features
+
+- mark a waiting seat's own sidebar row ([ff2a062](https://github.com/ryan-mcginty/orchestrator-plugin/commit/ff2a06291d794cec6c424b150ab58e537897da11))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.6.0...v3.7.0
+
+## 3.6.0 (2026-12-11)
+
+### Features
+
+- name the file a question rests on by absolute path in the question text ([3076adf](https://github.com/ryan-mcginty/orchestrator-plugin/commit/3076adf0f20b15738c219710ff48674912383a7b))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.5.0...v3.6.0
+
+## 3.5.0 (2026-12-11)
+
+### Features
+
+- offer to let sessions read the records folder without asking ([b9d5759](https://github.com/ryan-mcginty/orchestrator-plugin/commit/b9d575992964bfcd219614579178b27b0fc980a9))
+
+### Fixes
+
+- drop a predecessor's terminal and pane from the orchestrator row at a re-seat ([24caa29](https://github.com/ryan-mcginty/orchestrator-plugin/commit/24caa29cfe549d73b1b15a964de826beb344ad62))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.4.0...v3.5.0
+
+## 3.4.0 (2026-12-11)
+
+### Features
+
+- add --since to orch-pr-watch --until review ([22b4717](https://github.com/ryan-mcginty/orchestrator-plugin/commit/22b47170528e70a28895f63ca969c29124288bb0))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.3.0...v3.4.0
+
+## 3.3.0 (2026-12-11)
+
+### Features
+
+- show a seat waiting on the partner in the orchestrator's footer ([bf27159](https://github.com/ryan-mcginty/orchestrator-plugin/commit/bf27159c2ca8bcd7bffa83590b765b1156a179fa))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.2.0...v3.3.0
+
+## 3.2.0 (2026-12-11)
+
+### Features
+
+- read CI from workflow runs when a token cannot read check runs ([02c04a7](https://github.com/ryan-mcginty/orchestrator-plugin/commit/02c04a7ee1e4d1ab3997224a6b69f23183846a1b))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.1.2...v3.2.0
+
 ## 3.1.2 (2026-12-11)
 
 ### Fixes

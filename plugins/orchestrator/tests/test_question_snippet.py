@@ -17,7 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
 CLI = os.path.join(PLUGIN, "bin", "orch-questions")
 SEP = " · "
-ROW = "ask:auto (/orch-ask)"
+ROW = "ask:auto (/orch-ask-mode)"
 HERE_LINE = ROW + SEP + "questions: 1 here (/orch-questions)" + SEP + "1 across 1"
 
 

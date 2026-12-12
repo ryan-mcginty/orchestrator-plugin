@@ -27,7 +27,7 @@ import hashlib
 import subprocess
 from urllib.parse import quote
 
-from . import config, ghrun, pluginskills, profilelines, repoid
+from . import branchrules, config, ghrun, pluginskills, profilelines, repoid
 
 PROFILE_PATH = ".claude/skills/orchestrator-profile/SKILL.md"
 PR_LIMIT, FILES_LIMIT = 100, 100  # the page sizes of `gh pr list --limit` and of a pull request's file list
@@ -251,25 +251,6 @@ def default_branch_fact(ctx):
 
 # ------------------------------------------------------------------------------------------------------------ forge
 
-def _rule_params(rules, kind):
-    return [r.get("parameters") if isinstance(r.get("parameters"), dict) else {} for r in rules
-            if isinstance(r, dict) and r.get("type") == kind]
-
-
-def _flatten_pages(data):
-    if not isinstance(data, list):
-        return None
-    rules = []
-    for page in data:
-        if isinstance(page, list):
-            rules.extend(page)
-        elif isinstance(page, dict):
-            rules.append(page)
-        else:
-            return None
-    return rules
-
-
 def _method_order(methods):
     return [m for m in ("merge", "squash", "rebase") if m in methods]
 
@@ -292,7 +273,7 @@ def forge_facts(ctx):
             raw, rules_reason, rules_cmd = ctx.api("/rules/branches/%s" % quote(ctx.default_branch, safe=""),
                                                    ["--paginate", "--slurp"])
             if rules_reason is None:
-                rules = _flatten_pages(raw)
+                rules = branchrules.flatten_pages(raw)
                 if rules is None:
                     rules_reason = "not JSON"
     facts = {}
@@ -310,7 +291,7 @@ def forge_facts(ctx):
             source = repo_cmd
             narrowed = None
             if branch_reason is None and rules_reason is None:
-                for params in _rule_params(rules, "pull_request"):
+                for params in branchrules.rule_params(rules, "pull_request"):
                     methods = params.get("allowed_merge_methods")
                     if isinstance(methods, list):
                         narrowed = set(methods) if narrowed is None else narrowed & set(methods)
@@ -337,12 +318,10 @@ def forge_facts(ctx):
 
 def _branch_facts(branch, rules, rules_cmd, branch_cmd):
     protected = branch.get("protected") if isinstance(branch.get("protected"), bool) else None
-    protection = branch.get("protection") if isinstance(branch.get("protection"), dict) else {}
-    classic_on = protection.get("enabled") is True
     # Classic protection is stated absent when the branch is unprotected, or protected only by rulesets (the branch
     # read then carries `protection.enabled: false`): either way it hides nothing, so a fact the rulesets don't state
     # is an answer ("not required"), not an absence.
-    classic_off = protected is False or protection.get("enabled") is False
+    protection, classic_on, classic_off = branchrules.classic_state(branch)
     both = "%s + %s" % (rules_cmd, branch_cmd)
     out = {}
 
@@ -355,7 +334,7 @@ def _branch_facts(branch, rules, rules_cmd, branch_cmd):
             return fact(key, absent_value, both, "rule" if absent_value is not False else "info")
         return unknown(key, CLASSIC)
 
-    pulls = _rule_params(rules, "pull_request")
+    pulls = branchrules.rule_params(rules, "pull_request")
     out["forge.thread_resolution"] = stated_or_absent(
         "forge.thread_resolution", any(p.get("required_review_thread_resolution") is True for p in pulls) if pulls else None,
         False)
@@ -366,20 +345,15 @@ def _branch_facts(branch, rules, rules_cmd, branch_cmd):
         out["forge.required_approvals"] = unknown("forge.required_approvals", CLASSIC)
     else:
         out["forge.required_approvals"] = stated_or_absent("forge.required_approvals", top_count, 0)
-    checks = _rule_params(rules, "required_status_checks")
+    checks = branchrules.rule_params(rules, "required_status_checks")
     strict = any(p.get("strict_required_status_checks_policy") is True for p in checks) if checks else None
     strict_fact = stated_or_absent("forge.strict_up_to_date", strict, False)
     out["forge.strict_up_to_date"] = fact(strict_fact["key"], strict_fact["value"], strict_fact["source"],
                                           "rule" if strict_fact["value"] is True else "info")
     # Required checks: the rulesets' contexts and classic protection's, `none` only when both sources say so.
-    from_rules = sorted({c.get("context") for p in checks for c in (p.get("required_status_checks") or [])
-                         if isinstance(c, dict) and isinstance(c.get("context"), str)})
+    from_rules = sorted({c for c, _app in branchrules.ruleset_checks(rules)})
     classic = protection.get("required_status_checks") if isinstance(protection.get("required_status_checks"), dict) else None
-    from_classic = []
-    if classic_on and classic is not None:
-        from_classic = sorted({c for c in classic.get("contexts") or [] if isinstance(c, str)} |
-                              {c.get("context") for c in classic.get("checks") or []
-                               if isinstance(c, dict) and isinstance(c.get("context"), str)})
+    from_classic = sorted({c for c, _app in branchrules.classic_checks(branch)})
     if from_rules or from_classic:
         source = rules_cmd if from_rules and not from_classic else branch_cmd if from_classic and not from_rules else both
         out["forge.required_checks"] = fact("forge.required_checks", sorted(set(from_rules) | set(from_classic)),

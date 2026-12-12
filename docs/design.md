@@ -155,16 +155,25 @@ skill" table becomes the profile's role map.
 
 Enabling the plugin turns its hooks on in every Claude Code session, but almost every session is neither an
 orchestrator's nor a seat's. The hooks therefore start their Python only where they act, and a plain session pays one
-`sh` start per event and leaves no file.
+`sh` start per gated hook and leaves no file.
 
 - **One rule, in one place.** Each gated hook's command is `sh hooks/gate.sh <mode> <script>`. The gate tests for a
   file under the plugin data directory and `exec`s the script only on a hit; the scripts do not re-check it. Modes:
   `marked` (the marker exists), `state` (marked, or watched), `seam` (marked, or the `seam_all_sessions` option is
-  true). A missing or malformed session id or data directory runs the script: a plain session then gets the behaviour
-  it had before.
+  true), `banner` (`orch-boot` armed this session's startup banner, `banner/<session id>`). A missing or malformed
+  session id or data directory runs the script: a plain session then gets the behaviour it had before. `banner` and
+  the `PreCompact` hold (`block`) are the exceptions and exit 0 then: no flag can exist, and a hold never acts on a
+  guess.
+- **The startup banner** is shown once per `orch-boot` that marks its session: `orch-boot` writes the flag, and the
+  hook after that Bash call (`PostToolUse`, or `PostToolUseFailure` on a non-zero exit) takes it and prints the
+  war-chief as a `systemMessage`, which the partner sees and the model is not sent (docs/platform-notes.md § Hook
+  messages on screen). A seat's `orch-mark` never arms it, and the theme stays out of the skills and rules.
 - **The marker** is `active/<session id>`. The orchestrator's own session is marked by `orch-boot`. A seat's session
   is marked when it is recognised at its start (an `online` address names it, or the resume pointer it consumed was
   set by a marked session), when `orch-check-in` matches it to a roster row, or by `orch-mark`, the seat's own backup.
+  A seat's `orch-mark --dir --from` also registers it, so the session-state and question-form hooks keep its
+  waiting-on-the-partner entry in the orchestrator's records folder: a seat's hooks rename that one file, and the
+  orchestrator's footer only lists its folder.
 - **The watch** covers the gap before a seat can be marked. A seat's session starts before its roster row carries
   its terminal, so the one SessionStart dispatcher (`hooks/session_start.py`, ungated and synchronous: Claude Code
   waits for it before the first prompt's hooks) tests each `online` or `reseating` effort's roster for a row that
@@ -228,7 +237,8 @@ block, no continuation. Its own failure exits 0 and prints nothing.
 - Does not turn auto-compact off: the plugin holds it off in orchestrator and seat sessions only. When the user
   settings (or, while they are silent, the legacy `~/.claude.json`) hold `autoCompactEnabled: false`, it offers to
   revert it (the same write rules) or to keep it (`orch-migrate keep`), and a one-line notice repeats at session
-  startup, `/clear` and `orch-boot` until one of those happens. The legacy file is read, never written.
+  startup, `/clear` and `orch-boot` until one of those happens. A second notice line, for the `orc-settings` groups,
+  follows the same path (see below). The legacy file is read, never written.
 - Checks prerequisites and reports what is missing, installing nothing itself:
   - a workspace backend (Superset/Paradev or none);
   - `gh` signed in;
@@ -237,6 +247,15 @@ block, no continuation. Its own failure exits 0 and prints nothing.
 - **Profile drafting is a second entry, per repo.** It detects a repo's facts, drafts the shared profile (keyed items,
   each marked rule or default and sourced) and the person's own per-repo file, and writes each through
   `orch-settings-merge` with a diff and a yes. A personal-only skill goes in the personal file. Setup never commits.
+- Hands permissions to the **`orc-settings`** skill (step 4b; it also runs alone; a session-start notice, one line at
+  `startup` and `/clear` and in `orch-boot`, asks for a re-run while a group the person accepted lacks rules the
+  installed lists name or holds a dropped one, and a no to the group, recorded per group and per `settings.json` through
+  `orch-migrate keep`, ends it for later additions and comes back for a later dropped rule; seat sessions are not
+  told at their start): three groups, each its own diff and
+  yes (the records folder in `additionalDirectories`, the plugin's everyday commands, not those that close or re-seat a
+  session, run a program, change who holds the address or message another effort, a read-only `gh` and Paradev list), in the user `settings.json` only, through `orch-settings-merge`. A command
+  that can run a program or act on another session is split by subcommand and keeps asking; no git rule is offered
+  (`docs/platform-notes.md` § Bash allow rules).
 - Runs clean twice in a row.
 - **Platforms: macOS and Linux.** The hook, the lane helper and setup's checks are tested on both.
   Windows is a later release; the README says so.

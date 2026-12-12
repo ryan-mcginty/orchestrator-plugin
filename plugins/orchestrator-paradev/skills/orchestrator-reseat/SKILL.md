@@ -134,14 +134,14 @@ needs no `paradev-adapter` text for it:
    `by: screen` path is off (a hand-written hand-over or a model-change re-seat has no `prev_terminal`, so the
    predecessor is not a candidate unless a roster row names it, and its tab stays open). A `finished` close has three independent paths, and its `by:` line says which. By
    `screen`: the predecessor's last turn began before your online stamp and ended within five minutes after it, while
-   the stamp is under 12 hours old, with the continuation path on its screen (a feedback survey line pair after the
+   the stamp is under 12 hours old, with the continuation path on its screen (a feedback survey line pair, an idle-compaction block, or the right-aligned harness lines (a notice, the usage-credits line, the auto-compact hint, the wrapped idle-subscription notice), after the
    `✻` line is accepted). By `hand-over`: the address's `prev_terminal` names the predecessor (the Me line alone does
    not), the address is `online` for your session id (`$CLAUDE_CODE_SESSION_ID`, or `--session`) and its `handover_since` (the
    time your token went online over the reseating) is under an hour ago,
    and its screen is not running and ends idle at the input box on two reads a few seconds apart; the text above the
    box is ignored. A read that lost the box's rules (a hidden terminal's buffer) still closes by `hand-over` when the pane
    listing reports the predecessor's agent `idle` before the first read and again after the second, two reads match, the
-   continuation path and its `done` line are on the screen with nothing after it but a survey pair and a notice line (a
+   continuation path and its `done` line are on the screen with nothing after it but an idle-compaction block, a survey pair and the right-aligned harness lines above (a
    recap block reads `other`), and the footer names no shell, task or monitor and never says `esc to interrupt`;
    otherwise its `hand-over:` line says `input box rules missing from the read`, and one run after the pane is focused
    may close it. An exit 4 or 5 predecessor is closed this way once you are online, which is what it was waiting
@@ -155,8 +155,14 @@ needs no `paradev-adapter` text for it:
    no other roster row or records folder naming it; it has no age bound, and its `close:` line goes through `orch-close`
    like the others. An address
    with a `prev_terminal` and no `handover_since` (written before the field) gets the screen path only.
-3. `orch-roster --dir <records> me --name <name> --workspace "$SUPERSET_WORKSPACE_ID" [--terminal ...]`, after step 2 has read the predecessor's terminal, so the
-   `retired-terminal` row it writes keeps the predecessor a candidate. The continuation's *Roster* has a `Roster file:` line naming
+3. `orch-roster --dir <records> me --name <name> --workspace "$SUPERSET_WORKSPACE_ID" --terminal <own terminal>`, after step 2 has read the predecessor's terminal, so the
+   `retired-terminal` row it writes keeps the predecessor a candidate. `orch-own-workspace` prints the whole line
+   (`roster:`), with your own terminal and, when one pane shows it, `--pane`; pass `--pane` yourself only for that pane
+   (a terminal shown in no pane yet gets no `--pane`: re-run `orch-own-workspace` once its tab is open for the new line).
+   When it prints `own terminal: unknown` there is no `roster:` line: leave `--terminal` off, never guess one; the
+   predecessor's ids are dropped, and a later `me` with the real id corrects the row.
+   A changed terminal without `--pane` drops the old pane. With `--terminal` left off while the stored one is the
+   address's `prev_terminal`, `me` drops the predecessor's `terminal=` and `pane=` and writes its `handed=` row. The continuation's *Roster* has a `Roster file:` line naming
    the file, which the lint reads.
 4. `orch-workspace-mark --dir <records> --token <yours>`, after applying any name or tag fix it printed.
 

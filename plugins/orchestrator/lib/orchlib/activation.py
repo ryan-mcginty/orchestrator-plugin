@@ -19,7 +19,7 @@ import os
 import shutil
 import time
 
-from orchlib import config, migrations, pointer, prwatchstate, questioncount, roster, sessionstate
+from orchlib import banner, config, migrations, pointer, prwatchstate, questioncount, roster, sessionstate
 from orchlib import procs
 
 ACTIVE = "active"
@@ -41,7 +41,7 @@ Decision = collections.namedtuple("Decision", "kind reason origins")
 # ---- the marker ------------------------------------------------------------------------------------------------
 
 def _valid(session):
-    return isinstance(session, str) and sessionstate.SESSION_ID.fullmatch(session) is not None
+    return sessionstate.is_session_id(session)
 
 
 def marker_path(data_dir, session):
@@ -320,13 +320,14 @@ def _prune_watch_dir(data_dir, name, now, origin_state):
 
 
 def prune(data_dir, now, keep, origin_state):
-    """Remove what has outlived its use; the count removed. Markers and `seam/` files older than
+    """Remove what has outlived its use; the count removed. Markers, `seam/` and `banner/` files older than
     `sessionstate.PRUNE_AFTER` (except markers named in `keep`: the sessions online addresses name), watch
     directories past `WATCH_MAX_AGE` from their creation, watch entries whose `origin_state(origin)` is `closed` or
     `gone` (`unreadable` and anything else keeps the entry), and an emptied or entry-less directory. A session
     state file is removed only when the prune removes the last entry of an unmarked session's watch."""
     removed = _age_files(os.path.join(data_dir, ACTIVE), now, sessionstate.PRUNE_AFTER, keep=set(keep))
     removed += _age_files(os.path.join(data_dir, SEAM), now, sessionstate.PRUNE_AFTER)
+    removed += _age_files(os.path.join(data_dir, banner.DIR), now, sessionstate.PRUNE_AFTER)
     root = os.path.join(data_dir, WATCH)
     try:
         names = sorted(os.listdir(root))
@@ -497,18 +498,36 @@ def pointer_text(record):
             "continuation path." % target)
 
 
-def _migration_notice(payload, env, data_dir):
-    """The migration notice for a session that renders it: `startup` and `clear` (a `resume` shows no SessionStart
-    message) in an interactive session (not a headless `claude -p` or SDK one, which nobody reads). The entrypoint is the
-    test: `CLAUDE_CODE_CHILD_SESSION` cannot be, because Claude Code sets it for every hook it runs, interactive
-    sessions included (docs/platform-notes.md § Hook environment and the SessionStart notice). A read only, so a plain
-    session still writes nothing. Any failure is no notice."""
+def is_seat(payload, env, decider):
+    """Whether the session is a seat's, for the one notice that is not meant for seats: marked, or a roster row could
+    claim it (a pointer set by a marked session counts), and no online address names it (that is an orchestrator's).
+    `decider()` returns the session's `Decision`. A brand-new seat that is neither marked nor in a roster row yet is
+    not seen as one, and a person's own terminal opened right after a dispatch can read as one. Read only; any
+    failure is "not a seat"."""
+    try:
+        session = payload.get("session_id")
+        if not _valid(session) or questioncount.here_records(env, session) is not None:
+            return False
+        return decider().kind in ("marked", "pointer", "watch")
+    except Exception:
+        return False
+
+
+def _migration_notice(payload, env, data_dir, decider=None, in_time=lambda: True):
+    """The migration notices (auto-compact, the `orc-settings` re-run) for a session that renders them: `startup` and
+    `clear` (a `resume` shows no SessionStart message) in an interactive session (not a headless `claude -p` or SDK
+    one, which nobody reads). The entrypoint is the test: `CLAUDE_CODE_CHILD_SESSION` cannot be, because Claude Code
+    sets it for every hook it runs, interactive sessions included (docs/platform-notes.md § Hook environment and the
+    SessionStart notice). A read only, so a plain session still writes nothing. The re-run line is left out of a seat's
+    session, and of one whose seat check would start after the hook's deadline (`in_time`). Any failure is no
+    notice."""
     if payload.get("source") not in ("startup", "clear") or not data_dir:
         return None
     if sessionstate.is_headless_entrypoint(env.get("CLAUDE_CODE_ENTRYPOINT")):
         return None
     try:
-        return migrations.notice(env, data_dir)
+        return migrations.notice(
+            env, data_dir, show_allow=lambda: decider is not None and in_time() and not is_seat(payload, env, decider))
     except Exception:
         return None
 
@@ -524,14 +543,22 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
     if payload.get("source") == "clear" and isinstance(payload.get("cwd"), str) and data_dir:
         try:
             pointer.sweep_stale(data_dir)
-            path = pointer.find(data_dir, payload["cwd"])
-            record = pointer.read(path)
-            pointer.remove(path)  # an unreadable leftover is dropped too
+            path = pointer.find(data_dir, payload["cwd"], config.home_dir(env))
+            record = pointer.read(path) if path else None
+            if path:
+                pointer.remove(path)  # an unreadable leftover is dropped too
             if record is not None:
                 text = pointer_text(record)
         except Exception:
             record = None
-    notice = _migration_notice(payload, env, data_dir)
+    decided = []
+
+    def decider():  # the one `decide`, shared by the notice's seat check and stage (e)
+        if not decided:
+            decided.append(decide(env, payload, data_dir, clock(), record))
+        return decided[0]
+
+    notice = _migration_notice(payload, env, data_dir, decider, lambda: clock() - t0 <= ENTRY_DEADLINE)
     if (text or notice) and emit:  # one object: the pointer for the model, the notice for the person
         out = {}
         if text:
@@ -551,7 +578,7 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
     decision = None
     if clock() - t0 <= ENTRY_DEADLINE:
         try:
-            decision = decide(env, payload, data_dir, clock(), record)
+            decision = decider()
         except Exception:
             decision = None
     recorded = False
@@ -589,10 +616,12 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
 
 # ---- orch-boot ---------------------------------------------------------------------------------------------------
 
-def boot_lines(records, data_dir, session, before, env, cwd, now, ps=sessionstate.default_ps):
+def boot_lines(records, data_dir, session, before, env, cwd, now, ps=sessionstate.default_ps, live_seats=None):
     """What `orch-boot` prints about hook gating, after its header: the line saying this session is marked (or why
     not), seeding of its state, the previous holder's unmark after a self re-seat, the stale resume pointer, and a note
-    when `records` is outside the records root. Marking is one `->` line when it fails, never an exception."""
+    when `records` is outside the records root. Marking is one `->` line when it fails, never an exception. A marked
+    session whose hooks read this data dir has its startup banner armed (`orchlib.banner`), with `live_seats` in its
+    status line; a banner that cannot be armed prints nothing, since it is only shown to the partner."""
     lines = []
     root = questioncount.records_root(env)
     if root is not None and os.path.dirname(os.path.realpath(records)) != root:
@@ -611,12 +640,14 @@ def boot_lines(records, data_dir, session, before, env, cwd, now, ps=sessionstat
     failed = seed(data_dir, session, cwd, env, now, ps=ps)
     if before and before.get("state") == "reseating" and before.get("session") and before["session"] != session:
         unmark(data_dir, before["session"])  # a self re-seat: the old holder is no longer an orchestrator
-    stale = pointer.find(data_dir, cwd)  # a successor that came through the pointer consumed it; this is a stale one
-    if os.path.exists(stale):
+    stale = pointer.find(data_dir, cwd, config.home_dir(env))  # a successor that came through the pointer consumed it; this is a stale one
+    if stale:
         pointer.remove(stale)
     hooks_dir = env.get("CLAUDE_PLUGIN_DATA")
     if hooks_dir and os.path.realpath(hooks_dir) != os.path.realpath(data_dir):
         return lines + ["-> marked %s, but the hooks read %s: run orch-mark --data-dir \"$CLAUDE_PLUGIN_DATA\"" % (data_dir, hooks_dir)]
+    status = banner.status_line(banner.version(MANIFEST), live_seats) if live_seats is not None else None
+    banner.arm(data_dir, session, status)
     held = "; auto-compaction held after the soft seam notice" if config.autocompact_hold(env, MANIFEST) else ""
     lines.append("active: %s (hooks on%s)" % (session, held))
     if failed:
