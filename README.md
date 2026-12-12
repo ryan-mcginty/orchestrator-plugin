@@ -168,8 +168,8 @@ claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugi
 ```
 
 Both forms install that release (checked with Claude Code 2.1.341), and `claude plugin marketplace update` keeps the
-ref you added rather than moving to `main` (the `#stable` form follows `stable` the same way). A tag can still be moved by the repository owner until a tag ruleset
-protects it; a full commit SHA cannot move. Pin to the SHA when that matters.
+ref you added rather than moving to another one (the `#stable` form follows `stable` the same way). A tag can still be moved by the repository owner until a tag
+ruleset protects it; a full commit SHA cannot move. Pin to the SHA when that matters.
 
 ### Updating
 
