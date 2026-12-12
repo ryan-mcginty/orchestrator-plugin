@@ -605,8 +605,8 @@ class NoticeTests(DispatcherCase):
 
 
 class AllowRulesNoticeTests(DispatcherCase):
-    """The `/orc-settings` re-run notice rides the same one `systemMessage`. The shipped lists have only v1, so a v2 is
-    patched into the one HISTORY dict every allowrules default points at."""
+    """The `/orc-settings` re-run notice rides the same one `systemMessage`. A fixed history is patched into
+    the one HISTORY dict every allowrules default points at, so these tests do not move with each shipped list."""
 
     def setUp(self):
         super().setUp()
@@ -751,7 +751,9 @@ class ShippedListsNoticeTests(DispatcherCase):
         v1 = {g: allowrules.HISTORY[g][0][1] for g in allowrules.GROUPS}
         text = self.run_hook(v1["plugin"] + v1["general"], [])
         self.assertIn("/orc-settings", text)
-        self.assertIn("the plugin's commands (2 to add, 4 to remove)", text)  # migrate list x2; resume-pointer, migrate x2
+        # to add: migrate list and inbox waiting on|off|list (x2 spellings); to remove: v1's resume-pointer and migrate,
+        # and v3's dropped boot, inbox waiting and questions hook-sync (x2)
+        self.assertIn("the plugin's commands (8 to add, 10 to remove)", text)
         self.assertIn("(40 to add)", text)  # the general group's ask entries
         allow, ask = v1["plugin"] + v1["general"], []
         for group in allowrules.GROUPS:  # what a yes to each group writes
