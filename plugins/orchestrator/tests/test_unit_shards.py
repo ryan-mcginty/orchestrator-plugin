@@ -55,6 +55,18 @@ class SplitTests(unittest.TestCase):
         got = shards.split(["test_a", "test_b"], {}, 5)
         self.assertEqual(len(got), 2)
 
+    def test_the_shard_count_is_capped_at_twice_the_cpu_count(self):
+        cpus = os.cpu_count() or 1
+        self.assertEqual(shards.shard_count(999), 2 * cpus)
+        self.assertEqual(shards.shard_count(1), 1)
+        self.assertEqual(shards.shard_count(0), 1)
+
+    def test_a_timing_row_pasted_into_the_times_file_reads(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+            fh.write("  121.67 test_own_workspace  # 243 tests\n    8.09 test_workflows  # 99 tests, EXIT 1\n")
+        self.addCleanup(os.unlink, fh.name)
+        self.assertEqual(shards.read_times(fh.name), {"test_own_workspace": 121.67, "test_workflows": 8.09})
+
     def test_the_times_file_skips_comments_and_blank_lines(self):
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
             fh.write("# note\n\n12.5 test_a\n")
@@ -164,13 +176,6 @@ class RunTests(unittest.TestCase):
                            universal_newlines=True)
         self.assertEqual(p.returncode, 0, p.stdout)
 
-    def test_the_shard_count_is_capped_at_twice_the_cpu_count(self):
-        for i in range(2 * (os.cpu_count() or 1) + 2):  # more files than the cap, or the files cap the shard count
-            self.put("test_f%d" % i, PASSING)
-        _, out, _ = self.run_tool("--shards", "999")
-        used = int(out.split("unit-shards: ")[1].split(" shards")[0])
-        self.assertEqual(used, 2 * (os.cpu_count() or 1))
-
     def test_bad_arguments_are_one_line_and_exit_2(self):
         self.put("test_a", PASSING)
         for args in (["--shards", "0"], ["--shards", "x"], ["--nope"]):
@@ -181,7 +186,8 @@ class RunTests(unittest.TestCase):
 
     def test_timing_lists_each_file_longest_first(self):
         self.put("test_a", PASSING)
-        self.put("test_b", "import time, unittest\nclass T(unittest.TestCase):\n    def test_s(self):\n        time.sleep(0.5)\n")
+        # the sleep only gives test_b a measurable duration (a wait on an event would not); 1 s outlasts a slow start
+        self.put("test_b", "import time, unittest\nclass T(unittest.TestCase):\n    def test_s(self):\n        time.sleep(1)\n")
         rc, out, _ = self.run_tool("--timing")
         self.assertEqual(rc, 0, out)
         rows = [l.split()[1] for l in out.splitlines() if "test_" in l]

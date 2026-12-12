@@ -40,7 +40,14 @@ measured on that runner (`CI_EXPECT_UNIT_SKIPS`, `CI_EXPECT_LANE_SKIPS` in `ci.y
 one platform, update the count in the same pull request. `CI_SUITES_SKIP=lane` leaves out the lane suite when another
 session holds the lane lock on your machine. `CI_SUITES_NAMES=lane` runs that suite alone, which is what the
 `lane-linux` and `lane-macos` jobs do beside the unit jobs (a name no suite has exits 2); with no environment
-`sh tools/ci-suites.sh` still runs every suite one after another, and the unit suite in one process unless `CI_UNIT_SHARDS` is set: the unit jobs set it, and `tools/unit-shards.py` then splits the test files into that many parallel processes (capped at twice the cpu count, balanced by the seconds in `tools/unit-times.txt`), sums them into one `Ran <n> tests` and one `OK (skipped=<k>)` line, so the floor and the skip count judge the whole suite, and prints a failing shard's output. `python3 tools/unit-shards.py --timing` runs each file alone and prints its seconds, longest first (refresh `tools/unit-times.txt` from it when the suite changes much; a row ending `EXIT` is a file that fails when run alone). The `lint` suite (`tools/lint.sh`) runs on the Linux job
+`sh tools/ci-suites.sh` still runs every suite one after another, and the unit suite in one process unless
+`CI_UNIT_SHARDS` is set. The unit jobs set it, and `tools/unit-shards.py` then splits the test files into that many
+parallel processes (capped at twice the cpu count, balanced by the seconds in `tools/unit-times.txt`), sums them into
+one `Ran <n> tests` and one `OK (skipped=<k>)` line, so the floor and the skip count judge the whole suite, and prints a
+failing shard's output. `python3 tools/unit-shards.py --timing` runs each file alone and prints its seconds, longest
+first; its rows can be pasted into `tools/unit-times.txt`, and a row ending `EXIT` is a file that fails when run alone.
+A test file that is renamed or removed needs its row in that file renamed or removed in the same pull request
+(`test_unit_shards` fails otherwise); a file with no row weighs the median. The `lint` suite (`tools/lint.sh`) runs on the Linux job
 only, with the pinned
 ruff and shellcheck installed from `tools/lint-requirements.txt` and `CI_REQUIRE_LINT=1`, so a missing tool fails there; on a machine
 without them `sh tools/ci-suites.sh` prints `suite: lint skipped (...)`, which is not a pass.

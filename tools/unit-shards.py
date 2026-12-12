@@ -45,15 +45,22 @@ def modules(test_dir):
 
 
 def read_times(path):
-    """{module: seconds} from lines of `<seconds> <module>`; blank lines and `#` lines are skipped."""
+    """{module: seconds} from lines of `<seconds> <module>`; blank lines, `#` lines and a trailing `# comment` (the
+    shape --timing prints, so its output can be pasted in) are skipped."""
     times = {}
     with open(path) as fh:
         for line in fh:
-            line = line.strip()
-            if line and not line.startswith("#"):
+            line = line.split("#", 1)[0].strip()
+            if line:
                 secs, name = line.split()
                 times[name] = float(secs)
     return times
+
+
+def shard_count(n):
+    """n, capped at twice the cpu count: far more processes than cores lets the wall-clock bounds in some tests (a 2 s
+    limit) run late."""
+    return max(1, min(n, 2 * (os.cpu_count() or 1)))
 
 
 def split(mods, times, n):
@@ -70,7 +77,7 @@ def split(mods, times, n):
 
 
 def start(mods, test_dir, tmp, out):
-    """One shard's process; its output goes to the file `out`, which survives a hung run."""
+    """One shard's process; its output goes to the file `out`, which the parent reads when the shard exits."""
     env = dict(os.environ, TMPDIR=tmp)
     return subprocess.Popen([sys.executable, "-B", "-c", BOOT, test_dir] + mods, cwd=REPO, env=env,
                             stdout=out, stderr=subprocess.STDOUT, universal_newlines=True)
@@ -91,9 +98,7 @@ def summary(output):
 
 def run_shards(mods, test_dir, times, n):
     t0 = time.time()
-    # far more processes than cores lets the wall-clock bounds in some tests (a 2 s limit) run late
-    n = max(1, min(n, 2 * (os.cpu_count() or 1)))
-    shards = split(mods, times, n)
+    shards = split(mods, times, shard_count(n))
     print("unit-shards: %d shards over %d files on %s cpus" % (len(shards), len(mods), os.cpu_count()), flush=True)
     for i, group in enumerate(shards):  # printed first, so a hung run names what each shard held
         print("shard %d: %s" % (i, " ".join(group)), flush=True)
