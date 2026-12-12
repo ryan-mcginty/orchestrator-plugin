@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.7.0 (2026-12-12)
+
+### Features
+
+- mark a waiting seat's own sidebar row ([ff2a062](https://github.com/ryan-mcginty/orchestrator-plugin/commit/ff2a06291d794cec6c424b150ab58e537897da11))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.6.0...v3.7.0
+
 ## 3.6.0 (2026-12-11)
 
 ### Features
