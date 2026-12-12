@@ -278,7 +278,7 @@ same answers reports "no change". It:
    groups, each with its own diff and your yes: your records folder in `permissions.additionalDirectories` (on default
    permissions Claude Code asks before each session reads outside its workspace, and the one-session answer is lost on
    every restart, so each seat asks again; the listing ends that read prompt and writes still ask), the plugin's own
-   commands that cannot act on another session or outward, and a read-only `gh` and Paradev list, both in
+   everyday commands (not those that close or re-seat a session, run a program, change who holds the address or message another effort), and a read-only `gh` and Paradev list, both in
    `permissions.allow`. A rule covers the plain call: a call with a quoted `"${VAR}"` argument or a `> file`
    redirect still asks. Each merges into what is there. Run it again after an update that adds commands;
 5. asks for the soft seam threshold, suggesting 200000 with the trade-off, and gives you the `claude plugin configure`

@@ -247,8 +247,8 @@ block, no continuation. Its own failure exits 0 and prints nothing.
   each marked rule or default and sourced) and the person's own per-repo file, and writes each through
   `orch-settings-merge` with a diff and a yes. A personal-only skill goes in the personal file. Setup never commits.
 - Hands permissions to the **`orc-settings`** skill (step 4b; it also runs alone): three groups, each its own diff and
-  yes (the records folder in `additionalDirectories`, the plugin's commands that cannot act on another session or
-  outward, a read-only `gh` and Paradev list), in the user `settings.json` only, through `orch-settings-merge`. A command
+  yes (the records folder in `additionalDirectories`, the plugin's everyday commands, not those that close or re-seat a
+  session, run a program, change who holds the address or message another effort, a read-only `gh` and Paradev list), in the user `settings.json` only, through `orch-settings-merge`. A command
   that can run a program or act on another session is split by subcommand and keeps asking; no git rule is offered
   (`docs/platform-notes.md` § Bash allow rules).
 - Runs clean twice in a row.

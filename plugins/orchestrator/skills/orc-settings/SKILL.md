@@ -12,13 +12,13 @@ it has no allow rule for. Every seat reads the records folder and runs the plugi
 same things in every seat after every restart. This skill offers three groups, each with its own diff and its own yes:
 
 1. the records folder, so sessions read it without asking;
-2. the plugin's own commands that cannot act on another session, a workspace, your settings or anything outward;
+2. the plugin's own everyday commands (not those that close or re-seat a session, run a program, change who holds the address, or message another effort); some of them still write to the records folder or a session's own state, as the step says;
 3. a fixed list of read-only `gh` and Paradev CLI commands.
 
 It writes only the user `settings.json` of the session's config folder (`$CLAUDE_CONFIG_DIR/settings.json`, default
 `~/.claude/settings.json`). A machine with two config folders runs it once in a session of each. It never sets a
-permission mode, never writes `~/.claude.json`, never writes a project's settings and never allows a command that can act
-on another session or outward: those keep asking. A repo that wants its own commands allowed commits them in its own
+permission mode, never writes `~/.claude.json`, never writes a project's settings and never allows a command that closes or re-seats a session, runs a
+program, changes who holds the address or messages another effort: those keep asking. A repo that wants its own commands allowed commits them in its own
 `.claude/settings.json`.
 
 Run it alone (`/orc-settings`, or `/orch-settings`) whenever you like; setup runs it as one step. Every run asks again:
@@ -66,6 +66,8 @@ Say what this group allows and what keeps asking. Allowed, each as `Bash(orch-<c
 
 Tell the person why it is shaped this way:
 
+- The group means the everyday commands, not read-only ones: some write under the records folder (inbox write,
+  questions answer, mark), one sets a session's sidebar mark (workspace-mark) and boot goes online as the orchestrator.
 - A rule names the command as typed, so the `orc-` short name needs its own rule; both are written.
 - A rule allows every argument of its command. A command chained after an allowed one (`&&`, `;`, `|`, `$(...)`)
   still asks on its own, so an allowed command cannot carry another one past the prompt
@@ -79,7 +81,8 @@ Tell the person why it is shaped this way:
 
 Then `orch-settings-merge plan allow-rules plugin`. It adds the missing rules after the ones already there, keeps every
 other entry, and counts a rule written `Bash(orch-inbox:*)` as present. When a plugin update has dropped a command from
-the list, the same diff removes its old rule; say so when the diff has `-` lines.
+the list, the same diff removes its old rule, even when the person wrote that exact rule by hand; say so before the yes when the
+diff has `-` lines.
 
 ### 3. The read-only gh and Paradev list
 
@@ -97,8 +100,9 @@ Then `orch-settings-merge plan allow-rules general`.
 
 Read the settings file back and show the person the lines this run added or removed under `permissions.allow` and the
 `permissions.additionalDirectories` list. Then one line per group: what was added or removed (counts), the backup path,
-or `no change`, or `declined`. A `note:` line from a plan (a rule that `permissions.ask` or `permissions.deny` also
-lists, which outranks the allow rule) is relayed verbatim before that group's question.
+or `no change`, or `declined`. A `note:` line from a plan (a rule that the user file's `permissions.ask` or `permissions.deny` also
+lists exactly, which outranks the allow rule; a broader pattern such as `Bash(orch-*)`, or an entry in a project's
+settings, is not checked) is relayed verbatim before that group's question.
 
 ## Common mistakes
 

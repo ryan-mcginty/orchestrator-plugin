@@ -1,7 +1,7 @@
 """The permission allow rules `orc-settings` offers, and how they merge into a settings file's `permissions.allow`.
 
-Two groups, each offered on its own: `plugin`, the plugin's own commands that cannot act on another session, a
-workspace, settings or anything outward, and `general`, a fixed list of read-only gh and Paradev CLI commands. A rule is
+Two groups, each offered on its own: `plugin`, the plugin's own everyday commands, not those that close or
+re-seat a session, run a program, change who holds the address or message another effort, and `general`, a fixed list of read-only gh and Paradev CLI commands. A rule is
 `Bash(<command> *)`: Claude Code matches the text Claude writes, so the trailing ` *` covers every argument and the bare
 command, while a command chained after it (`&&`, `;`, `|`, `$(...)`) still asks on its own, and the `orc-` symlink
 needs its own rule (docs/platform-notes.md § Bash allow rules). Because a rule allows every flag, a command that can run
@@ -82,7 +82,7 @@ def listed(rule, entries):
 def stale_rules(group, history=HISTORY):
     """The rules of the group's earlier lists that its current list no longer has."""
     current = {_norm(r) for r in rules(group, history)}
-    return {_norm(r) for _v, listed in _versions(group, history)[:-1] for r in listed} - current
+    return {_norm(r) for _v, rules_of in _versions(group, history)[:-1] for r in rules_of} - current
 
 
 def merge(allow, group, history=HISTORY):
@@ -99,8 +99,8 @@ def merge(allow, group, history=HISTORY):
 def introduced(group, history=HISTORY):
     """{normalised rule: the version that first listed it}."""
     first = {}
-    for version, listed in _versions(group, history):
-        for rule in listed:
+    for version, rules_of in _versions(group, history):
+        for rule in rules_of:
             first.setdefault(_norm(rule), version)
     return first
 
