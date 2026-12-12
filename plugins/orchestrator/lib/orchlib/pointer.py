@@ -13,7 +13,7 @@ import os
 import re
 import time
 
-from orchlib import private
+from orchlib import config, private
 
 MAX_AGE_SECONDS = 24 * 3600
 
@@ -31,19 +31,23 @@ def pointer_path(data_dir, cwd):
     return os.path.join(pointer_dir(data_dir), key(cwd) + ".json")
 
 
-def find(data_dir, cwd):
-    """Path of the pointer for cwd or its nearest ancestor that has one, else the cwd's own (absent) path.
+def find(data_dir, cwd, home=None):
+    """Path of the pointer for cwd or its nearest ancestor that has one, else None.
 
-    A seat sets the pointer from its project root, but the session may start in a subdirectory.
+    A seat sets the pointer from its project root, but the session may start in a subdirectory. The walk ends at the
+    first folder holding `.git` (a repo's or a worktree's root): a pointer on a folder above the project is not this
+    project's. `/`, `home` and every folder above `home` are skipped, the cwd included (`config.too_broad`):
+    `orch-resume-pointer set` refuses them, and a pointer keyed on one, left by an earlier version or written by hand,
+    would reach a session in every project below it.
     """
     here = os.path.realpath(cwd)
     while True:
         path = pointer_path(data_dir, here)
-        if os.path.exists(path):
+        if not config.too_broad(here, [home]) and os.path.exists(path):
             return path
         parent = os.path.dirname(here)
-        if parent == here:
-            return pointer_path(data_dir, cwd)
+        if parent == here or os.path.exists(os.path.join(here, ".git")):
+            return None
         here = parent
 
 

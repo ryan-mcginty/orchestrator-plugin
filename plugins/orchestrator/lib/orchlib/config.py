@@ -24,6 +24,31 @@ def config_dir(env):
     return env.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
 
 
+def home_dir(env):
+    """$HOME from `env`, else the account's home folder."""
+    return env.get("HOME") or os.path.expanduser("~")
+
+
+def too_broad(path, protected):
+    """Whether `path`, as given (made absolute) or resolved through symlinks, is `/`, one of `protected`, or a folder
+    above one of them (each protected path also taken as given and resolved). Such a folder covers every project
+    below it, so a rule or pointer keyed on it reaches sessions in all of them."""
+    def forms(p):
+        return {os.path.normpath(os.path.abspath(p)), os.path.realpath(p)}
+
+    guarded = set()
+    for p in protected:
+        if p:
+            guarded |= forms(p)
+    for form in forms(path):
+        if form == os.sep:
+            return True
+        prefix = form.rstrip(os.sep) + os.sep
+        if any(g == form or g.startswith(prefix) for g in guarded):
+            return True
+    return False
+
+
 def installed_plugins(directory):
     """The `plugins` map of `<directory>/plugins/installed_plugins.json` (`<name>@<marketplace>` to a list of
     entries), or {} when the file is missing, unreadable or not that shape. `directory` is a Claude config dir."""

@@ -26,6 +26,7 @@ can clear a session.
      claims are refused anyway.
   2. Write your continuation after your last `done`, lint it with `--kind orchestrator`, and re-read it cold.
   3. Record your pointer: `orch-resume-pointer set --cwd <your project root> --data-dir "${CLAUDE_PLUGIN_DATA}" <path>`.
+     It refuses a root of `/`, `$HOME` or a folder above `$HOME`; there, record none and your partner pastes the path.
   4. Tell your partner it is safe to clear, and print the continuation's absolute path as the **last line**. While the
      address reads `reseating`, a seat's report is on disk in the inbox; a doorbell it sends reaches your old session
      and is not acted on, and a blocking question is not sent until a successor is online. Nothing is lost: the

@@ -23,7 +23,10 @@ The plugins ship ten hooks. None edits a settings file, and none sends anything 
 
 The resume pointer itself is written by `orch-resume-pointer set` (a command a skill runs, not a hook), as a small JSON
 file under `${CLAUDE_PLUGIN_DATA}/pointers`, named by a hash of the project directory. It holds the continuation file's
-path, the project directory and a creation time. Continuation files are written where the session is told to put them,
+path, the project directory and a creation time. `set` refuses a project directory of `/`, `$HOME` or a folder above
+`$HOME` (as given or resolved), and the hook never reads a pointer keyed on one, since it would reach a `/clear` in every
+project below it. `orch-resume-pointer` is not among the commands `orc-settings` pre-allows, nor are `orch-migrate keep`
+and `unkeep` (`orch-migrate list` is). Continuation files are written where the session is told to put them,
 by default outside the worktree under the plugin data directory, and are never committed.
 
 **File modes.** Everything the plugins create in the records folder and the data directory is created `0600` in
@@ -109,7 +112,9 @@ nothing else sits in a `bin/` folder), and the skills `orc-ask-mode` and `orc-qu
 `/orch-ask` and `/orc-ask` still work. The reverse holds for `orch-settings`, a pointer to `orc-settings`. A program's own name stays `orch-*` in its usage line, its messages and these docs. Where
 code decides by a command's name (the lane's liveness probe, the Nx wait hook's wrapper and data lists, the watcher
 count, the question-mark hook, the prose-ask excuse) it accepts both names. An allow rule names one of them: `orc-settings` writes both (`orch-settings-merge plan allow-rules <plugin|general>`; the
-lists are in `lib/orchlib/allowrules.py`).
+lists are in `lib/orchlib/allowrules.py`). The `general` group also writes `permissions.ask` entries, so a listed `gh`
+read whose text can name another host (two or more `/`, an `@` then a `:` then a `/`, a `$`, a backtick) still asks, and
+`add-directory` refuses `/`, `$HOME`, the config folder and any folder above either.
 
 The orchestrator's workspace is named `[orc] <domain>`, with a leading `? ` while questions wait (`orch-workspace-mark`
 adds and removes the `? `; never type it). `orch-own-workspace --domain <d>` prints `name/tag: ok` for that name,

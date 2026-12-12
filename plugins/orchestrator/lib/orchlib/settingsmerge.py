@@ -283,13 +283,14 @@ LEFTOVER_NOTE = ("leftover-note: this tool moves and deletes nothing; the files 
 
 def plan_add_directory(env, directory):
     """Add `directory` to permissions.additionalDirectories in the user settings.json, keeping every other entry and
-    key. A path already listed (trailing slash aside) is a no-change plan."""
+    key. A path already listed (trailing slash aside) is a no-change plan. The bin refuses a folder that covers $HOME
+    or the config dir before this runs (`config.too_broad`)."""
+    home = config.home_dir(env)
     path, old, data, perms = _user_permissions(env)
     listed = perms.get("additionalDirectories", [])
     if not isinstance(listed, list):
         raise Refused("%s: permissions.additionalDirectories is not a list; not touching it" % path)
     directory = os.path.normpath(directory)
-    home = env.get("HOME") or os.path.expanduser("~")
 
     def same(entry):
         if not isinstance(entry, str):
@@ -317,16 +318,21 @@ def _user_permissions(env):
 
 
 def plan_allow_rules(env, group):
-    """Merge the group's allow rules into permissions.allow of the user settings.json (allowrules.merge: missing rules
-    appended, this group's stale ones removed, every other entry and key kept). Nothing to do is a no-change plan."""
+    """Merge the group's rules into permissions.allow and permissions.ask of the user settings.json, in one edit
+    (allowrules.merge for each key: missing rules appended, this group's stale ones removed, every other entry and key
+    kept). A key the file lacks is created only when it gets a rule. Nothing to do is a no-change plan."""
     path, old, data, perms = _user_permissions(env)
-    allow = perms.get("allow", [])
-    if not isinstance(allow, list):
-        raise Refused("%s: permissions.allow is not a list; not touching it" % path)
-    merged, added, removed = allowrules.merge(allow, group)
-    if not added and not removed:
+    changed = {}
+    for key in allowrules.KEYS:
+        entries = perms.get(key, [])
+        if not isinstance(entries, list):
+            raise Refused("%s: permissions.%s is not a list; not touching it" % (path, key))
+        merged, added, removed = allowrules.merge(entries, group, key=key)
+        if added or removed:
+            changed[key] = merged
+    if not changed:
         return [(path, old, old)]
-    data["permissions"] = dict(perms, allow=merged)
+    data["permissions"] = dict(perms, **changed)
     return [(path, old, render(data, old))]
 
 

@@ -324,6 +324,24 @@ class MergeCase(unittest.TestCase):
         self.write(self.user, {"permissions": []})
         self.run_cli("plan", "add-directory", "/r", expect=3)
 
+    def test_add_directory_refuses_a_folder_covering_home_or_the_config_dir(self):
+        # HOME is self.tmp, the config dir self.cfg (below it), so self.tmp's parent is above both.
+        link = os.path.join(self.proj, "root-link")
+        os.symlink(os.sep, link)
+        self.write(self.user, {"permissions": {"additionalDirectories": [self.tmp]}})  # already listed: still refused
+        before = self.read(self.user)
+        for path in (os.sep, self.tmp, self.cfg, os.path.dirname(self.tmp), link, self.tmp + os.sep):
+            with self.subTest(path=path):
+                for mode in ("plan", "apply"):
+                    proc = self.run_cli(mode, "add-directory", path, fp="0" * 64, expect=2)
+                    self.assertEqual(proc.stdout, "")
+                    self.assertIn("list the records folder itself", proc.stderr)
+                    self.assertEqual(len([l for l in proc.stderr.splitlines() if l.strip()]), 1, proc.stderr)
+        self.assertEqual(self.read(self.user), before)
+        self.assertEqual(self.backups(self.user), [])
+        self.assertIn("+      \"%s\"" % os.path.join(self.tmp, "rec"),
+                      self.run_cli("plan", "add-directory", os.path.join(self.tmp, "rec")).stdout)  # control
+
     def test_add_directory_same_folder_other_spelling_is_no_change(self):
         self.write(self.user, {"permissions": {"additionalDirectories": ["~/rec", "/x//y/../z"]}})
         self.assertIn("no change", self.run_cli("plan", "add-directory", os.path.join(self.tmp, "rec")).stdout)
@@ -402,6 +420,35 @@ class MergeCase(unittest.TestCase):
             self.run_cli("plan", "allow-rules", "plugin", expect=3)
             self.run_cli("apply", "allow-rules", "plugin", expect=3)
             self.assertEqual(self.read(self.user), before)
+
+    def test_allow_rules_general_writes_the_ask_entries_and_keeps_the_rest(self):
+        self.write(self.user, {"permissions": {"ask": ["Bash(npm publish *)"], "deny": ["Bash(rm *)"]}})
+        self.run_cli("apply", "allow-rules", "general")
+        perms = json.loads(self.read(self.user))["permissions"]
+        self.assertEqual(perms["ask"], ["Bash(npm publish *)"] + allowrules.rules("general", key="ask"))
+        self.assertEqual(len(allowrules.rules("general", key="ask")), 40)
+        self.assertEqual(perms["deny"], ["Bash(rm *)"])
+        self.assertEqual(perms["allow"], allowrules.rules("general"))
+        self.assertIn("no change", self.run_cli("apply", "allow-rules", "general").stdout)
+        self.run_cli("apply", "allow-rules", "plugin")  # the plugin group has no ask entries and leaves these alone
+        self.assertEqual(json.loads(self.read(self.user))["permissions"]["ask"], perms["ask"])
+
+    def test_allow_rules_an_ask_that_is_not_a_list_is_refused_and_left_alone(self):
+        self.write(self.user, {"permissions": {"ask": "Bash(ls)"}})
+        before = self.read(self.user)
+        self.run_cli("plan", "allow-rules", "general", expect=3)
+        self.run_cli("apply", "allow-rules", "general", expect=3)
+        self.assertEqual(self.read(self.user), before)
+
+    def test_allow_rules_a_re_run_drops_the_rules_an_earlier_version_allowed(self):
+        old = ["Bash(orch-resume-pointer *)", "Bash(orc-resume-pointer *)", "Bash(orch-migrate *)", "Bash(orc-migrate:*)"]
+        self.write(self.user, {"permissions": {"allow": ["Bash(ls)"] + old}})
+        plan = self.run_cli("plan", "allow-rules", "plugin").stdout
+        self.assertIn('-      "Bash(orch-resume-pointer *)",', plan)
+        self.run_cli("apply", "allow-rules", "plugin")
+        allow = self.allow_list()
+        self.assertEqual(allow, ["Bash(ls)"] + allowrules.rules("plugin"))
+        self.assertFalse(set(old) & set(allow))
 
     def test_allow_rules_a_rule_also_under_ask_or_deny_is_noted(self):
         self.write(self.user, {"permissions": {"ask": ["Bash(orch-roster:*)"], "deny": ["Bash(gh pr view *)"]}})

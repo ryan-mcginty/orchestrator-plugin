@@ -7,13 +7,17 @@
   set-autocompact true|false      set autoCompactEnabled in the user settings.json (~/.claude.json is read, never written:
                                   when it already holds the value and settings.json sets none, `no change` and a `where:` line)
   add-directory <abs path>        add the folder to permissions.additionalDirectories in the user settings.json, so no
-                                  session asks before reading it; every other entry and key stays (no change when listed)
+                                  session asks before reading it; every other entry and key stays (no change when listed).
+                                  `/`, $HOME, the config dir and any folder above either are refused (exit 2), as
+                                  given or resolved
   allow-rules plugin|general      add the group's permission allow rules to permissions.allow in the user settings.json
                                   (`plugin`: the plugin's own commands that act on nothing outside it, under both the
-                                  orch- and orc- names; `general`: read-only gh and Paradev CLI commands), and remove
-                                  the group's rules an earlier plugin version listed and this one does not. Every other
-                                  entry and key stays; a rule written `Bash(x:*)` counts as `Bash(x *)`. A rule the user
-                                  file also lists under permissions.ask or permissions.deny prints a `note:` line
+                                  orch- and orc- names; `general`: read-only gh and Paradev CLI commands, plus
+                                  permissions.ask entries so a gh read whose argument can name another host still asks),
+                                  and remove the group's rules an earlier plugin version listed and this one does not,
+                                  under either key. Every other entry and key stays; a rule written `Bash(x:*)` counts as
+                                  `Bash(x *)`. An allow rule the user file also lists under permissions.ask or
+                                  permissions.deny prints a `note:` line
   write-policy <file>             merge the policy lines in <file> into $CLAUDE_CONFIG_DIR/orchestrator-policy.md
   write-profile <draft>           merge the keyed items in <draft> into the repo's shared profile,
                                   <repo top>/.claude/skills/orchestrator-profile/SKILL.md (a new file gets a skeleton);
@@ -65,6 +69,12 @@ def main(argv):
         parser.error("set-autocompact needs true or false")
     if args.op == "add-directory" and not (args.value and os.path.isabs(args.value)):
         parser.error("add-directory needs an absolute path")
+    if args.op == "add-directory" and config.too_broad(args.value, [config.home_dir(os.environ),
+                                                                     config.config_dir(os.environ)]):
+        # Listing such a folder lets every session read all of $HOME or the config dir without asking. Refused before
+        # the already-listed check, so an earlier listing of one is never reported as fine.
+        parser.error("add-directory: %s is /, $HOME, the config dir or a folder above one; list the records folder itself"
+                     % args.value)
     if args.op == "allow-rules" and args.value not in allowrules.GROUPS:
         parser.error("allow-rules needs a group: %s" % " or ".join(allowrules.GROUPS))
     if args.op == "write-policy" and not (args.value and os.path.isfile(args.value)):

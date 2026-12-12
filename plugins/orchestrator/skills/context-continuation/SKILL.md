@@ -148,6 +148,8 @@ finish it. Then:
    ```bash
    orch-resume-pointer set --cwd <project root> --data-dir "${CLAUDE_PLUGIN_DATA}" <absolute continuation path>
    ```
+   `set` refuses a project root of `/`, `$HOME` or a folder above `$HOME` (exit 2): a pointer there would reach a
+   `/clear` in every project below it. In such a session record no pointer; step 4's path is what your human pastes.
 4. Tell your human (and your orchestrator, if you have one) that you are at the seam, and give the absolute path.
    Ask them to `/clear` once they are satisfied with the file. Nobody acts on a seam they weren't told about.
 

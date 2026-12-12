@@ -535,6 +535,54 @@ A prefix rule therefore allows every flag of its command. `orc-settings` lists n
 by subcommand where a flag or subcommand runs a program or acts on another session (`lane run`, `notify send`). The
 rules were probed on a headless run; an interactive prompt was not.
 
+## gh reads and other hosts (probed on gh 2.106.1 and Claude Code 2.1.346)
+
+What the `general` group's ask entries rest on. gh was run with `GH_DEBUG=api` behind a proxy on a closed local port, an
+empty `GH_CONFIG_DIR` and a dummy token, against `.invalid` hosts only, so no request left the machine; the debug
+line names the host gh aimed at.
+
+| Argument form | Host gh aimed at |
+| --- | --- |
+| `-R h/o/r`, `--repo=h/o/r`, `-Rh/o/r`, `-cR h/o/r` (a shorthand cluster), `-R https://h/o/r`, `-R ssh://git@h/o/r`, `-R git@h:o/r`, on every listed read | `h` |
+| A PR or issue URL to `pr view`, `pr checks`, `pr diff`, `issue view`; `repo view h/o/r`, `repo view git@h:o/r`, `repo view https://h/o/r` | `h` |
+| `-R o/r`, `-R h/o`, `-R h:o/r`, `-R foo@h:o/r`, `repo view git@h:o` | api.github.com |
+| `-R https:h/o/r`, `-R ssh:h/o`, `-R git+ssh:h:o/r`, a run URL to `run view`, `h/o/r/pull/<n>` as a PR | none (an error) |
+
+Every form that reached `h` has two or more `/`, or an `@`, then a `:`, then a `/` (the scp form), so the ask entries
+match the argument's shape, not the flag: a flag-shaped rule (`gh * -R *`) misses `-cR` and `repo view h/o/r`. The scp
+shape is matched by characters, not by the word `git@`: quoting can split that word in the text (`gi""t@h:o/r`) while
+the shell still hands gh `git@h:o/r`. gh also takes the host from the git remote of the folder it runs in, which no rule
+on the command text sees.
+
+Claude Code's permissions page says a `*` "matches any text, including spaces" and that ask is checked before allow.
+Slashes, `$` and quoting are not stated, so they were probed: isolated config, `claude -p --permission-mode default`,
+`gh` a stub first on `PATH` that logs its arguments, each call's result read from the stream-json output (not from the
+model's own account).
+
+- First probe, the ask entries passed with `--settings` on `pr view` and `repo view`: these asked and did not run:
+  `-R h/o/r`, `-cR h/o/r`, a PR URL, `-R git@h:o/r`, `repo view h/o/r`, `-R $V`, `-R ${V}`, `-R "h/o/r"`,
+  `--repo=h/o/r` and `-R h\/o\/r`. These ran: `pr view 1 -R o/r`, `repo view o/r`, `pr list --author @me`, and
+  `pr list -R h/o/r`, the same shape on a command with no ask entry (the positive control).
+- The shipped `general` lists written to the user `settings.json`: these asked as well: `` -R `cat f` ``, `-R $(cat f)`,
+  a value split by a backslash-newline, a newline before the value, `gh  pr` (two spaces), a `GH_REPO=` prefix,
+  `export GH_HOST=... && gh ...`, and a jq filter holding `//`. Brace expansion was refused outright.
+- An ask entry ending in `:*` is read as the legacy prefix form: with `*@*:*`, the quoted forms `gi""t@h:o/r`,
+  `git\@h:o/r`, `'git'@h:o/r` and `g'i't@h:o/r` ran. With the shipped `*@*:*/*`, those four, `-R git@h:o/r`,
+  `repo view git@h:o/r` and `"git"@h:"o/r"` asked. These ran: `--repo o/r`, `--repo o/r 2>/dev/null`,
+  `pr list --search "review-requested:@me"`, `pr list --author @me --repo o/r`, the jq form
+  `([.name, .context] | map(values) | .[0])`, and `label list -R git@h:o/r` (no ask entry: the positive control).
+
+## MCP list (probed on 2.1.346)
+
+`orch-prereqs --profile` runs `claude mcp list` to see which MCP servers are configured. Isolated config, a scratch
+project whose `.mcp.json` names a stdio server that appends to a marker file: in an untrusted folder, and in a trusted
+folder with the server not approved, the list showed it as pending approval and the marker stayed absent; once the
+project approved it, in `.claude.json` or in the project's committed `.claude/settings.json` (`enabledMcpjsonServers`),
+the list started it (marker written). A folder below that trusted project, holding its own `.mcp.json` and its own
+`.claude/settings.json` approving that server, run from there: both servers showed pending approval and neither
+started. The command's own help says the same, and it takes no `--strict-mcp-config`. So the list starts only servers
+already approved for that folder, which a session started there starts too.
+
 ## Auto-compact setting location (read from the bundle, not observed)
 
 Read from the Claude Code 2.1.330 bundle and its public settings docs; no session was run to watch compaction. `/config`'s

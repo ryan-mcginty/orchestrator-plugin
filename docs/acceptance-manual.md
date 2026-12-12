@@ -40,7 +40,8 @@ unmarked session no notice appears, so the "no notice" check below would pass fo
 ## 4. Tier 1 on a repo with no profile and no Superset
 
 - [ ] Use the `context-continuation` skill to write a continuation, validate it (`orch-continuation-lint`), set the
-      resume pointer (`orch-resume-pointer set --cwd <project root> --data-dir <dir> <path>`) and `/clear`.
+      resume pointer (`orch-resume-pointer set --cwd <project root> --data-dir <dir> <path>`) and `/clear`. Run it in a
+      project folder: `set` refuses `/`, `$HOME` and any folder above `$HOME` (exit 2, one line).
 - [ ] The new session is told "Read <path> and continue from it" exactly once, and reads the file. The sentence ends
       "If this session is an orchestrator's seat, run orch-mark first."
 - [ ] A second `/clear` injects nothing (the pointer was consumed).
