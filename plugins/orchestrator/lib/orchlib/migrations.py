@@ -11,7 +11,9 @@ The other two idents, `allow-rules-plugin` and `allow-rules-general`, are the `o
 pending while the person accepted it (any of its rules is in the user settings) and the installed list has rules the
 file lacks or an outdated rule it still holds. A decline is a keep record bound to the settings file it was made for
 (the name carries a hash of that path): two config dirs can share one plugin data dir, and each answers for itself.
-A decline silences the group for every later list; `unkeep` brings it back.
+A decline silences the group for later additions; the record carries the list version it covered, and the notice comes
+back when a later list drops a rule the person still holds (`stale`), until the person answers again. `unkeep` brings
+it back at once.
 
 Nothing here parses arguments or exits: `bin/orch-migrate` and the hooks do that.
 """
@@ -89,19 +91,34 @@ def _allow_list(env):
     return path, allow if isinstance(allow, list) else None
 
 
+def _covered_version(data_dir, ident, settings_path, default):
+    """The list version a decline covered; `default` when the record carries none (an unreadable record stays silent)."""
+    try:
+        with open(keep_path(data_dir, ident, settings_path), encoding="utf-8") as fh:
+            value = json.load(fh).get("latest")
+    except (OSError, ValueError, AttributeError):
+        return default
+    return value if isinstance(value, int) and not isinstance(value, bool) else default
+
+
 def allow_groups(env, data_dir):
     """`(settings path, {ident: (missing, stale)})`: the allow groups the person accepted whose installed list has
     rules the file lacks (`missing`, the ones a re-run would add) or an outdated rule it holds (`stale`, ones it would
-    remove), minus the ones declined for this settings file. A missing, unreadable or odd file has none. A rule also
-    listed under `permissions.ask` or `permissions.deny` still counts as missing: the re-run adds it and says so."""
+    remove). A group declined for this settings file shows again only for a rule dropped by a list newer than the one
+    the decline covered, and then as `(0, stale)`. A missing, unreadable or odd file has none. A rule also listed
+    under `permissions.ask` or `permissions.deny` still counts as missing: the re-run adds it and says so."""
     path, allow = _allow_list(env)
     out = {}
     if allow is None:
         return path, out
     for ident, group in ALLOW_IDENTS.items():
         st = allowrules.status(allow, group)
-        if st["accepted"] and (st["missing"] or st["stale"]) and not kept(data_dir, ident, path):
+        if not (st["accepted"] and (st["missing"] or st["stale"])):
+            continue
+        if not kept(data_dir, ident, path):
             out[ident] = (len(st["missing"]), len(st["stale"]))
+        elif st["stale"] and _covered_version(data_dir, ident, path, st["latest"]) < st["latest"]:
+            out[ident] = (0, len(st["stale"]))
     return path, out
 
 
@@ -124,7 +141,9 @@ def keep_ident(env, data_dir, ident, now, managed_path=None):
     extends, and the decline has to be on disk by then. Raises OSError when the record cannot be written."""
     _check(ident)
     if ident in ALLOW_IDENTS:
-        keep(data_dir, ident, config.user_settings_path(env), now)
+        path, allow = _allow_list(env)
+        latest = allowrules.status(allow or [], ALLOW_IDENTS[ident])["latest"]
+        keep(data_dir, ident, path, now, latest=latest)
         return "kept: %s" % ident
     waiting, found = pending_found(env, data_dir, managed_path)
     if ident not in waiting or found is None:
@@ -161,9 +180,9 @@ def _autocompact_notice(env, data_dir, managed_path, lead):
             % (lead, path, SETUP_COMMAND))
 
 
-def _allow_notice(env, data_dir, lead):
+def _allow_notice(env, data_dir, lead, show_allow=None):
     path, groups = allow_groups(env, data_dir)
-    if not groups:
+    if not groups or (show_allow is not None and not show_allow()):
         return None
     parts = []
     for ident, (missing, stale) in groups.items():
@@ -178,14 +197,15 @@ def _allow_notice(env, data_dir, lead):
             % (lead, path, "; ".join(parts), SETTINGS_COMMAND))
 
 
-def notice(env, data_dir, managed_path=None, lead="orchestrator plugin: "):
+def notice(env, data_dir, managed_path=None, lead="orchestrator plugin: ", show_allow=None):
     """The notice text, one line per pending thing, else None: the auto-compact line while `autocompact-global` is
     pending, and one line for the allow groups to re-run. The wording names the file found, so it never claims the
     setup wrote a value it only offered to write (or one in a file it never touches), and it never prints a rule. Each
-    line is built alone: a fault in one leaves the other. `lead` begins each line: `orch-boot` passes its `-> `."""
+    line is built alone: a fault in one leaves the other. `show_allow`, when given, is called only when the allow line
+    is due and returns False to leave that line out (a seat session is not told). `lead` begins each line: `orch-boot` passes its `-> `."""
     lines = []
     for build in (lambda: _autocompact_notice(env, data_dir, managed_path, lead),
-                  lambda: _allow_notice(env, data_dir, lead)):
+                  lambda: _allow_notice(env, data_dir, lead, show_allow)):
         try:
             line = build()
         except Exception:
@@ -195,10 +215,10 @@ def notice(env, data_dir, managed_path=None, lead="orchestrator plugin: "):
     return "\n".join(lines) or None
 
 
-def keep(data_dir, ident, seen_path, now):
+def keep(data_dir, ident, seen_path, now, latest=None):
     """Record that the person chose to keep the value (or declined the group); returns the record's path. Raises
     ValueError for an unknown ident and OSError when the record cannot be written. For an allow ident `seen_path` is
-    the settings file the record belongs to."""
+    the settings file the record belongs to and `latest` the list version the decline covered."""
     path = keep_path(data_dir, ident, seen_path)
     directory = os.path.dirname(path)
     if not sessionstate.safe_dir(directory):
@@ -208,7 +228,10 @@ def keep(data_dir, ident, seen_path, now):
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump({"at": stamp, "path": seen_path}, fh)
+            record = {"at": stamp, "path": seen_path}
+            if latest is not None:
+                record["latest"] = latest
+            json.dump(record, fh)
         os.replace(tmp, path)
     except OSError:
         try:

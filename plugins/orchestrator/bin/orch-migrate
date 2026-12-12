@@ -9,7 +9,9 @@ Answer the plugin's session-start notices. Three idents:
   allow-rules-plugin   the `/orc-settings` group of the plugin's commands, and
   allow-rules-general  the group of read-only gh and Paradev commands: pending while the person accepted the group and
                        the installed list adds or drops rules. `keep` records a decline, for this config dir's user
-                       settings.json only; `/orc-settings` runs it when the person says no to the group.
+                       settings.json only; `/orc-settings` runs it when the person says no to the group. A decline
+                       covers the list version then current: a later list that only adds rules stays quiet, one that
+                       drops a rule the person holds brings the notice back.
 
 `keep` ends the notice and `unkeep` brings it back.
 

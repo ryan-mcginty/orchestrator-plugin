@@ -332,6 +332,27 @@ class AllowGroupTests(AllowNoticeCase):
         os.remove(migrations.keep_path(self.data, "allow-rules-general", self.settings()))  # control
         self.assertEqual(self.groups(), {"allow-rules-general": (1, 0)})
 
+    def test_a_decline_covers_later_additions_but_not_a_later_removal(self):
+        self.allowrules.HISTORY["plugin"] = [(1, PLUGIN_V1 + ["Bash(orch-old *)"])]
+        self.allow(PLUGIN_V1 + ["Bash(orch-old *)"][:0])
+        migrations.keep_ident(self.env, self.data, "allow-rules-plugin", 0)
+        with open(migrations.keep_path(self.data, "allow-rules-plugin", self.settings())) as fh:
+            self.assertEqual(json.load(fh)["latest"], 1)
+        self.allowrules.HISTORY["plugin"].append((2, PLUGIN_V1 + [V2_RULE]))  # adds only
+        self.assertEqual(self.groups(), {})
+        self.allowrules.HISTORY["plugin"].append((3, PLUGIN_V1))  # drops orch-old, which the person holds
+        self.allow(PLUGIN_V1 + ["Bash(orch-old *)"])
+        self.assertEqual(self.groups(), {"allow-rules-plugin": (0, 1)})
+        migrations.keep_ident(self.env, self.data, "allow-rules-plugin", 0)  # declined again at v3
+        self.assertEqual(self.groups(), {})
+
+    def test_a_decline_whose_record_is_unreadable_stays_silent(self):
+        self.allow(PLUGIN_V1)
+        path = migrations.keep(self.data, "allow-rules-plugin", self.settings(), 0)
+        with open(path, "w") as fh:
+            fh.write("not json")
+        self.assertEqual(self.groups(), {})
+
     def test_a_decline_is_per_settings_file_in_a_shared_data_dir(self):
         other = self.other_env()
         self.allow(PLUGIN_V1)

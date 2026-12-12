@@ -498,7 +498,22 @@ def pointer_text(record):
             "continuation path." % target)
 
 
-def _migration_notice(payload, env, data_dir):
+def is_seat(payload, env, data_dir, now=None, pointer_record=None):
+    """Whether the session is a seat's, for the one notice that is not meant for seats: marked, or a roster row could
+    claim it (a pointer set by a marked session counts), and no online address names it (that is an orchestrator's).
+    A brand-new seat that is neither marked nor in a roster row yet is not seen as one. Read only; any failure is
+    "not a seat"."""
+    try:
+        session = payload.get("session_id")
+        if not _valid(session) or questioncount.here_records(env, session) is not None:
+            return False
+        decision = decide(env, payload, data_dir, time.time() if now is None else now, pointer_record)
+        return decision.kind in ("marked", "pointer", "watch")
+    except Exception:
+        return False
+
+
+def _migration_notice(payload, env, data_dir, pointer_record=None):
     """The migration notices (auto-compact, the `orc-settings` re-run) for a session that renders them: `startup` and `clear` (a `resume` shows no SessionStart
     message) in an interactive session (not a headless `claude -p` or SDK one, which nobody reads). The entrypoint is the
     test: `CLAUDE_CODE_CHILD_SESSION` cannot be, because Claude Code sets it for every hook it runs, interactive
@@ -509,7 +524,7 @@ def _migration_notice(payload, env, data_dir):
     if sessionstate.is_headless_entrypoint(env.get("CLAUDE_CODE_ENTRYPOINT")):
         return None
     try:
-        return migrations.notice(env, data_dir)
+        return migrations.notice(env, data_dir, show_allow=lambda: not is_seat(payload, env, data_dir, pointer_record=pointer_record))
     except Exception:
         return None
 
@@ -533,7 +548,7 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
                 text = pointer_text(record)
         except Exception:
             record = None
-    notice = _migration_notice(payload, env, data_dir)
+    notice = _migration_notice(payload, env, data_dir, record)
     if (text or notice) and emit:  # one object: the pointer for the model, the notice for the person
         out = {}
         if text:

@@ -650,6 +650,66 @@ class AllowRulesNoticeTests(DispatcherCase):
         self.assertIn("autoCompactEnabled", text)
         self.assertIn("/orc-settings", text)
 
+    def test_a_marked_seat_session_is_not_told_but_an_unmarked_one_is(self):
+        self.start()
+        self.assertEqual(len(self.messages()), 1)  # control: the same session unmarked
+        self.out = []
+        activation.mark(self.data, SID)
+        self.start()
+        self.assertEqual(self.messages(), [])
+
+    def test_an_orchestrator_session_is_told_though_marked(self):
+        self.effort("a", session=SID)  # an online address names the session
+        activation.mark(self.data, SID)
+        self.start()
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_a_session_a_roster_row_could_claim_is_not_told_but_an_unlisted_new_seat_is_told_once(self):
+        wt = os.path.join(self.tmp, "wt")
+        os.makedirs(wt)
+        self.effort("a", rows=[("s", {"worktree": wt})])
+        self.start(cwd=wt)
+        self.assertEqual(self.messages(), [])  # a seat the roster lists: not told, though not yet marked
+        self.start(cwd=self.tmp, sid="22222222-2222-3333-4444-555555555555")  # control: no row claims it
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_a_cleared_seat_whose_pointer_was_set_by_a_marked_session_is_not_told(self):
+        target = os.path.join(self.tmp, "CONT.md")
+        open(target, "w").close()
+        pointer.write(self.data, self.tmp, target, marked=True)
+        self.start(source="clear", cwd=self.tmp)
+        self.assertEqual(self.messages(), [])
+        pointer.write(self.data, self.tmp, target, marked=False)  # control: an unmarked pointer is told
+        self.start(source="clear", cwd=self.tmp, sid="22222222-2222-3333-4444-555555555555")
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_a_seat_session_still_gets_the_autocompact_line(self):
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"autoCompactEnabled": False, "permissions": {"allow": ["Bash(orch-boot *)"]}}, fh)
+        activation.mark(self.data, SID)
+        self.start()
+        text = self.messages()[0]
+        self.assertIn("autoCompactEnabled", text)
+        self.assertNotIn("/orc-settings", text)
+
+    def test_a_decline_stays_silent_for_additions_and_returns_for_a_removal(self):
+        from orchlib import allowrules, migrations
+        v1 = ["Bash(orch-boot *)", "Bash(orc-boot *)"]
+        allowrules.HISTORY["plugin"] = [(1, v1 + ["Bash(orch-old *)"])]
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"permissions": {"allow": v1}}, fh)
+        migrations.keep_ident(self.env(), self.data, "allow-rules-plugin", 0)  # declined at v1
+        allowrules.HISTORY["plugin"].append((2, v1 + ["Bash(orch-new *)"]))  # v2 adds only
+        self.start()
+        self.assertEqual(self.messages(), [])
+        allowrules.HISTORY["plugin"].append((3, v1))  # v3 drops orch-old: the person holds it
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"permissions": {"allow": v1 + ["Bash(orch-old *)"]}}, fh)
+        self.start()
+        self.assertEqual(len(self.messages()), 1)
+        self.assertIn("1 to remove", self.messages()[0])
+        self.assertNotIn("to add", self.messages()[0])
+
 
 class ShippedListsNoticeTests(DispatcherCase):
     def test_the_real_hook_with_the_shipped_lists_stays_quiet_and_exits_0(self):

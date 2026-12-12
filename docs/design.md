@@ -250,7 +250,8 @@ block, no continuation. Its own failure exits 0 and prints nothing.
 - Hands permissions to the **`orc-settings`** skill (step 4b; it also runs alone; a session-start notice, one line at
   `startup` and `/clear` and in `orch-boot`, asks for a re-run while a group the person accepted lacks rules the
   installed lists name or holds a dropped one, and a no to the group, recorded per group and per `settings.json` through
-  `orch-migrate keep`, ends it): three groups, each its own diff and
+  `orch-migrate keep`, ends it for later additions and comes back for a later dropped rule; seat sessions are not
+  told): three groups, each its own diff and
   yes (the records folder in `additionalDirectories`, the plugin's everyday commands, not those that close or re-seat a
   session, run a program, change who holds the address or message another effort, a read-only `gh` and Paradev list), in the user `settings.json` only, through `orch-settings-merge`. A command
   that can run a program or act on another session is split by subcommand and keeps asking; no git rule is offered
