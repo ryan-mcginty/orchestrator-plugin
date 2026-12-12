@@ -40,7 +40,14 @@ measured on that runner (`CI_EXPECT_UNIT_SKIPS`, `CI_EXPECT_LANE_SKIPS` in `ci.y
 one platform, update the count in the same pull request. `CI_SUITES_SKIP=lane` leaves out the lane suite when another
 session holds the lane lock on your machine. `CI_SUITES_NAMES=lane` runs that suite alone, which is what the
 `lane-linux` and `lane-macos` jobs do beside the unit jobs (a name no suite has exits 2); with no environment
-`sh tools/ci-suites.sh` still runs every suite in one process. The `lint` suite (`tools/lint.sh`) runs on the Linux job
+`sh tools/ci-suites.sh` still runs every suite one after another, and the unit suite in one process unless
+`CI_UNIT_SHARDS` is set. The unit jobs set it, and `tools/unit-shards.py` then splits the test files into that many
+parallel processes (capped at twice the cpu count, balanced by the seconds in `tools/unit-times.txt`), sums them into
+one `Ran <n> tests` and one `OK (skipped=<k>)` line, so the floor and the skip count judge the whole suite, and prints a
+failing shard's output. `python3 tools/unit-shards.py --timing` runs each file alone and prints its seconds, longest
+first; its rows can be pasted into `tools/unit-times.txt`, and a row ending `EXIT` is a file that fails when run alone.
+A test file that is renamed or removed needs its row in that file renamed or removed in the same pull request
+(`test_unit_shards` fails otherwise); a file with no row weighs the median. The `lint` suite (`tools/lint.sh`) runs on the Linux job
 only, with the pinned
 ruff and shellcheck installed from `tools/lint-requirements.txt` and `CI_REQUIRE_LINT=1`, so a missing tool fails there; on a machine
 without them `sh tools/ci-suites.sh` prints `suite: lint skipped (...)`, which is not a pass.
@@ -116,6 +123,7 @@ fails when one is broken, and where nothing does.
 | Plugin writes are owner-only | `test_private_writes` (an AST walk over both plugins' `lib/`, `hooks/` and Python `bin/`) | `test_private_writes` `PlantedTests` (a planted `open(p, 'w')`, a bare `makedirs`, a `makedirs` with `0o700`, a modeless `os.open`, a `.tmp.<pid>` name, a stale `ALLOWED` row) | Shell writers (`orch-lane`, `gate.sh`) are outside the walk; a write through a third-party call or `shutil` is caught only if the pattern lists it; a mode held in a variable is not read. |
 | A behaviour change updates its `docs/reference.md` or `README.md` line in the same PR (`CLAUDE.md` § Workflow) | review | none | Judgement only. |
 | Workflow rules: pinned actions, container images pinned by digest, triggers, read-only permissions, `set -eu`, no PR text in `run:` | `test_workflows` (`WorkflowRuleTests`, `PrMetaTests`) | `test_workflows` (`test_planted_violations_of_the_plan_and_release_wiring_are_caught`, `test_planted_mint_step_violations_are_caught`, `test_planted_concurrency_violations_are_caught`, `test_a_tag_only_container_fails`, `test_a_mapping_image_by_tag_fails`, `test_a_dependabot_config_with_another_prefix_is_reported`) | The `plan`/`release` wiring, the mint step's permissions and the per-run concurrency plant a bad copy; the other rules are read from the real workflow files and nothing plants a bad workflow for them. The parser is line-based; a pinned SHA or digest is not compared with the tag in its comment or with the registry, and a digest refresh is a hand edit (Dependabot does not read `container:`). |
+| Unit suite sharding | `tools/unit-shards.py` (the unit entry of `tools/ci-suites.sh`; `CI_UNIT_SHARDS` in `ci.yml`) | `test_unit_shards` (a failing shard, a shard with no `OK` verdict, a line after the verdict hiding a skip, a shard with no tests, a floor and a skip count that apply to the sum, `CI_UNIT_SHARDS` unset on a unit job) | A test that depends on another file's import side effect fails only in the partition that separates them; `--timing` runs each file alone to find one. |
 | CI suite verdicts | `tools/ci-suites.sh` | `test_workflows` `CiSuitesTests` (a failing count line, a zero count, a good line with a non-zero exit) | A suite passes on its exit status and the pattern of its last line; what it ran is not checked. |
 | The docs-only fast path | `tools/ci-classify.py`, the `changes` step of `.github/workflows/ci.yml` | none | `ClassifyTests` and `ClassifyStepTests` plant bad inputs, but no mutation of the classifier has been shown to fail them. |
 | Hook registrations and seam thresholds | `test_manifests` | `test_manifests` (`test_table_check_catches_*`, `test_thresholds_check_fails_on_planted_literal`) | The hook table reads every `plugins/*/hooks/hooks.json` (the superpowers preset has none). The threshold scan skips `docs/` and `CHANGELOG.md`. The shared version and changelog-heading checks have no planted case. |

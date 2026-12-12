@@ -115,6 +115,7 @@ jobs:
           CI_REQUIRE_LINT: "1"
           CI_SUITES_SKIP: "lane"
           CI_EXPECT_UNIT_SKIPS: "9"
+          CI_UNIT_SHARDS: "8"
         run: |
           set -eu
           sh tools/ci-suites.sh
@@ -141,6 +142,7 @@ jobs:
           CI_REQUIRE_PY: "3.9"
           CI_SUITES_SKIP: "lint lane"
           CI_EXPECT_UNIT_SKIPS: "0"
+          CI_UNIT_SHARDS: "6"
         run: |
           set -eu
           sh tools/ci-suites.sh
