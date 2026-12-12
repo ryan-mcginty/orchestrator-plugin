@@ -103,6 +103,20 @@ def _covered_version(data_dir, ident, settings_path, default):
     return value if isinstance(value, int) and not isinstance(value, bool) else default
 
 
+def _dropped_after(group, key, entries, version):
+    """How many of `entries` (a settings list) are rules of `group` under `key` that a list newer than `version`
+    dropped: a rule the list before a newer one had and that newer one lacks."""
+    history = allowrules.HISTORY[group]
+    held = set()
+    for i, entry in enumerate(history):
+        if entry[0] <= version or i == 0:
+            continue
+        gone = {allowrules._norm(r) for r in allowrules._of(history[i - 1], key)} - {
+            allowrules._norm(r) for r in allowrules._of(entry, key)}
+        held |= gone
+    return sum(1 for e in entries if isinstance(e, str) and allowrules._norm(e) in held)
+
+
 def allow_groups(env, data_dir):
     """`(settings path, {ident: (missing, stale)})`: the allow groups the person accepted whose installed list has
     rules the file lacks (`missing`, the ones a re-run would add) or an outdated rule it holds (`stale`, ones it would
@@ -123,8 +137,12 @@ def allow_groups(env, data_dir):
             continue
         if not kept(data_dir, ident, path):
             out[ident] = (missing, stale)
-        elif stale and _covered_version(data_dir, ident, path, st["latest"]) < st["latest"]:
-            out[ident] = (0, stale)
+        else:
+            covered = _covered_version(data_dir, ident, path, st["latest"])
+            later = (_dropped_after(group, "allow", st["stale"], covered)
+                     + _dropped_after(group, "ask", st["ask_stale"], covered))
+            if later:
+                out[ident] = (0, later)
     return path, out
 
 

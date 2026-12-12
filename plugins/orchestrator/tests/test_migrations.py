@@ -328,6 +328,16 @@ class AllowGroupTests(AllowNoticeCase):
         self.write("settings.json", {"permissions": {"allow": ["Bash(gh pr view *)"], "ask": ["Bash(gh pr view */*/*)"]}})
         self.assertEqual(self.groups(), {"allow-rules-general": (0, 1)})
 
+    def test_a_decline_after_a_drop_is_not_undone_by_a_release_that_only_adds(self):
+        self.allowrules.HISTORY["plugin"] = [(1, PLUGIN_V1 + ["Bash(orch-old *)"]), (2, PLUGIN_V1)]
+        self.allow(PLUGIN_V1 + ["Bash(orch-old *)"])
+        migrations.keep_ident(self.env, self.data, "allow-rules-plugin", 0, managed_path=self.managed)  # declined at v2
+        self.allowrules.HISTORY["plugin"].append((3, PLUGIN_V1 + [V2_RULE]))  # v3 only adds
+        self.assertEqual(self.groups(), {})
+        self.allowrules.HISTORY["plugin"].append((4, PLUGIN_V1))  # v4 drops V2_RULE
+        self.allow(PLUGIN_V1 + ["Bash(orch-old *)", V2_RULE])
+        self.assertEqual(self.groups(), {"allow-rules-plugin": (0, 1)})
+
     def test_an_ask_list_of_the_wrong_shape_holds_no_protection(self):
         self.ask_history()
         del self.allowrules.HISTORY["general"][2]
