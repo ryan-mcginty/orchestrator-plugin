@@ -563,13 +563,17 @@ job in this repo. The rows that are the same in every repo:
   install step (with no seat, install in the background, output to a file, under the lane rules).
 - **Before text built from a seat's report, or from a record that copied one, leaves the effort, check the facts in it
   at their source.** Text leaves the effort when someone other than your partner and the seats will read it: a ticket
-  or PR comment, an email, or a draft your partner will send. Text a seat posts itself is out of scope here. The text
+  or PR comment, an email, or a draft your partner will send. Text a seat posts itself is out of scope here
+  (`orchestrated-seat` § Evidence rules covers what a seat cites and runs). The text
   carries many claims at once, none of them the one a decision rests on, so re-deriving that one claim checks none of
   them. Read a cited `file:line` at the tree and SHA the report names. Re-run a cited command only when it is itself a
   read (a grep, a git or forge state read), and check a cited gate or test run by reading its log on disk. Make each
   read only as the principal your session already runs as, never switching login or profile. Text with more than a few
-  facts goes to a read-only subagent at the cheapest tier (it writes only its list), or to a seat when the citations
-  sit in a tree or account only that seat can read. It returns a list on disk of pass, fail or unverified rows, each
+  facts goes to a read-only subagent at the cheapest tier (it writes only its list). When the citations sit in a tree
+  or account only a seat can read, a seat starts that subagent, one that did not write the report where any can read
+  them. When only the report's author can, it starts the subagent, and a fact only that list supports has no
+  independent check: it goes out marked unverified unless you re-read it at its source. The subagent returns a list on
+  disk of pass, fail or unverified rows, each
   with the fact, the quoted line and its `file:line`. That list is subagent data: verify it under "A seat's data is
   usable and its verdict is not" (one batched grep over its quotes and line numbers, each quote read against its fact,
   and its row count against your own count of the facts in the text). A failed fact is cut or corrected from the
