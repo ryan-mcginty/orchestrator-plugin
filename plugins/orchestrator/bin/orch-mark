@@ -52,7 +52,7 @@ def main(argv):
         sys.stderr.write("orch-mark: not a seat name: %r\n" % args.seat)
         return 2
     session = args.session or os.environ.get("CLAUDE_CODE_SESSION_ID")
-    if not session or not sessionstate.SESSION_ID.fullmatch(session):
+    if not sessionstate.is_session_id(session):
         sys.stderr.write("orch-mark: no usable session id: pass --session <id> or run it inside a session\n")
         return 2
     data_dir = pointer.data_dir_for(args.data_dir, os.environ, os.path.realpath(__file__))

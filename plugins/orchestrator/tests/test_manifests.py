@@ -41,6 +41,8 @@ def _gated(mode, script, timeout=None):
 EXPECTED_ENTRIES = {
     ("orchestrator", "PostToolUse", None): [_gated("seam", "context_seam.py")],
     ("orchestrator", "PostToolUse", "AskUserQuestion"): [_gated("marked", "question_form.py", 15)],
+    ("orchestrator", "PostToolUse", "Bash"): [_gated("banner", "banner.py", 5)],
+    ("orchestrator", "PostToolUseFailure", "Bash"): [_gated("banner", "banner.py", 5)],
     ("orchestrator", "PreToolUse", "AskUserQuestion"): [_gated("marked", "question_form.py", 15)],
     ("orchestrator", "PreCompact", "auto"): [{"type": "command", "command": "sh", "args": [GATE, "block"],
                                               "timeout": 5}],

@@ -728,7 +728,8 @@ class SubprocessTests(DispatcherCase):
         sys.path.insert(0, HERE)
         import test_manifests
         return [(k, h) for k, hooks in test_manifests.EXPECTED_ENTRIES.items() if k[0] == "orchestrator"
-                for h in hooks if h["command"] == "sh" and h["args"][-1] != "block"]  # block runs no script
+                for h in hooks if h["command"] == "sh" and h["args"][-1] != "block"  # block runs no script
+                and h["args"][1] != "banner"]  # banner runs on orch-boot's flag, not the mark (test_hook_gate)
 
     def entry_runs(self, hook, sid, extra_env=None):
         """True when the entry's gate starts python: a planted script stands in for the real one."""

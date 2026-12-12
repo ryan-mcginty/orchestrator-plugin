@@ -28,6 +28,38 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh",
+              "banner",
+              "${CLAUDE_PLUGIN_ROOT}/hooks/banner.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh",
+              "banner",
+              "${CLAUDE_PLUGIN_ROOT}/hooks/banner.py"
+            ],
+            "timeout": 5
+          }
+        ]
       }
     ],
     "SessionStart": [
