@@ -8,7 +8,8 @@ Default: split the `test*.py` files of DIR (plugins/orchestrator/tests) into N s
 `Ran <n> tests in <s>s`, then `OK` or `OK (skipped=<k>)` (the pass line tools/ci-suites.sh judges), or `FAILED (...)`
 after every failing shard's own output. N=1 is one process over every file, as `unittest discover` runs them.
 --timing: run each file alone, one after another, and print the files by seconds, longest first (the numbers FILE holds).
-N is capped at the machine's cpu count. Each shard gets its own TMPDIR, so a test that writes its temp folder's top
+N is capped at twice the machine's cpu count (a shard spends part of its time asleep in a timeout test).
+Each shard gets its own TMPDIR, so a test that writes its temp folder's top
 level cannot meet another shard's.
 Bad arguments are one line on stderr and exit 2. Python 3.9, standard library only.
 """
@@ -90,7 +91,7 @@ def summary(output):
 
 def run_shards(mods, test_dir, times, n):
     t0 = time.time()
-    # more processes than cores only lets the wall-clock bounds in some tests (a 2 s limit) run late
+    # far more processes than cores lets the wall-clock bounds in some tests (a 2 s limit) run late
     n = max(1, min(n, 2 * (os.cpu_count() or 1)))
     shards = split(mods, times, n)
     print("unit-shards: %d shards over %d files on %s cpus" % (len(shards), len(mods), os.cpu_count()), flush=True)

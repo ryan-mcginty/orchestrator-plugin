@@ -164,12 +164,12 @@ class RunTests(unittest.TestCase):
                            universal_newlines=True)
         self.assertEqual(p.returncode, 0, p.stdout)
 
-    def test_the_shard_count_is_capped_at_the_cpu_count(self):
-        for i in range((os.cpu_count() or 1) + 2):  # more files than cpus, or the shard count is capped by the files
+    def test_the_shard_count_is_capped_at_twice_the_cpu_count(self):
+        for i in range(2 * (os.cpu_count() or 1) + 2):  # more files than the cap, or the files cap the shard count
             self.put("test_f%d" % i, PASSING)
         _, out, _ = self.run_tool("--shards", "999")
         used = int(out.split("unit-shards: ")[1].split(" shards")[0])
-        self.assertLessEqual(used, os.cpu_count() or 1)
+        self.assertEqual(used, 2 * (os.cpu_count() or 1))
 
     def test_bad_arguments_are_one_line_and_exit_2(self):
         self.put("test_a", PASSING)
