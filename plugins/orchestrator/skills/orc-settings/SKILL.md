@@ -12,13 +12,14 @@ it has no allow rule for. Every seat reads the records folder and runs the plugi
 same things in every seat after every restart. This skill offers three groups, each with its own diff and its own yes:
 
 1. the records folder, so sessions read it without asking;
-2. the plugin's own everyday commands (not those that close or re-seat a session, run a program, change who holds the address, or message another effort); some of them still write to the records folder or a session's own state, as the step says;
-3. a fixed list of read-only `gh` and Paradev CLI commands.
+2. the plugin's own everyday commands (not those that close or re-seat a session, run a program, point a project's next session at a file, change who holds the address, message another effort or answer a migration notice); some of them still write to the records folder or a session's own state, as the step says;
+3. a fixed list of read-only `gh` and Paradev CLI commands, with `ask` entries for the `gh` calls that name another
+   host.
 
 It writes only the user `settings.json` of the session's config folder (`$CLAUDE_CONFIG_DIR/settings.json`, default
 `~/.claude/settings.json`). A machine with two config folders runs it once in a session of each. It never sets a
 permission mode, never writes `~/.claude.json`, never writes a project's settings and never allows a command that closes or re-seats a session, runs a
-program, changes who holds the address or messages another effort: those keep asking. A repo that wants its own commands allowed commits them in its own
+program, points a project's next session at a file, changes who holds the address, messages another effort or answers a migration notice: those keep asking. A repo that wants its own commands allowed commits them in its own
 `.claude/settings.json`.
 
 Run it alone (`/orc-settings`, or `/orch-settings`) whenever you like; setup runs it as one step. Every run asks again:
@@ -48,13 +49,18 @@ scope to that folder.
 Resolve the root: the `records-root` answer setup just collected, when setup runs this, else the `records-root` line in
 the policy file, else `$HOME/orch-records`, as an absolute path (expand `$HOME`; never write a variable or `~`; symlinks
 are not resolved, and whether a listed symlink covers its target was not probed). Then
-`orch-settings-merge plan add-directory <root>`. It merges into an existing list and never replaces it. A plan that
+`orch-settings-merge plan add-directory <root>`. It refuses `/`, `$HOME`, the config folder, any folder above
+either and any folder inside the config folder (exit 2), whichever way the path is spelled (as given, resolved, in
+another letter case, or under `/System/Volumes/Data` on macOS): such a listing would let every session read all of it,
+or the session transcripts and credentials in the config folder; report the refusal and ask for the records
+folder itself. It knows no other sensitive folder (`~/.ssh`, a cloud tool's credentials folder), so before the yes,
+say the path aloud and confirm it is the records folder and nothing else. It merges into an existing list and never replaces it. A plan that
 prints `no change` means the root is already listed.
 
 ### 2. The plugin's commands
 
 Say what this group allows and what keeps asking. Allowed, each as `Bash(orch-<command> *)` and `Bash(orc-<command> *)`:
-`boot`, `check-in`, `continuation-lint`, `mark`, `migrate`, `pr-watch`, `prereqs`, `profile-detect`, `resume-pointer`,
+`boot`, `check-in`, `continuation-lint`, `mark`, `migrate list`, `pr-watch`, `prereqs`, `profile-detect`,
 `roster`, `skill-diff`, `inbox write`, `inbox list`, `inbox claim`, `inbox done`, `inbox waiting`, `inbox address get`,
 `inbox address find`, `inbox address rename`, `inbox address wait-online`, `questions add`, `questions list`,
 `questions answer`, `questions acted`, `questions notified`, `questions how`, `questions snippet`, `questions count`,
@@ -62,12 +68,24 @@ Say what this group allows and what keeps asking. Allowed, each as `Bash(orch-<c
 `nx-lane wait`, `nx-lane names-nx`, `own-workspace`, `session-alive` and `workspace-mark`. They keep asking: `close`,
 `reseat`, `seat-reseat`, `lane run` and `nx-lane run` (they run whatever command follows `--`),
 `settings-merge apply`, `inbox token`, `inbox address set`, `questions withdraw`, `questions mode` and `notify send`
-(they change who holds the address, withdraw a question, set the notification mode or message another session).
+(they change who holds the address, withdraw a question, set the notification mode or message another session),
+`migrate keep` and `migrate unkeep` (they end or bring back a session-start notice), and `resume-pointer` (setting a
+pointer tells the next session started by a /clear in that project to read a file and continue from it).
 
 Tell the person why it is shaped this way:
 
 - The group means the everyday commands, not read-only ones: some write under the records folder (inbox write,
   questions answer, mark), one sets a session's sidebar mark (workspace-mark) and boot goes online as the orchestrator.
+- `roster` is allowed whole, its writes included: `set`, `add`, `launched`, `retire`, `purge` and `pr remove` change
+  any effort's roster without asking. A close still asks, but it trusts the roster's rows.
+- Some write fixed-name files outside the working folders without the edit prompt, in the folder a flag names:
+  `--data-dir` (mark, boot), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope),
+  and `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given.
+- `inbox write --file <path>` copies any file the account can read into the records folder's inbox, which step 1 lets
+  every session read without asking, so a file a session would be asked about before reading can reach a folder it is
+  not asked about, and the orchestrator's session reads it.
+- `prereqs --profile` runs `claude mcp list`, which starts the MCP servers already approved for that folder to check
+  them; a repo's `.mcp.json` server that was never approved is not started (`docs/platform-notes.md` § MCP list).
 - A rule names the command as typed, so the `orc-` short name needs its own rule; both are written.
 - A rule allows every argument of its command. A command chained after an allowed one (`&&`, `;`, `|`, `$(...)`)
   still asks on its own, so an allowed command cannot carry another one past the prompt
@@ -94,12 +112,24 @@ Ask about this group on its own: it covers tools outside the plugin. Allowed: `g
 run in the working folders, and a rule such as `git diff *` would also allow `git diff --output=<file>`, a write the
 built-in check refuses.
 
+Say plainly that these rules reach the network. Every `gh` call here sends a request, to GitHub or to whatever host its
+arguments name, and the command text (a repository name, a search) goes with it, so a session could send what it has
+read to a server of its choosing without asking. The same diff therefore adds `permissions.ask` entries for each listed
+`gh` command, and an ask entry outranks the allow rule: a call whose text holds two or more `/` anywhere
+(`<host>/<owner>/<repo>`, a URL, also a jq `//`), an `@` followed by a `:` and a `/` (a `git@<host>:<owner>/<repo>`
+address), a `$` or a backtick still asks. `--repo <owner>/<repo>` stays allowed. The ask entries also apply over any
+broader `gh` rule the person already has, such as `Bash(gh *)`: for these ten commands those calls now ask where they
+ran before. A repo whose own git remote names another host is not covered: `gh` reads the remote, not the command text
+(`docs/platform-notes.md` § gh reads and other hosts), and a session allowed to write files could create a folder whose
+git remote names another host, then run a listed read there. `terminals read` and `snapshot` read any terminal the Paradev account can see, on any host, not only this
+effort's: whatever is on that screen, a secret included.
+
 Then `orch-settings-merge plan allow-rules general`.
 
 ### 4. Report
 
-Read the settings file back and show the person the lines this run added or removed under `permissions.allow` and the
-`permissions.additionalDirectories` list. Then one line per group: what was added or removed (counts), the backup path,
+Read the settings file back and show the person the lines this run added or removed under `permissions.allow` and
+`permissions.ask`, and the `permissions.additionalDirectories` list. Then one line per group: what was added or removed (counts), the backup path,
 or `no change`, or `declined`. A `note:` line from a plan (a rule that the user file's `permissions.ask` or `permissions.deny` also
 lists exactly, which outranks the allow rule; a broader pattern such as `Bash(orch-*)`, or an entry in a project's
 settings, is not checked) is relayed verbatim before that group's question.

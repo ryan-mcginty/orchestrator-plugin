@@ -16,7 +16,7 @@ CLI = os.path.join(PLUGIN, "bin", "orch-resume-pointer")
 HOOK = os.path.join(PLUGIN, "hooks", "session_start.py")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import activation, pointer, roster, sessionstate
+from orchlib import activation, config, pointer, roster, sessionstate
 
 
 class PointerCase(unittest.TestCase):
@@ -81,7 +81,10 @@ class PointerTests(PointerCase):
     def test_session_in_a_subdirectory_finds_the_project_pointer(self):
         sub = os.path.join(self.proj, "packages", "app")
         os.makedirs(sub)
-        self.set_pointer()
+        self.assertIn("note: %s holds no .git" % self.proj, self.set_pointer().stdout)  # not a repo root: said so
+        self.assertIsNone(pointer.find(self.data, sub, None))
+        os.makedirs(os.path.join(self.proj, ".git"))  # the project root is a repo's root
+        self.assertNotIn("note:", self.set_pointer().stdout)
         self.assertEqual(self.session_start(cwd=self.other), "")  # control: an unrelated tree finds nothing
         self.assertIn(self.cont, self.context(self.session_start(cwd=sub)))
         self.assertEqual(self.pointer_files(), [])
@@ -216,6 +219,159 @@ class CliTests(PointerCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.pointer_files(), [])
+
+    def test_set_refuses_a_cwd_that_covers_every_project_below_it(self):
+        above = os.path.dirname(self.tmp)  # HOME is self.tmp, so its parent is a folder above HOME
+        link_home = os.path.join(self.other, "home-link")
+        link_root = os.path.join(self.other, "root-link")
+        os.symlink(self.tmp, link_home)
+        os.symlink(os.sep, link_root)
+        for cwd in (os.sep, self.tmp, above, link_home, link_root):
+            with self.subTest(cwd=cwd):
+                proc = self.set_pointer(cwd=cwd, expect=2)
+                self.assertEqual(proc.stdout, "")
+                self.assertEqual(len(proc.stderr.splitlines()), 1, proc.stderr)
+                self.assertIn("covers every project below it", proc.stderr)
+                self.assertEqual(self.pointer_files(), [])
+        self.set_pointer()  # control: the project root itself is accepted
+        self.assertEqual(len(self.pointer_files()), 1)
+
+    def test_clear_accepts_root_so_an_old_pointer_there_can_go(self):
+        pointer.write(self.data, os.sep, self.cont)
+        self.assertEqual(len(self.pointer_files()), 1)
+        proc = subprocess.run(
+            [sys.executable, CLI, "clear", "--cwd", os.sep], capture_output=True, text=True, env=self.env()
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.pointer_files(), [])
+
+
+class BroadPointerTests(PointerCase):
+    """A pointer keyed on `/`, HOME or a folder above HOME (left by an earlier version or written by hand) is never
+    read, from a project below it or from that folder itself; nor is one on a folder above the project's repo root."""
+
+    def test_planted_pointer_at_root_or_home_is_never_read(self):
+        for planted in (os.sep, self.tmp):
+            with self.subTest(planted=planted):
+                pointer.write(self.data, planted, self.cont)
+                for cwd in (self.proj, self.tmp, os.sep):
+                    self.assertEqual(self.session_start(cwd=cwd), "", cwd)
+                self.assertEqual(len(self.pointer_files()), 1)  # skipped, not consumed
+                pointer.remove(pointer.pointer_path(self.data, planted))
+        self.set_pointer()  # control: the project's own pointer is read from the same cwd
+        self.assertIn(self.cont, self.context(self.session_start(cwd=self.proj)))
+
+    def test_walk_stops_at_the_repo_root(self):
+        outer = os.path.join(self.tmp, "outer")
+        repo = os.path.join(outer, "repo")
+        sub = os.path.join(repo, "sub")
+        os.makedirs(sub)
+        os.makedirs(os.path.join(outer, ".git"))
+        pointer.write(self.data, outer, self.cont)
+        self.assertIn(self.cont, self.context(self.session_start(cwd=sub)))  # control: outer is the repo root above
+        pointer.write(self.data, outer, self.cont)
+        os.makedirs(os.path.join(repo, ".git"))  # a nested repo: its root ends the walk before outer
+        self.assertEqual(self.session_start(cwd=sub), "")
+        self.assertEqual(len(self.pointer_files()), 1)
+        shutil.rmtree(os.path.join(repo, ".git"))
+        with open(os.path.join(repo, ".git"), "w") as fh:  # a worktree's root holds a .git file, not a folder
+            fh.write("gitdir: elsewhere\n")
+        self.assertEqual(self.session_start(cwd=sub), "")
+        pointer.write(self.data, repo, self.cont)  # the repo root's own pointer is still read from below it
+        self.assertIn(self.cont, self.context(self.session_start(cwd=sub)))
+
+    def test_a_pointer_on_a_parent_that_is_not_a_repo_root_is_never_read(self):
+        code = os.path.join(self.tmp, "code")
+        plain = os.path.join(code, "plain")
+        sub = os.path.join(plain, "sub")
+        os.makedirs(sub)
+        pointer.write(self.data, code, self.cont)
+        for cwd in (plain, sub):
+            self.assertIsNone(pointer.find(self.data, cwd, None), cwd)
+            self.assertEqual(self.session_start(cwd=cwd), "", cwd)
+        self.assertEqual(len(self.pointer_files()), 1)  # skipped, not consumed
+        self.assertEqual(pointer.find(self.data, code, None), pointer.pointer_path(self.data, code))  # control: own
+        pointer.write(self.data, plain, self.cont)
+        self.assertIsNone(pointer.find(self.data, sub, None))  # a non-repo folder's pointer reaches only itself
+        self.assertEqual(pointer.find(self.data, plain, None), pointer.pointer_path(self.data, plain))
+
+    def test_find_skips_broad_folders_and_returns_none(self):
+        os.makedirs(os.path.join(self.tmp, ".git"))  # so the walk from proj reads tmp's pointer when it is not skipped
+        self.assertIsNone(pointer.find(self.data, self.proj, self.tmp))
+        pointer.write(self.data, self.tmp, self.cont)
+        self.assertIsNone(pointer.find(self.data, self.proj, self.tmp))
+        self.assertEqual(pointer.find(self.data, self.proj, None), pointer.pointer_path(self.data, self.tmp))  # control
+
+
+class TooBroadTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home = os.path.join(self.tmp, "home")
+        self.proj = os.path.join(self.home, "proj")
+        os.makedirs(self.proj)
+
+    def test_root_home_and_folders_above_home(self):
+        for path in (os.sep, self.home, self.home + os.sep, self.tmp, os.path.join(self.proj, "..", "..")):
+            self.assertTrue(config.too_broad(path, [self.home]), path)
+        self.assertFalse(config.too_broad(self.proj, [self.home]))
+        self.assertFalse(config.too_broad(self.home + "x", [self.home]))  # a sibling sharing the prefix
+
+    def test_symlinks_resolve_both_ways(self):
+        link = os.path.join(self.tmp, "link")
+        os.symlink(self.home, link)
+        self.assertTrue(config.too_broad(link, [self.home]))  # the path resolves to home
+        self.assertTrue(config.too_broad(self.home, [link]))  # the protected path resolves to home
+        self.assertFalse(config.too_broad(os.path.join(link, "proj"), [self.home]))
+
+    def test_another_spelling_of_the_same_folder_is_caught_by_identity(self):
+        link = os.path.join(self.tmp, "link")
+        os.symlink(self.home, link)
+        def unresolved(p):  # a resolver that misses the link, as one misses a case variant or a firmlink
+            return os.path.normpath(os.path.abspath(p))
+
+        with mock.patch.object(config.os.path, "realpath", unresolved):
+            self.assertTrue(config.too_broad(link, [self.home]))  # same device and inode as home
+            self.assertTrue(config.inside(os.path.join(link, "proj"), self.home))
+            self.assertFalse(config.too_broad(os.path.join(link, "proj"), [self.home]))  # control: below home
+            self.assertFalse(config.inside(self.tmp, self.home))  # control: above, not inside
+
+    def test_a_case_variant_of_home_is_refused_where_the_volume_ignores_case(self):
+        variant = self.home[:-1] + self.home[-1].upper()  # ".../homE"
+        self.assertFalse(config.too_broad(os.path.join(self.tmp, "nothere"), [self.home]))  # control: always runs
+        if os.path.exists(variant) and os.path.samefile(variant, self.home):  # macOS's default volume ignores case
+            self.assertNotEqual(os.path.realpath(variant), os.path.realpath(self.home))  # strings alone would miss it
+            self.assertTrue(config.too_broad(variant, [self.home]))
+            self.assertTrue(config.inside(os.path.join(variant, "proj"), self.home))
+
+    def test_the_data_volume_spelling_and_its_ancestors_are_refused(self):
+        data = os.path.join(self.tmp, "data-root")
+        os.makedirs(data)
+        with mock.patch.object(config, "DATA_ROOT", data):
+            for path in (data, data + os.path.realpath(self.home), data + os.path.dirname(os.path.realpath(self.home))):
+                self.assertTrue(config.too_broad(path, [self.home]), path)
+            self.assertFalse(config.too_broad(os.path.join(data + os.path.realpath(self.home), "proj"), [self.home]))
+        with mock.patch.object(config, "DATA_ROOT", os.path.join(self.tmp, "absent")):
+            self.assertFalse(config.too_broad(data, [self.home]))  # control: only where that folder exists
+
+    def test_inside(self):
+        self.assertTrue(config.inside(self.home, self.home))
+        self.assertTrue(config.inside(self.proj, self.home))
+        self.assertTrue(config.inside(os.path.join(self.proj, "x"), self.home))  # a path that does not exist yet
+        self.assertFalse(config.inside(self.tmp, self.home))
+        self.assertFalse(config.inside(self.home + "x", self.home))  # a sibling sharing the prefix
+        self.assertFalse(config.inside(self.proj, ""))
+
+    def test_an_empty_or_missing_protected_entry_guards_only_root(self):
+        for protected in ([None, ""], []):
+            self.assertFalse(config.too_broad(self.proj, protected), protected)
+            self.assertFalse(config.too_broad(os.getcwd(), protected))
+            self.assertTrue(config.too_broad(os.sep, protected))
+
+    def test_home_dir_falls_back_to_the_account(self):
+        self.assertEqual(config.home_dir({"HOME": self.home}), self.home)
+        self.assertEqual(config.home_dir({}), os.path.expanduser("~"))
+        self.assertEqual(config.home_dir({"HOME": ""}), os.path.expanduser("~"))
 
 
 if __name__ == "__main__":

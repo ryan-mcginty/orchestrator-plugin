@@ -5,7 +5,11 @@ orch-resume-pointer clear --cwd <project root> [--data-dir <dir>]
 Record (or remove) the pointer that the SessionStart hook injects after a human /clear. A pointer set from a marked
 session (its id in $CLAUDE_CODE_SESSION_ID) also marks the cleared session. Pass the session's
 project root as --cwd, not the shell's current directory. The data dir is --data-dir, else $CLAUDE_PLUGIN_DATA (a
-skill passes "${CLAUDE_PLUGIN_DATA}"), else the one implied by a cached install layout.
+skill passes "${CLAUDE_PLUGIN_DATA}"), else the one implied by a cached install layout. `set` refuses a --cwd of `/`,
+$HOME or a folder above $HOME, however spelled (`config.too_broad`): the pointer would reach a /clear in every project
+below it, and the SessionStart hook never reads one there. `clear` accepts them, so such a pointer can still be removed.
+The hook reads the pointer of the session's own folder, else of the repo root above it, and no other, so a
+--cwd that holds no .git prints a `note:` line saying only a session started in that folder reads it.
 
 Exit 0 done; 2 bad input (one line on stderr).
 """
@@ -15,7 +19,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import activation, cliargs, pointer
+from orchlib import activation, cliargs, config, pointer
 
 
 def data_dir_for(args):
@@ -46,6 +50,10 @@ def main(argv):
         pointer.remove(pointer.pointer_path(data_dir, args.cwd))
         print("pointer cleared for %s" % os.path.realpath(args.cwd))
         return 0
+    if config.too_broad(args.cwd, [config.home_dir(os.environ)]):
+        sys.stderr.write("orch-resume-pointer: --cwd covers every project below it (/, $HOME or a folder above $HOME): "
+                         "pass the project root: %s\n" % args.cwd)
+        return 2
     if not os.path.isabs(args.path):
         sys.stderr.write("orch-resume-pointer: the continuation path must be absolute: %s\n" % args.path)
         return 2
@@ -55,6 +63,10 @@ def main(argv):
     marked = activation.is_marked(data_dir, os.environ.get("CLAUDE_CODE_SESSION_ID"))
     pointer.write(data_dir, args.cwd, args.path, marked=marked)
     print("pointer set for %s -> %s" % (os.path.realpath(args.cwd), args.path))
+    if not os.path.exists(os.path.join(args.cwd, ".git")):
+        # Above a session's folder the hook reads only a repo root's pointer (`pointer.find`).
+        print("note: %s holds no .git, so only a session started in that folder itself reads this pointer"
+              % os.path.realpath(args.cwd))
     return 0
 
 

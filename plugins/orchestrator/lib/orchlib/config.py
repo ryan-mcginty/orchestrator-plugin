@@ -17,11 +17,87 @@ ENABLED_VAR = "CLAUDE_PLUGIN_OPTION_SEAM_WARN_ENABLED"
 POLICY_NAME = "orchestrator-policy.md"
 PROSE_ASK_VAR = "CLAUDE_PLUGIN_OPTION_PROSE_ASK_CHECK"
 HOLD_VAR = "CLAUDE_PLUGIN_OPTION_AUTOCOMPACT_HOLD"
+# macOS reaches the data volume's folders (/Users among them) under this path as well as under /.
+DATA_ROOT = "/System/Volumes/Data"
 
 
 def config_dir(env):
     """The Claude config dir: $CLAUDE_CONFIG_DIR, else ~/.claude."""
     return env.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+
+
+def home_dir(env):
+    """$HOME from `env`, else the account's home folder."""
+    return env.get("HOME") or os.path.expanduser("~")
+
+
+def _forms(p):
+    """`p` made absolute, and `p` resolved through symlinks."""
+    return {os.path.normpath(os.path.abspath(p)), os.path.realpath(p)}
+
+
+def _identity(p):
+    """(device, inode) of `p`, or None when it cannot be read."""
+    try:
+        st = os.stat(p)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def _ancestors(p):
+    """`p` resolved, then every folder above it up to `/`."""
+    here = os.path.realpath(p)
+    found = [here]
+    while os.path.dirname(here) != here:
+        here = os.path.dirname(here)
+        found.append(here)
+    return found
+
+
+def _spellings(paths):
+    """Each of `paths`, plus its resolved form's spelling under `DATA_ROOT` when that folder exists."""
+    found = list(paths)
+    if os.path.isdir(DATA_ROOT):
+        found += [DATA_ROOT + os.path.realpath(p) for p in paths]
+    return found
+
+
+def too_broad(path, protected):
+    """Whether `path` is `/`, one of `protected`, or a folder above one of them. Such a folder covers every project
+    below it, so a rule or pointer keyed on it reaches sessions in all of them.
+
+    Compared as given (made absolute) and resolved through symlinks, each protected path too, and also by identity
+    (device and inode), since a resolved path is still one spelling among several: on a case-insensitive volume
+    `/users/<name>` names the home folder. Where `DATA_ROOT` exists (macOS), each protected path's spelling under it
+    (`/System/Volumes/Data/Users/<name>`) is guarded as well, with its ancestors: `/System/Volumes/Data` holds the
+    home folder without being one of its ancestors by path or by identity. An empty protected entry guards nothing."""
+    protected = [p for p in protected if p]
+    guarded = set()
+    for p in _spellings(protected):
+        guarded |= _forms(p)
+    for form in _forms(path):
+        if form == os.sep:
+            return True
+        prefix = form.rstrip(os.sep) + os.sep
+        if any(g == form or g.startswith(prefix) for g in guarded):
+            return True
+    mine = _identity(path)
+    if mine is None:
+        return False
+    return mine in {_identity(a) for p in _spellings(protected) for a in _ancestors(p)}
+
+
+def inside(path, folder):
+    """Whether `path` is `folder` or a folder below it: as given, resolved, or by identity (`too_broad` says why)."""
+    if not folder:
+        return False
+    within = _forms(folder)
+    for form in _forms(path):
+        if any(form == f or form.startswith(f.rstrip(os.sep) + os.sep) for f in within):
+            return True
+    target = _identity(folder)
+    return target is not None and any(_identity(a) == target for a in _ancestors(path))
 
 
 def installed_plugins(directory):

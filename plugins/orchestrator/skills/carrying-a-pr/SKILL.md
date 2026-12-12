@@ -394,7 +394,7 @@ t=$(gh pr view <N> --repo <owner>/<repo> --json title --jq .title) &&
   else echo "the PR title or body changed since the question: re-ask" >&2; false; fi
 
 # Checks: an empty list is "nothing ran", not green
-gh pr view <N> --json statusCheckRollup --jq '[.statusCheckRollup[]? | {name: (.name // .context), status, conclusion, state}]'
+gh pr view <N> --json statusCheckRollup --jq '[.statusCheckRollup[]? | {name: ([.name, .context] | map(values) | .[0]), status, conclusion, state}]'
 
 # Checks when the token may not read check runs (the watcher prints src=runs): Actions runs, their jobs, the statuses
 gh run list --commit <sha> --repo <owner>/<repo>

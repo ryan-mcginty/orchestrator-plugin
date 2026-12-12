@@ -525,9 +525,10 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
     if payload.get("source") == "clear" and isinstance(payload.get("cwd"), str) and data_dir:
         try:
             pointer.sweep_stale(data_dir)
-            path = pointer.find(data_dir, payload["cwd"])
-            record = pointer.read(path)
-            pointer.remove(path)  # an unreadable leftover is dropped too
+            path = pointer.find(data_dir, payload["cwd"], config.home_dir(env))
+            record = pointer.read(path) if path else None
+            if path:
+                pointer.remove(path)  # an unreadable leftover is dropped too
             if record is not None:
                 text = pointer_text(record)
         except Exception:
@@ -614,8 +615,8 @@ def boot_lines(records, data_dir, session, before, env, cwd, now, ps=sessionstat
     failed = seed(data_dir, session, cwd, env, now, ps=ps)
     if before and before.get("state") == "reseating" and before.get("session") and before["session"] != session:
         unmark(data_dir, before["session"])  # a self re-seat: the old holder is no longer an orchestrator
-    stale = pointer.find(data_dir, cwd)  # a successor that came through the pointer consumed it; this is a stale one
-    if os.path.exists(stale):
+    stale = pointer.find(data_dir, cwd, config.home_dir(env))  # a successor that came through the pointer consumed it; this is a stale one
+    if stale:
         pointer.remove(stale)
     hooks_dir = env.get("CLAUDE_PLUGIN_DATA")
     if hooks_dir and os.path.realpath(hooks_dir) != os.path.realpath(data_dir):
