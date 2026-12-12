@@ -31,6 +31,8 @@ So does the same-PR doc rule in `CLAUDE.md` § Workflow, whatever other class th
 Reuse: for every `def`, constant and string literal the diff adds, search its name stem and a distinctive substring of
 its body outside the diff with plain `git grep`. A hit in the same plugin is one finding naming both sites; a hit in
 another plugin is not a finding (`CLAUDE.md` § Code standards: plugins install separately).
+Allow rules: a bin on `PLUGIN_SAFE` (`lib/orchlib/allowrules.py`) that gains a form that writes a file, runs a program
+or acts on another session moves to `PLUGIN_RISKY` or is split by subcommand in the same change; a rule allows every flag.
 
 ## Skill lens
 

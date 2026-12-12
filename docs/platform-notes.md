@@ -513,7 +513,27 @@ outside it (`settings.json` restored and diffed after).
 | Same Read, that directory in `permissions.additionalDirectories` | succeeds, no permission denial |
 | Write there with the setting | denied, as is a Write inside the cwd: a headless run has no one to answer the edit prompt, so this shows nothing about the key. The key widens the working scope; it does not turn off the edit prompt |
 
-`orch-settings-merge add-directory` writes this key; setup offers it for the records root.
+`orch-settings-merge add-directory` writes this key; `orc-settings` offers it for the records root (setup step 4b runs that skill).
+
+## Bash allow rules (probed on 2.1.346)
+
+Isolated config, `claude -p --permission-mode default`, the rules passed with `--settings`, a throwaway `orch-probe` bin
+that logs its own arguments, so "ran" is what the program did. A headless run denies a command that would prompt.
+
+| Case | Result |
+| --- | --- |
+| `Bash(orch-probe *)`: the command with extra flags, and the bare command | allowed; `Bash(orch-probe:*)` behaves the same |
+| `Bash(orch-probe plan *)`: `orch-probe apply`, `orch-probe planx` | ask; only the listed subcommand is covered |
+| Another command chained after an allowed one (`&&`, `;`, `\|`, `\|\|`, a subshell, `$(...)`, backticks, `<(...)`) | asks; nothing ran. Two allowed commands chained run |
+| `bash -c '<allowed command>'`, an env prefix (`FOO=1 cmd`), an absolute path to the command | ask |
+| A rule on `orch-x` against the `orc-x` symlink, and the reverse | neither covers the other: both names need a rule |
+| An argument holding a quoted `"${VAR}"`; output redirected to a file (`> gate.log 2>&1`, in the working folder too) | ask under the rule. An unquoted `$HOME` and a pipe to a read-only command (`\| tail`) run |
+| `Bash(git diff *)` against `git diff --output=<path outside the working folders>` | ran, and wrote the file. With no rule the built-in read-only check refused that flag and still ran plain `git log` |
+| `Bash(gh pr view *)`, `Bash(superset workspaces list *)` | allowed |
+
+A prefix rule therefore allows every flag of its command. `orc-settings` lists no git rule, and splits a plugin command
+by subcommand where a flag or subcommand runs a program or acts on another session (`lane run`, `notify send`). The
+rules were probed on a headless run; an interactive prompt was not.
 
 ## Auto-compact setting location (read from the bundle, not observed)
 
