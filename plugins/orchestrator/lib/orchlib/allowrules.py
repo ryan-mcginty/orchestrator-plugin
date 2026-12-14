@@ -49,8 +49,11 @@ PLUGIN_SAFE = (
 )
 PLUGIN_RISKY = ("boot", "close", "reseat", "seat-reseat", "lane run", "nx-lane run", "settings-merge apply",
                 "inbox token", "inbox address set", "inbox waiting hook-sync", "questions withdraw", "questions mode",
-                "questions hook-sync", "notify send", "resume-pointer", "migrate keep", "migrate unkeep",
+                "questions hook-sync", "notify send", "resume-pointer", "migrate keep", "migrate unkeep", "unmark",
                 *ROSTER_WRITES)
+# `unmark` switches a session's hooks off (the context-seam notice, the question hooks, the Paradev close guard), so it
+# asks. It is its own command, not a flag of the allowed `mark`: a rule cannot fence one flag, since the shell hands
+# `"--remove"` or `\--remove` to the parser as `--remove` while the rule text sees neither.
 # `migrate keep` and `unkeep` write a record that ends or brings back a session-start notice. `resume-pointer set` tells the next session started by a /clear in that project, or below it when it is a repo's root, to read a file and
 # continue from it: an instruction to another session, so it asks.
 # `boot` mints a token and goes online over any holder's address (and `--reopen` lifts a closed effort): it is what
@@ -125,15 +128,20 @@ _PLUGIN_V3_SAFE = (
 )
 
 
-def _roster_ask():
-    """The ask rules of v4: each writing verb, and the flag-first spelling (`orch-roster --dir <x> <verb>`), which no
-    verb rule matches (`pr --dir <x> <verb>` too, as the `pr` group takes `--dir`): a whole-command rule left in a settings file a re-run does not edit (a project's, or one saved
-    by a prompt) would otherwise allow every write through that spelling, so it asks whatever the verb."""
-    return (_plugin_rules(ROSTER_WRITES) + ["Bash(%sroster %s--dir*)" % (name, group) for group in ("", "pr ") for name in ("orch-", "orc-")])
+def _roster_ask(first):
+    """The roster's ask rules: each writing verb, and every spelling with `first` (a pattern) in front of the verb,
+    which no verb rule matches (`pr <first>` too, as the `pr` group takes options): a whole-command rule left in a
+    settings file a re-run does not edit (a project's, or one saved by a prompt) would otherwise allow every write
+    through that spelling, so it asks whatever the verb."""
+    return (_plugin_rules(ROSTER_WRITES)
+            + ["Bash(%sroster %s%s)" % (name, group, first) for group in ("", "pr ") for name in ("orch-", "orc-")])
 
+
+# v4 asked only for a `--dir` in front of the verb; v5 asks for any option-shaped token there (`--`, `-x`, `--dir`),
+# so a re-run swaps the v4 rules (stale) for the wider ones. The read verbs come first and still match no ask rule.
 HISTORY = {
     "plugin": [(1, _plugin_v1()), (2, _plugin_rules(_PLUGIN_V2_SAFE)), (3, _plugin_rules(_PLUGIN_V3_SAFE)),
-               (4, _plugin_rules(PLUGIN_SAFE), _roster_ask())],
+               (4, _plugin_rules(PLUGIN_SAFE), _roster_ask("--dir*")), (5, _plugin_rules(PLUGIN_SAFE), _roster_ask("-*"))],
     "general": [(1, _general_v1()), (2, _general_v1(), _general_ask_v2())],
 }
 KEYS = ("allow", "ask")

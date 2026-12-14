@@ -78,8 +78,9 @@ Say what this group allows and what keeps asking. Allowed, each as `Bash(orch-<c
 session), `questions hook-sync` and `inbox waiting hook-sync` (only hooks run them: they file and answer questions
 or move a seat's waiting state for the session a payload on stdin names, and a command line can write that
 payload), `migrate keep` and `migrate unkeep` (they end or
-bring back a session-start notice), and `resume-pointer` (setting a pointer tells the next session started by a /clear
-in that project to read a file and continue from it), and every roster verb that writes: `roster add`, `roster set`,
+bring back a session-start notice), `resume-pointer` (setting a pointer tells the next session started by a /clear
+in that project to read a file and continue from it), `unmark` (it switches a session's hooks off, the Paradev close
+guard included; the mark command's old remove flag is now bad input naming it), and every roster verb that writes: `roster add`, `roster set`,
 `roster me`, `roster launched`, `roster retire`, `roster purge`, `roster pr add`, `roster pr set` and
 `roster pr remove` (a roster row is text that a session-start hook and a turn-end hook later act on).
 
@@ -92,21 +93,24 @@ Tell the person why it is shaped this way:
   `--reopen`. A session that waited for a hand-over's `reseating` could otherwise take the address with no prompt.
   Answer that prompt with a plain yes, never "don't ask again": that saves a rule which lets every later boot,
   `--reopen` included, run with no prompt. With permissions bypassed there is no prompt at all.
-- `mark` (and `boot`, at its prompt) refuse a `--session` naming another session than the one they run in
+- `mark`, `inbox address rename` (and `boot`, at its prompt) refuse a `--session` naming another session than the one they run in
   (`$CLAUDE_CODE_SESSION_ID`; unsetting it takes a prefix the rule does not cover, so that asks). `inbox waiting on`
-  and `off` act only for the session registered as the seat, but `mark --dir <records> --from <seat>` lets any
-  session but the address holder's register as any live seat of a records folder, replacing the seat's entry: it then holds that seat's
-  waiting state, and the real seat's `waiting off` is refused until it runs `orch-mark --dir --from` again.
+  and `off` act only for the session registered as the seat. `mark --dir <records> --from <seat>` registers a
+  session only where the seat's row places it (its terminal, workspace, worktree or branch; a branch is a name, so
+  any checkout of it counts), and takes a seat whose
+  session still runs only from the row's terminal, workspace or worktree (a re-seat's successor). A row that names
+  none of them takes any session but the address holder's, which then holds that seat's waiting state until the
+  real seat runs `orch-mark --dir --from` once the taker has ended.
 - `check-in`, `pr-watch`, `profile-detect` and `prereqs` call `gh`. A repository named by a roster row or `--repo`
   must be a plain `<owner>/<repo>` (no host), and check-in reads a head through `gh api`, which goes to gh's default
   host, not the folder's git remote (`docs/platform-notes.md` § gh reads);
   `profile-detect` asks `gh` only about github.com or a host gh already holds an account for.
 - `roster` is allowed for its reads only (`show`, `check`, `find`). Every write asks, `me` included, and the group
   also writes an `ask` entry for each. The rule matches the text as typed, so the verb comes first with `--dir` after
-  it (`orch-roster set --dir <records> <seat> key=value`); the older `orch-roster --dir <records> set` form
-  matches no allow rule and has an `ask` entry of its own, so a whole-command rule kept in a settings file this run does not edit cannot allow it. A person who accepted the group before this change has the whole-command
+  it (`orch-roster set --dir <records> <seat> key=value`); any option before the verb (the older
+  `orch-roster --dir <records> set` form, or a `--`) matches no allow rule and has an `ask` entry of its own, so a whole-command rule kept in a settings file this run does not edit cannot allow it. A person who accepted the group before this change has the whole-command
   `roster` rule; this run removes it and adds the ask entries, and the session-start notice names this command until
-  then. A close still asks, but it trusts the roster's rows.
+  then. One who accepted it with the narrower `--dir`-only ask entries gets them swapped for the wider ones the same way. A close still asks, but it trusts the roster's rows.
 - Some write fixed-name files outside the working folders without the edit prompt, in the folder a flag names:
   `--data-dir` (mark, check-in, pr-watch), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope),
   and `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given.

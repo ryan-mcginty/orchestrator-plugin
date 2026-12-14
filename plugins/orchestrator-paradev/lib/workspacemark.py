@@ -42,6 +42,63 @@ def holds(records, token, timeout=60):
     return fields.get("holder") == "yes" and fields.get("state") == "online"
 
 
+def target(records, flag, env, call=run):
+    """The one row the bin may mark, resolved before anything is counted, listed or renamed: the command runs with no
+    prompt, and the rename and its retrier would otherwise reach any row in `workspaces list`.
+
+    `$SUPERSET_WORKSPACE_ID` set: that row, and `flag` (the bin's `--workspace`) must name it. Unset (a plain
+    terminal): the `workspace=` of the roster's `orchestrator` row, read only from a records folder under the policy's
+    root whose address names this session (`orch-inbox address find --session`), so a folder the session wrote or one
+    another session holds names nothing; `flag` must name that row. Never the current directory: a `cd` into a
+    seat's worktree would make the seat's row the target. Every refusal, a check that failed or timed out included,
+    is Stop(EXIT_REFUSED), so the bin starts no retrier for a row nothing checked."""
+    here = env.get("SUPERSET_WORKSPACE_ID")
+    if here:
+        if flag and flag != here:
+            raise Stop(EXIT_REFUSED, "--workspace %s is not this session's own workspace ($SUPERSET_WORKSPACE_ID is %s)"
+                       % (flag, here))
+        return here
+    try:
+        own = _orchestrator_row(records, env, call)
+    except Stop as stop:
+        raise Stop(EXIT_REFUSED, "cannot tell which row is this session's own, so none is marked: %s" % stop)
+    if flag and flag != own:
+        raise Stop(EXIT_REFUSED, "--workspace %s is not this session's own workspace (the roster's orchestrator row "
+                                 "names %s)" % (flag, own))
+    return own
+
+
+def _orchestrator_row(records, env, call):
+    """The `orchestrator` row's `workspace=` in `records`, once the policy root's address scan shows `records` held
+    online by this session. Stop (any code: the caller refuses) when it cannot be tied to this session or names no
+    single workspace."""
+    session = env.get("CLAUDE_CODE_SESSION_ID")
+    if not session:
+        raise Stop(EXIT_REFUSED, "$SUPERSET_WORKSPACE_ID and $CLAUDE_CODE_SESSION_ID are unset")
+    proc = call(["orch-inbox", "address", "find", "--session", session])
+    held = False
+    for line in (proc.stdout or "").splitlines():
+        if not line.startswith("match "):
+            continue
+        folder, _, rest = line[len("match "):].rpartition(" state=")
+        state, _, key = rest.partition(" key=")
+        if (state, key) == ("online", "session") and os.path.realpath(folder) == os.path.realpath(records):
+            held = True
+    if not held:
+        raise Stop(EXIT_REFUSED, "no records folder under the policy's records root is %s held online by this session"
+                   % records)
+    import closerun  # here, not at the top: the hook imports this module on every event it follows
+    try:
+        rows = closerun.read_roster(call, records)
+    except closerun.Refused as exc:
+        raise Stop(EXIT_REFUSED, str(exc))
+    named = set(fields.get("workspace") for kind, fields in rows if kind == "orchestrator" and fields.get("workspace"))
+    if len(named) != 1:
+        raise Stop(EXIT_REFUSED, "the roster's orchestrator row names %s workspace= (it must name one)"
+                   % ("no" if not named else "more than one"))
+    return named.pop()
+
+
 def count_by_hand(records, timeout=60):
     """The open count for the bin, by `orch-questions list --count` on the Bash tool's PATH. A hook never calls this:
     a hook's PATH holds no plugin `bin/`, so it takes the count from `hook-sync`."""
@@ -489,8 +546,10 @@ def effort_rows(listing, mine):
     """The rows of `listing` that carry this effort's tag: the tag `T` of the holder's own workspace entry `mine`
     (`find`'s answer), whose name is
     `[orc] T` (or the legacy `T-orchestrator`, either with the mark in front) and which is tagged `T`. A roster row's
-    `workspace=` is plain text any session can write, so the turn end renames only a row the effort itself created
-    (`create.md` tags each seat's workspace); a row naming another workspace is left alone. Empty when the own
+    `workspace=` is plain text any session can write, so the turn end renames only a row carrying this domain's tag
+    (`create.md` tags each seat's workspace with it); a row naming an untagged workspace is left alone. The tag is the
+    domain, not the effort: another effort in the same domain, or one whose workspaces kept the tag, carries it too,
+    and its rows' seat mark can be flipped here (a name prefix only; their own hook puts it back). Empty when the own
     workspace is not in the listing or carries no tag it is named for: nothing is renamed on a guess."""
     parsed = orcname.parse(mine.get("name")) if mine else None
     if parsed is None or parsed[0] not in tag_set(mine.get("tags")):

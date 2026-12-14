@@ -104,7 +104,9 @@ class MergeTests(unittest.TestCase):
         dropped = ("resume-pointer", "migrate", "boot", "questions hook-sync", "inbox waiting")
         dropped += ("roster",)  # v4 allows `roster show`, `check` and `find` and no longer the whole command
         self.assertEqual(ar.stale_rules("plugin"), {"Bash(%s%s *)" % (n, e) for e in dropped for n in ("orch-", "orc-")})
-        self.assertEqual(ar.stale_rules("plugin", key="ask"), set())
+        # v5 widens v4's flag-first roster ask rules to any option in front of the verb
+        self.assertEqual(ar.stale_rules("plugin", key="ask"),
+                         {"Bash(%sroster %s--dir*)" % (n, g) for n in ("orch-", "orc-") for g in ("", "pr ")})
         self.assertEqual(ar.stale_rules("general"), set())
         self.assertEqual(ar.stale_rules("general", key="ask"), set())
 
@@ -164,8 +166,8 @@ class AskRuleTests(unittest.TestCase):
         # the plugin group asks only for the roster's writing verbs (no other plugin rule has an ask entry)
         self.assertEqual(ar.rules("plugin", key="ask"),
                          ["Bash(%s%s *)" % (n, e) for e in ar.ROSTER_WRITES for n in ("orch-", "orc-")]
-                         + ["Bash(orch-roster --dir*)", "Bash(orc-roster --dir*)",
-                            "Bash(orch-roster pr --dir*)", "Bash(orc-roster pr --dir*)"])
+                         + ["Bash(orch-roster -*)", "Bash(orc-roster -*)",
+                            "Bash(orch-roster pr -*)", "Bash(orc-roster pr -*)"])
 
 
 def matches(rule, command):
@@ -208,8 +210,20 @@ class RosterSpellingTests(unittest.TestCase):
         for name in ("orch-roster", "orc-roster"):
             for command in ("%s set --dir /r a k=v" % name, "%s --dir /r set a k=v" % name,
                             "%s pr add --dir /r 9 repo=o/r" % name, "%s pr --dir /r add 9 repo=o/r" % name,
-                            "%s pr --dir /r remove 9" % name, "%s --dir /r pr set 9 ready=yes" % name):
+                            "%s pr --dir /r remove 9" % name, "%s --dir /r pr set 9 ready=yes" % name,
+                            "%s -- set --dir /r a k=v" % name, "%s pr -- add --dir /r 9 repo=o/r" % name):
                 self.assertTrue([r for r in ask if matches(r, command)], command)
+
+    def test_a_re_run_on_a_v4_install_swaps_the_flag_first_ask_rules(self):
+        v4 = [r for r in ar.merge([], "plugin", key="ask")[0] if "-*" not in r]
+        v4 += ["Bash(%sroster %s--dir*)" % (n, g) for g in ("", "pr ") for n in ("orch-", "orc-")]
+        allow = ar.merge([], "plugin")[0]
+        st = ar.status(allow, "plugin", ask=v4)
+        self.assertEqual(len(st["ask_missing"]), 4)  # what the session-start notice counts
+        ask, added, removed = ar.merge(v4, "plugin", key="ask")
+        self.assertEqual(sorted(removed), sorted(r for r in v4 if r.endswith("--dir*)")))
+        self.assertEqual(sorted(added), sorted(r for r in ar.rules("plugin", key="ask") if r.endswith(" -*)")))
+        self.assertEqual(ar.merge(ask, "plugin", key="ask"), (ask, [], []))
 
 
 class HostShapeTests(unittest.TestCase):
@@ -333,7 +347,8 @@ class StatusTests(unittest.TestCase):
                 for key in ("new", "missing", "stale", "ask_missing", "ask_stale"):
                     self.assertEqual(st[key], [], key)
                 # plugin v3 introduces the `inbox waiting` verbs and v4 the roster's read verbs; general v2 introduces no allow rule
-                self.assertEqual((st["seen"], st["latest"]), (4, 4) if group == "plugin" else (1, 2))
+                # plugin v5 only widens ask rules, so `seen` stays at 4
+                self.assertEqual((st["seen"], st["latest"]), (4, 5) if group == "plugin" else (1, 2))
         # control: the general allow list alone still has its ask rules to offer
         self.assertEqual(len(ar.status(ar.merge([], "general")[0], "general")["ask_missing"]), 40)
 
@@ -550,6 +565,7 @@ def whole_safe_bins():
 WHOLE_SAFE_SURFACE = {
     "check-in": ["--data-dir", "--dir", "--full", "--idle-minutes", "--long-minutes", "--quiet-minutes"],
     "continuation-lint": ["--archive", "--by", "--kind", "--limit", "--print-template", "--section"],
+    # `--remove` is bad input naming `orch-unmark`, which asks (PLUGIN_RISKY `unmark`)
     "mark": ["--data-dir", "--dir", "--every-turn", "--from", "--remove", "--session", "--status", "--transcript"],
     "own-workspace": ["--continuation", "--dir", "--domain", "--read-gap", "--session", "--terminal", "--wait",
                       "--wait-interval", "--workspace"],

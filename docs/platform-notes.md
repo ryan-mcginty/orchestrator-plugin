@@ -357,7 +357,8 @@ What the close guard hook (`orchestrator-paradev/hooks/close_guard.py`) rests on
   10 s). A finder that cannot answer (an older core, a crash, a timeout) is a `systemMessage` note and the call runs.
 - **Gate.** `hooks.json` runs the hook through `hooks/gate.sh marked`, like the other paradev hooks: it starts only in a
   session the core plugin marked as an orchestrator or seat, and fails open when the marker cannot be read. A predecessor
-  unmarked at `reseating` therefore no longer runs it.
+  unmarked at `reseating` therefore no longer runs it, and neither does a session that ran `orch-unmark`, which is not
+  pre-allowed, so the person saw the prompt that turned it off.
 - **Mode.** The `close_guard_mode` option is `log` (the default) or `refuse`; anything else reads as `log`. In `log` the hook
   exits 0 and appends one line to `${CLAUDE_PLUGIN_DATA}/close-guard/would-refuse.log` per destructive call in a guarded
   session (`$TMPDIR/orchestrator-paradev-close-guard-<uid>/` when the data variable is unset). The line holds the time, the

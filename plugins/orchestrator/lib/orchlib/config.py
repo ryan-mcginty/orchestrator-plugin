@@ -123,6 +123,41 @@ def matchable_worktree(path, env=None):
             and os.path.lexists(os.path.join(path, ".git")))
 
 
+GIT_WALK = 64  # folders `checkout_root` climbs looking for a `.git`
+
+
+def checkout_root(path):
+    """The nearest folder at or above `path` (resolved) that holds a `.git` entry, a directory or a linked worktree's
+    or submodule's file, or None within `GIT_WALK` folders. Read from the file system, never by starting git: the
+    SessionStart hook calls it."""
+    try:
+        here = os.path.realpath(path)
+    except (TypeError, ValueError):
+        return None
+    for _ in range(GIT_WALK):
+        if os.path.lexists(os.path.join(here, ".git")):
+            return here
+        parent = os.path.dirname(here)
+        if parent == here:
+            return None
+        here = parent
+    return None
+
+
+def claims(worktree, cwd):
+    """Whether a matchable row `worktree` claims a session in `cwd`: it is `cwd`'s own checkout root (compared by
+    identity, else resolved path). Not a prefix test: a main checkout often holds other worktrees
+    (`<repo>/.claude/worktrees/<x>`), and a row naming it would otherwise claim every session in them. The caller
+    checks `matchable_worktree` once per row."""
+    root = checkout_root(cwd) if isinstance(cwd, str) and cwd else None
+    if root is None:
+        return False
+    mine, theirs = _identity(root), _identity(worktree)
+    if mine is not None and theirs is not None:
+        return mine == theirs
+    return root == os.path.realpath(worktree)
+
+
 def inside(path, folder):
     """Whether `path` is `folder` or a folder below it: as given, resolved, or by identity (`too_broad` says why)."""
     if not folder:

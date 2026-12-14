@@ -50,12 +50,14 @@ shell per gated hook and writes nothing.
 - **Marked:** `${CLAUDE_PLUGIN_DATA}/active/<session id>` exists. An orchestrator's session is marked by `orch-boot`; a
   seat's session is marked at its start (when an `online` address names it, or after a `/clear` whose pointer a marked
   session set), by `orch-check-in` when it matches a roster row, or by the seat itself with `orch-mark`
-  (`orch-mark --status` and `--remove` read and undo it). The context-seam, session-state, prose-ask and question
+  (`orch-mark --status` reads it; `orch-unmark`, which asks first, undoes it). The context-seam, session-state, prose-ask and question
   hooks run in marked sessions.
 - **Watched:** `${CLAUDE_PLUGIN_DATA}/watch/<session id>/` holds one entry per records folder whose roster row could
-  be this session's seat: its terminal is the row's, its working directory is inside the row's worktree (which must be a checkout
-  root: a folder with no `.git`, `/` and `$HOME` match nothing), or the row was dispatched in the last 15 minutes and
-  the session runs in a backend terminal (the first such session claims the row's dispatch under `claim/`; a later one
+  be this session's seat: its terminal is the row's, its working directory's own checkout root is the row's worktree (a
+  folder with no `.git`, `/` and `$HOME` match nothing, and a checkout does not claim a worktree nested in it), or the row
+  was dispatched in the last 15 minutes and the session runs in a backend terminal where the launching effort put it:
+  the row's `workspace=` or `successor=` terminal, or, while the row names no terminal and no workspace, its `branch=`
+  checked out in the session's folder (the first such session claims the row's dispatch under `claim/`; a later one
   is not watched for it). A watched session records its
   state (so `orch-check-in` can read it) but is not marked, and a headless (`claude -p`) session is never watched. A
   watch ends when `orch-check-in` marks the session or finds no row for it, or after 24 hours.
@@ -75,7 +77,8 @@ session id, the mode and the registration time; the time it entered its state is
 
 | Command or hook | What it does |
 | --- | --- |
-| `orch-mark --dir <records> --from <seat> [--every-turn]` | After the mark, registers the session as the seat whose live roster row carries that `from`, idle. Refused (exit 3, one line; the mark stands) for the session the address names, for a `from` no live seat row carries, and for a folder outside the records root; exit 3 too when the entry cannot be written. A session holds one seat: its entries in other folders under the records root go. `--every-turn` (a brainstorm seat) counts every finished turn as a wait. Run again after every `/clear`. Inside a session, a `--session` naming another session than `$CLAUDE_CODE_SESSION_ID` is bad input (exit 2), for the mark, `--remove`, `--status` and the registration. |
+| `orch-mark --dir <records> --from <seat> [--every-turn]` | After the mark, registers the session as the seat whose live roster row carries that `from`, idle. Refused (exit 3, one line; the mark stands) for the session the address names, for a `from` no live seat row carries, for a row that names a terminal, workspace, worktree or branch this session is not in, for a seat a still-running session holds unless the row places this one by terminal, workspace or worktree (a re-seat's successor), and for a folder outside the records root; exit 3 too when the entry cannot be written. A session holds one seat: its entries in other folders under the records root go. `--every-turn` (a brainstorm seat) counts every finished turn as a wait. Run again after every `/clear`. Inside a session, a `--session` naming another session than `$CLAUDE_CODE_SESSION_ID` is bad input (exit 2), for the mark, `--status` and the registration; a registration with a `--data-dir` other than the hooks' own is bad input too. `--remove` is bad input naming `orch-unmark`. |
+| `orch-unmark [--session <id>]` | Removes the session's mark, so its hooks (the close guard with the Paradev preset) stop: not pre-allowed, so it asks. Inside a session, only `$CLAUDE_CODE_SESSION_ID`. |
 | `orch-boot --session <id>` | Inside a session, an id other than `$CLAUDE_CODE_SESSION_ID` is bad input (exit 2) and nothing is written: a session boots only as itself. Outside a session (the variable unset) the flag stands. |
 | Session state and question form hooks | Move a registered seat's entry: the question form opening makes it wait and its return clears it; an `--every-turn` seat waits at each `Stop` or `StopFailure`; a prompt clears it, except one starting `<task-notification>` or `<cross-session-message` and one equal to a cron prompt the previous `Stop` listed (a timer fire); `SessionEnd` clears it. |
 | `orch-inbox waiting on\|off --dir <records> --from <seat>` | The seat marks a question asked in prose, and clears it. Only the session registered for that seat may (`$CLAUDE_CODE_SESSION_ID`; exit 3 otherwise, with the `orch-mark` line to run). |
