@@ -565,16 +565,16 @@ BARE_NX = re.compile(r"(?:^|[\s/\"'=])nx(?:@\S*|[.]js)?$")
 
 def usable(part):
     """A cut part worth handing on: not one that opens a substitution it does not close (it could name Nx and lose the
-    `serve` word that excludes a dev server), and not one that ends in a bare nx (a regex or a sentence that has `nx`
+    words that say which target runs), and not one that ends in a bare nx (a regex or a sentence that has `nx`
     before a separator)."""
     part = part.strip()
     return bool(part) and len(OPENING.findall(part)) <= part.count(")") and part.count(BACKTICK) % 2 == 0 \
         and not BARE_NX.search(part)
 
 
-# A wrapper runs its payload: `bash -c "<payload>"`, `ssh host <payload>`, `( <payload> )`. The excludes of `names-nx` end a
-# word at a blank or the end of the line, so a dev server closed by the wrapper's own quote or bracket (`... web:serve"`)
-# is not excluded; unwrapping gives the payload typed on its own, which the excludes read as they read any bare command.
+# A wrapper runs its payload: `bash -c "<payload>"`, `ssh host <payload>`, `( <payload> )`. Unwrapping gives the payload
+# typed on its own, judged as any bare command is: its data pieces are skipped (`bash -c "echo nx build"` runs no build),
+# and its runs are read by `names-nx`.
 SHELLS = frozenset(("bash", "sh", "zsh"))
 SHELL_ARG_OPTS = frozenset(("-o", "+o", "-O", "+O"))
 SHELL_FLAGS = frozenset(("--login", "--noprofile", "--norc", "--posix"))
@@ -761,9 +761,9 @@ def unwrap(line, cwd=None, depth=0):
 
 def name_lines(kept, cwd=None):
     """The lines handed to `names-nx`: the kept lines, a copy of each with the blanks put in, and the parts of both cut at
-    `CUT`. All go, because a blank or a cut can also create an exclude match (`(nx serve`) that would drop a line holding
-    a real run; with the originals present every copy and part only ever adds a wait. The parts let a build sit beside a
-    dev server in one quoted string (the excludes drop a whole line). A failure making a set leaves the rest.
+    `CUT`. All go: `names-nx` holds when any line holds, so with the originals present every copy and part only ever adds
+    a wait. The parts let `nx_wait_ignore` drop an ignored run inside one quoted string while a build beside it still
+    waits. A failure making a set leaves the rest.
 
     A wrapper line (`unwrap`) is first replaced by its payload's lines, but only when it is the call's one kept piece: the
     outer call can run what a payload prints or writes (`bash -c "echo nx build" | sh`), and then the payload is not judged
