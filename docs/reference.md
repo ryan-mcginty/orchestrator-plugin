@@ -200,8 +200,9 @@ holding the current token can claim an item, and a report written under `reseati
   default. A run holds the lane only when one of its targets is on the list: `build`, `format`, `lint`, `test`,
   `typecheck` (and `<target>:<x>` or `<target>-<x>` names such as `format:check` or `build-storybook`), plus the names
   in `ORCH_NX_LANE_TARGETS` (`settings.json`'s `env` block, separated by commas or blanks; it only adds). A run whose
-  targets cannot be read (`affected` with no `-t`, `nx $T web`, `nx exec`) holds; dev servers, storybook, `nx watch`,
-  `nx graph`/`show`/`mcp` and other off-list targets run free, except while a server's own dependency build runs.
+  targets cannot be read (`affected` with no `-t`, `nx $T web`, `nx exec`) holds, and so does `nx reset`; dev
+  servers, storybook, `nx watch`, `nx graph`/`show`/`mcp` and other off-list targets run free, except while a server's
+  own dependency build runs.
   A bigger machine can raise the count: set `ORCH_NX_LANE_SLOTS` (a whole number from 1 to 64, default 1) in
   `settings.json`'s `env` block and restart the sessions. One job is a launcher and its nx child together; more slots
   need more memory, and the wait hook follows the same count.
@@ -216,7 +217,9 @@ holding the current token can claim an item, and a report written under `reseati
   there; a manual `orch-nx-lane busy`/`wait` does not read it (the `nx-lane` skill has the pattern rules).
   A call whose Nx mentions are all data (a commit message, a heredoc that writes a file, a `grep`) is not waited for; a call it cannot parse, or that hands text to a program off its short data list, waits. Limits: it reads the command text only (package
   scripts, script files the call does not write and other sessions are not seen), two waiters can both start, and a
-  background call is waited for at its start only.
+  background call is waited for at its start only. A wait whose lane check never once succeeded allows the call with a
+  note (the hook's own failure never blocks). `orch-nx-lane run -- <cmd>` runs a command that is exactly one Nx
+  invocation reading free (a dev server) at once, without the lock; any other command takes the lock.
 - `orchestrator-paradev`: the adapter and self-re-seat above.
 - `orchestrator-superpowers`: maps roles (debugging, TDD, planning, brainstorming, code review, plan execution) to the
   `superpowers` skills. Without it the core uses your project's own skills or asks you.

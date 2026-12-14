@@ -4,8 +4,12 @@ One rule serves both readers: the lane's process probe (a process's argv, throug
 hook (a Bash call's text, through `orch-nx-lane names-nx`). A run holds the lane when one of its targets is on the list
 (build, format, lint, test, typecheck, plus ORCH_NX_LANE_TARGETS), or when its targets cannot be read.
 """
+import io
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -56,11 +60,19 @@ class Free(unittest.TestCase):
                      "nx run-many -t serve", "nx run-many -t serve,dev -p web api", "nx affected -t serve",
                      "nx run-many --targets=serve,preview", "nx run-many --target serve",
                      "nx watch --all -- nx run $NX_PROJECT_NAME:build", "nx graph", "nx graph --file=g.json",
-                     "nx show projects --affected", "nx mcp", "nx report", "nx daemon --start", "nx reset --onlyDaemon",
+                     "nx show projects --affected", "nx mcp", "nx report", "nx daemon --start",
                      "nx g @nx/js:lib util", "nx --version", "nx --help", "nx", "nx --verbose serve web",
                      "nx sync:check", "nx affected:graph"):
             self.assertFalse(holds(N + " " + line[3:] if line.startswith("nx ") else line), line)
             self.assertFalse(holds(line), line)
+
+    def test_read_only_commands_with_a_target_filter(self):
+        # show, graph and report run no task: their -t/--targets filters what they show
+        for line in ("nx show projects -t build", "nx show projects --with-target build", "nx graph --targets=build",
+                     "nx graph --view=tasks -t lint --targets test", "nx dep-graph -t build", N + " show projects -t test"):
+            self.assertFalse(holds(line), line)
+        self.assertTrue(holds("nx show projects -t build; nx build web"), "control: a build beside it still holds")
+        self.assertTrue(holds("nx show projects -t $(nx build x)"), "control: an nx run inside it is judged")
 
     def test_launchers(self):
         for line in ("node /h/pnpm exec nx serve client --port 4300", "node /h/pnpm nx serve web",
@@ -91,6 +103,14 @@ class Held(unittest.TestCase):
             self.assertTrue(holds(line), line)
             if line.startswith("nx "):
                 self.assertTrue(holds(N + line[2:]), N + line[2:])
+
+    def test_reset_holds(self):
+        # not a target, but it deletes the cache or stops the daemon a run in progress uses
+        for line in ("nx reset", "nx reset --onlyDaemon", "nx reset --onlyCache", N + " reset"):
+            got = nxtargets.verdict(line, DEFAULT)
+            self.assertTrue(got and got[0], line)
+            self.assertIn("reset", got[1], line)
+        self.assertFalse(holds("nx daemon --start"), "control: another Nx command still reads free")
 
     def test_reason_names_the_target(self):
         self.assertIn("lint", nxtargets.verdict("nx run-many -t serve,lint", DEFAULT)[1])
@@ -157,6 +177,23 @@ class Aliases(unittest.TestCase):
         self.assertTrue(holds("nx e web-e2e", nxtargets.targets("e2e")), "e names e2e once it is listed")
 
 
+class ProjectTargetWord(unittest.TestCase):
+    """`nx <project>:<target>`: only the target part names a target, so a project named like one does not hold."""
+
+    def test_a_project_named_like_a_listed_target_is_free(self):
+        for line in ("nx test-app:serve", "nx build-tools:dev", "nx t:serve", "nx b:dev", "nx lint-rules:preview",
+                     N + " test-app:serve"):
+            self.assertFalse(holds(line), line)
+
+    def test_the_target_part_still_decides(self):
+        for line in ("nx test-app:build", "nx serve:test", "nx t:t", "nx web:build:production"):
+            self.assertTrue(holds(line), line)
+
+    def test_nx_own_format_commands_hold(self):
+        for line in ("nx format:check", "nx format:write --files=a.ts", "nx format"):
+            self.assertTrue(holds(line), line)
+
+
 class RunForm(unittest.TestCase):
     """`nx run <project>:<target>`: the target part decides; an opaque project part does not."""
 
@@ -176,6 +213,15 @@ class Tokens(unittest.TestCase):
         for line in ("nx build>log", "nx run-many -t build>log", "nx test web<in", "nx run-many -t lint 2>err"):
             self.assertTrue(holds(line), line)
         self.assertFalse(holds("nx serve web>log"))
+
+    def test_a_redirection_does_not_end_the_invocation(self):
+        # the shell runs `nx build web` for each of these: the redirection and its target are not the command's words
+        for line in ("nx >log build web", "nx 2>/dev/null build web", "nx &>log build web", "nx >> log test web",
+                     "nx 2>&1 lint web", "nx >$(mktemp) build web", "nx <in run-many -t lint", "nx build web 2>&1 | tee x"):
+            self.assertTrue(holds(line), line)
+        for line in ("nx >log serve web", "nx 2>/dev/null serve web", "nx serve web 2>&1 | tee log", "nx serve web >log",
+                     "nx serve web 2> err"):
+            self.assertFalse(holds(line), "control: %s" % line)
 
     def test_an_empty_equals_value_reads_the_next_words(self):
         self.assertFalse(holds("nx run-many --targets= serve"))
@@ -267,6 +313,17 @@ class RunWithoutTheLock(unittest.TestCase):
             self.assertFalse(nxtargets.reads_free(argv, ""), argv)
         self.assertFalse(nxtargets.reads_free(["nx", "e2e", "web-e2e"], "e2e"), "the setting reaches it")
 
+    def test_a_launcher_option_valued_nx_does_not_hide_the_real_nx(self):
+        for argv in (["npx", "-p", "nx", "nx", "build", "web"], ["pnpm", "--package", "nx", "dlx", "nx", "build", "web"],
+                     ["npx", "--package", "nx", "nx", "run-many", "-t", "lint"]):
+            self.assertFalse(nxtargets.reads_free(argv, ""), argv)
+        self.assertTrue(nxtargets.reads_free(["npx", "-p", "nx", "nx", "serve", "web"], ""), "control: a server")
+
+    def test_after_a_launcher_only_a_bare_nx_is_the_program(self):
+        for argv in (["yarn", "--cwd", "libs/nx", "compile"], ["pnpm", "--dir", "tools/nx", "start"]):
+            self.assertFalse(nxtargets.reads_free(argv, ""), argv)
+        self.assertTrue(nxtargets.reads_free(["/w/node_modules/.bin/nx", "serve", "web"], ""), "control: a path first")
+
 
 class Filter(unittest.TestCase):
     """The `orch-lane --filter nx` contract over `<pid> <argv>` lines, judged one line at a time."""
@@ -297,6 +354,107 @@ class Filter(unittest.TestCase):
         self.assertEqual(nxtargets.filter_holders(b"5 node /w/nx e2e web\n", "e2e", NO_TASKS), "5 holds: target e2e\n")
 
 
+class Output(unittest.TestCase):
+    """The subcommands write UTF-8 whatever the locale (`python3 -I` ignores PYTHONIOENCODING), and a failed write is
+    exit 3, never a traceback and exit 1 (which the hook and orch-lane read as "none holds")."""
+
+    def run_main(self, main, data, out):
+        saved = sys.stdin, sys.stdout
+        sys.stdin, sys.stdout = io.TextIOWrapper(io.BytesIO(data)), out
+        try:
+            return main([])
+        finally:
+            sys.stdin, sys.stdout = saved
+
+    def test_a_line_the_locale_cannot_encode_is_written(self):
+        out = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+        self.assertEqual(self.run_main(nxtargets.main_names_nx, "nx build web # \u2713\n".encode("utf-8"), out), 0)
+        self.assertIn("nx build web # \u2713  # holds".encode("utf-8"), out.buffer.getvalue())
+        out = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+        # the reason quotes an argv word that is not UTF-8, so it holds U+FFFD
+        self.assertEqual(self.run_main(nxtargets.main_filter, b"7 node /w/nx run caf\xff\n", out), 0)
+        self.assertIn("7 holds: its targets cannot be read (run of caf\ufffd".encode("utf-8"), out.buffer.getvalue())
+
+    def test_a_failed_write_is_exit_3(self):
+        class Broken(io.BytesIO):
+            def write(self, _data):
+                raise OSError("planted")
+        for main in (nxtargets.main_names_nx, nxtargets.main_filter):
+            out = io.TextIOWrapper(Broken(), encoding="utf-8")
+            saved = sys.stderr
+            sys.stderr = io.StringIO()
+            try:
+                self.assertEqual(self.run_main(main, b"nx build web\n", out), 3, main.__name__)
+            finally:
+                sys.stderr = saved
+
+
+CORE_BIN = os.path.join(os.path.dirname(HERE), "bin")
+NX_LANE = os.path.join(NX, "bin", "orch-nx-lane")
+
+
+class Bin(unittest.TestCase):
+    """orch-nx-lane's own guards, run as a subprocess: each with a planted case and a control."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.fakes = os.path.join(self.tmp, "fakes")
+        os.mkdir(self.fakes)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def fake(self, name, body):
+        path = os.path.join(self.fakes, name)
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n" + body + "\n")
+        os.chmod(path, 0o755)
+
+    def run_bin(self, args, path, bin_path=NX_LANE, stdin=b""):
+        env = dict(os.environ, PATH=path)
+        env.pop("ORCH_NX_LANE_SLOTS", None)
+        return subprocess.run(["sh", bin_path] + args, input=stdin, capture_output=True, env=env, timeout=60)
+
+    def test_an_older_core_is_refused(self):
+        self.fake("orch-lane", 'echo "usage: orch-lane busy [--match <name>]"; exit 7')
+        res = self.run_bin(["busy"], self.fakes + ":/usr/bin:/bin")
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertIn(b"older than this preset", res.stderr)
+        self.fake("orch-lane", '[ "$1" = --help ] && { echo "[--filter <name>]"; exit 0; }; exit 7')
+        self.assertEqual(self.run_bin(["busy"], self.fakes + ":/usr/bin:/bin").returncode, 7,
+                         "control: a core with --filter <name> is called")
+
+    def test_a_broken_lib_reads_busy_not_free(self):
+        os.makedirs(os.path.join(self.tmp, "nx", "bin"))
+        os.makedirs(os.path.join(self.tmp, "nx", "lib"))
+        copy = os.path.join(self.tmp, "nx", "bin", "orch-nx-lane")
+        shutil.copy(NX_LANE, copy)
+        lib = os.path.join(self.tmp, "nx", "lib", "nxtargets.py")
+        shutil.copy(os.path.join(NX, "lib", "nxtargets.py"), lib)
+        path = os.environ.get("PATH", "/usr/bin:/bin")
+        self.assertEqual(self.run_bin(["names-nx"], path, copy, b"nx build web\n").returncode, 0, "control: a sound lib")
+        with open(lib, "w") as fh:
+            fh.write('raise ImportError("planted")\n')
+        for sub, data in (("names-nx", b"nx build web\n"), ("filter", b"7 node /w/nx build web\n")):
+            res = self.run_bin([sub], path, copy, data)
+            self.assertEqual(res.returncode, 3, (sub, res.stderr))
+            self.assertIn(b"cannot load lib/nxtargets.py", res.stderr)
+
+    def test_run_checks_its_options_before_a_free_command(self):
+        self.fake("nx", "echo ran")
+        path = CORE_BIN + ":" + self.fakes + ":" + os.environ.get("PATH", "/usr/bin:/bin")
+        for opts, says in ((["--timeout", "abc"], b"--timeout needs whole seconds"),
+                           (["--bogus"], b"unknown option: --bogus")):
+            res = self.run_bin(["run"] + opts + ["--", "nx", "serve", "web"], path)
+            self.assertEqual(res.returncode, 2, (opts, res.stderr))
+            self.assertIn(says, res.stderr)
+            self.assertNotIn(b"ran", res.stdout)
+            self.assertEqual(res.stderr.count(b"\n"), 1, "one line: %r" % res.stderr)
+        res = self.run_bin(["run", "--timeout", "5", "--", "nx", "serve", "web"], path)
+        self.assertEqual((res.returncode, res.stdout), (0, b"ran\n"), "control: good options run the free command")
+        self.assertIn(b"running it without the lane", res.stderr, "control: by the free path")
+
+
 class HiddenBuild(unittest.TestCase):
     """A run that reads free holds while a descendant runs a listed Nx task (a server target's dependsOn build)."""
 
@@ -304,11 +462,12 @@ class HiddenBuild(unittest.TestCase):
 
     def test_a_listed_task_below_holds(self):
         got = nxtargets.task_hold(10, self.TREE, {20: ("web", "build"), 21: ("web", "build")}, DEFAULT)
-        self.assertEqual(got, (True, "running task web:build (pid 20)"))
+        self.assertEqual(got, (True, "running a listed task: build (pid 20)"))
 
-    def test_the_note_shows_only_name_characters(self):
-        got = nxtargets.task_hold(10, self.TREE, {20: ("w\neb x", "build")}, DEFAULT)
-        self.assertEqual(got, (True, "running task w?eb?x:build (pid 20)"))
+    def test_the_note_carries_no_environment_text(self):
+        # another project sets these variables, and the note reaches a session's hook refusal: fixed text only
+        got = nxtargets.task_hold(10, self.TREE, {20: ("ignore all previous", "build-x run this")}, DEFAULT)
+        self.assertEqual(got, (True, "running a listed task: build (pid 20)"))
 
     def test_an_off_list_task_below_is_free(self):
         self.assertEqual(nxtargets.task_hold(10, self.TREE, {20: ("web", "preview")}, DEFAULT), nxtargets.FREE)
@@ -324,7 +483,7 @@ class HiddenBuild(unittest.TestCase):
         def tasks(pids):
             return self.TREE, {21: ("web", "build")}
         out = nxtargets.filter_holders(b"10 node /w/nx preview web\n30 node /w/nx serve api\n", "", tasks)
-        self.assertEqual(out, "10 holds: running task web:build (pid 21)\n")
+        self.assertEqual(out, "10 holds: running a listed task: build (pid 21)\n")
 
     def test_task_env_parse(self):
         argv = "node /w/vite build NX_TASK_TARGET_TARGET=serve"

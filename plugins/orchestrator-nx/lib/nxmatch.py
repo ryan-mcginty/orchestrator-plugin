@@ -13,6 +13,7 @@ import shlex
 import subprocess
 
 import aliasname
+from nxtargets import ASSIGN  # a shell assignment word: one definition for both readers
 
 # a lane run at command position: optional `(`, optional VAR=value words, optional path, then `orch-nx-lane run`
 WRAPPED = re.compile(r"^\s*\(?\s*([A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(\S*/)?(orch?-nx-lane|orch?-lane)\s+run(\s|$)")
@@ -67,7 +68,6 @@ BACKTICK = chr(96)
 DELIM = re.compile(r"<<(-?)[ \t]*((?:'[^'\n]*'|\"[^\"\n]*\"|\\.|[^\s'\"\\;|&()<>])+)")
 IDIOM_HEAD = re.compile(r"^\$\(cat[ \t]+$")
 IDIOM_TAIL = re.compile(r"[ \t\r\n]*\)")
-ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # Programs whose arguments are data: they print, list, copy or search, and never start the program they are given.
 DATA = frozenset("cat tee echo printf grep rg ls cd pwd mkdir touch cp mv rm head tail wc sort uniq diff jq gh which type "
                  "orch-inbox orch-questions orch-workspace-mark orch-continuation-lint orch-resume-pointer "
@@ -581,7 +581,8 @@ SHELL_FLAGS = frozenset(("--login", "--noprofile", "--norc", "--posix"))
 SSH_VALUE_LETTERS = frozenset("BbcDEeFIiJLlmOoPpQRSWw")  # OpenSSH's option letters that take a value
 REDIRECT = re.compile(r"^(\d*|&)(>>?|<|>&|<&|>\||&>>?)(.*)$")
 UNWRAP_DEPTH = 4
-# a word nx as `names-nx` reads one, anywhere in the text
+# a word nx anywhere in a dropped word, read more broadly than `nxtargets.is_nx` judges one word (`-oX=nx`, a
+# store path `nx@1/x`): a dropped word it matches keeps the wrapper whole, judged as written
 NX_WORD = re.compile(r"(?:^|[\s/\"'=])nx(?:@\S*|[.]js)?(?=\s|$)")
 RUNS_HERE = re.compile(r"\$\(|`|<\(|>\(")
 

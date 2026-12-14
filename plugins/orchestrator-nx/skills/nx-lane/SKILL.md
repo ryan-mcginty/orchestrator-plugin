@@ -22,13 +22,15 @@ test runner or compiler it starts is not matched on its own.
 ## Which runs hold the lane
 
 Of the processes that name nx, a run holds the lane only when one of its **targets is on the list**: build, format,
-lint, test and typecheck, plus the names in `ORCH_NX_LANE_TARGETS`. Everything else runs without waiting and is never a
-holder: dev servers of any name (`serve`, `dev`, `preview`, `serve-static`), storybook, `nx watch`, `nx graph`,
-`nx show`, `nx report`, `nx mcp`, and custom targets. One rule (`lib/nxtargets.py`) reads both a running process's argv
-and the wait hook's Bash call text:
+lint, test and typecheck, plus the names in `ORCH_NX_LANE_TARGETS`. `nx reset` holds too: it deletes the cache or stops
+the daemon a run uses. Everything else runs without waiting and does not hold the lane by its own targets: dev servers
+of any name (`serve`, `dev`, `preview`, `serve-static`), storybook, `nx watch`, `nx graph`, `nx show`, `nx report`,
+`nx mcp`, and custom targets (a server can still hold while it runs a listed build below it: the last bullet). One rule
+(`lib/nxtargets.py`) reads both a running process's argv and the wait hook's Bash call text:
 
-- `nx <target> <project>`, `nx <project>:<target>` and `nx run <project>:<target>[:<config>]` read the target. Nx's
-  aliases count (`nx t web` is test). A name after a listed target and a `:` is listed (`format:check`,
+- `nx <target> <project>`, `nx <project>:<target>` and `nx run <project>:<target>[:<config>]` read the target. In a
+  `<project>:<target>` word only the part after the `:` counts, so a project named like a target (`nx test-app:serve`)
+  is free; Nx's own `format:check` and `format:write` are the exception. Nx's aliases count (`nx t web` is test). A name after a listed target and a `:` is listed (`format:check`,
   `build:production`), and so is one after a listed target and a dash (`build-storybook`, `build-deps`, `test-ci`,
   `lint-fix`).
 - `run-many` and `affected` read every value of `-t`, `--target` and `--targets`: a run holds if **any** is listed, so
@@ -69,8 +71,12 @@ do not run Nx side by side.
 Use the one-line calls, from any worktree:
 
 - `orch-nx-lane run -- <command>`: takes the machine-wide lock, waits until no other Nx run is active, runs the
-  command, releases the lock, and exits with the command's status. This is the call to reach for.
-- `orch-nx-lane busy`: exit 0 and a list of every matched process when the lane is busy, exit 1 when it is free.
+  command, releases the lock, and exits with the command's status. This is the call to reach for. The one exception:
+  a command that is exactly one Nx invocation that holds no listed target (`nx serve web`, `nx e2e web-e2e`) runs at
+  once, without the lock, and says so on stderr: it does not queue, so a server's build is not kept in turn either
+  (the known limits below).
+- `orch-nx-lane busy`: exit 0 and a list of every process that holds the lane (§ Which runs hold the lane) when it is
+  busy, exit 1 when it is free.
   Each holder is printed as its pid and argv, then `cwd <dir>`: the worktree it runs in, read from `/proc` or `lsof`.
   With more than one slot it ends with `slots: <jobs> of <N> in use`, busy or free.
 - `orch-nx-lane wait [--timeout <s>]`: block until the lane is free. While it waits it names the holders, with their
@@ -248,7 +254,7 @@ Known limits:
   `ssh host "nx build web && nx serve web"`) wait for the build. A part that opens a substitution it does not
   close (`--projects="$(cat p | tr a b)"`), or ends in a bare `nx` (a regex such as `sed -n '/nx|turbo/p' f`,
   `pkill -f "nx.js|vite"`), is not used. A cut adds lines and removes none, so it never hides a run; only a wrapper line is replaced, by its
-  payload (see the known misses above). A bracket or a backtick is
+  payload (see the wrapper limit above). A bracket or a backtick is
   not a cut point, so a scope (`git commit -m "fix(nx): x"`) does not wait, and neither is a quote, so a quoted
   `"nx"` (a JSON key) does not wait. Not seen: a bare `nx` with no arguments (it prints help) closed by a quote, a
   bracket or a backtick (`bash -c "nx"`, `(nx)`, `echo $(nx)`).

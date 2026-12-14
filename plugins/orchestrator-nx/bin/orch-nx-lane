@@ -3,13 +3,15 @@
 #
 # The Nx lane: orch-lane over node processes that run Nx, so one heavy Nx run goes at a time (by default; see
 # ORCH_NX_LANE_SLOTS) across every worktree on the machine. A run holds the lane only when one of its targets is on the
-# list: build, format, lint, test and typecheck, plus the names in ORCH_NX_LANE_TARGETS (below). Everything else runs
-# without waiting and is not a holder: dev servers of any name (`serve`, `dev`, `preview`, `serve-static`), storybook,
-# `nx watch`, graph, show, report, mcp, and custom targets.
+# list: build, format, lint, test and typecheck, plus the names in ORCH_NX_LANE_TARGETS (below). `nx reset` holds too (it
+# deletes the cache or stops the daemon a run uses). Everything else runs without waiting and is not a holder: dev
+# servers of any name (`serve`, `dev`, `preview`, `serve-static`), storybook, `nx watch`, graph, show, report, mcp, and
+# custom targets.
 #
 # How a run's targets are read (lib/nxtargets.py; one rule for a process's argv and for a Bash call's text):
-#  - `nx <target> <project>`, `nx <project>:<target>`, `nx run <project>:<target>[:<config>]`: the target. Nx's aliases
-#    count (`nx t web` is test). `format` covers `format:check` and `format:write`; any `<listed>:<x>` is listed, and
+#  - `nx <target> <project>`, `nx <project>:<target>`, `nx run <project>:<target>[:<config>]`: the target (in a
+#    `<project>:<target>` word only the part after the `:`, so `nx test-app:serve` is free). Nx's aliases count
+#    (`nx t web` is test). `format` covers `format:check` and `format:write`; any `<listed>:<x>` is listed, and
 #    so is a name that starts with a listed target and a dash (`build-storybook`, `build-deps`, `test-ci`, `lint-fix`).
 #  - `run-many` and `affected`: every value of -t, --target or --targets (`-t serve,lint` holds: lint is listed).
 #  - Fail safe: a run whose targets cannot be read holds, and `busy` says why: `affected` or `run-many` with no -t, a
@@ -123,6 +125,12 @@ while [ ${#SLOTS} -gt 1 ] && [ "${SLOTS#0}" != "$SLOTS" ]; do SLOTS=${SLOTS#0}; 
 # A `run` whose command names nx and holds no listed target needs no lock: a dev server would keep it for its whole life.
 # Any other command (no nx word, a listed target, an unreadable one) takes the lock below.
 free_run() {
+    # The options before `--` are orch-lane's: let its parser judge them (`busy` exits 2 only on bad input), so a bad
+    # option is exit 2 here too and not skipped because the command needs no lock.
+    if [ "${1:-}" != -- ]; then
+        err=$(orch-lane busy nx --match node "$@" 2>&1 >/dev/null)
+        [ $? -ne 2 ] || { printf '%s\n' "$err" >&2; exit 2; }
+    fi
     while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
     [ $# -gt 1 ] || return 1
     shift

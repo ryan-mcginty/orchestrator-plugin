@@ -148,9 +148,9 @@ nxlane busy >/dev/null 2>&1
 expect "an excluded serve does not hide a real holder" 0 $?
 
 # The allow-list: a run holds when one of its targets is listed (build, format, lint, test, typecheck), whatever the
-# project or a path is called, and a dev server of any name reads free. These rows began as the old `serve` excludes'
-# cases and keep their argvs. Read by the fake pid, which is the only line in the table, so a real node process on this
-# machine cannot decide the case.
+# project or a path is called, and a dev server of any name reads free. The rows put the word serve where a project, a
+# path, a configuration or a target goes, beside argvs that do not run nx. Read by the fake pid, which is the only
+# line in the table, so a real node process on this machine cannot decide the case.
 listed() { # listed <label> <table line>: the fake pid 9001 is printed by busy
     nx "$2"
     contains "$1" "$(nxlane busy 2>&1)" "9001 "
@@ -356,7 +356,7 @@ lacks "control: the long-lived holders are still not listed" "$OUT" "91"
 # documented limit, pinned: what nx starts is not matched on its own (the nx process is alive for the whole run), so an
 # orphaned worker that outlives it is not seen
 hidden "limit: a task's own worker is not seen on its own" "9001 1 node /w/node_modules/jest-worker/build/workers/processChild.js"
-# the old deny-list's limits, now free: none of these names a listed target
+# long-lived runs that name no listed target read free
 hidden "allow-list: nx watch is free" "9001 1 node /w/node_modules/.bin/nx watch --all -- echo changed"
 hidden "allow-list: a tool given a path ending in /nx is free" "9001 1 node /w/tool.js --root /w/packages/nx"
 hidden "allow-list: a tool given a word nx is free" "9001 1 node /w/eslint --cache --rule nx"
@@ -812,28 +812,40 @@ if command -v node >/dev/null 2>&1; then
     # a server target's hidden build: `nx preview web` reads free, and holds while a child runs a listed Nx task (Nx
     # sets NX_TASK_TARGET_TARGET on each task process); once that child exits, only the server runs and the lane is free
     mkdir -p "$LIVEWS/node_modules/.bin"
+    # The child task writes its pid to the marker (argv[4]) once it runs, so its environment is set by then; the test
+    # waits on that marker and on the child's exit, never on a fixed sleep.
     cat > "$LIVEWS/node_modules/.bin/nx" <<'JSEOF'
 var spawn = require("child_process").spawn;
 var env = Object.assign({}, process.env, {NX_TASK_TARGET_PROJECT: "web", NX_TASK_TARGET_TARGET: process.argv[3]});
-spawn(process.execPath, ["-e", "setTimeout(function () {}, 4000)"], {env: env, stdio: "ignore"});
+var task = "require('fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(function () {}, 30000)";
+spawn(process.execPath, ["-e", task, process.argv[4]], {env: env, stdio: "ignore"});
 setTimeout(function () {}, 30000);
 JSEOF
-    ( cd "$LIVEWS" && exec node "$LIVEWS/node_modules/.bin/nx" preview build ) >/dev/null 2>&1 &
-    PVPID=$!
-    PIDS="$PIDS $PVPID"
-    sleep 1
+    # live_task <target> <marker>: start `nx preview <target>` whose child runs task <target>; sets PVPID and CPID once
+    # the child has written the marker (CPID empty if it never does within 10 s)
+    live_task() {
+        rm -f "$2"
+        ( cd "$LIVEWS" && exec node "$LIVEWS/node_modules/.bin/nx" preview "$1" "$2" ) >/dev/null 2>&1 &
+        PVPID=$!
+        PIDS="$PIDS $PVPID"
+        n=0; while [ "$n" -lt 100 ] && [ ! -s "$2" ]; do sleep 0.1; n=$((n + 1)); done
+        CPID=$(cat "$2" 2>/dev/null)
+        PIDS="$PIDS $CPID"
+    }
+    live_task build "$LIVEWS/task1.pid"
+    expect "live: the task child started within 10 s" yes "$([ -n "$CPID" ] && echo yes || echo no)"
     OUT=$(sh "$NXLANE" busy 2>&1)
     contains "live: a free-reading run holds while its child runs a listed task" "$OUT" "$PVPID "
-    contains "live: the note names the dependency task" "$OUT" "web:build"
-    sleep 4.5
+    contains "live: the note names the listed task, in fixed text" "$OUT" "running a listed task: build (pid $CPID)"
+    [ -z "$CPID" ] || kill "$CPID" 2>/dev/null
+    n=0; while [ "$n" -lt 100 ] && [ -n "$CPID" ] && kill -0 "$CPID" 2>/dev/null; do sleep 0.1; n=$((n + 1)); done
     OUT=$(sh "$NXLANE" busy 2>&1)
     lacks "live: once the task child exits, the server alone is free" "$OUT" "$PVPID "
     kill "$PVPID" 2>/dev/null; wait "$PVPID" 2>/dev/null
-    ( cd "$LIVEWS" && exec node "$LIVEWS/node_modules/.bin/nx" preview preview ) >/dev/null 2>&1 &
-    PVPID=$!
-    PIDS="$PIDS $PVPID"
-    sleep 1
+    live_task preview "$LIVEWS/task2.pid"
+    expect "live control: the off-list task child started within 10 s" yes "$([ -n "$CPID" ] && echo yes || echo no)"
     lacks "live control: a child running an off-list task does not hold" "$(sh "$NXLANE" busy 2>&1)" "$PVPID "
+    [ -z "$CPID" ] || kill "$CPID" 2>/dev/null
     kill "$PVPID" 2>/dev/null; wait "$PVPID" 2>/dev/null
 else
     skip "the nx lane on a real node process: no node on this machine"

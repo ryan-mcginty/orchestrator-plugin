@@ -4,7 +4,8 @@ The lane's process probe reads a process's argv (`orch-lane --filter nx` runs `o
 reads a Bash call's text (`orch-nx-lane names-nx`); both hand a line to `verdict`. A run holds the lane when one of its
 targets is on the list (`DEFAULT_TARGETS`, plus the names in ORCH_NX_LANE_TARGETS), or when its targets cannot be read:
 a wrong "free" costs a build killed for memory, which the lane exists to prevent, and a wrong "held" costs a wait.
-Everything else (dev servers of any target name, storybook, `nx watch`, graph, show, mcp, custom targets) is free.
+`nx reset` holds too: it deletes the cache or stops the daemon a run uses. Everything else (dev servers of any target
+name, storybook, `nx watch`, graph, show, mcp, custom targets) is free.
 
 The probe also reads what a running process is doing now: a run that reads free (`nx preview web`) holds while a process
 below it runs a listed Nx task (its `dependsOn` build), seen in the task's environment (`task_hold`). Text cannot show that.
@@ -22,7 +23,8 @@ DEFAULT_TARGETS = ("build", "format", "lint", "test", "typecheck")
 DASH_NAMES = True
 # Nx's own target aliases (`nx t web` runs `test`), applied to an infer form's command word and a `run` word's target.
 ALIASES = {"b": "build", "e": "e2e", "l": "lint", "s": "serve", "t": "test"}
-# The shell's command boundaries: an invocation ends at one. A redirection ends it too (`nx build>log`). `(` and a backtick
+# The shell's command boundaries: an invocation ends at one. `<` and `>` are here so that neither is read as a word, but a
+# redirection does not end an invocation (`segment` skips it and its target: `nx >log build web`). `(` and a backtick
 # open a substitution, so they also stand for text that cannot be read where a target belongs (they are kept in the
 # invocation as opaque words, and end it).
 ENDS = frozenset((";", "&", "|", ")", "<", ">"))
@@ -37,6 +39,11 @@ APPENDERS = frozenset(("xargs", "parallel"))
 # Nx's options that name the targets of a run.
 TARGET_OPTIONS = ("-t", "--target", "--targets")
 MAX_LEADING_OPTIONS = 8
+# Nx's own commands that read the project graph and run no task; their -t/--targets option is a filter.
+READ_ONLY = frozenset(("show", "graph", "dep-graph", "report"))
+# A redirection's operator words (`>`, `>>`, `2>&1`, `&>`, `>|`, `<&`): it does not end the invocation, so the words
+# after its target are still the command's (`nx >log build web` runs `nx build web`).
+REDIRECT_PARTS = frozenset(("<", ">", "&", "|"))
 UNREADABLE = "its targets cannot be read"
 TASK_VARS = ("NX_TASK_TARGET_PROJECT=", "NX_TASK_TARGET_TARGET=")
 
@@ -52,8 +59,7 @@ def listed(name, names):
     """`name` is on the list, or is a listed target with a `:` suffix: `format` covers Nx's `format:check` and
     `format:write`, and `build` covers `build:production` (a project's `test:watch` holds too: that is the safe side).
     With DASH_NAMES, a `-` suffix counts as well."""
-    seps = (":", "-") if DASH_NAMES else (":",)
-    return any(name == t or any(name.startswith(t + s) for s in seps) for t in names)
+    return list_entry(name, names) is not None
 
 
 def resolve(target):
@@ -111,6 +117,11 @@ def segment(ws, start, closes=False):
     out, i = [], start
     while i < len(ws):
         w = ws[i]
+        if w in ("<", ">") or (w == "&" and i + 1 < len(ws) and ws[i + 1] == ">"):
+            i = redirection_end(ws, i)
+            if out and out[-1].isdigit():
+                out.pop()  # the descriptor of `2>err` is the redirection's, not a word of the command
+            continue
         if w in ENDS or (closes and w == "`"):
             break
         if w in OPENS:
@@ -123,6 +134,17 @@ def segment(ws, start, closes=False):
 
 
 SUBSTITUTION = "$(...)"  # an opaque word
+
+
+def redirection_end(ws, i):
+    """The index after the redirection that starts at ws[i]: its operator words, then its target word. A target that
+    opens a substitution stops there, so the substitution is read as an opaque word of the command (an nx word inside
+    it is judged as an invocation of its own)."""
+    while i < len(ws) and ws[i] in REDIRECT_PARTS:
+        i += 1
+    if i < len(ws) and ws[i] not in ENDS and ws[i] not in OPENS:
+        i += 1
+    return i
 
 
 def substitution_end(ws, i):
@@ -258,12 +280,23 @@ def command(ws, names):
         return unreadable("nx exec runs a command, not a named target")
     if c == "watch":
         return FREE  # the command after `--` runs as an nx process of its own when a file changes, and is judged then
+    if c == "reset":
+        # Not a target, but it deletes the cache or stops the daemon that a run in progress uses: it waits its turn.
+        return hold("nx reset deletes the cache or stops the daemon a run uses")
+    if c in READ_ONLY:
+        return FREE  # it runs no task: a -t/--targets here filters what it shows (`nx show projects -t build`)
     target = spec_target(c)
     if opaque(c) and (target is None or opaque(target)):
         return unreadable("the command is not literal text: %s" % c)
-    got = FREE if opaque(c) else judge_target(c, names)
-    if target is not None:
-        got = worst(got, judge_target(target, names))
+    if target is None:
+        got = judge_target(c, names)
+    else:
+        # `<project>:<target>`: the target part decides, so a project named like a listed target (`test-app:serve`,
+        # `t:dev`) is not read as one. Nx's own `format:check` and `format:write` are the colon commands whose head is
+        # the name.
+        got = judge_target(target, names)
+        if c.partition(":")[0] == "format":
+            got = worst(got, hold("target %s" % c))
     return with_options(got, after, names)
 
 
@@ -375,14 +408,21 @@ def task_hold(pid, tree, tasks, names):
         return unreadable("the tasks it runs") if below else FREE
     for p in below:
         task = tasks.get(p)
-        if task and listed(task[1], names):
-            return hold("running task %s:%s (pid %d)" % (shown_text(task[0]), shown_text(task[1]), p))
+        entry = task and list_entry(task[1], names)
+        if entry:
+            # Fixed text only: the environment is set by whatever started the process (another project, another
+            # effort), and this reason reaches a session's hook refusal. The list entry is this session's own.
+            return hold("running a listed task: %s (pid %d)" % (entry, p))
     return FREE
 
 
-def shown_text(value):
-    """Text read from another process's environment, made safe to show: a name's characters only, and short."""
-    return re.sub(r"[^A-Za-z0-9@/_.:-]", "?", value)[:80]
+def list_entry(name, names):
+    """The entry of `names` that makes `name` listed (as `listed` reads it), or None."""
+    seps = (":", "-") if DASH_NAMES else (":",)
+    for t in names:
+        if name == t or any(name.startswith(t + s) for s in seps):
+            return t
+    return None
 
 
 def ps_lines(args):
@@ -491,28 +531,39 @@ def reads_free(argv, setting):
             i += 1
     if i >= len(argv) or not is_nx(argv[i]):
         return False
-    return not invocation(argv[i + 1:], targets(setting))[0]
+    if i and "/" in argv[i]:
+        return False  # after a launcher, a path is an option's value (`yarn --cwd libs/nx compile`), not the program
+    names = targets(setting)
+    # `verdict` too: it starts an invocation at every nx word, so a launcher option that takes nx as its value
+    # (`npx -p nx nx build web`) cannot make the real nx read as a target. No word holds shell text, so the join is exact.
+    return not invocation(argv[i + 1:], names)[0] and not verdict(" ".join(argv), names)[0]
+
+
+def emit(text):
+    """Write `text` to stdout as UTF-8 bytes: the locale's encoding (`python3 -I` ignores PYTHONIOENCODING) may not hold
+    a character of an echoed line, and a failed write must be the caller's exit 3, never a traceback and exit 1."""
+    sys.stdout.buffer.write(text.encode("utf-8", "replace"))
+    sys.stdout.buffer.flush()
 
 
 def main_names_nx(_args):
     """Exit 0 when a line on stdin holds, 1 when none does, 3 on an internal error (one line on stderr)."""
     try:
         code, text = names_nx(sys.stdin.buffer.read().decode("utf-8", "replace"), os.environ.get("ORCH_NX_LANE_TARGETS"))
+        emit(text)
     except Exception as exc:  # a CLI never prints a traceback
         sys.stderr.write("orch-nx-lane names-nx: internal error (%s: %s)\n" % (type(exc).__name__, exc))
         return 3
-    sys.stdout.write(text)
     return code
 
 
 def main_filter(_args):
     """Exit 0 with the holders on stdout; 3 on an internal error (the lane then reads busy)."""
     try:
-        text = filter_holders(sys.stdin.buffer.read(), os.environ.get("ORCH_NX_LANE_TARGETS"))
+        emit(filter_holders(sys.stdin.buffer.read(), os.environ.get("ORCH_NX_LANE_TARGETS")))
     except Exception as exc:  # a CLI never prints a traceback
         sys.stderr.write("orch-nx-lane filter: internal error (%s: %s)\n" % (type(exc).__name__, exc))
         return 3
-    sys.stdout.write(text)
     return 0
 
 
