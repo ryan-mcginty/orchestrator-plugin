@@ -204,6 +204,19 @@ class BroadWorktreeTests(ActivationCase):
         self.assertEqual(activation._match(self.ident(os.path.join(main, "lib")), row, NOW), ("c3", None))  # control
         self.assertEqual(activation._match(self.ident(nested), {"name": "s", "worktree": nested}, NOW), ("c3", None))
 
+    def test_a_submodule_inside_the_rows_checkout_is_still_claimed(self):
+        """A submodule is part of its superproject's work: the climb passes its checkout, never a linked worktree's."""
+        main = os.path.join(self.tmp, "main")
+        os.makedirs(os.path.join(main, ".git", "modules", "sub"))
+        sub = os.path.join(main, "vendor", "sub")
+        os.makedirs(os.path.join(sub, "src"))
+        with open(os.path.join(sub, ".git"), "w") as fh:
+            fh.write("gitdir: ../../.git/modules/sub\n")
+        row = {"name": "s", "worktree": main}
+        for cwd in (sub, os.path.join(sub, "src")):
+            self.assertEqual(activation._match(self.ident(cwd), row, NOW), ("c3", None), cwd)
+            self.assertEqual(activation.binds(self.ident(cwd), row), "worktree", cwd)
+
 
 class BranchAndBindingTests(gitfix.GitCase):
     """`branch_of` reads the checked-out branch from files (no git process in a hook); `binds` says how a row names a
@@ -566,6 +579,21 @@ class OrchMarkTests(ActivationCase):
         self.assertIsNone(seatwait.read(rec, "seat-a"))
         self.assertFalse(activation.is_marked(other, SID))
         self.run_mark("--data-dir", self.data, "--session", SID, "--dir", rec, "--from", "seat-a")  # control
+
+    def test_orch_mark_registration_with_no_derivable_data_dir_takes_the_flag_and_trusts_no_holder(self):
+        """A plugin loaded in place has no cached-install layout and the Bash tool no $CLAUDE_PLUGIN_DATA: the
+        registration takes `--data-dir` as given, and since a holder's state there cannot be trusted, a seat another
+        session holds counts as running."""
+        unset = {"CLAUDE_PLUGIN_DATA": ""}
+        rec = self.records(roster="seat name=slice-a from=seat-a\nseat name=slice-b from=seat-b\n")
+        self.run_mark("--data-dir", self.data, "--session", SID, "--dir", rec, "--from", "seat-a", env=unset)
+        self.assertEqual(seatwait.read(rec, "seat-a")[1]["session"], SID)
+        seatwait.register(rec, "seat-b", OTHER, "ask")  # no state for OTHER here: in the hooks' own dir, not live
+        proc = self.run_mark("--data-dir", self.data, "--session", SID, "--dir", rec, "--from", "seat-b", env=unset,
+                             expect=3)
+        self.assertIn("still running", proc.stderr)
+        self.assertEqual(seatwait.read(rec, "seat-b")[1]["session"], OTHER)
+        self.run_mark("--data-dir", self.data, "--session", SID, "--dir", rec, "--from", "seat-b")  # control: trusted
 
     def test_orch_mark_registration_for_a_row_placed_elsewhere_is_exit_3(self):
         rec = self.records(roster="seat name=slice-a from=seat-a terminal=T1\n")

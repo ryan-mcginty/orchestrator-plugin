@@ -12,9 +12,10 @@ A seat also passes `--dir <records> --from <seat>`: after the mark, that registe
 row carries that `from`, so the session's hooks keep its waiting-on-the-partner entry and the orchestrator's footer
 counts it (`seats waiting on you: N`). A session holds one seat: registering drops its entries elsewhere. It registers
 only where the row places it: a row naming a terminal, workspace, worktree or branch takes only a session there; a
-row naming none takes any. A seat whose holder still runs passes only to a session in the row's terminal, workspace
-or worktree (a re-seat's successor); ask the orchestrator rather than retry with another `--from`. A registration uses
-the hooks' own data dir: `--data-dir` naming another is bad input.
+row naming none takes any. A seat whose holder still runs passes only to a session in the row's terminal or workspace
+(a re-seat's successor); ask the orchestrator rather than retry with another `--from`. A registration uses the hooks'
+own data dir: `--data-dir` naming another is bad input. When that dir cannot be found (a plugin loaded in place),
+`--data-dir` is taken as given and any other holder of the seat counts as running.
 `--every-turn` (a brainstorm seat) counts every finished turn as a wait; without it only an open question form does.
 Run it again after every `/clear`: the new session has a new id.
 
@@ -73,7 +74,7 @@ def main(argv):
         sys.stderr.write("orch-mark: %s\n" % exc)
         return 2
     hooks_dir = pointer.data_dir_for(None, os.environ, os.path.realpath(__file__))
-    if args.dir and (not hooks_dir or os.path.realpath(data_dir) != os.path.realpath(hooks_dir)):
+    if args.dir and hooks_dir and os.path.realpath(data_dir) != os.path.realpath(hooks_dir):
         # A registration reads the mark and the seat holder's session state where the hooks keep them: a folder of the
         # caller's choosing would hold no state for the holder, and the holder would read as ended.
         sys.stderr.write("orch-mark: --dir/--from register in the hooks' own data dir; --data-dir %s is not it\n"
@@ -100,7 +101,10 @@ def main(argv):
     if args.dir:
         mode = "every-turn" if args.every_turn else "ask"
         try:
-            seatreg.register(args.dir, args.seat, session, mode, data_dir, os.environ, cwd=os.getcwd())
+            # A plugin loaded in place has no derivable data dir, so `--data-dir` is taken as given and the holder's
+            # state in it is not trusted: any other holder then counts as running.
+            seatreg.register(args.dir, args.seat, session, mode, data_dir, os.environ, cwd=os.getcwd(),
+                             trusted=bool(hooks_dir))
         except (seatreg.Refused, OSError, ValueError) as exc:
             sys.stderr.write("orch-mark: not registered: %s\n" % exc)
             return 3

@@ -6,7 +6,7 @@ A registration binds a session to a live `seat` row's `from` in a records folder
 folders the footer and the hooks look in). It is refused for an unmarked session, for the session the address names
 (the orchestrator asks through `orch-questions`), for a `from` no live seat row carries, for a row that names where
 its session runs (`activation.bound`) when this session is not there (`activation.binds`), and for a seat a live other
-session holds unless the row places this session by terminal, workspace or worktree (a re-seat's successor).
+session holds unless the row places this session by terminal or workspace (a re-seat's successor).
 """
 from __future__ import annotations
 
@@ -15,9 +15,10 @@ import time
 
 from orchlib import activation, address, procs, roster, seathook, seatwait, sessionstate
 
-# How a row may place a session that then takes the seat from a live holder: where a re-seat starts the successor. A
-# branch is a name any checkout can carry, so it binds a session to a free seat but never displaces a running one.
-DISPLACES = ("terminal", "workspace", "worktree")
+# How a row may place a session that then takes the seat from a live holder: where a re-seat starts the successor, as
+# the backend reports it. A worktree or branch match comes from the caller's own directory, which a `cd` sets, so it
+# binds a session to a free seat but never displaces a running one.
+DISPLACES = ("terminal", "workspace")
 
 
 class Refused(Exception):
@@ -32,11 +33,13 @@ def live_froms(r):
     return {row["from"] for row in r.seats if row.get("from")}
 
 
-def register(records, seat, session, mode, data_dir, env, cwd=None, now=None, snapshot=procs.snapshot):
+def register(records, seat, session, mode, data_dir, env, cwd=None, now=None, snapshot=procs.snapshot,
+             trusted=True):
     """Register `session` as seat `seat` (a roster `from`) in `records`, idle, under the records lock. Any other entry
     of the same session goes, in this folder and in every other one under the records root: a session holds one seat.
     `env` and `cwd` say where the session runs (`activation.identity`); `data_dir` holds the session states the
-    holder's liveness is read from, so the caller passes the hooks' own. `snapshot()` probes the processes, outside
+    holder's liveness is read from, so the caller passes the hooks' own; `trusted` False says it could not tell that
+    `data_dir` is theirs, and then any other holder counts as running. `snapshot()` probes the processes, outside
     the lock: it runs `ps` and a cwd probe, and every question and waiting hook contends on that lock. Raises Refused
     (one line) when it is not allowed, ValueError for a bad seat name or mode."""
     if mode not in seatwait.MODES:
@@ -51,7 +54,7 @@ def register(records, seat, session, mode, data_dir, env, cwd=None, now=None, sn
         raise Refused("%s is not a records folder under the records root, where the footer looks" % records)
     ident = activation.identity(env, {"cwd": cwd} if cwd else {}, None)
     holder = _holder(real, seat)
-    live = holder not in (None, session) and _live(data_dir, holder, session, snapshot)
+    live = holder not in (None, session) and (not trusted or _live(data_dir, holder, session, snapshot))
     with address.locked(real):
         try:
             addr = address.read(real)
@@ -75,9 +78,9 @@ def register(records, seat, session, mode, data_dir, env, cwd=None, now=None, sn
             raise Refused("seat %s was registered by another session while this one checked: run orch-mark again"
                           % seat)
         if live and how not in DISPLACES:
-            raise Refused("seat %s is held by session %s, which is still running: only a session in the row's "
-                          "terminal, workspace or worktree takes a running seat over; run orch-mark again once it has "
-                          "ended" % (seat, holder))
+            raise Refused("seat %s is held by session %s, which is still running%s: only a session in the row's "
+                          "terminal or workspace takes a running seat over; run orch-mark again once it has ended"
+                          % (seat, holder, "" if trusted else " (or cannot be read: the hooks' data dir is unknown)"))
         _drop_session(real, session, keep=seat)
         seatwait.register(real, seat, session, mode, now)
     for other in found:  # each folder under its own lock, one at a time: two locks are never held together

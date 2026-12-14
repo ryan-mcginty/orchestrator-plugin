@@ -173,7 +173,7 @@ orchestrator's nor a seat's. The hooks therefore start their Python only where t
   set by a marked session), when `orch-check-in` matches it to a roster row, or by `orch-mark`, the seat's own backup.
   A seat's `orch-mark --dir --from` also registers it, only where its row places it (the row's terminal, workspace,
   worktree or branch; any session for a row naming none) and past a holder that still runs only from the row's
-  terminal, workspace or worktree (a re-seat's successor), so the session-state and question-form hooks keep its
+  terminal or workspace (a re-seat's successor; a worktree or branch match comes from the current directory), so the session-state and question-form hooks keep its
   waiting-on-the-partner entry in the orchestrator's records folder: a seat's hooks rename that one file, and the
   orchestrator's footer only lists its folder.
 - **The watch** covers the gap before a seat can be marked. A seat's session starts before its roster row carries

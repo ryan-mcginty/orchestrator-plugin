@@ -17,9 +17,10 @@ counts), then adds or strips exactly that leading `? ` on your workspace's name 
   online by this session; never the current directory. `--workspace <id>` must name that same row. It refuses (exit
   3, nothing renamed, no retrier) any other id, a check that could not run, and a token that does not hold the
   address, so a seat, or you standing in a seat's worktree, cannot mark a row that isn't yours. Exit 1 renamed
-  nothing: on a transient failure (the count or the `superset` call failed or timed out) the command starts one
+  nothing: on a transient failure (the count timed out, or the `superset` call failed or timed out) the command starts one
   retrier per records folder, session and row (a row taken from the roster has its own) that re-tries every 60 s for up to 4 h and stops once the row is right or you no longer
-  hold the address; any other failure prints what to fix and says so once (a hook: once per session and channel). A
+  hold the address; a failure before the row is resolved (the token check timed out) starts none and says to run it
+  again; any other failure prints what to fix and says so once (a hook: once per session and channel). A
   failed mark never blocks asking: the question on disk is the record.
 - **Hooks:** the preset's hooks run the command for you (`docs/platform-notes.md` § The question tool's hooks); the
   hook acts only for the session the address names (`session:`), so a seat's hooks never put a `? ` on any row.

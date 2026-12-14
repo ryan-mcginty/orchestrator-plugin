@@ -912,7 +912,7 @@ class WorkspaceOverrideTests(HookCase):
         self.assertNotEqual(workspacemark.retry_lock_path(HOOK, env, self.records, SESSION, "ws2"),
                             workspacemark.retry_lock_path(HOOK, env, self.records, SESSION))
 
-    def bin_failure(self, resolved, env, holds=lambda *_a, **_k: True):
+    def bin_failure(self, resolved, env, holds=lambda *_a, **_k: True, stderr=None):
         """What the bin hands `after_failure` when `target` resolved `resolved` and the mark failed transiently."""
         seen = []
 
@@ -929,7 +929,7 @@ class WorkspaceOverrideTests(HookCase):
         with mock.patch.dict(os.environ, clear=False):
             os.environ.pop("SUPERSET_WORKSPACE_ID", None)
             os.environ.update(env)
-            with contextlib.redirect_stderr(io.StringIO()):
+            with contextlib.redirect_stderr(stderr or io.StringIO()):
                 code = module.main(["--dir", self.records, "--token", "tok"])
         self.assertEqual(code, 1)
         return seen
@@ -945,6 +945,15 @@ class WorkspaceOverrideTests(HookCase):
         def timed_out(*_a, **_k):
             raise workspacemark.Stop(1, "timed out", transient=True)
         self.assertEqual(self.bin_failure("ws2", {}, holds=timed_out), [])
+
+    def test_an_exit_1_before_the_row_is_resolved_still_prints_one_arrow_line(self):
+        def timed_out(*_a, **_k):
+            raise workspacemark.Stop(1, "timed out", transient=True)
+        err = io.StringIO()
+        self.bin_failure("ws2", {}, holds=timed_out, stderr=err)
+        lines = err.getvalue().splitlines()
+        self.assertEqual(len(lines), 2, lines)
+        self.assertEqual(lines[1], workspacemark.NOT_CHECKED)
 
 
 class RetryLoopTests(unittest.TestCase):

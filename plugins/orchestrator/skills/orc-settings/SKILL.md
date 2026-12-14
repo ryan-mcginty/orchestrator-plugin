@@ -98,7 +98,7 @@ Tell the person why it is shaped this way:
   and `off` act only for the session registered as the seat. `mark --dir <records> --from <seat>` registers a
   session only where the seat's row places it (its terminal, workspace, worktree or branch; a branch is a name, so
   any checkout of it counts), and takes a seat whose
-  session still runs only from the row's terminal, workspace or worktree (a re-seat's successor). A row that names
+  session still runs only from the row's terminal or workspace (a re-seat's successor). A row that names
   none of them takes any session but the address holder's, which then holds that seat's waiting state until the
   real seat runs `orch-mark --dir --from` once the taker has ended.
 - `check-in`, `pr-watch`, `profile-detect` and `prereqs` call `gh`. A repository named by a roster row or `--repo`
@@ -107,10 +107,10 @@ Tell the person why it is shaped this way:
   `profile-detect` asks `gh` only about github.com or a host gh already holds an account for.
 - `roster` is allowed for its reads only (`show`, `check`, `find`). Every write asks, `me` included, and the group
   also writes an `ask` entry for each. The rule matches the text as typed, so the verb comes first with `--dir` after
-  it (`orch-roster set --dir <records> <seat> key=value`); any option before the verb (the older
-  `orch-roster --dir <records> set` form, or a `--`) matches no allow rule and has an `ask` entry of its own, so a whole-command rule kept in a settings file this run does not edit cannot allow it. A person who accepted the group before this change has the whole-command
+  it (`orch-roster set --dir <records> <seat> key=value`); the older `orch-roster --dir <records> set` form
+  matches no allow rule and has an `ask` entry of its own, so a whole-command rule kept in a settings file this run does not edit cannot allow it. A person who accepted the group before this change has the whole-command
   `roster` rule; this run removes it and adds the ask entries, and the session-start notice names this command until
-  then. One who accepted it with the narrower `--dir`-only ask entries gets them swapped for the wider ones the same way. A close still asks, but it trusts the roster's rows.
+  then. A close still asks, but it trusts the roster's rows.
 - Some write fixed-name files outside the working folders without the edit prompt, in the folder a flag names:
   `--data-dir` (mark, check-in, pr-watch), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope),
   and `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given.

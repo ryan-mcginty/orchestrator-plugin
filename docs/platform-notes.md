@@ -228,8 +228,10 @@ What the gate relies on, each probed on Claude Code 2.1.340 (macOS) in child ses
   seat's successor session needs marking again.
 - Exports written to `CLAUDE_ENV_FILE` do not reach later hooks.
 - The Paradev launch paths write a roster row's `dispatched=` before they start the session and `terminal=` only after
-  the banner is read back, so a seat's first hooks can run before its row names its terminal. The watch's
-  "dispatched in the last 15 minutes from a backend terminal" test covers that window.
+  the banner is read back, so a seat's first hooks can run before its row names its terminal. The watch's launch-window
+  test covers that window: dispatched in the last 15 minutes, in a backend terminal where the launching effort put it
+  (the row's workspace or successor terminal, or, while the row names neither a terminal nor a workspace, its branch
+  checked out there), one claim per row.
 - A `SessionStart` `systemMessage` shows on `startup` and `clear`, not on `resume`.
 
 Recipe: run a throwaway copy of the plugin with `--plugin-dir`, log each python start from a `sitecustomize.py` on

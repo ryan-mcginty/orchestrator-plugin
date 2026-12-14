@@ -200,6 +200,26 @@ class BindingTests(Case):
             self.reg(S2, cwd=tree)
         self.assertEqual(self.holder(), S1)
 
+    def test_a_worktree_match_never_displaces_a_live_holder(self):
+        # the worktree match comes from the caller's directory, which a `cd` sets
+        tree = os.path.join(self.tmp, "tree")
+        os.makedirs(os.path.join(tree, ".git"))
+        self.roster("seat name=slice-a from=seat-a worktree=%s\n" % tree)
+        self.seed(S1)
+        self.reg(S1, cwd=tree)
+        self.seed(S2, pid=5151, start="Tue Jan  2 00:00:00 2024")
+        with self.assertRaises(seatreg.Refused) as cm:
+            self.reg(S2, cwd=tree)
+        self.assertIn("still running", str(cm.exception))
+        self.assertEqual(self.holder(), S1)
+
+    def test_a_row_naming_a_worktree_no_session_can_match_does_not_lock_every_session_out(self):
+        plain = os.path.join(self.tmp, "plain")  # no `.git`: `binds` never places a session there
+        os.makedirs(plain)
+        self.roster("seat name=slice-a from=seat-a worktree=%s\n" % plain)
+        self.reg(S2, cwd=plain)
+        self.assertEqual(self.holder(), S2)
+
     def test_a_reseat_successor_in_the_rows_workspace_or_terminal_displaces_the_live_holder(self):
         for key, env in (("workspace=W1", {"SUPERSET_WORKSPACE_ID": "W1"}),
                          ("successor=T2", {"SUPERSET_TERMINAL_ID": "T2"})):

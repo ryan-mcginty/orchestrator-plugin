@@ -18,11 +18,12 @@ In order, stopping at the first failure (nothing is renamed on any failure):
   6. Reads the update's JSON back and fails unless the returned `name` is the one it set.
 
 Prints `marked: <name>`, `unmarked: <name>` or `unchanged: <name>`. On exit 1, one `->` line on stderr after the
-reason: a transient failure after step 2 (the count or a `superset` call failed, timed out or was not confirmed;
-before step 2 nothing has checked the row) starts one detached retrier
-per records folder, session and row (a row step 2 took from the roster has its own), gated on this session's id and
-marking the same row, that tries every 60 s up to 240 times; any other failure needs a fix
-first. The preset's hooks run the same mark at the question tool, after `orch-questions` calls and at every turn end.
+reason: a transient failure after step 2 (the count timed out, or a `superset` call failed, timed out or was not
+confirmed) starts one detached retrier per records folder, session and row (a row step 2 took from the roster has its
+own), gated on this session's id and marking the same row, that tries every 60 s up to 240 times; a transient failure
+before step 2 (the gate timed out) starts none, since no row was checked, and says to run it again; any other failure
+needs a fix first. The preset's hooks run the same mark at the question tool, after `orch-questions` calls and at
+every turn end.
 Exit codes: 0 done; 1 failed (nothing renamed, or the rename was not confirmed); 2 bad input; 3 the gate refused.
 """
 import os
@@ -66,7 +67,9 @@ def main(argv):
         return mark(args, resolved)
     except Stop as stop:
         sys.stderr.write("orch-workspace-mark: %s\n" % stop)
-        if stop.code == EXIT_FAILED and resolved:  # no resolved row: nothing was checked, so no retrier
+        if stop.code == EXIT_FAILED and not resolved:  # no resolved row: nothing was checked, so no retrier
+            sys.stderr.write((workspacemark.NOT_CHECKED if stop.transient else workspacemark.NEEDS_FIX) + "\n")
+        elif stop.code == EXIT_FAILED:
             sys.stderr.write(workspacemark.after_failure(stop, HOOK, ROOT, os.path.abspath(args.dir), os.environ,
                                                       resolved[0]) + "\n")
         return stop.code

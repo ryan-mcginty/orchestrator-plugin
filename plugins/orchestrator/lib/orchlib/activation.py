@@ -517,9 +517,11 @@ def branch_of(path):
 
 def bound(row):
     """Whether a seat row names where its session runs: a terminal (or a re-seat's successor terminal), a workspace,
-    a worktree or a branch."""
-    return any(row.get(key) not in (None, "", "-") for key in ("terminal", "successor", "workspace", "worktree",
-                                                                "branch"))
+    a matchable worktree (`binds` can never place a session in any other, so such a row must not lock every session
+    out) or a branch."""
+    if row.get("worktree") not in (None, "", "-") and config.matchable_worktree(row["worktree"]):
+        return True
+    return any(row.get(key) not in (None, "", "-") for key in ("terminal", "successor", "workspace", "branch"))
 
 
 def binds(ident, row):

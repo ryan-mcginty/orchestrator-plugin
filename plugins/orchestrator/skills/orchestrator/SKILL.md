@@ -333,7 +333,8 @@ Several orchestrators can share one machine, and every seat shows up in one agen
   archive it:** `orch-roster add` / `retire`, at those moments, or the roster drifts. Give the row where the seat
   runs (its terminal, workspace, worktree or branch) as soon as you know it: a seat's session is recognised at its
   start, and registers with `orch-mark --dir --from`, only where its row places it (a row naming none takes any
-  session).
+  session), and takes a seat whose session still runs only from the row's terminal or workspace (a re-seat's
+  successor): a worktree or branch match comes from the current directory, so it never displaces a running one.
 - **`retire` keeps a retired seat's `workspace` and `terminal`** in the file's `retired` row: the only terminals a
   workspace reconcile may close (the boot step below, "after a restart").
 - **Off the roster means hands off, even when idle:** don't dispatch to it, re-seat it, close it or message it. Need
