@@ -32,7 +32,7 @@ with open(os.path.join(NX, "hooks", "hooks.json"), encoding="utf-8") as _fh:
 STUB = """#!/bin/sh
 echo "$@" >> "$STUB_LOG"
 case $1 in
-    names-nx) [ -z "${STUB_NAMES_FAIL:-}" ] || { echo bad >&2; exit 3; }; exec "$REAL_LANE" "$@" ;;
+    names-nx) [ -z "${STUB_NAMES_FAIL:-}" ] || { printf 'bad \\377 byte\\n' >&2; exit 3; }; exec "$REAL_LANE" "$@" ;;
     wait)
         case ${STUB_WAIT:-free} in
             free) exit 0 ;;
@@ -401,6 +401,13 @@ class Behaviour(HookCase):
         self.assertEqual(r.returncode, 0)
         self.assertIn("names-nx failed", json.loads(r.stdout)["systemMessage"])
         self.assertEqual(self.waited(), [])
+
+    def test_lane_stderr_that_is_not_utf8_still_fails_open_with_the_note(self):
+        # The lane's stderr is data of any bytes; a strict decode of it would crash the hook instead of failing open.
+        self.env["STUB_NAMES_FAIL"] = "1"
+        r = self.run_hook("pnpm nx build")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("names-nx failed", json.loads(r.stdout)["systemMessage"])
 
     def test_missing_lane_tool_fails_open_with_visible_note(self):
         os.remove(os.path.join(self.root, "bin", "orch-nx-lane"))

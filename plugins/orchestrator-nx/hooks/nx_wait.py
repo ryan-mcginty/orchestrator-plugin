@@ -153,7 +153,9 @@ def core_bin():
 
 def run(argv, text=None, timeout=None):
     try:
-        return subprocess.run(argv, input=text, capture_output=True, text=True, env=lane_env(), timeout=timeout)
+        # errors="replace": the lane's output is data of any bytes; a strict decode would crash the hook, not fail open.
+        return subprocess.run(argv, input=text, capture_output=True, text=True, errors="replace", env=lane_env(),
+                              timeout=timeout)
     except (OSError, subprocess.SubprocessError) as exc:
         raise Note("could not run %s: %s" % (os.path.basename(argv[0]), exc))
 
