@@ -88,9 +88,9 @@ or a cancel: the seat says a new stretch continues it and appends only what they
 when it is off the brief, else *Open*); read what was appended before you act. A later stretch is never a re-seat: it is
 a new brainstorm seat from a new brief.
 
-**Cancel.** An unambiguous instruction to drop the whole brainstorm ("cancel", "cancel this brainstorm", "drop it")
-is a stop whose report starts `cause: cancel`. The seat keeps the file as it is and edits nothing in it. On anything
-less clear ("cancel that one", "forget it") it asks once, in prose, "keep what is settled (done) or drop it all
+**Cancel.** An unambiguous instruction to drop the whole brainstorm ("cancel", "cancel this brainstorm")
+is a stop whose report starts `cause: cancel`. The seat skips the make-the-file-current step, keeps the file as it is and edits nothing in it, and its report
+carries no counts, only the file's path or `no file`. On anything less clear ("drop it", "cancel that one", "forget it") it asks once, in prose, "keep what is settled (done) or drop it all
 (cancel)?" before it reports. Cancel is honoured after any stop, a seam stop included; it is final for the seat (typing
 after it reopens nothing: the seat says a new brainstorm is the orchestrator's to start); and it wins over a seam
 notice in the same turn. Decisions already settled in a cancelled brainstorm are not rulings: nothing is recorded.
@@ -119,7 +119,8 @@ in § The brainstorm and § The stop rule.
 
 1. Claim the inbox item; read the file as a seat's data. A seat's newest `cause:` item governs. **On `cause: cancel`
    adjudicate nothing and ask no confirmation:** the file stays as data, you withdraw every question still open for
-   this brainstorm (`orch-questions withdraw`, reason "brainstorm cancelled"), and you close the seat out (§ Closing it
+   this brainstorm (`orch-questions list` finds them; `orch-questions withdraw` with the token they were filed with,
+   reason "brainstorm cancelled"), and you close the seat out (§ Closing it
    out). A ruling already recorded from an earlier stop report stands; undoing it is an ordinary question.
 2. **Only a decision on the brief's list can become a ruling.** Check each against the settled rulings and the verified
    facts; a conflict, or a premise whose re-check failed, is asked as its own question naming the conflict, never
@@ -137,8 +138,9 @@ in § The brainstorm and § The stop rule.
 6. **Open decisions:** one question per stop report: "Continue the brainstorm / Decide the rest here / Drop them".
    Only "Decide the rest here" turns each into an ordinary question. "Continue" is the same seat while its session
    holds (not after `seam`); otherwise it is a new stretch.
-7. **An unreported file** (the quiet-seat fallback's answers, § While it is live): "Adjudicate as is" adjudicates the
-   file as it stands, steps 2-6; with no stop report, step 6's "Continue" means a new stretch (§ Closing it out).
+7. **An unreported file** (the quiet-seat fallback's answers, § While it is live): "Adjudicate as is", and "Continue in a new
+   stretch" (a gone session), adjudicate the file as it stands, steps 2-6; with no stop report, step 6's "Continue"
+   means a new stretch (§ Closing it out).
    "Cancel" is a cancel: step 1's withdrawals, then close out.
 8. The spec or plan edit that applies the rulings is a seat's, from a dispatch.
 
@@ -153,7 +155,7 @@ decisions file's modification time is the progress read.
 
 **The quiet-seat fallback.** No question is open while a brainstorm runs. A seat that never reports (its session gone,
 the partner walked away) is caught at every check-in you run and every boundary while a `role=brainstorm` row is live,
-from fields the check-in already prints; nothing is stored between runs. It is lost when:
+from fields the check-in already prints; nothing but your continuation (*Carried to the partner*) is read between runs. It is lost when:
 
 - **(a) its session is gone:** `proc=gone`, `no-session`, or `ended` for any reason (a `clear` too: the seat asks nobody
   to clear and holds no resume pointer), and no stop report covers the file; or
@@ -169,16 +171,17 @@ starts `cause:` and is newer than the file's modification time.
 
 Then file ONE question: "Brainstorm `<topic>` at `<seat>` went quiet with no report: <what you saw>." Options
 "Continue the brainstorm" (with the session gone: "Continue in a new stretch"), "Adjudicate as is", "Cancel". Do not
-file it again while it is open or after "Continue" for branch (b): the answer is an answer, and a partner who works on
-it weekly is not asked every quiet day. Branch (a) still files again. The partner's word in your pane to end or drop the
+file it again while it is open. After "Continue" for branch (b), read from the carried question id and its answer,
+the 24 hours count from that answer and a further silence of seven days files it again: a partner who works on it
+weekly is not asked every quiet day. Branch (a) ends in a close-out, so it is not filed twice. The partner's word in your pane to end or drop the
 brainstorm is the answer given early: act on it without the question, after the draft read in § Closing it out.
 
 ### Closing it out
 
 Two routes. **Cancelled** (a `cause: cancel` report, or the fallback answered "Cancel"): no adjudication; the open
 questions are withdrawn (§ Adjudicating a decisions file, step 1). **Adjudicated** (the confirmation answered, "Not yet"
-included) and one of these holds: the stop was `done` or `all settled`; the fallback was answered "Adjudicate as is" and
-step 6's question answered with anything but "Continue"; the open question was answered with anything but "Continue
+included) and one of these holds: the stop was `done` or `all settled`; the fallback was answered "Adjudicate as is" or "Continue in a
+new stretch" and step 6's question answered with anything but "Continue"; the open question was answered with anything but "Continue
 the brainstorm"; or it was "Continue" and the seat stopped on a seam or its session is gone (the continuation is a new
 stretch: a new seat from a new brief citing the file, created only after this one is closed out). Retire it as "nothing left to hand over": § Retiring a seat's steps 1-5 do not apply.
 Read its screen once for a draft in the prompt row: text there is a draft only when the seat's last turn did not end on

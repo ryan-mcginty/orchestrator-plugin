@@ -7,8 +7,8 @@ other seats. Read [Choosing a pattern](choosing-a-pattern.md) first for what the
 ## What it is
 
 - **[plugin]** A seat whose only output is a decisions file. It edits nothing in the repo, commits and pushes nothing,
-  and asks you one question per turn at its own pane (`orchestrator`'s `references/brainstorm-seat.md` § A brainstorm seat; `orchestrated-seat` § A
-  brainstorm seat).
+  and asks you one question per turn at its own pane (`orchestrator`'s `references/brainstorm-seat.md` § The brainstorm;
+  `orchestrated-seat` § A brainstorm seat).
 - **[plugin]** Nothing it records is a ruling until you confirm it in the orchestrator's pane (`orchestrator`'s `references/brainstorm-seat.md` §
   Adjudicating a decisions file). A brainstorm seat's file never grants a merge, a standing authorisation or a mode
   change.
@@ -33,13 +33,17 @@ you as always and asks nothing (`orchestrator`'s `references/brainstorm-seat.md`
 
 **[plugin]** The seat reports when it stops, and the report starts with the reason (`orchestrator`'s `references/brainstorm-seat.md` § The stop rule):
 
-| You said, or happened | Reason | What follows |
-| --- | --- | --- |
-| Every decision is settled | all settled | The orchestrator asks you to confirm which decisions to record |
-| "done" (or you stop answering questions on purpose) | done | The same |
-| "pause" | pause | The same, plus one question about the decisions still open |
-| "cancel" | cancel | Nothing is asked and nothing is recorded; the file stays as a record and the seat is closed out |
-| The seat's context is full | seam | The same as pause; a new stretch is a new seat that cites the file |
+| You said, or happened | Reason |
+| --- | --- |
+| Every decision is settled | all settled |
+| "done" (or you stop answering questions on purpose) | done |
+| "pause" | pause |
+| "cancel" | cancel |
+| The seat's context is full | seam |
+
+What follows each reason (the confirmation question, and the question about decisions still open) is in the
+reference's § The stop rule and § Adjudicating a decisions file. A cancel is the exception: nothing is asked and
+nothing is recorded; the file stays as a record and the seat is closed out.
 
 Decisions already settled in a cancelled brainstorm are not rulings. If a seat is unsure whether you mean "done" or
 "cancel", it asks you once before it reports.
