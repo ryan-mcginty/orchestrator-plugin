@@ -12,7 +12,8 @@ and its operating-system user can do, whatever its instructions say. A session t
 talked into an action you never asked for. Two limits apply, and you choose both whether you mean to or not. The
 credential limits what GitHub lets a session do: § The agent token narrows it to the repositories the sessions work on,
 § Git over HTTPS through the `gh` credential helper uses it without leaving a copy in a repository, and § The release
-gate stands in front of what reaches the people who install your code. For a session that runs without per-call prompts (bypass), the isolation of the host
+gate stands in front of what reaches the people who install your code. For a session that runs without per-call prompts
+(bypass), the isolation of the host
 is the other limit: the token does not limit the files, other credentials or network the operating-system user can reach
 (§ Permission modes). § What this does not protect against says what stays open.
 
@@ -25,7 +26,8 @@ can already use, and remove or narrow each:
   By default `gh auth logout` "revokes the selected account's GitHub CLI OAuth token and removes its saved
   authentication locally", but "Independently issued tokens are not revoked", and "Other token types and unrecognized
   token formats are removed locally, with a warning that they were not revoked" (https://cli.github.com/manual/gh_auth_logout).
-  A pasted token or a login made by an older `gh` is therefore still live: revoke it on GitHub's token settings page;
+  A pasted or independently issued token is therefore not revoked by `gh auth logout`: revoke it on GitHub's token
+  settings page;
 - another git credential helper or the operating system's keychain (`git config --get-all credential.helper`);
 - `GH_TOKEN` or `GITHUB_TOKEN` exported in a profile, and classic tokens in dotfiles or `.env` files;
 - an SSH key that reaches every repository you own. A key on disk without a passphrase is usable by any session whether
@@ -85,7 +87,8 @@ remote URL or a file of a repository.
 - `gh auth setup-git`: it "configures `git` to use GitHub CLI as a credential helper", and `git push` over HTTPS
   then asks `gh` for the token.
 - **Order.** Log out the wide login first (§ First, find what else can reach GitHub), then log in with the fine-grained
-  token (or export it as `GH_TOKEN`), then run `gh auth setup-git`. The agent token is the one login or variable to keep.
+  token (or export it as `GH_TOKEN`), then run `gh auth setup-git`. The agent token is the one login or variable to
+  keep.
 - **Storing the token is a trade.** `gh auth login --with-token` reads the token from standard input, and the `gh`
   manual says it is meant for a classic token and advises `GH_TOKEN` for a fine-grained one. A stored login lives in the
   system credential store, where any session can print it (`gh auth token`); without a credential store `gh` falls back
@@ -124,7 +127,8 @@ that commit's workflow and release script with the App's key, so read the compar
 parts above all. Having a session run a release review over that range first helps; that reviewer is itself a session,
 so it narrows what you read, not whether you read.
 
-**Pinning.** An install pinned to a full commit SHA cannot move. A tag can be moved only by whoever may edit its ruleset, if you
+**Pinning.** An install pinned to a full commit SHA cannot move. A tag can be moved only by whoever may edit its
+ruleset, if you
 protect tags with one (`README.md` § Pinning to a release).
 
 ## Permission modes
@@ -147,13 +151,16 @@ by mode:
 - **A preset seat is not isolated by default.** The preset launches the agent in a worktree on your host, and the
   workspace app's own docs say "Worktrees separate files, but do not sandbox processes" (https://docs.paradev.com/agents/claude-code).
   Isolating those seats means running the host that launches them inside a VM or container; a worktree does not do it.
-- **The credential is then the boundary.** The fine-grained token (§ The agent token) limits what a bypassed session can
-  do to your repositories, and nothing else. It does not limit the files, other credentials or network the operating-system
+- **The credential is then the only repository-side limit.** The fine-grained token (§ The agent token) limits what a
+  bypassed session can
+  do to your repositories, and nothing else. It does not limit the files, other credentials or network the
+  operating-system
   user can reach; a container or VM does. A host that is not isolated exposes everything the user can read.
 - **To narrow bypass:** run it inside a container, a VM or Anthropic's reference dev container, as a non-root user,
   with a token scoped as above and no host secrets mounted. Anthropic: "Always run `--dangerously-skip-permissions`
   sessions inside a container, a VM, or the sandbox runtime" (https://code.claude.com/docs/en/sandbox-environments), and
-  "Avoid mounting host secrets such as `~/.ssh` or cloud credential files into the container; prefer repository-scoped or
+  "Avoid mounting host secrets such as `~/.ssh` or cloud credential files into the container; prefer repository-scoped
+  or
   short-lived tokens" (https://code.claude.com/docs/en/devcontainer). A container is not enough on its own: "dev containers do not prevent a malicious
   project from exfiltrating anything accessible inside the container, including the Claude Code credentials" under
   `--dangerously-skip-permissions`, so "Only use dev containers when developing with trusted repositories", and keep the
