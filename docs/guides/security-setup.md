@@ -190,10 +190,12 @@ by mode:
   where you are signed in, including approving a pending deployment or editing a ruleset; the token's missing
   permissions do not matter on that path. Keep the approving account signed in only where sessions' tools do not reach,
   such as a phone.
-- **A merge is not gated, only a release is.** Contents write lets a session merge, and a ruleset that asks for no
-  approvals does not stop it. Required checks run from the pull request's own workflow, so a pull request can also
-  weaken them. Nothing reaches an install that follows `stable` or a tag without a release you approve, so your read of
-  that release is the check. An install that follows the default branch is not gated at all.
+- **A merge is gated only by your ruleset.** With Contents write a session can merge any pull request its account may
+  merge: if the ruleset asks for no approvals, or the session merges as the account that would approve, nothing stops
+  it. Required checks come from the pull request's own workflow files, so a pull request that can change those files
+  can weaken them. If you set up § The release gate, nothing reaches an install that follows your release branch or a
+  tag until you approve a release, and your read of that release is the check. An install that follows the default
+  branch is not gated by it.
 - **"Never merge your own pull request" is a convention.** The token allows merging; the rule lives in the instructions
   sessions read.
 - **What Contents write also allows:** deleting a branch no ruleset protects, pushing a tag no ruleset guards, and
