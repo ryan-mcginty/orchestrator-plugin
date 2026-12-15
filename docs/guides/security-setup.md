@@ -110,22 +110,24 @@ Four parts do it, and each is a setting you make on your own repository:
   push as the default branch and the release tag. A ruleset on that branch and one on `v*` tags that name your release
   GitHub App as the only actor that may bypass them mean no session's token can move either; without them, any token
   with Contents write can.
-- **The release job waits for you.** Run it in an environment with a required reviewer. Three settings make that hold:
-  a deployment-branch rule that allows the default branch only (without it, a session pushes a branch whose workflow
-  names the environment and you approve branch code), no administrator bypass, and the App's key stored on the
-  environment, not as a repository secret, so that it reaches only a run you approved.
+- **The release job waits for you.** If you gate releases with a deployment environment, give it a required reviewer.
+  Three settings make that hold: a deployment-branch rule that allows the default branch only (without it, a session
+  pushes a branch whose workflow names the environment and you approve branch code), no administrator bypass, and the
+  App's key stored on the environment, not as a repository secret, so that it reaches only a run you approved. Another
+  mechanism that holds the release key until a person approves works too; the point is that no session can supply
+  the approval.
 - **A session cannot approve.** Approving a pending deployment is a Deployments-write action, which the token above
-  does not hold. If sessions merge as you, you approve a run your own account started, which works only while the
-  environment's "prevent self-review" is off; turning it on locks you out of your own approvals.
+  does not hold. If the account that triggers a release is also the one that approves it, GitHub's "prevent
+  self-review" must be off for that approval to work; turn it on only when a second account approves.
 - **A run releases only the commit it tested.** Make the job release nothing when the default branch has moved since,
-  and ask for approval only when the merge releases something; a pull request's title type can decide that, and a
-  session writes the title.
+  and ask for approval only when the merge releases something; however your project decides whether a merge releases
+  (a commit or title convention, a label), check who can set it.
 
 **Read before you approve.** You approve the range since the last release, not the last merge, and a rejection only
 waits: the change stays on the default branch and the next release asks again with it inside. The approved run executes
-that commit's workflow and release script with the App's key, so read the compare page, the `.github/` and `tools/`
-parts above all. Having a session run a release review over that range first helps; that reviewer is itself a session,
-so it narrows what you read, not whether you read.
+that commit's workflow and release script with the App's key, so read the compare page, the workflow files and any
+script the release job runs above all. You can have a session pre-read that range; it is itself a session, so it narrows what
+you read, not whether you read.
 
 **Pinning.** An install pinned to a full commit SHA cannot move. A tag can be moved only by whoever may edit its
 ruleset, if you
@@ -187,17 +189,17 @@ by mode:
   tokens, `.env` files. Any session can print the token it uses. The setup shrinks one credential's reach; it does not
   isolate the user.
 - **A session driving your signed-in browser.** Tools that control the desktop or the browser act as you on a site
-  where you are signed in, including approving a pending deployment or editing a ruleset; the token's missing
-  permissions do not matter on that path. Keep the approving account signed in only where sessions' tools do not reach,
-  such as a phone.
+  where you are signed in, including approving a deployment or editing a ruleset, if you use those; the token's missing
+  permissions do not matter on that path. Keep any account that can approve signed in only where sessions' tools do not
+  reach.
 - **A merge is gated only by your ruleset.** With Contents write a session can merge any pull request its account may
   merge: if the ruleset asks for no approvals, or the session merges as the account that would approve, nothing stops
   it. Required checks come from the pull request's own workflow files, so a pull request that can change those files
   can weaken them. If you set up § The release gate, nothing reaches an install that follows your release branch or a
   tag until you approve a release, and your read of that release is the check. An install that follows the default
   branch is not gated by it.
-- **"Never merge your own pull request" is a convention.** The token allows merging; the rule lives in the instructions
-  sessions read.
+- **A rule that sessions must not merge their own pull requests, if you have one, is a convention.** The token allows
+  merging, and only the instructions sessions read hold it.
 - **What Contents write also allows:** deleting a branch no ruleset protects, pushing a tag no ruleset guards, and
   editing or deleting GitHub Releases.
 - **Private-repository checks.** A fine-grained token cannot read check runs there (§ The agent token).
