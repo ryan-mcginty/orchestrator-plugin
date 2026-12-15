@@ -1431,5 +1431,164 @@ class ScreensTests(unittest.TestCase):
         self.assertEqual(seatreseat.landed(ctx, screens.lines_of(self.ECHO + "\n✻ Crunching…\n" + RULE + "\n❯ \n" + RULE)), "running")
 
 
+# A titled input-box rule, from a real capture: 39 `─`, the session's title and its `(Branch)` tag, one closing `─`, 150
+# columns, as wide as the bottom rule. The title here is neutral text of the same length.
+TITLE_SHORT = "Review the draft (Branch)"
+TITLE_FULL = "Review the draft and list what is left to do now before the next step of the plan, then start on it (Branch)"
+PLAIN = "─" * 150
+RESTORED = "⏺ Background shell command didn't finish before the previous session ended"
+RESTORED_HINT = " " * 100 + "new task? /clear to save 280.2k tokens"
+
+
+def titled_rule(title, width=150, left=39):
+    return "─" * left + " " + title + " " + "─" * max(1, width - left - len(title) - 2)
+
+
+class ScreensTitledRuleTests(SeatReseatCase):
+    """A titled top rule (a named or branched session) is a rule; a text line is not; the restored-session line is a
+    harness notice, once, in its own slot."""
+
+    def titled(self, text, title=TITLE_SHORT, top=True, bottom=False, width=150):
+        """`text` (a fixture whose box rules are `RULE`) with its top and/or bottom rule titled."""
+        text = text.replace(RULE, PLAIN)  # the fixtures' rules are 120 wide; the capture's are 150
+        head, _, tail = text.rpartition(PLAIN + "\n❯")
+        box = text[len(head):]
+        if top:
+            box = box.replace(PLAIN, titled_rule(title, width), 1)
+        if bottom:
+            box = box[:box.rindex(PLAIN)] + titled_rule(title, width) + box[box.rindex(PLAIN) + len(PLAIN):]
+        return head + box
+
+    def test_the_capture_shape_is_150_columns_with_a_one_dash_closing_run(self):
+        line = titled_rule(TITLE_FULL)
+        self.assertEqual(len(line), 150)
+        self.assertTrue(line.endswith(" ─") and not line.endswith("──"))
+
+    def test_a_titled_top_rule_is_a_rule(self):
+        for title in (TITLE_SHORT, TITLE_FULL, "x"):
+            self.assertTrue(screens.is_top_rule(titled_rule(title), PLAIN), title)
+            self.assertFalse(screens.is_rule(titled_rule(title)), title)
+
+    def test_an_idle_seat_with_a_titled_top_rule_passes_the_gate(self):
+        for title in (TITLE_SHORT, TITLE_FULL):
+            with self.subTest(title):
+                proc = self.dry(self.titled(self.screen("finished.txt"), title))
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_an_untitled_box_still_passes(self):
+        self.assertEqual(self.dry(self.screen("finished.txt")).returncode, 0)
+
+    def test_a_titled_bottom_rule_is_not_one(self):
+        """Only the top rule is seen titled (a capture); a titled line under the prompt row is not the box's bottom."""
+        self.assertFalse(screens.is_rule(titled_rule(TITLE_SHORT)))
+        text = self.titled(self.screen("finished.txt"), top=False, bottom=True)
+        self.assertIn(TITLE_SHORT, text)
+        self.assert_refused(self.dry(text), EXIT_REFUSED, "input box")
+        both = self.titled(self.screen("finished.txt"), bottom=True)
+        self.assert_refused(self.dry(both), EXIT_REFUSED, "input box")
+
+    def test_a_titled_line_of_another_width_is_text(self):
+        """A short titled line over a full-width bottom rule is not the top rule (a prose line could be shaped so)."""
+        for width in (60, 149, 151):
+            with self.subTest(width):
+                text = self.titled(self.screen("finished.txt"), width=width)
+                self.assertNotIn(TITLE_SHORT + " " + "─" * 200, text)
+                self.assert_refused(self.dry(text), EXIT_REFUSED, "no input box")
+
+    def test_a_title_naming_a_structure_glyph_or_a_spinner_is_not_a_rule(self):
+        for title in ("⏺ Working… (3s · esc to interrupt)", "❯ typed", "✻ Crunching", "a ⎿ b", "note ※ x"):
+            with self.subTest(title):
+                text = self.titled(self.screen("finished.txt"), title)
+                self.assert_refused(self.dry(text), EXIT_REFUSED, "no input box")
+
+    def test_the_update_notice_directly_above_a_titled_rule_passes(self):
+        """The capture's layout: the right-aligned notice on the row above the titled rule, no blank line between."""
+        notice = " " * 110 + "✔ Update installed · /restart to apply"
+        text = self.titled(self.after_done(notice).replace(notice + "\n\n", notice + "\n"))
+        self.assertIn(notice + "\n─", text)
+        self.assertEqual(self.dry(text).returncode, 0)
+
+    def test_text_that_is_not_a_rule_is_not_one(self):
+        for line in ("a ─── b", "── heading ──", "─" * 9 + " title ─", "─" * 12 + " title", "─" * 12 + "title─",
+                     " " + titled_rule(TITLE_SHORT), "x " + titled_rule(TITLE_SHORT),
+                     "see the table ─ and then " + "─" * 20, "─" * 12 + " title " + "─" * 5 + " more words", ""):
+            with self.subTest(line):
+                self.assertFalse(screens.is_rule(line))
+                self.assertFalse(screens.is_top_rule(line, PLAIN))
+
+    def test_a_text_line_in_the_rule_position_is_no_box(self):
+        for line in ("a ─── b and so on", "── heading ──", "─" * 12 + " title"):
+            with self.subTest(line):
+                text = self.screen("finished.txt").replace(RULE + "\n❯", line + "\n❯", 1)
+                self.assert_refused(self.dry(text), EXIT_REFUSED, "no input box")
+
+    def test_a_working_seat_with_a_titled_rule_still_refuses(self):
+        text = self.titled(self.screen("finished.txt"))
+        busy = text.replace("(shift+tab to cycle)", "· esc to interrupt")
+        self.assert_refused(self.dry(busy), EXIT_REFUSED, "running")
+        shell = text.replace("(shift+tab to cycle)", "· 1 shell · ↓ to manage")
+        self.assert_refused(self.dry(shell), EXIT_REFUSED, "shell, task or monitor")
+        spinner = self.titled(self.after_done("✻ Crunching… (3s)"))
+        self.assert_refused(self.dry(spinner), EXIT_REFUSED, "running")
+
+    def test_a_titled_rule_is_the_top_rule_for_landed(self):
+        import seatreseat
+        import types
+        ctx = types.SimpleNamespace(paths=[self.cont])
+        top, bottom = titled_rule(TITLE_SHORT), "─" * 150
+        submitted = "❯ Read %s and follow it.\n\n⏺ Reading it.\n\n" % self.cont + top + "\n❯ \n" + bottom
+        self.assertEqual(seatreseat.landed(ctx, screens.lines_of(submitted)), "path on screen")
+        draft = top + "\n❯ Read %s and follow it.\n" % self.cont + bottom
+        self.assertIsNone(seatreseat.landed(ctx, screens.lines_of(draft)))
+
+    def test_a_spinner_above_a_titled_box_reads_running(self):
+        text = self.titled(self.after_done("✻ Crunching… (3s)"))
+        self.assertTrue(screens.is_running_wide(screens.lines_of(text)))
+
+    def test_a_wrapped_recap_under_a_titled_rule_is_judged_by_the_plain_rule_width(self):
+        """Rule (e) of the recap wrap reads the box's width; a titled top rule gives the bottom rule's, not its own."""
+        lines = screens.lines_of(self.titled(self.after_done("※ recap: x"), width=150))
+        top = next(i for i, l in enumerate(lines) if TITLE_SHORT in l)
+        self.assertEqual(screens.box_width(lines, top), 150)
+        self.assertEqual(screens.box_width(lines, top + 1), 0)
+
+    def test_the_restored_session_line_passes_with_and_without_the_hint(self):
+        for rows in ((RESTORED,), (RESTORED, RESTORED_HINT), (RESTORED, "", RESTORED_HINT)):
+            with self.subTest(rows):
+                proc = self.dry(self.after_done(*rows))
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_the_restored_session_line_passes_under_a_titled_rule_and_with_accept_turn(self):
+        text = self.titled(self.after_done(RESTORED, RESTORED_HINT))
+        self.assertEqual(self.dry(text).returncode, 0)
+        self.assertEqual(self.dry(self.after_done(RESTORED), "--accept-turn", "why").returncode, 0)
+
+    def test_the_restored_session_line_is_for_that_sentence_only(self):
+        for rows in ((RESTORED + " now",), (RESTORED, RESTORED), ("⏺ Background shell command didn't finish",),
+                     ("⏺ Background workflow didn't finish before the previous session ended",),
+                     ("⏺ I ran the build and it passed",), ("  " + RESTORED,), (RESTORED[2:],),
+                     (RESTORED, RESTORED_HINT, RESTORED), (RESTORED_HINT, RESTORED),
+                     (RESTORED.replace("didn't", "didn\u2019t"),)):
+            with self.subTest(rows):
+                self.assert_refused(self.dry(self.after_done(*rows)), EXIT_REFUSED, "unrecognised line")
+
+    def test_the_restored_session_line_after_a_recap_or_before_a_survey_passes(self):
+        recap = "※ recap: did the thing"
+        survey = "⏺ How is Claude doing this session? (optional)\n  1: Bad    2: Fine    3: Good    0: Dismiss"
+        for rows in ((recap, RESTORED), (recap, "", RESTORED, RESTORED_HINT), (RESTORED, survey)):
+            with self.subTest(rows):
+                self.assertEqual(self.dry(self.after_done(*rows)).returncode, 0)
+
+    def test_a_screen_that_starts_drawing_after_the_restored_line_refuses_on_the_second_read(self):
+        idle = self.after_done(RESTORED, RESTORED_HINT)
+        busy = self.after_done(RESTORED, "✻ Crunching… (3s)")
+        self.world(pred=[idle, busy])
+        self.assert_refused(self.run_cmd("--dry-run"), EXIT_REFUSED)
+
+    def test_the_restored_session_line_above_the_done_line_is_not_the_slot(self):
+        text = self.screen("finished.txt").replace(DONE, RESTORED + "\n" + DONE)
+        self.assert_refused(self.dry(text), EXIT_REFUSED, "continuation path")
+
+
 if __name__ == "__main__":
     unittest.main()
