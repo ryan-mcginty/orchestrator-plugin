@@ -55,6 +55,10 @@ Say also what no group can do: an unattended seat needs bypass or auto mode. The
 plugin's own everyday commands in an attended session, but a project's own commands (its tests and gates), a script
 run (`bash <file>`) and a write outside the working folders and the records folder still ask (`docs/platform-notes.md` § Shell forms that
 ask).
+Bypass is the smoothest way to run a seat unattended, but Anthropic documents it for isolated environments only, so
+say it belongs in a container or VM; auto mode's classifier blocks launching a bypassed seat by default and returns to
+prompting after repeated blocks, so a fully quiet run on auto mode is likely to be troublesome
+(`docs/guides/security-setup.md` § Permission modes).
 
 ### 1. The records folder
 
