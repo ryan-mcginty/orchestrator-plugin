@@ -49,12 +49,12 @@ release gate depends on.
 | Permission | Level | What it buys | What it costs |
 | --- | --- | --- | --- |
 | Metadata | read | Required by every token | Nothing |
-| Contents | read and write | `git push`, and the REST merge endpoint behind a merge | A session can push any branch the rulesets allow and merge its own change (§ What this does not protect against) |
+| Contents | read and write | `git push` and merging a pull request (the permission GitHub's REST merge endpoint needs; the `gh pr merge` GraphQL path was not probed) | A session can push any branch the rulesets allow and merge its own change, so the "never merge your own pull request" rule is not enforced (§ What this does not protect against) |
 | Pull requests | read and write | Opening, editing and reviewing pull requests | Comments and reviews under your name |
 | Issues | read and write | Filing and commenting on issues | Comments under your name |
 | Actions | read | Reading workflow runs, jobs and logs | A session cannot re-run or cancel a run (those are Actions write); you re-run from the browser |
 | Commit statuses | read | Reading a commit's statuses, which the watcher's fallback below reads | Nothing |
-| Workflows | read and write | GitHub documents it for the API's file and ref endpoints that change `.github/workflows/` | A tricked change to CI. A plain push of a workflow change without it was not probed; grant it only if sessions edit workflows |
+| Workflows | none, or write only if sessions edit workflows | GitHub documents it for the API's file and ref endpoints that change `.github/workflows/` | Leaving it off keeps a session from pushing a workflow change that the release job would later run with the App's key; a plain push of a workflow change without it was not probed |
 | Administration | none | | A session cannot change repository settings, rulesets or collaborators |
 | Deployments | none | | A session cannot approve a pending deployment (§ The release gate) |
 
@@ -75,8 +75,10 @@ the narrow way, and was not probed here.
 **[practice]** Point your checkouts at `https://` remotes and let `gh` supply the token, so the token is not in a
 remote URL or a file of a repository.
 
-- Run `gh auth setup-git`: it "configures `git` to use GitHub CLI as a credential helper", and `git push` over HTTPS
+- `gh auth setup-git`: it "configures `git` to use GitHub CLI as a credential helper", and `git push` over HTTPS
   then asks `gh` for the token.
+- **Order.** Log out the wide login first (§ First, find what else can reach GitHub), then log in with the fine-grained
+  token (or export it as `GH_TOKEN`), then run `gh auth setup-git`. The agent token is the one login or variable to keep.
 - **Storing the token is a trade.** `gh auth login --with-token` reads the token from standard input, and the `gh`
   manual says it is meant for a classic token and advises `GH_TOKEN` for a fine-grained one. A stored login lives in the
   system credential store, where any session can print it (`gh auth token`); without a credential store `gh` falls back
@@ -134,6 +136,9 @@ by mode:
   actions can go unchecked" (https://code.claude.com/docs/en/permission-modes, read 2026-12-15). A bypassed session can
   do anything its token and its operating-system user can do, with no per-call check. Deny rules still block, and an
   explicit ask rule still prompts; allow rules have no effect.
+- **A preset seat is not isolated by default.** The preset launches the agent in a worktree on your host, and the
+  workspace app's own docs say "Worktrees separate files, but do not sandbox processes" (https://docs.paradev.com/agents/claude-code).
+  Isolating those seats means running the host that launches them inside a VM or container; a worktree does not do it.
 - **The credential is then the boundary.** The fine-grained token (§ The agent token) limits what a bypassed session can
   do to your repositories, and nothing else. It does not limit the files, other credentials or network the operating-system
   user can reach; a container or VM does. A host that is not isolated exposes everything the user can read.
