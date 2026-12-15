@@ -11,8 +11,8 @@ The plugin runs many sessions that push branches and open pull requests as you. 
 and its operating-system user can do, whatever its instructions say. A session that reads a hostile issue or file can be
 talked into an action you never asked for. Two limits apply, and you choose both whether you mean to or not. The
 credential limits what GitHub lets a session do: § The agent token narrows it to the repositories the sessions work on,
-§ Git over HTTPS uses it without leaving a copy in a repository, and § The release gate stands in front of what reaches
-the people who install your code. For a session that runs without per-call prompts (bypass), the isolation of the host
+§ Git over HTTPS through the `gh` credential helper uses it without leaving a copy in a repository, and § The release
+gate stands in front of what reaches the people who install your code. For a session that runs without per-call prompts (bypass), the isolation of the host
 is the other limit: the token does not limit the files, other credentials or network the operating-system user can reach
 (§ Permission modes). § What this does not protect against says what stays open.
 
