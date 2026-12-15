@@ -189,9 +189,8 @@ claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugi
 ```
 
 Both forms install that release (checked with Claude Code 2.1.341), and `claude plugin marketplace update` keeps the
-ref you added rather than moving to another one (the `#stable` form follows `stable` the same way). A ruleset on `v*` tags lets only the release App create, move
-or delete them, and the repository owner can still edit that ruleset; a full commit SHA cannot move. Pin to the SHA when
-that matters.
+ref you added rather than moving to another one (the `#stable` form follows `stable` the same way). A tag can be moved by whoever may edit its ruleset, if one
+protects tags; a full commit SHA cannot move. Pin to the SHA when that matters.
 
 ### Updating
 

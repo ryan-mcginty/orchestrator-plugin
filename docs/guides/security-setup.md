@@ -5,22 +5,27 @@ chose. Read [Choosing a pattern](choosing-a-pattern.md) first for what the label
 **[practice]**. This guide is the one place the plugin's security advice is collected. The plugin enforces none of it
 except where a line is labelled **[plugin]**.
 
-## Why the credential is the boundary
+## Where the boundary sits
 
 The plugin runs many sessions that push branches and open pull requests as you. Each session can do what its credential
 and its operating-system user can do, whatever its instructions say. A session that reads a hostile issue or file can be
-talked into an action you never asked for, so the credential's reach is the blast radius, and you are choosing one
-whether you mean to or not. The sections below narrow it: a token scoped to the repositories the sessions work on (§ The
-agent token), a way to use it that leaves no copy in a repository (§ Git over HTTPS), and a gate on what reaches
-the people who install your code (§ The release gate). § What this does not protect against says what stays open.
+talked into an action you never asked for. Two limits apply, and you choose both whether you mean to or not. The
+credential limits what GitHub lets a session do: § The agent token narrows it to the repositories the sessions work on,
+§ Git over HTTPS uses it without leaving a copy in a repository, and § The release gate stands in front of what reaches
+the people who install your code. For a session that runs without per-call prompts (bypass), the isolation of the host
+is the other limit: the token does not limit the files, other credentials or network the operating-system user can reach
+(§ Permission modes). § What this does not protect against says what stays open.
 
 ## First, find what else can reach GitHub
 
 A scoped token narrows nothing while a wider credential is still reachable. Before you create it, list what a session
 can already use, and remove or narrow each:
 
-- the machine's current `gh` login (`gh auth status`), commonly an OAuth token with full repository rights; log it out
-  (`gh auth logout` revokes that login's token);
+- the machine's current `gh` login (`gh auth status`), commonly an OAuth token with full repository rights; log it out.
+  By default `gh auth logout` "revokes the selected account's GitHub CLI OAuth token and removes its saved
+  authentication locally", but "Independently issued tokens are not revoked", and "Other token types and unrecognized
+  token formats are removed locally, with a warning that they were not revoked" (https://cli.github.com/manual/gh_auth_logout).
+  A pasted token or a login made by an older `gh` is therefore still live: revoke it on GitHub's token settings page;
 - another git credential helper or the operating system's keychain (`git config --get-all credential.helper`);
 - `GH_TOKEN` or `GITHUB_TOKEN` exported in a profile, and classic tokens in dotfiles or `.env` files;
 - an SSH key that reaches every repository you own. A key on disk without a passphrase is usable by any session whether
@@ -35,9 +40,11 @@ the repositories the sessions work on.
 
 - **One resource owner.** "Each token is limited to access resources owned by a single user or organization." A
   repository of another owner needs its own token.
+- **Public repositories stay readable.** "Tokens always include read-only access to all public repositories on GitHub"
+  (same page), so selecting repositories limits what the token can write and what it can read of private ones.
 - **Selected repositories only.** Choose "Only select repositories" and name them. A repository you create later is
   outside the token until you add it.
-- **An expiry.** GitHub allows a token with no expiry unless an organization policy blocks it. Choose a date and put the
+- **An expiry.** GitHub says "Infinite lifetimes are allowed but may be blocked by a maximum lifetime policy set by your organization or enterprise owner" (https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens), so a token can have no expiry. Choose a date and put the
   renewal on a calendar: an expired token fails every session's push at once, which you will see, where a token that
   never expires is a standing risk nobody looks at.
 - **One per machine,** so a lost or suspect machine costs one revocation.
@@ -94,30 +101,31 @@ remote URL or a file of a repository.
 ## The release gate
 
 **[practice]** If installs of your code follow a branch, make a merge to your default branch not enough to reach them.
-This repository does it with four parts, and each part's setting is one a copier must also make:
+Four parts do it, and each is a setting you make on your own repository:
 
-- **Installs follow a protected branch.** The README's install line follows `stable`, which only the release job moves,
-  in the same push as the default branch and the release tag. One ruleset on `stable` and one on `v*` tags name the
-  release GitHub App as the only actor that may bypass them, so no session's token can move either.
-- **The release job waits for you.** It runs in a `release` environment with a required reviewer. Three settings make
-  that hold: the environment's deployment-branch rule allows the default branch only (otherwise a session pushes a
-  branch whose workflow names the environment and you approve branch code), administrators cannot bypass it, and the
-  App's key is stored on the environment, not as a repository secret, so it reaches only a run you approved.
+- **Installs follow a protected branch.** Point the install line at a branch only your release job moves, in the same
+  push as the default branch and the release tag. A ruleset on that branch and one on `v*` tags that name your release
+  GitHub App as the only actor that may bypass them mean no session's token can move either; without them, any token
+  with Contents write can.
+- **The release job waits for you.** Run it in an environment with a required reviewer. Three settings make that hold:
+  a deployment-branch rule that allows the default branch only (without it, a session pushes a branch whose workflow
+  names the environment and you approve branch code), no administrator bypass, and the App's key stored on the
+  environment, not as a repository secret, so that it reaches only a run you approved.
 - **A session cannot approve.** Approving a pending deployment is a Deployments-write action, which the token above
-  does not hold. Sessions merge as you, so you approve a run your own account started; that works only while the
-  environment's "prevent self-review" stays off.
-- **A run releases only the commit it tested.** When the default branch has moved since, it releases nothing. A merge
-  that releases nothing asks for nothing; the pull request's title type decides whether a merge asks, and a session
-  writes the title.
+  does not hold. If sessions merge as you, you approve a run your own account started, which works only while the
+  environment's "prevent self-review" is off; turning it on locks you out of your own approvals.
+- **A run releases only the commit it tested.** Make the job release nothing when the default branch has moved since,
+  and ask for approval only when the merge releases something; a pull request's title type can decide that, and a
+  session writes the title.
 
 **Read before you approve.** You approve the range since the last release, not the last merge, and a rejection only
 waits: the change stays on the default branch and the next release asks again with it inside. The approved run executes
 that commit's workflow and release script with the App's key, so read the compare page, the `.github/` and `tools/`
-parts above all. This repository has a session run the release review first (`CONTRIBUTING.md`, `CLAUDE.md` §
-Workflow); that reviewer is itself a session, so it narrows what you read, not whether you read.
+parts above all. Having a session run a release review over that range first helps; that reviewer is itself a session,
+so it narrows what you read, not whether you read.
 
-**Pinning.** An install pinned to a full commit SHA cannot move. A tag can only be moved by whoever may edit its ruleset
-(`README.md` § Pinning to a release).
+**Pinning.** An install pinned to a full commit SHA cannot move. A tag can be moved only by whoever may edit its ruleset, if you
+protect tags with one (`README.md` § Pinning to a release).
 
 ## Permission modes
 
@@ -133,7 +141,7 @@ by mode:
 - **What bypass gives up.** Anthropic documents it for isolated environments only: "Only use this mode in isolated
   environments like containers, VMs, or dev containers without internet access, where Claude Code cannot damage your
   host system", and "Most tool calls run unreviewed in `bypassPermissions` mode, so prompt injection or unintended
-  actions can go unchecked" (https://code.claude.com/docs/en/permission-modes, read 2026-12-15). A bypassed session can
+  actions can go unchecked. For background safety checks with far fewer permission prompts, use auto mode instead" (https://code.claude.com/docs/en/permission-modes, read 2026-12-15). A bypassed session can
   do anything its token and its operating-system user can do, with no per-call check. Deny rules still block, and an
   explicit ask rule still prompts; allow rules have no effect.
 - **A preset seat is not isolated by default.** The preset launches the agent in a worktree on your host, and the
@@ -146,8 +154,13 @@ by mode:
   with a token scoped as above and no host secrets mounted. Anthropic: "Always run `--dangerously-skip-permissions`
   sessions inside a container, a VM, or the sandbox runtime" (https://code.claude.com/docs/en/sandbox-environments), and
   "Avoid mounting host secrets such as `~/.ssh` or cloud credential files into the container; prefer repository-scoped or
-  short-lived tokens" (https://code.claude.com/docs/en/devcontainer). Inside a dev container, "Claude can still modify any
-  file in the bind-mounted workspace, which appears directly on your host" (same page).
+  short-lived tokens" (https://code.claude.com/docs/en/devcontainer). A container is not enough on its own: "dev containers do not prevent a malicious
+  project from exfiltrating anything accessible inside the container, including the Claude Code credentials" under
+  `--dangerously-skip-permissions`, so "Only use dev containers when developing with trusted repositories", and keep the
+  network limited ("without internet access", or the reference container's `init-firewall.sh`, which "limits outbound
+  traffic to the destinations the script allows"). Anything the container can hold, such as the scoped token, is
+  reachable by a hostile project. Inside it, "Claude can still modify any file in the bind-mounted workspace, which
+  appears directly on your host" (same page).
 - **Auto mode (`--permission-mode auto`) plus `/orc-settings` is the alternative.** Auto mode has "a separate classifier
   model" review each action, and "reduces permission prompts but does not guarantee safety". `/orc-settings` adds allow
   rules for the plugin's own everyday commands. Expect getting fully quiet to be troublesome, for three reasons:
