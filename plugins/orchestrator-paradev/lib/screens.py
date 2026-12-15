@@ -9,8 +9,9 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
     <blank lines>
     [ONE recap block: `※ recap: <text>` and its word-wrap lines, if any]   <- Claude Code draws it once idle
     <blank lines>
-    [ONE `⏺ Background shell command didn't finish before the previous session ended` line, right after the done line
-     or the recap (a resumed session's own line; the sentence is from Claude Code's binary, its position a peer's report)]
+    [ONE `⏺ Background shell command didn't finish before the previous session ended` line, first, right after the done
+     line or the recap (a resumed session's own line; the sentence is from Claude Code's binary, its position a peer's
+     report; after any other block it reads `other`)]
     <blank lines>
     [ONE feedback-survey block: `⏺ How is Claude doing this session?[ (optional)]` and, on the next line, its
      `<digit>: <Word>` options]                                            <- Claude Code's survey, one capture
@@ -88,7 +89,6 @@ RULE_CHARS = set("─  ")
 # column 0, so prose with a few `─` is not a rule. A title is text the harness drew, never a structure glyph or a
 # spinner's `esc to interrupt`.
 TITLED_RULE = re.compile(r"^─{10,} (?P<title>[^\s─].*) ─+\s*$")
-TITLE_REFUSED = re.compile(r"[❯⏺✻⎿※]|esc to interrupt")
 FINISHED_LINE = re.compile(r"^\s*✻ \S+ for (?P<dur>\d+[hms](?: \d+[hms]){0,2})"
                            r"(?: · done (?P<time>(?P<h>\d{1,2}):(?P<m>\d{2})(?: ?(?P<ap>[AP]M))?))?\s*$")
 DURATION_PART = re.compile(r"(\d+)([hms])")
@@ -141,6 +141,8 @@ USAGE_CREDITS_LINE = re.compile(r"^ {20,}Now using usage credits\s*$")
 # as USAGE_CREDITS_LINE.
 AUTO_COMPACT_HINT = re.compile(r"^ {20,}(?:\d{1,3}% until auto-compact|auto-compact next)\s*$")
 STRUCTURE_GLYPHS = "❯⏺✻⎿※"
+ESC_INTERRUPT = "esc to interrupt"
+TITLE_REFUSED = re.compile("[%s]|%s" % (STRUCTURE_GLYPHS, ESC_INTERRUPT))
 RECAP_CAP = 440
 WINDOW_MINUTES = 5
 MAX_STAMP_AGE = 12 * 3600
@@ -230,8 +232,10 @@ def is_rule(line):
 
 
 def display_width(line):
-    """The columns `line` takes on the screen: wide and fullwidth characters count two, combining marks none."""
-    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in line)
+    """The columns `line` takes on the screen: wide and fullwidth characters count two; combining marks, format characters
+    (a zero-width joiner, a variation selector) and emoji skin-tone modifiers none."""
+    return sum(0 if unicodedata.category(c) in ("Mn", "Me", "Cf") or "\U0001f3fb" <= c <= "\U0001f3ff"
+               else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in line)
 
 
 def is_top_rule(line, bottom):
@@ -274,7 +278,7 @@ def last_rule(lines):
 def is_running(lines):
     rule = last_rule(lines)
     footer = lines[rule + 1:] if rule is not None else lines[-3:]
-    if any("esc to interrupt" in line for line in footer):
+    if any(ESC_INTERRUPT in line for line in footer):
         return True
     return any(SPINNER.match(line) for line in lines[-15:])
 
@@ -340,7 +344,7 @@ def footer_reason(lines, hint_ok=False, agents_ok=False):
     keeps the footer busy unless `hint_ok`: only the hand-over path passes that, and only after `done_line_reason`
     holds (`Reader.hand_over`), because the hint alone does not prove nothing runs."""
     footer = [line for line in lines if not is_blank(line) and not (hint_ok and TASKS_HINT.match(line))]
-    if any("esc to interrupt" in line for line in footer):
+    if any(ESC_INTERRUPT in line for line in footer):
         return "the footer says esc to interrupt: a turn is running"
     if len(footer) > FOOTER_MAX:
         return "more than %d lines after the input box" % FOOTER_MAX
@@ -493,16 +497,19 @@ def is_tail_notice(line):
 
 
 def skip_survey_and_notice(lines, i, end):
-    """The index after an optional idle-compaction block (`skip_idle_compaction`), the optional feedback-survey pair
+    """The index after an optional restored-session line (`RESTORED_LINE`, first), an optional idle-compaction block
+    (`skip_idle_compaction`), the optional feedback-survey pair
     and the optional notice line, usage-credits line and auto-compact hint line (each at most once, in any order) that may
     follow the done
     line (and a recap block), with the blank lines around them, and any number of `HARNESS_IDLE_NOTICE` lines between
     them; `classify` and `done_line_reason` share it, so the strict and
     the degraded path accept the same tail."""
+    while i < end and is_blank(lines[i]):
+        i += 1
+    if i < end and RESTORED_LINE.match(lines[i]):  # at most once, first: directly after the done line or the recap
+        i = skip_harness(lines, i + 1, end)
     i = skip_harness(lines, i, end)
     i = skip_idle_compaction(lines, i, end)
-    if i < end and RESTORED_LINE.match(lines[i]):  # at most once, before the survey and the notices
-        i = skip_harness(lines, i + 1, end)
     if i + 1 < end and SURVEY_QUESTION.match(lines[i]) and SURVEY_OPTIONS.match(lines[i + 1]):
         i = skip_harness(lines, i + 2, end)
     pending = [NOTICE_LINE.match, USAGE_CREDITS_LINE.match, AUTO_COMPACT_HINT.match]  # each at most once, in any order
@@ -537,7 +544,7 @@ def done_line_reason(lines, paths, end, recap=False):
 
 def after_done(lines, d, end, recap=False):
     """None when the lines between the done line `lines[d]` and `end` are only blank lines, a recap block (with
-    `recap`), one idle-compaction block, one feedback-survey pair, then one notice line, one usage-credits line and one auto-compact hint line in any order,
+    `recap`), one restored-session line, one idle-compaction block, one feedback-survey pair, then one notice line, one usage-credits line and one auto-compact hint line in any order,
     and wrapped idle-subscription notices between them: the lines Claude Code
     draws on its own after a turn ends. Else why not."""
     i = d + 1
@@ -586,7 +593,7 @@ def done_tail(lines, end, recap=False):
 def last_bullet(lines, end):
     """The last `⏺` line above `end`, stripped, or None: what the last turn said last, for a report."""
     for i in range(end - 1, -1, -1):
-        if lines[i].lstrip().startswith("⏺"):
+        if lines[i].lstrip().startswith("⏺") and not RESTORED_LINE.match(lines[i]) and not SURVEY_QUESTION.match(lines[i]):
             return lines[i].strip()
     return None
 

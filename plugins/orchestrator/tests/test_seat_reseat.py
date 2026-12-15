@@ -1496,7 +1496,7 @@ class ScreensTitledRuleTests(SeatReseatCase):
                 self.assert_refused(self.dry(text), EXIT_REFUSED, "no input box")
 
     def test_a_title_naming_a_structure_glyph_or_a_spinner_is_not_a_rule(self):
-        for title in ("⏺ Working… (3s · esc to interrupt)", "❯ typed", "✻ Crunching", "a ⎿ b", "note ※ x"):
+        for title in ("⏺ Working… (3s · esc to interrupt)", "step 2 · esc to interrupt", "❯ typed", "✻ Crunching", "a ⎿ b", "note ※ x"):
             with self.subTest(title):
                 text = self.titled(self.screen("finished.txt"), title)
                 self.assert_refused(self.dry(text), EXIT_REFUSED, "no input box")
@@ -1545,6 +1545,23 @@ class ScreensTitledRuleTests(SeatReseatCase):
         text = self.titled(self.after_done("✻ Crunching… (3s)"))
         self.assertTrue(screens.is_running_wide(screens.lines_of(text)))
 
+    def test_zero_width_and_wide_characters_in_a_title_are_measured_by_columns(self):
+        for title in ("Fix login 👨\u200d👩\u200d👧 (Branch)", "Cafe\u0301 review (Branch)", "\u0e01\u0e31 review (Branch)",
+                      "审查草稿 (Branch)", "thumbs 👍\U0001f3fd up (Branch)", "heart \u2764\ufe0f (Branch)"):
+            with self.subTest(title):
+                wide = sum(2 if c in "审查草稿" else 0 if c in "\u200d\u0301\u0e31\ufe0f\U0001f3fd" else
+                           2 if c in "👨👩👧👍" else 1 for c in title)
+                line = "─" * 39 + " " + title + " " + "─" * (150 - 39 - wide - 2)
+                self.assertTrue(screens.is_top_rule(line, PLAIN), title)
+
+    def test_a_wrapped_recap_under_a_titled_rule_is_judged_by_the_gate(self):
+        wrap = ("※ recap: Goal: make a change land safely. A pull request is open, and the next action is waiting for a review of the "
+                "head, then running the checks and reporting ready.")
+        unwrapped_ok = self.after_done("※ recap: " + "word " * 5)
+        self.assertEqual(self.dry(self.titled(unwrapped_ok), "--accept-turn", "why").returncode, 0)
+        bad = self.titled(self.after_done(wrap[:60], "  " + wrap[60:]))  # a wrap far short of the width: breaks rule (e)
+        self.assert_refused(self.dry(bad), EXIT_REFUSED)
+
     def test_a_wrapped_recap_under_a_titled_rule_is_judged_by_the_plain_rule_width(self):
         """Rule (e) of the recap wrap reads the box's width; a titled top rule gives the bottom rule's, not its own."""
         lines = screens.lines_of(self.titled(self.after_done("※ recap: x"), width=150))
@@ -1584,6 +1601,16 @@ class ScreensTitledRuleTests(SeatReseatCase):
         busy = self.after_done(RESTORED, "✻ Crunching… (3s)")
         self.world(pred=[idle, busy])
         self.assert_refused(self.run_cmd("--dry-run"), EXIT_REFUSED)
+
+    def test_the_restored_session_line_is_not_what_the_turn_said_last(self):
+        lines = screens.lines_of(self.after_done("⏺ the real last words", RESTORED))
+        self.assertEqual(screens.last_bullet(lines, len(lines) - 4), "⏺ the real last words")
+
+    def test_the_restored_session_line_is_first_after_the_done_line(self):
+        bullet = "  ⎿  Referenced file /x/y.md"
+        notice = "∷ Compacted while idle"
+        self.assertEqual(self.dry(self.after_done(RESTORED, bullet, "", notice)).returncode, 0)
+        self.assert_refused(self.dry(self.after_done(bullet, "", notice, RESTORED)), EXIT_REFUSED, "unrecognised line")
 
     def test_the_restored_session_line_above_the_done_line_is_not_the_slot(self):
         text = self.screen("finished.txt").replace(DONE, RESTORED + "\n" + DONE)
