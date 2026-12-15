@@ -2180,6 +2180,16 @@ class OwnCase(unittest.TestCase):
             self.assertTrue(block[0].endswith(": finished"), block)
             self.setUp_reset()
 
+    def test_the_restored_line_is_closable_on_the_degraded_box(self):
+        text = self.screen("finished-degraded-box.txt")
+        done = "✻ Crunched for 1m 28s · done 7:14 AM\n"
+        self.assertIn(done, text)
+        self.degraded_world(text.replace(done, done + RESTORED + "\n"))
+        self.assert_hand_closes_degraded(self.out(self.hand()))
+        self.setUp_reset()
+        self.degraded_world(text.replace(done, done + "⏺ I ran the build\n"))
+        self.assert_degraded_refuses("unrecognised line")
+
     def test_a_titled_box_beside_a_real_spinner_still_reads_running_by_hand_over(self):
         text = titled_box(self.region_screen([], fin="✻ Crunching… (17m 39s)"))
         self.hand_world(reads={PREV: [text]})

@@ -56,7 +56,7 @@ prints the flags) holds every step.
   refused until a capture backs it.
 - **A titled top rule and a restored session's line** need no flag. The input box's top rule may carry the session's
   title inline (`──── <title> (Branch) ─`, a real capture); it counts when it is as wide as the plain bottom rule and
-  its title holds no `❯`, `⏺`, `✻`, `⎿`, `※` or `esc to interrupt`; a titled bottom rule is refused. The one line
+  its title holds no `❯`, `⏺`, `✻`, `⎿`, `※` or `esc to interrupt`; a titled bottom rule is refused. A title with an emoji or a joiner is measured per code point and may read as no box (no capture settles how the harness pads it): focus the pane, or pass the by-hand steps. The one line
   `⏺ Background shell command didn't finish before the previous session ended` (a session resumed after an app restart; the
   sentence is from Claude Code's binary, its position a peer's report) is skipped right after the done line or the recap,
   once; any other `⏺` text there, the line twice or with extra words still refuses.

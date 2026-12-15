@@ -85,10 +85,13 @@ RULE_CHARS = set("─  ")
 # The input box's TOP rule can carry the session's title inline (a named or branched session): a run of `─`, one space,
 # the title (`<title> (Branch)`), one space, and a closing run of `─`, as wide as the bottom rule (REAL capture, v2.1.348:
 # 39 `─`, the title, one `─`, 150 columns). Only the top rule is seen titled, so only the top rule is read that way
-# (`is_top_rule`); the bottom rule stays plain. The left run keeps the plain rule's floor of 10 and the line starts at
-# column 0, so prose with a few `─` is not a rule. A title is text the harness drew, never a structure glyph or a
+# (`is_top_rule`); the bottom rule stays plain. The line starts at column 0 with a run of at least 3 `─` (the capture's
+# is 39; how a narrower pane or a longer title shortens it is not captured, so the floor is low and the width check below
+# carries the weight), holds at least 10 `─` in all (the plain rule's floor) and is as wide as the bottom rule, so prose
+# with a few `─` is not a rule. A title with an emoji or a joiner is measured per code point, which can differ from the
+# columns the harness pads to: such a title reads as no box (a refusal, never an accept) until a capture settles it. A title is text the harness drew, never a structure glyph or a
 # spinner's `esc to interrupt`.
-TITLED_RULE = re.compile(r"^─{10,} (?P<title>[^\s─].*) ─+\s*$")
+TITLED_RULE = re.compile(r"^─{3,} (?P<title>[^\s─].*) ─+\s*$")
 FINISHED_LINE = re.compile(r"^\s*✻ \S+ for (?P<dur>\d+[hms](?: \d+[hms]){0,2})"
                            r"(?: · done (?P<time>(?P<h>\d{1,2}):(?P<m>\d{2})(?: ?(?P<ap>[AP]M))?))?\s*$")
 DURATION_PART = re.compile(r"(\d+)([hms])")
@@ -244,7 +247,7 @@ def is_top_rule(line, bottom):
     if is_rule(line):
         return True
     found = TITLED_RULE.match(line)
-    return (found is not None and is_rule(bottom) and not TITLE_REFUSED.search(found.group("title"))
+    return (found is not None and line.count("─") >= 10 and is_rule(bottom) and not TITLE_REFUSED.search(found.group("title"))
             and display_width(line.rstrip()) == display_width(bottom.rstrip()))
 
 

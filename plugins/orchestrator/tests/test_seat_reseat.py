@@ -1508,18 +1508,37 @@ class ScreensTitledRuleTests(SeatReseatCase):
         self.assertIn(notice + "\n─", text)
         self.assertEqual(self.dry(text).returncode, 0)
 
+    @staticmethod
+    def fit(head, middle="", tail=""):
+        """`head + middle + tail`, the middle repeated or cut so the line is 150 columns: only the line's shape, never its
+        width, can make `is_top_rule` refuse it."""
+        room = 150 - len(head) - len(tail)
+        return head + (middle * room)[:room] + tail
+
+    def not_rules(self):
+        return (self.fit("a ─── b ", "x"), self.fit("── heading ── ", "x"), self.fit("─" * 2 + " ", "x", " ─"),
+                self.fit("─" * 12 + " ", "x"), self.fit("─" * 12 + " ", "x", "─"), self.fit(" " + "─" * 39 + " ", "x", " ─"),
+                self.fit("x " + "─" * 39 + " ", "x", " ─"), self.fit("─" * 39 + "  ", "x", " ─"),
+                self.fit("see the table ─ and then ", "─", ""), self.fit("─" * 39 + " ", "x", " ─ more words"),
+                self.fit("─" * 39 + " ", "x", " ─ "[:2] + "x"), "")
+
     def test_text_that_is_not_a_rule_is_not_one(self):
-        for line in ("a ─── b", "── heading ──", "─" * 9 + " title ─", "─" * 12 + " title", "─" * 12 + "title─",
-                     " " + titled_rule(TITLE_SHORT), "x " + titled_rule(TITLE_SHORT),
-                     "see the table ─ and then " + "─" * 20, "─" * 12 + " title " + "─" * 5 + " more words", ""):
+        for line in self.not_rules():
             with self.subTest(line):
+                if line:
+                    self.assertEqual(len(line), 150)
                 self.assertFalse(screens.is_rule(line))
                 self.assertFalse(screens.is_top_rule(line, PLAIN))
 
+    def test_the_planted_shape_that_is_a_rule_passes_at_the_same_width(self):
+        self.assertTrue(screens.is_top_rule(self.fit("─" * 39 + " ", "x", " ─"), PLAIN))
+        self.assertTrue(screens.is_top_rule(self.fit("─" * 3 + " ", "x", " ─" * 1), PLAIN) is False)  # 3 + a closing run: under ten in all
+
     def test_a_text_line_in_the_rule_position_is_no_box(self):
-        for line in ("a ─── b and so on", "── heading ──", "─" * 12 + " title"):
+        for line in self.not_rules()[:-1]:
             with self.subTest(line):
-                text = self.screen("finished.txt").replace(RULE + "\n❯", line + "\n❯", 1)
+                text = self.titled(self.screen("finished.txt")).replace(titled_rule(TITLE_SHORT), line)
+                self.assertIn(line, text)
                 self.assert_refused(self.dry(text), EXIT_REFUSED, "no input box")
 
     def test_a_working_seat_with_a_titled_rule_still_refuses(self):
@@ -1545,14 +1564,20 @@ class ScreensTitledRuleTests(SeatReseatCase):
         text = self.titled(self.after_done("✻ Crunching… (3s)"))
         self.assertTrue(screens.is_running_wide(screens.lines_of(text)))
 
-    def test_zero_width_and_wide_characters_in_a_title_are_measured_by_columns(self):
-        for title in ("Fix login 👨\u200d👩\u200d👧 (Branch)", "Cafe\u0301 review (Branch)", "\u0e01\u0e31 review (Branch)",
-                      "审查草稿 (Branch)", "thumbs 👍\U0001f3fd up (Branch)", "heart \u2764\ufe0f (Branch)"):
+    def test_wide_and_combining_characters_in_a_title_are_measured_by_columns(self):
+        """Emoji and joiners are NOT covered: how the harness pads such a title is not captured, so they read as no box."""
+        for title in ("Cafe\u0301 review (Branch)", "\u0e01\u0e31 review (Branch)", "审查草稿 (Branch)"):
             with self.subTest(title):
-                wide = sum(2 if c in "审查草稿" else 0 if c in "\u200d\u0301\u0e31\ufe0f\U0001f3fd" else
-                           2 if c in "👨👩👧👍" else 1 for c in title)
+                wide = sum(2 if c in "审查草稿" else 0 if c in "\u0301\u0e31" else 1 for c in title)
                 line = "─" * 39 + " " + title + " " + "─" * (150 - 39 - wide - 2)
                 self.assertTrue(screens.is_top_rule(line, PLAIN), title)
+        family = "Fix login 👨\u200d👩\u200d👧 (Branch)"
+        self.assertFalse(screens.is_top_rule("─" * 39 + " " + family + " " + "─" * 80, PLAIN))
+
+    def test_a_spinner_shaped_footer_row_under_a_titled_box_is_not_a_spinner(self):
+        """The footer row cut by `…` sits under the box: `above_box` cuts at the titled top rule, so it is not read."""
+        text = self.titled(self.screen("finished.txt")).replace("(shift+tab to cycle)", "(shift+tab to cycle)\n  ⏵ PR 12: Review the draft title is cut…")
+        self.assertFalse(screens.is_running_wide(screens.lines_of(text)))
 
     def test_a_wrapped_recap_under_a_titled_rule_is_judged_by_the_gate(self):
         wrap = ("※ recap: Goal: make a change land safely. A pull request is open, and the next action is waiting for a review of the "
