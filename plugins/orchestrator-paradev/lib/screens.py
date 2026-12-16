@@ -601,13 +601,12 @@ def last_bullet(lines, end):
     return None
 
 
-RESTORED_NOTE = ("the session was resumed after a restart: a background shell command it had running was cut off; "
-                 "check what that command was doing")
+RESTORED_CUT_OFF = "a background shell command it had running was cut off"
+RESTORED_NOTE = "the session was resumed after a restart: %s; check what that command was doing" % RESTORED_CUT_OFF
 # Said when the line first shows after the gate's reads: the seat's session restarted during the re-seat.
-RESTORED_LATE_NOTE = ("the seat's session was restarted during the re-seat (the line was not there at the gate): a "
-                      "background shell command it had running was cut off, so the --no-seat-work declaration did not "
-                      "hold; check what that command was doing, and read the successor's screen: a restart may have "
-                      "idled it too")
+RESTORED_LATE_NOTE = ("the seat's session was restarted during the re-seat (the line was not there at the gate): %s, so "
+                      "the --no-seat-work declaration did not hold; check what that command was doing, and read the "
+                      "successor's screen: a restart may have idled it too" % RESTORED_CUT_OFF)
 
 
 def restored_seen(lines, top, recap=False):

@@ -46,7 +46,8 @@ saved:`, `closed:`, `dead pane`, `shown:`, `re-seated:`); a refusal or failure i
 `orch-seat-reseat: <why>`.
 
 Exit codes:
-  0  re-seated: the successor is live, shown and on the row; the predecessor is closed.
+  0  re-seated: the successor is live, shown and on the row; the predecessor is closed. After a `restored:` line before
+     `closed:`, read the successor's screen: the restart may have idled it.
   2  bad input, a command missing, a model the launcher refuses, a check that could not be made or that started a
      session (the line names it): nothing done.
   3  the gate refused, or `dispatched` could not be written: nothing launched.

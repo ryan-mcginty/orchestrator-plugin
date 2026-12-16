@@ -22,7 +22,7 @@ prints the flags) holds every step.
 
 | Exit | Meaning | What you do |
 | --- | --- | --- |
-| 0 | re-seated: the successor is live, shown and on the row; the seat's old session is closed | Check the `banner:` line names the model you passed (a mismatch retires the row, as `references/create.md` step 6 says); tell your partner in one line: the new terminal, the model, the continuation path, and the prompt row the `gate:` line printed |
+| 0 | re-seated: the successor is live, shown and on the row; the seat's old session is closed | Check the `banner:` line names the model you passed (a mismatch retires the row, as `references/create.md` step 6 says); when a `restored:` line comes before `closed:`, read the successor's screen first (a restart may have idled it; the line says so); tell your partner in one line: the new terminal, the model, the continuation path, and the prompt row the `gate:` line printed |
 | 2 | bad input, or the launcher refuses the model: nothing done | Fix the input. A model check that started a session closes it (`closed: <id>`), or names it for your partner when it could not |
 | 3 | the gate refused: nothing launched | Read the line. Hold and tell your partner; run again only once what it names has changed |
 | 4 | launched, and the read-back failed: the seat's session is untouched | The line says whether the failed launch was closed; if not, run the `orch-close` line it prints (with your token). The seat keeps its session |
