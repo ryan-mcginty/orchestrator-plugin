@@ -1648,16 +1648,17 @@ class ScreensWrappedPathTests(SeatReseatCase):
     text): there is no capture of one."""
 
     WIDTH = 120
+    TARGET = 140  # the continuation path's length
 
     def setUp(self):
         super().setUp()
         name = "seat-x-CONTINUATION.md"
-        pad = max(1, self.WIDTH + 20 - len(os.path.join(self.tmp, "", name)))  # two rows: past one, short of two
+        pad = max(1, self.TARGET - len(os.path.join(self.tmp, "", name)) - 1)
         deep = os.path.join(self.tmp, "d" * pad)
         os.makedirs(deep)
         self.cont = os.path.join(deep, name)
         self.write_continuation(valid=True)
-        self.assertTrue(self.WIDTH < len(self.cont) + 2 < 2 * self.WIDTH - 20, len(self.cont))
+        self.assertEqual(len(self.cont), self.TARGET)
 
     def rows(self, indent="", width=None):
         """The path as the terminal draws it: every row but the last exactly `width` columns, the rest after `indent`."""
@@ -1703,7 +1704,7 @@ class ScreensWrappedPathTests(SeatReseatCase):
         rows = self.rows()
         longer = ["  /" + "p" * (self.WIDTH - 3)] + rows
         self.assert_refused(self.dry(self.screen_with(longer)), EXIT_REFUSED, "continuation path")
-        spaced = ["  some words then a path /" + "p" * (self.WIDTH - 28)] + rows  # ends in a path character too
+        spaced = ["  some words then a path /" + "p" * (self.WIDTH - 26)] + rows  # ends in a path character too
         self.assert_refused(self.dry(self.screen_with(spaced)), EXIT_REFUSED, "continuation path")
 
     def test_a_prose_row_above_the_wrapped_path_is_still_the_turns_mention(self):
@@ -1731,6 +1732,23 @@ class ScreensWrappedPathTests(SeatReseatCase):
         lines = screens.lines_of("\n".join(echo) + "\n\n" + DONE + "\n" + RULE + "\n❯ \n" + RULE)
         self.assertEqual(seatreseat.landed(ctx, lines), "path on screen")
 
+    def test_a_short_wrapped_prompt_above_the_path_is_still_a_prompt_block(self):
+        """Planted violation: short rows between the `❯` row and the path hide the prompt from a one-row look."""
+        rows = self.rows()
+        text = ["❯ Please finish and then read", "  the continuation file at"] + rows
+        self.assert_refused(self.dry(self.screen_with(text)), EXIT_REFUSED, "continuation path")
+
+    def test_the_landing_check_still_refuses_what_is_not_the_echo(self):
+        """Planted violations for `echo_ok`: a draft inside the input box, and a wrapped path that is the tail of a longer one."""
+        import types
+        import seatreseat
+        ctx = types.SimpleNamespace(paths=[self.cont])
+        echo = ["❯ Read " + self.cont[:self.WIDTH - 7], self.cont[self.WIDTH - 7:] + " and follow it."]
+        drafted = screens.lines_of("\n".join(["", RULE, *echo, RULE, "  footer"]))
+        self.assertIsNone(seatreseat.landed(ctx, drafted))
+        longer = screens.lines_of("\n".join(["  /" + "p" * (self.WIDTH - 3)] + [r for r in self.rows()] + ["", DONE, RULE, "❯ ", RULE]))
+        self.assertIsNone(seatreseat.landed(ctx, longer))
+
     def test_a_five_row_path_is_not_joined(self):
         rows = self.rows("", width=30)
         self.assertGreaterEqual(len(rows), 5)
@@ -1739,7 +1757,7 @@ class ScreensWrappedPathTests(SeatReseatCase):
 
     def test_the_full_row_bounds(self):
         rows = self.rows()
-        for cut, ok in ((0, True), (4, True), (5, False)):
+        for cut, ok in ((0, True), (1, False), (4, False)):
             with self.subTest(cut=cut):
                 first = rows[0][:self.WIDTH - cut]
                 shifted = [first, rows[0][self.WIDTH - cut:] + rows[1]]
@@ -1761,6 +1779,19 @@ class ScreensWrappedPathTests(SeatReseatCase):
         lines = screens.lines_of(self.screen_with(self.rows()))
         found = screens.turn_path_line(lines, [self.cont], len(lines))
         self.assertEqual(lines[found].strip(), self.rows()[-1].strip())
+
+
+class CaptureShapeWrappedPathTests(ScreensWrappedPathTests):
+    """The shape of a real capture (Claude Code 2.1.348, 120 columns): a 196-character path as a reply's last line is
+    drawn as one row of exactly 120 columns (the two-space indent and the path's first 118 characters) and a second
+    row of the two-space indent and the rest (80 columns). The path here is neutral text of the same length."""
+
+    TARGET = 196
+
+    def test_the_captured_shape_passes_the_gate(self):
+        rows = self.rows("  ")
+        self.assertEqual([len(r) for r in rows], [120, 80])
+        self.assertEqual(self.dry(self.screen_with(rows)).returncode, 0)
 
 
 class RestoredLineNamedTests(SeatReseatCase):

@@ -534,7 +534,7 @@ def done_line_reason(lines, paths, end, recap=False):
     Anything else there, such as a later turn, is a reason. The done time is not judged against the hand-over window
     (the hand-over path never does)."""
     p = turn_path_line(lines, paths, end)
-    if p is None or lines[p].lstrip().startswith("❯"):
+    if p is None or is_prompt_row(lines[p]):
         return "no continuation path line above the input box"
     i = p + 1
     while i < end and is_blank(lines[i]):
@@ -641,8 +641,8 @@ def same_above(first, first_end, second, second_end):
 
 
 WRAP_JOIN_ROWS = 4  # the most rows one wrapped path is joined from
-WRAP_SLACK = 4      # a row this many columns short of the terminal's width or less still counts as full: no capture of a
-#                     wrapped path is held, and Claude Code's own wrapped text stops 1-2 columns short of the rule
+#                     Claude Code 2.1.348 hard-wraps a space-free path at the pane width: every row but the last is exactly
+#                     the width and each later row keeps the two-space indent (a real capture).
 
 
 def screen_width(lines):
@@ -655,9 +655,9 @@ def path_pattern(path):
 
 
 def full_row(line, width):
-    """True when `line` fills a terminal row of `width` columns, give or take `WRAP_SLACK`; a row wider than the
+    """True when `line` fills a terminal row of exactly `width` columns (trailing spaces cut); a row wider than the
     terminal is a read whose text and rules disagree, not a wrap."""
-    return width - WRAP_SLACK <= display_width(line.rstrip()) <= width
+    return display_width(line.rstrip()) == width
 
 
 def wrapped_path_end(lines, i, pattern, width, echo_ok=False):
@@ -685,16 +685,25 @@ def wrapped_path_end(lines, i, pattern, width, echo_ok=False):
     return None
 
 
+def is_prompt_row(line):
+    """True for a row that starts with the `❯` prompt glyph (indent allowed): an echoed or drafted prompt, not a turn."""
+    return line.lstrip().startswith("❯")
+
+
 def wrapped_block_hazard(lines, i, hit, width, echo_ok=False):
     """True when the wrapped match is not the turn's own mention: it is the tail of a longer path that the row above
-    already filled, or a `❯` prompt row is part of its block (any row of the full rows it sits in) or is the row just
-    above it. `echo_ok` (the successor's landing, which looks for the echoed prompt) skips the `❯` tests."""
+    already filled, or it sits in a prompt block (the contiguous non-blank rows around it start with a `❯` row, however
+    short the rows between). `echo_ok` (the successor's landing, which looks for the echoed prompt) skips the prompt
+    test."""
+    if not echo_ok:
+        top = i
+        while top > 0 and lines[top - 1].strip():
+            top -= 1
+        if any(is_prompt_row(l) for l in lines[top:i + 1]):
+            return True
     k = i
     while k > 0 and lines[k - 1].strip() and full_row(lines[k - 1], width):
         k -= 1
-    if not echo_ok and (any(l.lstrip().startswith("❯") for l in lines[k:i + 1])
-                        or (i > 0 and lines[i - 1].lstrip().startswith("❯"))):
-        return True
     indent = len(lines[i]) - len(lines[i].lstrip())
     return hit.start() == indent and k < i and re.match(r"[\w./~-]", lines[i - 1].rstrip()[-1:]) is not None
 
@@ -821,7 +830,7 @@ def classify(text, continuation, since, no_since="no hand-over time on the addre
     if real != continuation:
         paths.append(real)
     p = turn_path_line(lines, paths, len(lines))
-    if p is None or lines[p].lstrip().startswith("❯"):
+    if p is None or is_prompt_row(lines[p]):
         return "other", None, "no continuation path line"
     end = p + 1
     while end < len(lines) and not top_rule_at(lines, end):
