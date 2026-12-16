@@ -76,7 +76,7 @@ class UntrustedTextRulesTests(unittest.TestCase):
         body = text[start:text.index("## Posting a review on someone else's PR")]
         self.assertEqual(numbers(body), list(range(1, 9)))
         self.assertTrue(re.search(r"^5\. \*\*Executing head code", body, re.M))
-        # planted violation: item 5 moved to the end, as it once stood
+        # planted violation: an out-of-order list (item 5 last) must fail the number check
         lines = body.splitlines(keepends=True)
         gate = next(i for i, ln in enumerate(lines) if ln.startswith("5. **Executing"))
         nxt = next(i for i in range(gate + 1, len(lines)) if re.match(r"\d+\. \*\*", lines[i]))
@@ -84,8 +84,16 @@ class UntrustedTextRulesTests(unittest.TestCase):
         self.assertNotEqual(numbers(moved), list(range(1, 9)))
 
     def test_the_skill_keeps_the_path_last_rule_the_soft_notice_points_at(self):
-        body = section(read(CONT), "Clear and resume")
-        self.assertIn("alone on the last line", body)
+        """The notice cites "Clear and resume step 4": that numbered step holds the rule."""
+        def step_four(text):
+            body = text[text.index("## Clear and resume"):]
+            match = re.search(r"^4\. (.*?)(?=^\S)", body, re.M | re.S)
+            return " ".join(match.group(1).split()) if match else ""
+
+        text = read(CONT)
+        self.assertIn("alone on the last line", step_four(text))
+        planted = text.replace("alone on the last line", "")
+        self.assertNotIn("alone on the last line", step_four(planted))
 
     def test_the_section_sits_before_posting(self):
         text = read(SEAT)

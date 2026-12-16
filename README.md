@@ -122,8 +122,8 @@ older plugin version refuses `orch-close --archive` for a workspace already name
 **Tier 1: one session, no extras.** Works with no repo profile, no Superset and no second session.
 
 - The hook reads the session's context size after each tool call. At the soft tier it tells the session to write its
-  continuation and start no new work. At the hard tier it tells it to stop at the next boundary and print the
-  continuation's path last.
+  continuation, start no new work and end its reply on the continuation's path. At the hard tier it tells it to stop at
+  the next boundary and print the continuation's path last.
 - The `context-continuation` skill covers what a continuation holds, when to write it, how to validate it cold
   (`orch-continuation-lint`), and how to `/clear` and resume. After a human `/clear`, a `SessionStart` hook injects
   the continuation path, so the new session reads it without a paste.
@@ -168,7 +168,7 @@ gave) gets them unreviewed. Nothing reaches such an install to make it switch.
 plugins folder: a config directory's `settings.json` (the default `~/.claude`, plus any `CLAUDE_CONFIG_DIR` directory
 whose `plugins/` is a link to it or that uses the same `CLAUDE_CODE_PLUGIN_CACHE_DIR`), and a project's
 `.claude/settings.json` and `.claude/settings.local.json`; a project declaration counts. To check one, look for the
-marketplace under `extraKnownMarketplaces`: `grep -A4 '"extraKnownMarketplaces"' "<file>"` on each of those files.
+marketplace under `extraKnownMarketplaces`: `grep -A8 '"extraKnownMarketplaces"' "<file>"` on each of those files.
 
 - **More than one declares it: run this with no Claude session running.** A session that starts while its config
   directory's declaration differs from the shared plugins folder's record rewrites the record to its own declaration,
