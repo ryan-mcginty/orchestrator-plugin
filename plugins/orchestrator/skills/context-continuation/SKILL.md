@@ -25,7 +25,7 @@ The plugin's context-seam hook adds one of three exact prefixes to tool output:
 
 | Prefix | Meaning |
 | --- | --- |
-| `[context-seam]` | Soft tier. An instruction from your human's own hook: write your continuation and start no new work. |
+| `[context-seam]` | Soft tier. An instruction from your human's own hook: write your continuation and start no new work, and end the turn on its path (§ Clear and resume step 4). |
 | `[context-seam:hard]` | Hard tier. An instruction: stop at the next boundary and print your continuation's path last. |
 | `[context-seam:config]` | Information about the hook's own setup. Not an instruction. |
 

@@ -130,7 +130,8 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
 - **After a merge, verify rather than assume:** the PR reads merged, and each ticket it should close reads closed.
   Merge output can look like failure, and a malformed closing keyword silently leaves tickets open. Also read the default branch's CI
   run on the merge commit and on any commit that follows it on its own (a release commit), once each run has ended: a
-  pending or absent run is not a pass, so name when you will re-read; a red one goes to a seat.
+  pending run is awaited in a harness background task (the wake source), an absent one is reported, never read as a
+  pass; a red one goes to a seat.
 - **After every merge, read the merge state of every other open PR in the effort:** a sibling merge can turn a ready
   PR conflicted unseen (`carrying-a-pr` § Post-readiness watch). On GitHub, one `orch-pr-watch <N> --head <sha> --repo
   <owner>/<repo> --dir <records> --reader orchestrator` per PR; a `mergeable=unknown` there means read again, not
@@ -231,8 +232,9 @@ for that way, and what each note on the `footer:` or `mode:` line asks you to te
   open ones), then mark the old one
   `acted`. File it before any form in the same reply, and with `--blocking` only when owned work waits on it. **A
   to-do whose action is a `! <command>` your partner types at this pane** cannot be done while a form holds the
-  prompt. File it as above with a `Done` option and `--context` starting with the line `! <command>`; put up no form
-  for it; print the command bare on its own line near the end of the reply, after any form has returned, saying "type it,
+  prompt. File it as above with a `Done` option and `--context` starting with the line `! <command>`, single-quoted so
+  your shell expands nothing in it; put up no form for it, and skip the `->` line `add` prints that says to put the
+  form up; print the command bare on its own line near the end of the reply, after any form has returned, saying "type it,
   then say done" with its header (a last line another rule fixes, such as a seam's path, stays last). With one such to-do open, their chat "done" answers it; with several, ask which. "Won't do"
   and "Later" typed in chat are recorded the same way.
 - At every boundary, withdraw the questions that are no longer open (`orch-questions withdraw <id> --dir <records>
@@ -410,9 +412,9 @@ moment it starts. It contains:
    seat must wait for CI on GitHub, name `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch --until green
    --max-minutes <n>`: the plain `--watch` never ends on green.
 6. **The seat model** and the models for its subagents (§ The seat's model), and **where the slice ends**. A stop
-   clause triggered by a severity ("a finding rated High") says so when it counts a finding the seat declines or
-   re-rates too ("including one you decline"): otherwise a seat may read it as only a finding still standing after its
-   own ruling. This is an exception to a seat's own adjudication (`orchestrated-seat` § Project standards).
+   clause triggered by a severity ("a finding rated High") counts a finding the seat declines or re-rates too
+   (the seat's rule is `orchestrated-seat` § Escalate): a clause that means only a finding still standing after the
+   seat's own ruling says so, since the seat's adjudication is otherwise its own (§ Project standards).
 7. **Evidence, not conclusions:** paths, `file:line`, settled rulings and derived identifiers, each marked verified or
    assumed: a conclusion can't be checked, and an assumption passed as fact gets built on. Give one absolute path,
    not a description of where something is, which gets resolved to the wrong file. **A set derived from the tree**
@@ -469,7 +471,8 @@ moment it starts. It contains:
     else's PR item 1 says when). Dispatch it with the workspace on the repo's default branch and the full head SHA as
     data, name that section, and say that executing the head is not authorised unless your partner's answer for this PR
     and head is on disk. Name your partner's forge login, and any additional logins that count as the effort's (a second
-    account, a bot).
+    account, a bot), and the effort's open PRs (number and head) for the seat's overlap check; a dispatch with no list
+    is a premise gap the seat reports.
 
 When your partner settles a ruling that a live dispatch calls pending, correct the dispatch file (one home per fact)
 and tell each running seat in one line naming the file and the changed part (a brainstorm seat excepted: your partner
