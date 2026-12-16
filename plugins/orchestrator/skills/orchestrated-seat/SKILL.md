@@ -470,9 +470,10 @@ and how to validate it. Run it when a `[context-seam]` or `[context-seam:hard]` 
 - **Commit tracked work at a seam, not drafts a successor re-reads.** At a seam, work in the repo's tree is committed
   on your branch (new files staged by explicit path), under the project's own commit rules and where your dispatch
   authorises commits, before the continuation is written; State carries the SHA. This rule does not push. Where no
-  commit is made (not authorised, forbidden, or rejected by hooks), State lists the uncommitted paths and says so. A deliverable whose rule puts it outside the tree (evidence, a plan, findings)
-  stays there, and *Canonical sources* names it with the section or range to read. A brainstorm seat commits nothing
-  (§ A brainstorm seat). The boot reads are `context-continuation`'s.
+  commit is made (not authorised, forbidden, or rejected by hooks), State lists the uncommitted paths and says so. A
+  deliverable whose rule puts it outside the tree (evidence, a plan, findings) stays there, and *Canonical sources*
+  names it with the section or range to read. A brainstorm seat commits nothing (§ A brainstorm seat). The boot reads
+  are `context-continuation`'s.
 
 ## Validating a continuation
 
