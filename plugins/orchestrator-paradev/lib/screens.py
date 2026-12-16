@@ -660,7 +660,7 @@ def full_row(line, width):
     return width - WRAP_SLACK <= display_width(line.rstrip()) <= width
 
 
-def wrapped_path_end(lines, i, pattern, width):
+def wrapped_path_end(lines, i, pattern, width, echo_ok=False):
     """The index of the last row of a path that starts on row `i` and runs over the rows after it, or None. The
     terminal breaks a long path at its width, so every row but the last is full (`full_row`); the next row's leading
     spaces are an indent, not path. Only a match of `pattern` (the continuation's own path) that starts on row `i` and
@@ -679,33 +679,35 @@ def wrapped_path_end(lines, i, pattern, width):
         if j > i:
             hit = pattern.search(text)
             if hit and hit.start() < starts[1] and hit.end() > starts[-1]:
-                return None if wrapped_block_hazard(lines, i, hit, width) else j
+                return None if wrapped_block_hazard(lines, i, hit, width, echo_ok) else j
         if not full_row(lines[j], width):
             return None  # a row that is not full ends the wrap
     return None
 
 
-def wrapped_block_hazard(lines, i, hit, width):
+def wrapped_block_hazard(lines, i, hit, width, echo_ok=False):
     """True when the wrapped match is not the turn's own mention: it is the tail of a longer path that the row above
-    already filled, or the block of full rows it sits in starts with a `❯` prompt."""
+    already filled, or a `❯` prompt row is part of its block (any row of the full rows it sits in) or is the row just
+    above it. `echo_ok` (the successor's landing, which looks for the echoed prompt) skips the `❯` tests."""
     k = i
     while k > 0 and lines[k - 1].strip() and full_row(lines[k - 1], width):
         k -= 1
-    if lines[k].lstrip().startswith("❯"):
+    if not echo_ok and (any(l.lstrip().startswith("❯") for l in lines[k:i + 1])
+                        or (i > 0 and lines[i - 1].lstrip().startswith("❯"))):
         return True
     indent = len(lines[i]) - len(lines[i].lstrip())
     return hit.start() == indent and k < i and re.match(r"[\w./~-]", lines[i - 1].rstrip()[-1:]) is not None
 
 
-def path_line(lines, paths, width=0):
+def path_line(lines, paths, width=0, echo_ok=False):
     """The index of the last line holding one of `paths` whole (followed by the end of the line, a space or closing
     punctuation), or None. With a terminal `width` (`screen_width`), a path drawn over several full rows counts too, and
-    the index is its last row (`wrapped_path_end`)."""
+    the index is its last row (`wrapped_path_end`; `echo_ok` lets an echoed `❯` prompt hold it)."""
     found = None
     for path in paths:
         pattern = path_pattern(path)
         for i, line in enumerate(lines):
-            end = i if pattern.search(line) else wrapped_path_end(lines, i, pattern, width)
+            end = i if pattern.search(line) else wrapped_path_end(lines, i, pattern, width, echo_ok)
             if end is not None and (found is None or end > found):
                 found = end
     return found

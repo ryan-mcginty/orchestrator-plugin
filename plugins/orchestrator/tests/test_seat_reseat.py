@@ -1715,6 +1715,22 @@ class ScreensWrappedPathTests(SeatReseatCase):
         echo = ["❯ Read " + "x" * (self.WIDTH - 7)] + rows
         self.assert_refused(self.dry(self.screen_with(echo)), EXIT_REFUSED, "continuation path")
 
+    def test_a_prompt_row_that_is_the_paths_first_row_or_sits_just_above_it_is_not_the_turns_path(self):
+        """Planted violations: the `❯` row is the path's first row under a full row, or a short `❯ Read` row precedes the path."""
+        rows = self.rows()
+        first = ["  " + "y" * (self.WIDTH - 2), "❯ Read " + self.cont[:self.WIDTH - 7], self.cont[self.WIDTH - 7:]]
+        self.assert_refused(self.dry(self.screen_with(first)), EXIT_REFUSED, "continuation path")
+        short = ["❯ Read"] + [r.strip() for r in rows]
+        self.assert_refused(self.dry(self.screen_with(short)), EXIT_REFUSED, "continuation path")
+
+    def test_the_successor_landing_joins_a_wrapped_echo_of_its_prompt(self):
+        import types
+        import seatreseat
+        echo = ["❯ Read " + self.cont[:self.WIDTH - 7], self.cont[self.WIDTH - 7:] + " and follow it."]
+        ctx = types.SimpleNamespace(paths=[self.cont])
+        lines = screens.lines_of("\n".join(echo) + "\n\n" + DONE + "\n" + RULE + "\n❯ \n" + RULE)
+        self.assertEqual(seatreseat.landed(ctx, lines), "path on screen")
+
     def test_a_five_row_path_is_not_joined(self):
         rows = self.rows("", width=30)
         self.assertGreaterEqual(len(rows), 5)

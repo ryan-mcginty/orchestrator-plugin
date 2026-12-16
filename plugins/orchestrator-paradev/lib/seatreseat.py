@@ -416,7 +416,7 @@ def landed(ctx, lines):
     if screens.is_running_wide(lines):
         return "running"
     rules = [i for i in range(len(lines)) if screens.top_rule_at(lines, i)]
-    if len(rules) >= 2 and screens.path_line(lines[:rules[-2]], ctx.paths) is not None:
+    if len(rules) >= 2 and screens.path_line(lines[:rules[-2]], ctx.paths, screens.screen_width(lines), echo_ok=True) is not None:
         return "path on screen"
     return None
 
