@@ -185,7 +185,14 @@ line in the report (step 6).
 
 Ask for the soft threshold once, and wait for the answer. **Suggest 200000 and give the trade-off:** the manifest
 default is higher, and a session that has grown that large has little room left to write a careful continuation; a
-lower threshold seams earlier and more often, so each stretch of work is shorter and costs more re-seats. A person on a
+lower threshold seams earlier and more often, so each stretch of work is shorter and costs more re-seats. The
+threshold also has to cover a seat's boot cost plus one task's working room (`orchestrator` § Planning the clear, "Size a
+stretch against the seat's working room", holds the rule); a stretch smaller than its boot spends its re-seats re-reading.
+Boot cost is the context size, the hook's own sum (input, cache-creation and cache-read tokens of an assistant entry in
+the seat's transcript, main thread only), at the entry just after the seat's last boot read and before its first edit.
+With no seat run yet, take the suggestion and revisit it after the first effort. On a large-window model that
+measurement can argue for a value above 200000, not below it; keep a raised soft value below `seam_hard` with room for
+a continuation, or raise both. A person on a
 model with a 200k window needs a lower value still, because the hook cannot see the window size
 (README § *The 200k note*). Options, suggestion first: (a) 200000. (b) keep the manifest default. (c) their own number.
 
