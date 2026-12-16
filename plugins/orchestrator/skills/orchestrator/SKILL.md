@@ -232,8 +232,8 @@ for that way, and what each note on the `footer:` or `mode:` line asks you to te
   `acted`. File it before any form in the same reply, and with `--blocking` only when owned work waits on it. **A
   to-do whose action is a `! <command>` your partner types at this pane** cannot be done while a form holds the
   prompt. File it as above with a `Done` option and `--context` starting with the line `! <command>`; put up no form
-  for it; print the command bare in a reply that ends with it, after any form has returned, saying "type it, then say
-  done" with its header. With one such to-do open, their chat "done" answers it; with several, ask which. "Won't do"
+  for it; print the command bare on its own line near the end of the reply, after any form has returned, saying "type it,
+  then say done" with its header (a last line another rule fixes, such as a seam's path, stays last). With one such to-do open, their chat "done" answers it; with several, ask which. "Won't do"
   and "Later" typed in chat are recorded the same way.
 - At every boundary, withdraw the questions that are no longer open (`orch-questions withdraw <id> --dir <records>
   --token <yours> --reason <why>`), and re-check before forming. After a clear, `orch-questions list` is the list; a
