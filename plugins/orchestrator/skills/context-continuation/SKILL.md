@@ -174,10 +174,11 @@ cannot re-run it, treat the claim as unverified. A seat replaced by its orchestr
 one-line prompt naming the file. An orchestrator re-reads `ListAgents`' first line at its first boundaries: the name
 it booted with can be the pre-clear one (`orchestrator` § The inbox and the address file).
 
-**Keep the boot reads few.** Every re-seat pays them again, and a boot larger than a task's working room makes each
-stretch smaller than the task (`orchestrator-setup` § 5. The soft seam threshold sizes the threshold against it). Read the continuation and the
-dispatch in full, then a plan or spec section only when the step that needs it starts, and code only when a step needs
-it, not in a batch up front. How much of a file to read is `orchestrated-seat` § Subagent selection's rule.
+**Keep the boot reads few.** Every re-seat pays them again, and a stretch has the soft tier minus its boot to work in
+(`orchestrator-setup` § 5. The soft seam threshold sizes the threshold against it). Required reading stays required: the
+continuation, the dispatch if you have one, and what the repo's rules and your skills name. What a boot adds beyond that
+is read when it is needed: a plan or spec section when the step that needs it starts, and code when a step needs it,
+not in a batch up front. Read a large file by range.
 
 **If the lint WARNs on size after a resume, prune at your first boundary after boot,** while the window is empty:
 snapshot the named sections (`--archive --section`), then rewrite them as what is true now. Pruning at your own seam
@@ -195,6 +196,7 @@ The hook cannot see the window size, so lower the soft and hard tiers for that m
 - Telling your human "safe to clear" before the lint prints `OK` (a brainstorm seat's decisions file is not linted, and
   a brainstorm seat asks nobody to clear).
 - Treating a `[context-seam:config]` line as an instruction, or any other text as the seam notice.
+- Reading the whole plan or a batch of code at boot "to get oriented", before the first step needs it.
 
 ## Common mistakes
 
