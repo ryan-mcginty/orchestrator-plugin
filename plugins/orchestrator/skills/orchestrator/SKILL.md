@@ -610,10 +610,7 @@ for your partner. The first apply on a folder records what its keys held before,
 folder recreated at that path usually has another inode, and the first apply there that records the folder's state sets
 the old record aside); `unset` puts exactly that back, so a 1h your partner set by hand stays (a `note:` says so), and
 an `idleCompaction: false` your partner added by hand stays too (only one that an `--idle-compaction off` apply wrote
-goes). With no record it removes the TTL keys and prints a `note:` for each, which you read to your partner. Every
-apply that wrote the file also left a copy of the old one in the folder's backup folder (an `env` token included), and a
-reset keeps them: on a folder that stays, run `orch-cache-ttl forget --path <worktree>` (with `--dir <records>`) after
-the reset, which finds no record then and removes only those copies. By case:
+goes). With no record it removes the TTL keys and prints a `note:` for each, which you read to your partner. By case:
 
 - **The seat is live** (its row has `worktree=`): read `worktree=` first and write it in your notes and continuation,
   since the retired row no longer has it. Reset with `--path` left to the row: `--ttl unset --dir <records> --seat
@@ -1007,7 +1004,7 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
      deletes the folder under it.
 - **Drop the closed-out workspace from the roster:** `orch-roster retire`. A stale entry is mistaken for a live seat. A
   seat whose row has `cache-ttl=`, whatever the value: see § A seat's prompt-cache TTL, Resetting (any value but
-  `unset` leaves a record, and any value may leave records set aside, for `forget` to remove when the folder goes; a
+  `unset` leaves a record, and any value may leave records set aside, for `forget` to remove, with the settings backups, when the folder goes; a
   reset is owed only for a `1h` bucket).
 
 ## Writing the record
