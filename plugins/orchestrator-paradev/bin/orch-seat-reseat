@@ -46,8 +46,8 @@ It is false while a subagent runs (the same segment shows), and the footer clear
 the alternative. The reason and the dropped segment are printed on the `gate:` line, saved with the prompt row, and must
 match on every read. The model check is `orch-reseat`'s (`lib/launcher.py`).
 
---accept-rules-missing "<why>" is the orchestrator's assertion, after looking at the seat's pane itself, that a read
-which lost the input box's rules (no rule line at all, a bare `❯` row) shows the seat stopped on its continuation with an
+--accept-rules-missing "<why>" is the orchestrator's assertion, from its own read of the seat's pane after focusing it,
+that a read which lost the input box's rules (no rule line at all, a bare `❯` row) shows the seat stopped on its continuation with an
 empty prompt row. It stands in for the rules alone: the read must still show the bare `❯` row between blank rows, an
 idle footer with no trace of an agents segment, and the last turn ending on the continuation path with only the
 harness's own lines after it; every pane showing the terminal must report its agent idle (on a listing before the first
@@ -100,7 +100,7 @@ def parser():
     p.add_argument("--accept-stopped-agents", metavar="WHY",
                    help="pass a footer whose only busy sign is `<- N agent . down to manage`, for this reason")
     p.add_argument("--accept-rules-missing", metavar="WHY",
-                   help="pass a read that lost the input box's rules, after looking at the pane, for this reason")
+                   help="pass a read that lost the input box's rules, when a focused re-read shows the seat idle, for this reason")
     p.add_argument("--ignore-terminal", action="append", default=[], metavar="ID",
                    help="a live terminal in the workspace that is not a session for this seat (repeatable)")
     p.add_argument("--read-gap", type=float, default=3, help="seconds between the gate's two reads (default 3)")

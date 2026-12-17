@@ -2110,11 +2110,11 @@ class RestoredLineNamedTests(SeatReseatCase):
 
 
 IDLE = {"id": "claude", "state": "idle"}
-WHY = "looked at the pane: stopped on its continuation, prompt row empty"
+WHY = "focused read: stopped on its continuation, prompt row empty"
 
 
 class AcceptRulesMissingTests(SeatReseatCase):
-    """`--accept-rules-missing "<why>"`: the orchestrator's assertion, after looking at the pane, that a read which lost
+    """`--accept-rules-missing "<why>"`: the orchestrator's assertion, from its own focused read of the pane, that a read which lost
     the input box's rules shows a seat stopped on its continuation with an empty prompt row. Every other gate check
     still runs; each test below but the first two plants one thing the flag must not pass."""
 
@@ -2279,7 +2279,7 @@ class AcceptRulesMissingTests(SeatReseatCase):
         self.assertNotIn("--accept-rules-missing", proc.stdout)
 
 
-AGENTS_WHY = "looked at the pane: its one agent is done"
+AGENTS_WHY = "the seat says its one agent is done"
 
 
 class AcceptRulesMissingAndStoppedAgentsTests(AcceptRulesMissingTests):

@@ -326,8 +326,8 @@ def judge(ctx, text, where):
 
 
 def judge_lost(ctx, lines, where):
-    """A read with no rule line, under --accept-rules-missing: the orchestrator's word, after looking at the pane, that
-    the seat is stopped on its continuation with an empty prompt row. The flag stands in for the rules alone; what the
+    """A read with no rule line, under --accept-rules-missing: the orchestrator's word, from its own read of the pane
+    after focusing it, that the seat is stopped on its continuation with an empty prompt row. The flag stands in for the rules alone; what the
     read can still show must hold: a bare `❯` row between blank rows and a footer `screens.degraded_box` accepts, no
     trace of an agents segment (its tail may be the cells the read lost), and the last turn ending on the continuation
     path with only the harness's own lines after it (`done_line_reason`, which also refuses a message echoed after the
@@ -351,7 +351,8 @@ def judge_lost(ctx, lines, where):
                    "--accept-stopped-agents does not pass on a read that lost cells")
     elif screens.agents_trace(footer):
         refuse("the footer holds an agents row, which a read that lost cells cannot judge; wait for it to clear, or "
-               "look at the pane and also pass --accept-stopped-agents \"<why>\" only if its agents are stopped or done")
+               "also pass --accept-stopped-agents \"<why>\" only if you know its agents are stopped or done, as that "
+               "flag requires")
     why = screens.done_line_reason(lines, ctx.paths, k, recap=True)
     if why is not None:
         refuse("the last turn must end on the continuation path (%s; a read with no rules joins no wrapped path and "
@@ -370,8 +371,9 @@ def focus_hint(ctx):
     terminal, looked up now because a hand-kept `pane=` on the row goes stale when the pane is replaced. A stale
     `pane=` gets the `orch-roster set` line that refreshes it, printed and not run: the gate writes nothing. Focusing
     is not known to refresh a hidden terminal's buffer, so the hint also says what to do when it does not."""
-    then = ("; if a focused run still refuses, look at the pane: pass --accept-rules-missing \"<why>\" only if it shows "
-            "the seat stopped on its continuation with an empty prompt row, else hold and tell your partner")
+    then = ("; if a focused run still refuses, read the focused pane again (superset terminals read): pass "
+            "--accept-rules-missing \"<why>\" only if that focused read shows the seat stopped on its continuation with "
+            "an empty prompt row, else hold and tell your partner")
     try:
         pane = pane_of(ctx, ctx.predecessor)
     except Stop as stop:

@@ -48,9 +48,11 @@ prints the flags) holds every step.
   its line; a shell, task, monitor, `esc to interrupt` or any other `to manage` source still refuses. The reason and the
   dropped segment are printed on the `gate:` line, saved beside the prompt row, and must match on every read. The
   segment's spelling is one peer's report, not a capture; a different spelling is simply refused.
-- **`--accept-rules-missing "<why>"`** is your assertion, after looking at the seat's pane yourself, that a read which
-  lost the input box's rules shows the seat stopped on its continuation with an empty prompt row. Try a focused run
-  first (below): the command cannot tell whether the pane was focused, so that order is yours to keep. The refusal
+- **`--accept-rules-missing "<why>"`** is your assertion, from your own read of the seat's pane after focusing it, that
+  a read which lost the input box's rules shows the seat stopped on its continuation with an empty prompt row. Focus
+  the seat's pane (the `panes focus` command the refusal names), read it again (`superset terminals read`), and pass
+  the flag only if that focused read shows the seat idle that way; quote what it showed as the reason. The command
+  cannot tell whether the pane was focused, so that order is yours to keep. The refusal
   itself stays: the flag is yours to give, never a path the command
   takes on its own, because a stale buffer can hide a later turn or a draft. It stands in for the rules alone. The read
   must still show a bare `❯` row between blank rows, a footer with no shell, task, monitor or trace of an agents
@@ -92,8 +94,9 @@ prints the flags) holds every step.
   any other characters; never a title or other text), so quote that part when you report it. Run the `panes focus`
   command it names and run again. It names the pane `panes list` shows for the row's terminal, never a `pane=` kept on
   the row; when that `pane=` is stale it also names the `orch-roster set` line that refreshes it (the gate writes
-  nothing). Focusing is not known to refresh a hidden terminal's buffer: if a focused run still refuses, look at the
-  pane and pass `--accept-rules-missing` (above), or hold and tell your partner. The by-hand steps
+  nothing). Focusing is not known to refresh a hidden terminal's buffer: if a focused run still refuses, read the
+  focused pane again and pass `--accept-rules-missing` (above) only if that read shows the seat idle, or hold and tell
+  your partner. The by-hand steps
   (`references/reseat.md`) keep none of the checks the flag keeps, so an exit 3 is never a reason for them. A run that moves
   `terminal=` sets a row's `pane=` to `-` in the same write, then to the successor's pane once it is shown.
 
