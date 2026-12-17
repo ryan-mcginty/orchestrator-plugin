@@ -173,6 +173,12 @@ HARNESS_ECHO = re.compile(r"^\s*› Message from @\S")
 HARNESS_IDLE_NOTICE = re.compile(r"^\s*∷ .*asked to be told when this session is next idle(?P<dash>\s+—)?\s*$")
 IDLE_NOTICE_WRAP = re.compile(r"^\s+it will get one automated status notice\b")
 IDLE_NOTICE_WRAP_MORE = 2
+# The notice a resumed session shows after it was copied to another Claude account
+# (`∷ Copied to <address>. The original stays with the account that started it.`; REAL capture, the fixture
+# `finished-copied-notice-real.txt` with its address redacted). It starts no turn, so `skip_harness` passes it where it
+# passes an idle notice. Matched whole from column 0: the address (one token holding one `@`) is the only variable
+# part, so any other text on the line, before or after, is still unrecognised.
+HARNESS_COPIED_NOTICE = re.compile(r"^∷ Copied to [^\s@]+@[^\s@]+\. The original stays with the account that started it\.\s*$")
 # The line Claude Code draws when a resumed session had a background shell command running when the previous process
 # exited. The sentence is a fixed literal in Claude Code 2.1.348 (found in its binary, no interpolation; its sibling
 # sentences for workflows and agents are other strings and are not accepted) and its screen position (after the done line,
@@ -487,15 +493,15 @@ def prompt_text(lines):
 
 
 def skip_harness(lines, i, end):
-    """The index after any `HARNESS_IDLE_NOTICE` lines at `i` and the blank lines around them. A notice whose first line
-    ends ` —` is followed by its wrap: a line starting with the stable words `it will get one automated status notice`,
-    then at most `IDLE_NOTICE_WRAP_MORE` adjacent lines of the same indent that start with no structure glyph and are
+    """The index after any `HARNESS_IDLE_NOTICE` and `HARNESS_COPIED_NOTICE` lines at `i` and the blank lines around
+    them. An idle notice whose first line ends ` —` is followed by its wrap: a line starting with the stable words
+    `it will get one automated status notice`, then at most `IDLE_NOTICE_WRAP_MORE` adjacent lines of the same indent that start with no structure glyph and are
     not spinner-shaped; a dash-ended notice without that wrap is not skipped, so the caller refuses it. An echo is not
     skipped: below the done line it is a pending turn (`after_done`)."""
     while i < end:
         found = HARNESS_IDLE_NOTICE.match(lines[i])
         if found is None:
-            if not is_blank(lines[i]):
+            if not is_blank(lines[i]) and not HARNESS_COPIED_NOTICE.match(lines[i]):
                 break
             i += 1
             continue

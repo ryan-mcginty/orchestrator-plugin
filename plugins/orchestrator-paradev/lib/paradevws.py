@@ -90,9 +90,14 @@ def json_of(cmd, what):
         raise Stop(EXIT_FAILED, "%s printed no JSON" % what)
 
 
+def panes_list_cmd(workspace):
+    """The `superset panes list` command for `workspace`: `panes_listing` runs it and a dry run prints it."""
+    return ["superset", "panes", "list", "--workspace", workspace, "--json"]
+
+
 def panes_listing(workspace):
     """One `superset panes list` of `workspace`, parsed (Stop when it fails)."""
-    return json_of(["superset", "panes", "list", "--workspace", workspace, "--json"], "superset panes list")
+    return json_of(panes_list_cmd(workspace), "superset panes list")
 
 
 def address_fields(text):
@@ -135,6 +140,11 @@ def panes_of(listing):
     for pane in listed_panes(listing):
         by_terminal.setdefault(pane["terminalId"], []).append(pane["id"])
     return by_terminal
+
+
+def first_pane(listing, tid):
+    """The first pane `listing` shows `tid` in (`panes_of` order), or None."""
+    return (panes_of(listing).get(tid) or [None])[0]
 
 
 def agent_states(listing):

@@ -69,13 +69,15 @@ prints the flags) holds every step.
 - **The auto-compact hint and the idle-subscription notice** need no flag: the gate skips the right-aligned
   `<N>% until auto-compact` / `auto-compact next` line (real capture, once, in the slot above the box) and the wrapped
   `∷ ... asked to be told when this session is next idle —` notice with its `it will get one automated status notice`
-  wrap lines (reported, never captured), and the `✘ Auto-update failed · Run claude doctor` notice (real capture, alone or
-  joined to the other notices). The footer rule ignores only the status line's `⎇ <branch>` token: a branch named for a
+  wrap lines (reported, never captured), the `✘ Auto-update failed · Run claude doctor` notice (real capture, alone or
+  joined to the other notices), and a resumed session's `∷ Copied to <address>. The original stays with the account that
+  started it.` (real capture, after the session was copied to another Claude account; the address is the only part
+  that varies, so the line with any other text on it still refuses). The footer rule ignores only the status line's `⎇ <branch>` token: a branch named for a
   shell is idle, and every other shell, task or monitor word still refuses. A hint beside a joined notice row, a weekly-limit line or an effort line is
   refused until a capture backs it.
 - **A titled top rule and a restored session's line** need no flag. The input box's top rule may carry the session's
   title inline (`──── <title> (Branch) ─`, a real capture); it counts when it is as wide as the plain bottom rule and
-  its title holds no `❯`, `⏺`, `✻`, `⎿`, `※` or `esc to interrupt`; a titled bottom rule is refused. A title with an emoji or a joiner is measured per code point and may read as no box (no capture settles how the harness pads it), and the gate then refuses: follow the by-hand steps (focusing the pane does not help: the width mismatch is in the title, not the read). The one line
+  its title holds no `❯`, `⏺`, `✻`, `⎿`, `※` or `esc to interrupt`; a titled bottom rule is refused. A title with an emoji or a joiner is measured per code point and may read as no box (no capture settles how the harness pads it), and the gate then refuses: hold and tell your partner, as for any exit 3 (focusing the pane does not help: the width mismatch is in the title, not the read). The one line
   `⏺ Background shell command didn't finish before the previous session ended` (a session resumed after an app restart; the
   sentence is from Claude Code's binary, its position a peer's report) is skipped right after the done line or the recap,
   once; any other `⏺` text there, the line twice or with extra words still refuses. When it is there the gate prints a `restored:` line after `gate: ok (...)` (a dry run too), and `orch-own-workspace` one under `by: screen` (a hand-over close accepts the line too, through the same reading, and prints none): the seat's session was resumed by a restart and a background shell command it had running was cut off, so check what that command was doing before you rely on the seat's last report. A line that is absent at the gate's two reads and present at the read just before the close prints a second `restored:` wording (before `closed:`): the seat's session restarted during the re-seat, so the `--no-seat-work` declaration did not hold, and the successor may have been restarted too: read its screen. The run still closes (the gate accepts the line it saw, and two live sessions cost more than the line); a line that shows between the gate's own two reads refuses.

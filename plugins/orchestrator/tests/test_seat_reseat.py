@@ -34,6 +34,7 @@ SEAT_RESEAT = os.environ.get("ORCH_SEAT_RESEAT_UNDER_TEST") or os.path.join(PARA
 SCREENS = os.path.join(HERE, "fixtures", "screens")
 sys.path.insert(0, os.path.join(PARADEV, "lib"))
 
+import paradevws
 import screens
 
 WS = "11111111-aaaa-4aaa-8aaa-000000000001"
@@ -525,6 +526,15 @@ class GateTests(SeatReseatCase):
         self.cli("orch-roster", "--dir", self.records, "set", SEAT, "pane=%s" % PANE_PRED)
         proc = self.dry(self.screen("finished-degraded-box.txt"))
         self.assert_refused(proc, EXIT_REFUSED, "rules missing", self.FOCUS % (WS, PANE_PRED))
+        self.assertNotIn("orch-roster", proc.stderr)
+
+    def test_rules_missing_with_a_dashed_row_pane_names_no_roster_write(self):
+        """A row a run moved holds `pane=-` until its successor is shown: that is no pane, not a stale one, so the hint
+        names the pane `panes list` shows and no refresh line."""
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "pane=-")
+        proc = self.dry(self.screen("finished-degraded-box.txt"))
+        self.assert_refused(proc, EXIT_REFUSED, "rules missing", self.FOCUS % (WS, PANE_PRED))
+        self.assertNotIn("is stale", proc.stderr)
         self.assertNotIn("orch-roster", proc.stderr)
 
     def test_rules_missing_with_no_row_pane_names_the_pane_and_no_roster_write(self):
@@ -2237,6 +2247,11 @@ class AcceptRulesMissingTests(SeatReseatCase):
         proc = self.flagged([self.degraded()], "--dry-run", env={"STUB_FAIL": "panes list"})
         self.assert_refused(proc, EXIT_REFUSED, "--accept-rules-missing", "panes list")
 
+    def test_the_pane_listing_failing_after_the_second_read_refuses(self):
+        """Planted: only the listing taken after the second read fails (the first one passed); the gate fails closed."""
+        proc = self.flagged([self.degraded()], "--dry-run", env={"STUB_FAIL": "panes list@2"})
+        self.assert_refused(proc, EXIT_REFUSED, "(after the second read)", "--accept-rules-missing", "panes list")
+
     def test_an_agent_not_idle_before_the_first_read_refuses(self):
         """Planted: only the listing taken before the first read shows the agent working."""
         self.later_panes(1, "working")
@@ -2366,6 +2381,78 @@ class ScreensBoxRowsTests(unittest.TestCase):
     def test_the_screen_edges(self):
         self.assertEqual(screens.box_rows_seen(["\u276f\u00a0"]),
                          "above the `\u276f` row: nothing (the top of the read); below it: nothing (the end of the read)")
+
+
+# The notice a resumed session shows after its owner moved it to another Claude account (REAL capture, the turn's text
+# replaced at its widths): between the done line and the input box. The fixture holds `@@ADDRESS@@` where the capture
+# had the account's address, and ADDRESS is written in two parts so no address-shaped literal sits in a tracked file
+# (the leak check's rule).
+ADDRESS = "owner" "@example.com"
+COPIED = "∷ Copied to %s. The original stays with the account that started it." % ADDRESS
+COPIED_REAL = "finished-copied-notice-real.txt"
+
+
+class CopiedNoticeGateTests(SeatReseatCase):
+    """The copied-to-another-account notice is a harness line the gate accepts by its fixed wording with any address;
+    any other text on the line, or the line anywhere but the harness slots, still refuses."""
+
+    def screen(self, name):
+        return super().screen(name).replace("@@ADDRESS@@", ADDRESS)
+
+    def test_the_real_capture_passes(self):
+        text = self.screen(COPIED_REAL)
+        self.assertIn("\n\n" + COPIED + "\n   \n─", text)  # the capture's layout, not an edit of finished.txt
+        proc = self.dry(text)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_any_address_passes(self):
+        for address in ("a" "@b.co", "first.last+tag" "@mail.example.org"):
+            with self.subTest(address):
+                proc = self.dry(self.screen(COPIED_REAL).replace(ADDRESS, address))
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_the_notice_in_the_other_harness_slots_passes(self):
+        for rows in ((COPIED,), (RESTORED, COPIED), (COPIED, "", RESTORED_HINT)):
+            with self.subTest(rows):
+                proc = self.dry(self.after_done(*rows))
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_a_near_miss_refuses(self):
+        """Planted: the same line with text after it, and every other edit of its wording, is an unrecognised line."""
+        for line in (COPIED + " Run /login to switch back.",
+                     COPIED + " ⏺ I ran the build",
+                     COPIED[:-1],
+                     "∷ Copied to %s." % ADDRESS,
+                     "∷ Copied to the clipboard. The original stays with the account that started it.",
+                     COPIED.replace("@", " @"),
+                     COPIED.replace(ADDRESS, ADDRESS + " and more"),
+                     COPIED.replace(ADDRESS, ADDRESS[5:]),
+                     "  " + COPIED,
+                     "⏺" + COPIED[1:]):
+            with self.subTest(line):
+                self.assert_refused(self.dry(self.screen(COPIED_REAL).replace(COPIED, line)), EXIT_REFUSED,
+                                    "unrecognised line")
+
+    def test_the_notice_beside_a_spinner_still_reads_running(self):
+        text = self.screen(COPIED_REAL).replace(COPIED, COPIED + "\n✻ Crunching… (3s)")
+        self.assert_refused(self.dry(text), EXIT_REFUSED, "running")
+
+
+class PaneHelperTests(unittest.TestCase):
+    """`paradevws.first_pane` and `panes_list_cmd`: the one home for choosing a terminal's pane from a listing and for
+    the `panes list` command every caller (and the dry run's command list) uses."""
+
+    def test_first_pane_is_the_first_in_listing_order(self):
+        listing = layout([[(PANE_OTHER, SUCC)], [(PANE_PRED, PRED), (PANE_PRED2, PRED)]])
+        self.assertEqual(paradevws.first_pane(listing, PRED), PANE_PRED)
+        self.assertEqual(paradevws.first_pane(listing, SUCC), PANE_OTHER)
+
+    def test_first_pane_of_an_unshown_terminal_is_none(self):
+        self.assertIsNone(paradevws.first_pane(layout([[(PANE_OTHER, SUCC)]]), PRED))
+        self.assertIsNone(paradevws.first_pane(layout([]), PRED))
+
+    def test_the_dry_run_lists_the_panes_command_the_run_uses(self):
+        self.assertEqual(paradevws.panes_list_cmd(WS), ["superset", "panes", "list", "--workspace", WS, "--json"])
 
 
 if __name__ == "__main__":

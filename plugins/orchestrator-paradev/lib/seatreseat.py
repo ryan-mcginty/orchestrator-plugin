@@ -598,8 +598,7 @@ def read_back(ctx):
 
 def pane_of(ctx, tid):
     """The first pane showing `tid`, from one `panes list`, or None."""
-    listing = paradevws.panes_listing(ctx.workspace)
-    return (paradevws.panes_of(listing).get(tid) or [None])[0]
+    return paradevws.first_pane(paradevws.panes_listing(ctx.workspace), tid)
 
 
 def close_terminal(ctx, tid, pane, launched_here=False):
@@ -656,7 +655,7 @@ def pre_close(ctx, gated, read):
     agent idle on that listing. Anything else is exit 6."""
     try:
         states, listing = pane_states(ctx)
-        ctx.pane = (paradevws.panes_of(listing).get(ctx.predecessor) or [None])[0]
+        ctx.pane = paradevws.first_pane(listing, ctx.predecessor)
         text = read(ctx.predecessor)
     except Stop as stop:
         not_closed(ctx, "its screen could not be read before the close: %s" % stop)
@@ -713,7 +712,7 @@ def show(ctx, listing):
     try:
         if listing is None:
             listing = paradevws.panes_listing(ctx.workspace)
-        pane = (paradevws.panes_of(listing).get(ctx.successor) or [None])[0]
+        pane = paradevws.first_pane(listing, ctx.successor)
         if pane is None:
             out = paradevws.json_of(paradevws.new_tab_cmd(ctx.workspace, ctx.successor), "superset panes new-tab")
             pane = out.get("paneId") if isinstance(out, dict) else None
@@ -735,16 +734,19 @@ def record_pane(ctx, pane):
     without one gets none. None, or what to run by hand."""
     if not ctx.row.get("pane") or pane is None:
         return None
-    if not ctx.roster_set("pane=%s" % pane):
-        return "the roster write failed: run %s" % quoted(ctx.roster_cmd("pane=%s" % pane))
-    return None
+    return write_row(ctx, "pane=%s" % pane)
 
 
 def record(ctx):
     """Point the row at the successor; None, or what to run by hand. It runs before `show`: the row is the record
     every other command reads, and it does not depend on a pane. A row's `pane=` is set to `-` in the same write, so
     a `show` that fails leaves no closed pane on the row."""
-    fields = ctx.moved("terminal=%s" % ctx.successor, "model=%s" % ctx.opts.model, "successor=-", "session=pending")
+    return write_row(ctx, *ctx.moved("terminal=%s" % ctx.successor, "model=%s" % ctx.opts.model, "successor=-",
+                                     "session=pending"))
+
+
+def write_row(ctx, *fields):
+    """Write `fields` to the seat's row: None, or the command to run by hand when the write failed."""
     if not ctx.roster_set(*fields):
         return "the roster write failed: run %s" % quoted(ctx.roster_cmd(*fields))
     return None
@@ -764,7 +766,7 @@ def dry_run(ctx, gated, warns, check_line):
                  "--match", launcher.BANNER, "--timeout", str(ctx.opts.banner_timeout), "--json"],
                 ["superset", "terminals", "read", "--workspace", ctx.workspace, "--local", "--terminal", "<sessionId>",
                  "--json"],
-                ["superset", "panes", "list", "--workspace", ctx.workspace, "--json"],
+                paradevws.panes_list_cmd(ctx.workspace),
                 ["superset", "terminals", "read", "--workspace", ctx.workspace, "--local", "--terminal",
                  ctx.predecessor, "--json"],
                 ctx.close_pred_cmd(),
