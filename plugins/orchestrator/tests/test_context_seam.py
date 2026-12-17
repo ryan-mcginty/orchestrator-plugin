@@ -17,7 +17,7 @@ FIXTURES = os.path.join(HERE, "fixtures", "transcripts")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
-from orchlib import config, handhook
+from orchlib import config, contextseam, handhook
 
 with open(os.path.join(PLUGIN, ".claude-plugin", "plugin.json"), encoding="utf-8") as _fh:
     _CFG = json.load(_fh)["userConfig"]
@@ -762,6 +762,74 @@ class HandHookFindTests(unittest.TestCase):
         with open(broken, "w", encoding="utf-8") as fh:
             fh.write("{not json")
         self.assertEqual(handhook.find([broken, os.path.join(tmp, "missing.json")]), [])
+
+
+class ContextSeamLibTests(unittest.TestCase):
+    """`orchlib.contextseam` called in process: the cheapest layer for the token count, the marker claim, the hold's
+    early exits and `run`'s gates before any marker is written."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.manifest = os.path.join(PLUGIN, ".claude-plugin", "plugin.json")
+        self.emitted = []
+
+    def emit(self, *args):
+        self.emitted.append(args)
+
+    def transcript(self, entries, pad=0):
+        path = os.path.join(self.tmp, "t.jsonl")
+        with open(path, "w", encoding="utf-8") as fh:
+            for entry in entries:
+                fh.write(json.dumps(entry) + "\n")
+            fh.write(("x" * 80 + "\n") * pad)
+        return path
+
+    def test_context_tokens_reads_the_newest_main_assistant_entry(self):
+        side = dict(assistant(900000), isSidechain=True)
+        synthetic = assistant(800000)
+        synthetic["message"]["model"] = "<synthetic>"
+        empty = assistant(0)
+        path = self.transcript([assistant(1000), assistant(123456), side, synthetic, empty])
+        self.assertEqual(contextseam.context_tokens(path), 123456)
+        self.assertIsNone(contextseam.context_tokens(os.path.join(self.tmp, "missing.jsonl")))
+        self.assertIsNone(contextseam.context_tokens(self.transcript([{"type": "user"}])))
+
+    def test_context_tokens_falls_back_to_the_whole_file_past_the_tail(self):
+        path = self.transcript([assistant(150000)], pad=contextseam.TAIL_BYTES // 81 + 10)
+        self.assertGreater(os.path.getsize(path), contextseam.TAIL_BYTES)
+        self.assertEqual(contextseam.context_tokens(path), 150000)
+
+    def test_claim_marker_claims_once_and_never_without_a_folder(self):
+        state = os.path.join(self.tmp, "seam")
+        self.assertTrue(contextseam.claim_marker(state, "s.5"))
+        self.assertFalse(contextseam.claim_marker(state, "s.5"))
+        self.assertFalse(contextseam.claim_marker(None, "s.6"))
+
+    def test_hold_applies_needs_a_data_dir_the_option_and_a_setting_not_off(self):
+        env = {"CLAUDE_PLUGIN_OPTION_AUTOCOMPACT_HOLD": "false"}
+        self.assertFalse(contextseam.hold_applies(env, self.tmp, "s", self.manifest, True))
+        self.assertFalse(contextseam.hold_applies({}, None, "s", self.manifest, True))
+        self.assertFalse(contextseam.hold_applies({}, self.tmp, "s", self.manifest, False))
+        self.assertFalse(contextseam.hold_applies({}, self.tmp, "s", self.manifest, True))  # not marked, not held
+
+    def test_compaction_sentence_names_each_state(self):
+        self.assertIn("held off", contextseam.compaction_sentence("held"))
+        self.assertIn("Auto-compact is off", contextseam.compaction_sentence(False))
+        self.assertIn("Auto-compact is on", contextseam.compaction_sentence(True))
+        self.assertIn("could not be determined", contextseam.compaction_sentence(None))
+
+    def test_run_writes_nothing_for_a_subagent_or_with_the_warning_off(self):
+        data = os.path.join(self.tmp, "data")
+        path = self.transcript([assistant(10 ** 6)])
+        payload = {"session_id": "s", "transcript_path": path, "cwd": self.tmp, "agent_id": "a1"}
+        env = {"CLAUDE_PLUGIN_DATA": data, "HOME": self.tmp}
+        self.assertEqual(contextseam.run(payload, env, self.manifest, self.emit), 0)
+        del payload["agent_id"]
+        env["CLAUDE_PLUGIN_OPTION_SEAM_WARN_ENABLED"] = "false"
+        self.assertEqual(contextseam.run(payload, env, self.manifest, self.emit), 0)
+        self.assertEqual(self.emitted, [])
+        self.assertFalse(os.path.exists(data))
 
 
 if __name__ == "__main__":
