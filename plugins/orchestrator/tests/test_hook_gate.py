@@ -372,6 +372,12 @@ class HandOverHoldTests(GateCase):
             self.assertEqual(self.block(shell).returncode, 0)
         self.each(outside)
 
+    @staticmethod
+    def hold_seconds(gate_text):
+        """The hold's bound in seconds, read from the one `find` line that ages the record; None unless exactly one."""
+        bounds = re.findall(r'find "\$d/held/\$s" -prune -type f -mmin -(\d+) ', gate_text)
+        return int(bounds[0]) * 60 if len(bounds) == 1 else None
+
     def test_the_bound_equals_the_hand_over_close_window(self):
         sys.path.insert(0, os.path.join(PLUGINS, "orchestrator-paradev", "lib"))
         try:
@@ -379,9 +385,13 @@ class HandOverHoldTests(GateCase):
         finally:
             sys.path.pop(0)
         with open(CORE_GATE) as fh:
-            bounds = re.findall(r"-mmin -(\d+)", fh.read())
-        self.assertEqual(len(bounds), 1, bounds)
-        self.assertEqual(int(bounds[0]) * 60, screens.HANDOVER_MAX_AGE)
+            text = fh.read()
+        self.assertEqual(self.hold_seconds(text), screens.HANDOVER_MAX_AGE)
+        # planted: another bound, a reworded age test, and a second find line all fail the check
+        self.assertNotEqual(self.hold_seconds(text.replace("-mmin -60 ", "-mmin -30 ")), screens.HANDOVER_MAX_AGE)
+        self.assertIsNone(self.hold_seconds(text.replace("-type f -mmin -60 ", "-type f -newer x ")))
+        line = 'find "$d/held/$s" -prune -type f -mmin -60 '
+        self.assertIsNone(self.hold_seconds(text + "\n" + line))
 
     def test_a_predecessor_not_marked_at_the_boot_gets_no_hold(self):
         self.soft()
