@@ -974,11 +974,12 @@ class ApplyTests(gitfix.GitCase):
         self.write(folder, os.path.basename(record) + ".tmp.abc", "partial\n")  # a write_replace temp name
         self.write(folder, "other.json.bak-1", "not this command's\n")
         outside = self.write(os.path.dirname(folder), "settings.local.json.bak-20260101T000000Z", "a sibling's\n")
-        backups = [n for n in os.listdir(folder) if n.startswith("settings.local.json.bak-")]
+        backups = sm.backups_of(os.path.join(path, REL), folder)
         self.assertGreaterEqual(len(backups), 2, backups)
         lines = cachettl.forget(os.environ, path)
         self.assertEqual(sorted(os.listdir(folder)), ["other.json.bak-1", os.path.basename(record) + ".tmp.abc"])
-        self.assertTrue(all(os.path.join(folder, n) in [ln[len("removed "):] for ln in lines] for n in backups), lines)
+        self.assertTrue(all(n in [ln[len("removed "):] for ln in lines] for n in backups), lines)
+        self.assertEqual(sm.backups_of(os.path.join(path, REL), folder), [])
         self.assertTrue(os.path.exists(outside), outside)
 
     def test_after_forget_a_folder_at_the_path_with_the_same_inode_starts_a_record_of_its_own(self):

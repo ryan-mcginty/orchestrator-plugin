@@ -176,7 +176,7 @@ def _aside_path(record, text):
 
 def _render_record(folder, data, idle_written, prior=None):
     """The record text: the keys of `data` as they stand (the prior state), or `prior` as it was read."""
-    keys = settingsmerge.TTL_KEYS + (settingsmerge.IDLE_KEY,)
+    keys = settingsmerge.MANAGED_KEYS
     held = prior if prior is not None else {k: data[k] for k in keys if k in data}
     body = dict(_identity(folder), prior=held, idleWritten=idle_written)
     return json.dumps(body, indent=2, sort_keys=True) + "\n"
@@ -251,7 +251,7 @@ def prepare(env, path, ttl, subagents=None, records=None, seat=None, idle_compac
     if rec is None and not resets:
         # the record would hold these values and every later run would refuse it, so a value it would not accept stops
         # the run here, plan included
-        for key in settingsmerge.TTL_KEYS + (settingsmerge.IDLE_KEY,):
+        for key in settingsmerge.MANAGED_KEYS:
             if key in data and not _valid_entry(key, data[key]):
                 raise settingsmerge.Refused("%s holds %s=%s, which this command cannot record and restore (a TTL is "
                                             "5m or 1h, idleCompaction true or false); fix or remove it by hand, "
@@ -363,7 +363,7 @@ def _settings_lines(p):
     as context, and the skill relays this output to the human and into a question on disk."""
     old = settingsmerge.parse_settings(p.target, p.old)
     new = settingsmerge.parse_settings(p.target, p.new)
-    managed = settingsmerge.TTL_KEYS + (settingsmerge.IDLE_KEY,)
+    managed = settingsmerge.MANAGED_KEYS
     out = []
     for key in managed:
         if (key in old, old.get(key)) != (key in new, new.get(key)):
@@ -511,7 +511,7 @@ def _held(folder):
         data = settingsmerge.parse_settings(target, settingsmerge.read_text(target))
     except (settingsmerge.Refused, OSError):
         return None
-    return ["%s=%s" % (k, json.dumps(data[k])) for k in settingsmerge.TTL_KEYS + (settingsmerge.IDLE_KEY,) if k in data]
+    return ["%s=%s" % (k, json.dumps(data[k])) for k in settingsmerge.MANAGED_KEYS if k in data]
 
 
 def forget(env, path, records=None):
@@ -532,9 +532,9 @@ def forget(env, path, records=None):
     with address.locked(records) if records is not None else contextlib.nullcontext():
         there = os.path.isdir(folder)
         note = _forget_note(env, folder) if there else []  # read before the unlink: it names what the record held
-        backups = glob.escape(os.path.join(os.path.dirname(record), os.path.basename(settingsmerge.LOCAL_SETTINGS_REL)))
-        for name in [record] + sorted(glob.glob(glob.escape(os.path.splitext(record)[0]) + ".stale-*.json")) + sorted(
-                glob.glob(backups + ".bak-*")):
+        settings = os.path.join(folder, settingsmerge.LOCAL_SETTINGS_REL)
+        for name in ([record] + sorted(glob.glob(glob.escape(os.path.splitext(record)[0]) + ".stale-*.json"))
+                     + settingsmerge.backups_of(settings, os.path.dirname(record))):
             try:
                 os.unlink(name)
             except FileNotFoundError:
@@ -565,7 +565,7 @@ def _forget_note(env, folder):
         return []
     prior = "%s; idleWritten=%s" % (", ".join(
         "%s=%s" % (k, json.dumps(rec.prior[k])) if k in rec.prior else "%s absent" % k
-        for k in settingsmerge.TTL_KEYS + (settingsmerge.IDLE_KEY,)), json.dumps(rec.idle_written))
+        for k in settingsmerge.MANAGED_KEYS), json.dumps(rec.idle_written))
     held = _held(folder)
     target = os.path.join(folder, settingsmerge.LOCAL_SETTINGS_REL)
     if held is None:
@@ -698,8 +698,7 @@ def configured(folder):
         data = settingsmerge.parse_settings(path, settingsmerge.read_text(path))
     except settingsmerge.Refused:
         return "unreadable"
-    return " ".join("%s=%s" % (k, json.dumps(data[k]) if k in data else "unset")
-                    for k in ("promptCacheTtl", "subagentPromptCacheTtl"))
+    return " ".join("%s=%s" % (k, json.dumps(data[k]) if k in data else "unset") for k in settingsmerge.TTL_KEYS)
 
 
 def check(env, path, since=None):

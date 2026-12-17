@@ -587,11 +587,11 @@ the question, whatever it says, and your partner answers it.
 **Every write is plan, show, yes, apply.** That covers setting 1h, changing it, and the reset at retire and close-out,
 for a seat's folder and your own alike; no yes carries over from another folder, another request or an earlier run.
 
-1. `orch-cache-ttl plan <flags>` reads and writes nothing: it prints the diffs, any `note:` lines and a `fingerprint:`
-   line.
+1. `orch-cache-ttl plan <flags>` reads and writes nothing: it prints the settings change, the other diffs, any `note:` lines
+   and a `fingerprint:` line.
 2. Show your partner the plan as printed, the notes included, and wait for a yes to that plan. The plan prints the
-   managed keys' old and new values and a count of the other keys kept, never the file's other values (it can hold an
-   `env` token): a question you write records that change, never a copy of the file.
+   managed keys' old and new values and a count of the other keys kept, not the file's other values (it can hold an
+   `env` token), so show and record that change; a question that quotes the file puts those values on disk.
 3. `orch-cache-ttl apply <the same flags> --fingerprint <the value plan printed>`. It recomputes everything (under the
    records lock when `--dir` is given) and refuses, writing no settings, exclude, roster or record file, when anything
    it read or printed has changed (exit 5): run `plan` again and ask again. A missing fingerprint is refused.
@@ -610,7 +610,10 @@ for your partner. The first apply on a folder records what its keys held before,
 folder recreated at that path usually has another inode, and the first apply there that records the folder's state sets
 the old record aside); `unset` puts exactly that back, so a 1h your partner set by hand stays (a `note:` says so), and
 an `idleCompaction: false` your partner added by hand stays too (only one that an `--idle-compaction off` apply wrote
-goes). With no record it removes the TTL keys and prints a `note:` for each, which you read to your partner. By case:
+goes). With no record it removes the TTL keys and prints a `note:` for each, which you read to your partner. Every
+apply that wrote the file also left a copy of the old one in the folder's backup folder (an `env` token included), and a
+reset keeps them: on a folder that stays, run `orch-cache-ttl forget --path <worktree>` (with `--dir <records>`) after
+the reset, which finds no record then and removes only those copies. By case:
 
 - **The seat is live** (its row has `worktree=`): read `worktree=` first and write it in your notes and continuation,
   since the retired row no longer has it. Reset with `--path` left to the row: `--ttl unset --dir <records> --seat
