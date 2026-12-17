@@ -618,19 +618,23 @@ goes). With no record it removes the TTL keys and prints a `note:` for each, whi
   afterwards `--dir --seat` exits 3 and `cache-ttl=` is gone.
 - **The seat is already retired, and its folder stays:** `--path <worktree> --ttl unset` alone, with the `worktree=` you
   wrote down before retiring; the record is found by the folder.
-- **The close-out deletes the folder** (the usual archive), for a row with any `cache-ttl=` value, `5m` included, since
-  every apply that sets a TTL leaves a record: no reset. Once `orch-close` prints `archived: <workspace id>` (also when
-  it then exits non-zero for a later step, such as clearing the tags: the folder is gone), run
-  `orch-cache-ttl forget --path <worktree> --dir <records>`, and the same for a folder already gone (`--path` need not
-  exist; `--dir` takes the records lock an apply with the same `--dir` holds). Key it on that line, never on the exit:
-  a dry run exits 0 and deletes nothing. `forget` removes the folder's record, any set aside beside it and the settings backups in the same backup folder (they can hold what the file held) and changes no
-  setting, so it is not one of the writes above and needs no plan or yes. A folder later made at that path can get the
-  same inode, and would read a record left behind as its own. With no `archived:` line, look at the folder: if it is
-  still there, reset it as above when the row has a `1h` bucket; if gone, run `forget`. Run on a folder still there,
-  `forget` prints a `note:` naming the managed keys its settings hold and what the record held (the keys as they were
-  before the first apply), since a later reset can no longer put that back; when the settings hold none but the record
-  kept a TTL key from before the first apply, the note says so and names what the record held; when the settings file
-  cannot be read, a `note:` says so and names what the record held: read each to your partner.
+- **The close-out deletes the folder,** for a row with any `cache-ttl=` value, `5m` included, since every apply that
+  sets a TTL leaves a record: no reset. Key it on the archive's own word that the folder is gone (`orch-close`'s
+  `worktree: gone <path>` line, also when it then exits non-zero for a later step, such as clearing the tags), never
+  on the exit: a dry run exits 0 and deletes nothing. Then run `orch-cache-ttl forget --path <worktree> --dir
+  <records>`, and the same for a folder already gone (`--path` need not exist; `--dir` takes the records lock an apply
+  with the same `--dir` holds). `forget` removes the folder's record, any set aside beside it and the settings backups
+  in the same backup folder (they can hold what the file held) and changes no setting, so it is not one of the writes
+  above and needs no plan or yes. A folder later made at that path can get the same inode, and would read a record
+  left behind as its own. Run on a folder still there, `forget` prints a `note:` naming the managed keys its settings
+  hold and what the record held (the keys as they were before the first apply), since a later reset can no longer put
+  that back; when the settings hold none but the record kept a TTL key from before the first apply, the note says so
+  and names what the record held; when the settings file cannot be read, a `note:` says so and names what the record
+  held: read each to your partner.
+- **The archive leaves the folder** (`worktree: kept <path>`: a host that deletes it later), or no such line and the
+  folder is still there: reset it as the case above whose folder stays, with `--ttl unset` for any `cache-ttl=` value,
+  `5m` included: the reset deletes the record, which the host's later delete would otherwise leave behind. With no
+  such line and the folder gone, run `forget`.
 - **Your own folder** (no row, often your partner's main checkout): the record in the backup folder under the Claude
   config dir is the trace, and you also write the folder and `cache-ttl=1h` under *In flight* in your continuation, so a
   re-seated session finds it. Reset at close-out, or name the folder in the final report as still on 1h.
