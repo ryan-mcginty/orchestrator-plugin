@@ -1,6 +1,7 @@
 """Tests for the context-seam hook and the orchlib helpers it uses."""
 import json
 import os
+import time
 import shutil
 import stat
 import subprocess
@@ -420,6 +421,34 @@ class HoldTests(HookCase):
         self.assertNotIn(self.HELD, text + system)
         self.assertFalse(self.soft_record())
         self.assertTrue(text.startswith(SOFT_PREFIX))
+
+    def held_predecessor(self, minutes=1):
+        directory = os.path.join(self.data, "held")
+        os.makedirs(directory, exist_ok=True)
+        path = os.path.join(directory, self.session)
+        open(path, "w").close()
+        old = time.time() - minutes * 60
+        os.utime(path, (old, old))
+        os.makedirs(os.path.join(self.data, "seam"), exist_ok=True)
+        open(os.path.join(self.data, "seam", self.session + ".soft"), "w").close()
+
+    def test_held_predecessor_with_seam_all_sessions_says_held(self):
+        self.held_predecessor()
+        self.configure(soft=100000, hard=300000)
+        self.env_extra["CLAUDE_PLUGIN_OPTION_SEAM_ALL_SESSIONS"] = "true"
+        self.write_json(os.path.join(self.cfg_dir, "settings.json"), {"autoCompactEnabled": True})
+        text, system = self.both(self.fire(100000))
+        self.assertIn(self.HELD, text)
+        self.assertNotIn("is now held off", system)  # its hold was announced while it was marked
+
+    def test_predecessor_past_the_hold_says_on(self):
+        self.held_predecessor(minutes=61)
+        self.configure(soft=100000, hard=300000)
+        self.env_extra["CLAUDE_PLUGIN_OPTION_SEAM_ALL_SESSIONS"] = "true"
+        self.write_json(os.path.join(self.cfg_dir, "settings.json"), {"autoCompactEnabled": True})
+        text, system = self.both(self.fire(100000))
+        self.assertIn("Auto-compact is on", text)
+        self.assertNotIn(self.HELD, text + system)
 
     def test_soft_emission_claims_soft_record(self):
         self.mark()

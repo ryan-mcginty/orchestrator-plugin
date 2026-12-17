@@ -386,7 +386,9 @@ class HandOverHoldTests(GateCase):
             sys.path.pop(0)
         with open(CORE_GATE) as fh:
             text = fh.read()
+        from orchlib import activation
         self.assertEqual(self.hold_seconds(text), screens.HANDOVER_MAX_AGE)
+        self.assertEqual(activation.HOLD_MINUTES * 60, screens.HANDOVER_MAX_AGE)
         # planted: another bound, a reworded age test, and a second find line all fail the check
         self.assertNotEqual(self.hold_seconds(text.replace("-mmin -60 ", "-mmin -30 ")), screens.HANDOVER_MAX_AGE)
         self.assertIsNone(self.hold_seconds(text.replace("-type f -mmin -60 ", "-type f -newer x ")))

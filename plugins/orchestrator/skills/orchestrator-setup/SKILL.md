@@ -82,7 +82,8 @@ Setup no longer turns auto-compact off. The plugin holds auto-compaction off onl
 (option `autocompact_hold`, on by default), and only after the session's soft context-seam notice has told it to write
 its continuation. Before that notice Claude Code compacts as it always does. After it, an automatic compaction is
 refused, so at its window the session stops with `Prompt is too long` instead of being summarised; a manual `/compact`
-still works. Every other session keeps Claude Code's auto-compact. State this to the person in those terms, and that
+still works. After a self re-seat the replaced orchestrator keeps the hold for up to an hour, so its closing reply
+is not summarised. Every other session keeps Claude Code's auto-compact. State this to the person in those terms, and that
 on a 200k window with the default tiers the notice never fires, so the hold never engages there (lower `seam_soft` and
 `seam_hard` in `/plugin configure` to use it).
 

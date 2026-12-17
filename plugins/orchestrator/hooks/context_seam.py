@@ -151,13 +151,17 @@ HELD_SUFFIX = "; auto-compaction is now held off in this session (it will end at
 
 
 def hold_applies(env, data_dir, session, manifest, state):
-    """The hold is on for this session: it is marked (an unmarked `seam_all_sessions` session is never held), the
-    option is not off, and the setting itself is not already off."""
+    """The hold is on for this session: the option is not off, the setting itself is not already off, and the session
+    is marked, or is a self re-seat's predecessor whose hand-over hold the gate still honours (its live record and a
+    soft record it claimed while marked). Any other unmarked `seam_all_sessions` session is never held."""
     if not data_dir or state is False or not config.autocompact_hold(env, manifest):
         return False
     try:
         from orchlib import activation  # only a notice that is about to be printed pays for this import
-        return activation.is_marked(data_dir, session)
+        if activation.is_marked(data_dir, session):
+            return True
+        return activation.held_live(data_dir, session) and os.path.exists(
+            os.path.join(data_dir, activation.SEAM, "%s.soft" % session))
     except Exception:
         return False
 

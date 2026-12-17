@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import time
 
 from orchlib import banner, config, migrations, pointer, prwatchstate, questioncount, roster, sessionstate
@@ -28,6 +29,7 @@ WATCH = "watch"
 CLAIM = "claim"
 SEAM = "seam"
 HELD = "held"
+HOLD_MINUTES = 60  # `hooks/gate.sh block`'s bound on a hand-over hold, mirrored here; tests/test_hook_gate.py keeps them equal
 WATCH_MAX_AGE = 86400
 LAUNCH_WINDOW = 900
 ENTRY_DEADLINE = 8  # a SessionStart stage that would begin later than this many seconds after the hook started is skipped
@@ -114,6 +116,18 @@ def hand_over(data_dir, session):
         return False
     _stamp(data_dir, HELD, session, time.time())
     return _remove(data_dir, ACTIVE, session)
+
+
+def held_live(data_dir, session, now=None):
+    """`session` has a hand-over hold record the gate honours: a regular file (never followed through a symlink) under
+    `HOLD_MINUTES` old, as `hooks/gate.sh block` tests it. For the seam notice's wording only: the gate decides."""
+    if not _valid(session):
+        return False
+    try:
+        st = os.lstat(os.path.join(data_dir, HELD, session))
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and (time.time() if now is None else now) - st.st_mtime < HOLD_MINUTES * 60
 
 
 def touch(data_dir, session, now=None):

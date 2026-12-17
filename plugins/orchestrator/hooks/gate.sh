@@ -10,10 +10,11 @@
 #           (<data dir>/seam/<session id>.soft exists), the option autocompact_hold is not false, and the compaction
 #           is not a subagent's (its stdin names a string agent_id). The 60 minutes keep the predecessor's closing
 #           reply out of a summary and equal the hand-over window in which its successor closes its terminal
-#           (orchestrator-paradev screens.HANDOVER_MAX_AGE; tests/test_hook_gate.py holds the two equal); after them
-#           the pane is a plain session's. Only a regular file counts, aged by its own mtime through find; a find that
-#           is missing or fails prints nothing, so it never holds. Only this mode reads held/. It never starts python:
-#           it runs before every model call once past the compaction threshold.
+#           (orchestrator-paradev screens.HANDOVER_MAX_AGE); after them the pane is a plain session's. The seam
+#           notice words its hold from activation.HOLD_MINUTES; tests/test_hook_gate.py holds the three equal. Only a
+#           regular file counts, aged by its own mtime through find; a find that is missing or fails prints nothing,
+#           so it never holds. No other mode reads held/. It never starts python: it runs before every model call
+#           once past the compaction threshold.
 #   banner  run when `orch-boot` has armed this session's startup banner (<data dir>/banner/<session id> exists). It
 #           runs after every Bash call, so it never starts python without the flag.
 # The data dir is $CLAUDE_PLUGIN_DATA and the session id $CLAUDE_CODE_SESSION_ID, both in every hook's environment.
