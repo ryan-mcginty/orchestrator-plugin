@@ -15,9 +15,10 @@ stopping at the first refusal:
      continuation lints clean (`--kind seat`; its WARN lines are printed); the fence: no live terminal in the workspace
      but the row's, unless named by --ignore-terminal after a look (a successor of an earlier run looks the same as an
      owner's shell); the seat's screen, read twice --read-gap apart with the model check between: not running, no
-     queued message, the idle input box (rules missing: focus the pane and run again), the last turn's done line
-     with only the harness's own lines after it, the continuation path directly above that line (or --accept-turn),
-     and the two reads the same.
+     queued message, the idle input box (rules missing: the refusal names the `panes focus` command for the pane
+     `panes list` shows for the row's terminal, and the `orch-roster set` line for a stale `pane=` on the row; focus
+     it and run again), the last turn's done line with only the harness's own lines after it, the continuation path
+     directly above that line (or --accept-turn), and the two reads the same.
   3. Writes `dispatched=now` on the row (the old value, when the row had one, is written back on exits 4 and 5).
   4. Launches `superset agents create --prompt "Read <continuation> and follow it."` and writes `successor=<id>
      reseat_started=<UTC>` on the row before waiting on anything.
@@ -27,7 +28,8 @@ stopping at the first refusal:
      by --accept-turn, is saved to `<records>/seat-reseat/<seat>-<UTC>-prompt-row.txt` first. Then closes it through
      its pane (else `terminals close`) and re-lists: a second pane on it is closed, any other dead pane is printed.
   7. Writes `terminal=<successor> model=<m> successor=- session=pending` on the row.
-  8. Shows the successor (focus its pane, else `panes new-tab` then focus).
+  8. Shows the successor (focus its pane, else `panes new-tab` then focus). A row that keeps `pane=` gets that pane
+     (a row without one gets none).
 
 --accept-turn "<why>" is the orchestrator's assertion, after reading the screen, that the seat's last turn is its stop
 though it did not end on the continuation path; the reason is printed on the `gate:` line and saved. It never passes a

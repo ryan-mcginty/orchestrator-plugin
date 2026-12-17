@@ -212,7 +212,9 @@ FOOTER_SELECTION = re.compile(r"esc to cancel|enter to select|to navigate", re.I
 FOOTER_MAX = 8
 # The most rows between the input box's two rules that `above_box` looks across for the top rule (a wrapped draft).
 BOX_ROWS_MAX = 10
-RULES_MISSING = "input box rules missing from the read: the buffer may be stale; focus the pane and run again"
+# The cause alone; `orch-seat-reseat` puts the command that focuses the seat's current pane after it.
+RULES_LOST = "input box rules missing from the read: the buffer may be stale"
+RULES_MISSING = RULES_LOST + "; focus the pane and run again"
 NO_BOX = "no input box (two rules around a `❯` row) at the end of the screen"
 PROMPT_NUMBERED = re.compile(r"^❯\s*\d+\.")
 SURVEY_QUESTION = re.compile(r"^\s*⏺ How is Claude doing this session\?(?: \(optional\))?\s*$")

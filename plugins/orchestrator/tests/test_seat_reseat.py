@@ -498,6 +498,49 @@ class GateTests(SeatReseatCase):
         proc = self.run_cmd()
         self.assert_refused(proc, EXIT_REFUSED, "rules missing", "focus the pane")
 
+    FOCUS = "superset panes focus --workspace %s --pane %s --json"
+
+    def test_rules_missing_names_the_pane_panes_list_shows_not_the_rows(self):
+        """The row's hand-kept `pane=` is stale (the pane was replaced): the hint names the pane `panes list` shows for
+        the row's terminal, and the `orch-roster set` line that refreshes the row; the gate itself writes nothing."""
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "pane=pane-gone")
+        proc = self.dry(self.screen("finished-degraded-box.txt"))
+        self.assert_refused(proc, EXIT_REFUSED, "rules missing", self.FOCUS % (WS, PANE_PRED),
+                            "orch-roster --dir %s set %s pane=%s" % (self.records, SEAT, PANE_PRED))
+        self.assertNotIn("--pane pane-gone", proc.stderr)
+        self.assertEqual(self.row()["pane"], "pane-gone")
+        self.assertEqual([c for c in self.calls() if c[0] == "orch-roster" and c[3] == "set"], [])
+
+    def test_rules_missing_with_a_current_row_pane_names_no_roster_write(self):
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "pane=%s" % PANE_PRED)
+        proc = self.dry(self.screen("finished-degraded-box.txt"))
+        self.assert_refused(proc, EXIT_REFUSED, "rules missing", self.FOCUS % (WS, PANE_PRED))
+        self.assertNotIn("orch-roster", proc.stderr)
+
+    def test_rules_missing_with_no_row_pane_names_the_pane_and_no_roster_write(self):
+        proc = self.dry(self.screen("finished-degraded-box.txt"))
+        self.assert_refused(proc, EXIT_REFUSED, "rules missing", self.FOCUS % (WS, PANE_PRED))
+        self.assertNotIn("orch-roster", proc.stderr)
+        self.assertNotIn("pane", self.row())
+
+    def test_rules_missing_with_no_pane_showing_the_terminal_names_new_tab(self):
+        self.world(pred=[self.screen("finished-degraded-box.txt")] * 2, panes=layout([]))
+        proc = self.run_cmd("--dry-run")
+        self.assert_refused(proc, EXIT_REFUSED, "rules missing",
+                            "superset panes new-tab --workspace %s --terminal %s --json" % (WS, PRED))
+
+    def test_rules_missing_with_the_pane_listing_failing_keeps_the_plain_hint(self):
+        self.world(pred=[self.screen("finished-degraded-box.txt")] * 2)
+        proc = self.run_cmd("--dry-run", env={"STUB_FAIL": "panes list"})
+        self.assert_refused(proc, EXIT_REFUSED, "rules missing", "focus the pane", "panes list")
+        self.assertNotIn("--pane", proc.stderr)
+
+    def test_other_screen_refusals_list_no_panes(self):
+        """Only the rules-missing refusal, whose remedy is focusing, looks up the pane."""
+        proc = self.dry(self.screen_raw("running.txt"))
+        self.assert_refused(proc, EXIT_REFUSED, "running")
+        self.assertNotIn("panes list", self.ops())
+
     def test_message_echo_above_the_done_line_passes(self):
         """The echo, its turn, then the done line and the idle-subscription notice. The echo and notice strings are a
         peer's observation; the order (echo above its turn's done line) is that of `finished-recap-wrapped-real.txt`."""
@@ -655,6 +698,37 @@ class RunTests(SeatReseatCase):
                          (SUCC, MODEL, "-", "pending"))
         self.assertNotEqual(row["dispatched"], "2026-12-01T10:00:00Z")
         self.assertEqual(proc.stderr, "")
+
+    def test_a_row_with_a_pane_gets_the_successors_pane(self):
+        """A hand-kept `pane=` would name the closed pane after the re-seat: the run writes the pane it focused."""
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "pane=%s" % PANE_PRED)
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.ops()[-3:], ["panes new-tab succ", "panes focus", "roster pane"])
+        self.assertEqual(self.row()["pane"], "pane-new-%s" % SUCC[-4:])
+
+    def test_a_row_without_a_pane_gets_none(self):
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("pane", self.row())
+
+    def test_the_dry_run_lists_the_pane_write_only_for_a_row_with_a_pane(self):
+        write = "set %s 'pane=<the successor'\"'\"'s pane>'" % SEAT
+        proc = self.run_cmd("--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("pane=", proc.stdout)
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "pane=%s" % PANE_PRED)
+        proc = self.run_cmd("--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(proc.stdout.rstrip().endswith(write), proc.stdout)
+        self.assertEqual(self.row()["pane"], PANE_PRED)
+
+    def test_a_failed_pane_write_is_a_followup_naming_the_command(self):
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "pane=%s" % PANE_PRED)
+        proc = self.run_cmd(env={"STUB_ROSTER_FAIL": "pane"})
+        self.assertEqual(proc.returncode, EXIT_FOLLOWUP, proc.stderr)
+        self.assertIn("set %s pane=pane-new-%s" % (SEAT, SUCC[-4:]), proc.stderr)
+        self.assertEqual(self.row()["terminal"], SUCC)
 
     def test_landed_by_running(self):
         self.world(succ=[successor_screen(self.cont, "booting"), self.screen_raw("running.txt")])

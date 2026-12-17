@@ -70,8 +70,10 @@ prints the flags) holds every step.
 - **`--ignore-terminal <id>`** passes the fence for a live terminal that is not a session for this seat (your
   partner's shell). Pass it only after you have read that terminal: a successor an earlier run or a by-hand re-seat
   started looks exactly like it, and the fence refuses both so that a seat never gets two successors.
-- **A refusal that says the input box rules are missing** is a background pane whose read lost them: focus the seat's
-  pane (`panes focus`) and run again.
+- **A refusal that says the input box rules are missing** is a background pane whose read lost them: run the
+  `panes focus` command it names and run again. It names the pane `panes list` shows for the row's terminal, never a
+  `pane=` kept on the row; when that `pane=` is stale it also names the `orch-roster set` line that refreshes it (the
+  gate writes nothing). After a re-seat, a row that keeps `pane=` gets the successor's pane.
 
 ## Exit 6: two sessions live
 

@@ -281,7 +281,7 @@ def judge(ctx, text, where):
         top = top if why is None else None
     if top is None:
         if screens.rules_missing(lines):
-            raise Stop(EXIT_REFUSED, "the gate (%s): %s" % (where, screens.RULES_MISSING))
+            raise Stop(EXIT_REFUSED, "the gate (%s): %s; %s" % (where, screens.RULES_LOST, focus_hint(ctx)))
         raise Stop(EXIT_REFUSED, "the gate (%s): the screen does not end idle at the input box (%s)" % (where, why))
     done, why = screens.done_tail(lines, top, recap=True)
     last = screens.last_bullet(lines, top)
@@ -298,6 +298,25 @@ def judge(ctx, text, where):
     agents = screens.agents_segments(lines[top + 3:]) if agents_ok else []
     return Judged(lines, top, "" if screens.is_blank(row) else row.strip(), done, turn, last, agents,
                   screens.restored_seen(lines, top, recap=True))
+
+
+def focus_hint(ctx):
+    """The remedy for a read that lost the input box's rules: focus the pane `panes list` shows for the row's
+    terminal, looked up now because a hand-kept `pane=` on the row goes stale when the pane is replaced. A stale
+    `pane=` gets the `orch-roster set` line that refreshes it, printed and not run: the gate writes nothing."""
+    try:
+        pane = pane_of(ctx, ctx.predecessor)
+    except Stop as stop:
+        return "focus the pane and run again (the pane listing failed: %s)" % stop
+    if pane is None:
+        return "no pane shows %s: run %s, focus the pane it prints, and run again" % (ctx.predecessor, quoted(
+            ["superset", "panes", "new-tab", "--workspace", ctx.workspace, "--terminal", ctx.predecessor, "--json"]))
+    hint = "focus the pane and run again: %s" % quoted(
+        ["superset", "panes", "focus", "--workspace", ctx.workspace, "--pane", pane, "--json"])
+    held = ctx.row.get("pane")
+    if held and held != pane:
+        hint += "; the row's pane=%s is stale: %s" % (held, quoted(ctx.roster_cmd("pane=%s" % pane)))
+    return hint
 
 
 def same_turn(first, second):
@@ -560,7 +579,8 @@ def cleanup_panes(ctx, closed_pane):
 
 def show(ctx, listing):
     """Focus the successor's pane, opening one when none shows it. `listing` is the re-list after the close, or None
-    when it failed: then this lists the panes itself, so a pane that already shows the successor is not doubled."""
+    when it failed: then this lists the panes itself, so a pane that already shows the successor is not doubled.
+    Returns (None, the pane focused), or (what to do by hand, None)."""
     focus = None
     try:
         if listing is None:
@@ -579,8 +599,18 @@ def show(ctx, listing):
             raise Stop(EXIT_FOLLOWUP, "panes focus failed: %s" % ((proc.stderr or "").strip() or proc.returncode))
     except Stop as stop:
         return "showing it failed (%s): show it as references/create.md § Make a session visible says%s" % (
-            stop, " (%s)" % quoted(focus) if focus else "")
+            stop, " (%s)" % quoted(focus) if focus else ""), None
     verdict("shown: pane %s focused" % pane)
+    return None, pane
+
+
+def record_pane(ctx, pane):
+    """A row that keeps `pane=` (orchestrators add it by hand; the roster's seat schema has none) would name the closed
+    pane: point it at the successor's. A row without one gets none. None, or what to run by hand."""
+    if not ctx.row.get("pane") or pane is None:
+        return None
+    if not ctx.roster_set("pane=%s" % pane):
+        return "the roster write failed: run %s" % quoted(ctx.roster_cmd("pane=%s" % pane))
     return None
 
 
@@ -614,7 +644,8 @@ def dry_run(ctx, gated, warns, check_line):
                 ["superset", "panes", "focus", "--workspace", ctx.workspace, "--pane", "<the successor's pane>",
                  "--json"],
                 ctx.roster_cmd("terminal=<sessionId>", "model=%s" % ctx.opts.model, "successor=-",
-                               "session=pending")):
+                               "session=pending")) + ((ctx.roster_cmd("pane=<the successor's pane>"),)
+                                                      if ctx.row.get("pane") else ()):
         verdict("  " + quoted(cmd))
     return 0
 
@@ -725,7 +756,9 @@ def reseat(ctx, gated, warns, check_line, read):
         listing = None
         say("the pane re-list after the close failed (%s); re-list by hand" % stop)
 
-    left = [why for why in (record(ctx), show(ctx, listing)) if why]
+    recorded = record(ctx)
+    shown, pane = show(ctx, listing)
+    left = [why for why in (recorded, shown, record_pane(ctx, pane)) if why]
     if left:
         raise Stop(EXIT_FOLLOWUP, "re-seated %s on %s, but %s" % (opts.seat, ctx.successor, "; and ".join(left)))
     verdict("re-seated: %s on %s (%s), continuation %s; session name unknown until its first report" % (
