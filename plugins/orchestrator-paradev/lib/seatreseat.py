@@ -261,7 +261,7 @@ def fence(sessions, own, ignored):
     others = [(tid, s) for tid, s in sorted(sessions.items(), key=lambda kv: str(kv[0]))
               if tid != own and not s.get("exited") and tid not in ignored]
     if others:
-        listed = "; ".join("%s title=%s createdAt=%s" % (tid, s.get("title"), created(s)) for tid, s in others)
+        listed = "; ".join("%s title=%s createdAt=%s" % (tid, closeguard.terminal_title(s.get("title")), created(s)) for tid, s in others)
         raise Stop(EXIT_REFUSED, "the gate: the workspace holds another live terminal (%s). A successor from an earlier "
                                  "run looks the same as an owner's shell: look, and pass --ignore-terminal <id> only "
                                  "for one you know is not a Claude session for this seat" % listed)
