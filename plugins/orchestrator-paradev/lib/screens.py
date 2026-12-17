@@ -440,7 +440,8 @@ def box_rows_seen(lines):
 
 # Any trace of the footer's agents segment. A read that lost the input box's rules can lose cells too, so a segment
 # whose `↓ to manage` tail is gone reads as a bare `← 1 agent`, which `footer_reason` passes: a path that judges such a
-# read (`orch-seat-reseat --accept-rules-missing`) refuses any of it.
+# read (`orch-seat-reseat --accept-rules-missing`) refuses any of it, save, under `--accept-stopped-agents`, the whole
+# segments `strip_agents` drops.
 AGENTS_TRACE = re.compile(r"←|\bagents?\b", re.IGNORECASE)
 
 
@@ -449,10 +450,11 @@ def agents_trace(lines):
     return any(AGENTS_TRACE.search(line) for line in lines)
 
 
-def degraded_box(lines):
+def degraded_box(lines, agents_ok=False):
     """(prompt row index, None) when the screen ends in a bare `❯` row, a blank line directly above and below it,
-    and a footer `footer_reason` accepts, with no rule line anywhere: the input box as a read that lost the rules
-    draws it. Else (None, why). Not an input box by itself: the caller must corroborate it (`Reader.hand_over`)."""
+    and a footer `footer_reason` accepts (`agents_ok` as there), with no rule line anywhere: the input box as a read
+    that lost the rules draws it. Else (None, why). Not an input box by itself: the caller must corroborate it
+    (`Reader.hand_over`)."""
     if last_rule(lines) is not None:
         return None, NO_BOX
     rows = [i for i, line in enumerate(lines) if line.startswith("❯")]
@@ -463,7 +465,7 @@ def degraded_box(lines):
         return None, "the `❯` row holds text, not a bare prompt"
     if k < 1 or k + 1 >= len(lines) or not is_blank(lines[k - 1]) or not is_blank(lines[k + 1]):
         return None, "the `❯` row has no blank line directly above and below it"
-    why = footer_reason(lines[k + 1:])
+    why = footer_reason(lines[k + 1:], agents_ok=agents_ok)
     if why:
         return None, why
     return k, None

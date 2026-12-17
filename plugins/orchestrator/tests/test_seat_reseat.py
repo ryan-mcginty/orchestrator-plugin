@@ -2144,7 +2144,7 @@ class AcceptRulesMissingTests(SeatReseatCase):
         self.assert_refused(proc, EXIT_REFUSED, "rules missing")
 
     def test_the_flag_needs_a_reason_and_stands_alone(self):
-        for extra in ((" ",), ("--accept-turn", "x"), ("--accept-stopped-agents", "x")):
+        for extra in ((" ",), ("--accept-turn", "x")):
             with self.subTest(extra):
                 args = ("--accept-rules-missing",) + extra if extra == (" ",) else ("--accept-rules-missing", WHY) + extra
                 proc = self.run_cmd("--dry-run", *args)
@@ -2244,6 +2244,69 @@ class AcceptRulesMissingTests(SeatReseatCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("gate: ok (prompt row empty;", proc.stdout)
         self.assertNotIn("--accept-rules-missing", proc.stdout)
+
+
+AGENTS_WHY = "looked at the pane: its one agent is done"
+
+
+class AcceptRulesMissingAndStoppedAgentsTests(AcceptRulesMissingTests):
+    """`--accept-rules-missing` with `--accept-stopped-agents`: the two assertions together pass the real capture with
+    its `← 1 agent` row. Every keep-list refusal inherited from `AcceptRulesMissingTests` runs again here with both
+    flags and that row on the screen, so a combination that skips a check fails the named test."""
+
+    def degraded(self, agents=True):
+        return super().degraded(agents)
+
+    def flagged(self, pred, *extra, panes=None, env=None):
+        return super().flagged(pred, "--accept-stopped-agents", AGENTS_WHY, *extra, panes=panes, env=env)
+
+    def test_the_flag_passes_a_rules_missing_screen_and_says_so(self):
+        proc = self.flagged([self.degraded()], "--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("gate: ok (prompt row not readable: input box rules missing from the read, accepted "
+                      "(--accept-rules-missing: %s); the last turn ended on the continuation path; the footer's agents "
+                      "accepted as stopped (--accept-stopped-agents: %s; \u2190 1 agent); two reads match)"
+                      % (WHY, AGENTS_WHY), proc.stdout)
+
+    def test_a_run_with_the_flag_closes_and_saves_the_reason(self):
+        super().test_a_run_with_the_flag_closes_and_saves_the_reason()
+        saved = sorted(os.listdir(os.path.join(self.records, "seat-reseat")))
+        with open(os.path.join(self.records, "seat-reseat", saved[-1]), encoding="utf-8") as fh:
+            body = fh.read()
+        self.assertIn("accept-stopped-agents reason: %s\nagents segments dropped: \u2190 1 agent\n" % AGENTS_WHY, body)
+
+    def test_without_the_flag_the_same_screen_refuses(self):
+        """Either flag alone refuses the capture: `--accept-rules-missing` alone is the parent's agents-row test."""
+        self.world(pred=[self.degraded()], panes=layout([[(PANE_PRED, PRED, IDLE)]]))
+        proc = self.run_cmd("--dry-run", "--accept-stopped-agents", AGENTS_WHY)
+        self.assert_refused(proc, EXIT_REFUSED, "rules missing")
+
+    def test_the_flag_needs_a_reason_and_stands_alone(self):
+        for args in (("--accept-rules-missing", WHY, "--accept-stopped-agents", " "),
+                     ("--accept-rules-missing", " ", "--accept-stopped-agents", AGENTS_WHY),
+                     ("--accept-rules-missing", WHY, "--accept-stopped-agents", AGENTS_WHY, "--accept-turn", "x")):
+            with self.subTest(args):
+                self.world(pred=[self.degraded()], panes=layout([[(PANE_PRED, PRED, IDLE)]]))
+                self.assert_refused(self.run_cmd("--dry-run", *args), EXIT_BAD)
+
+    def test_an_agents_row_refuses_bare_or_with_its_tail(self):
+        """Here both forms pass: the bare segment and the whole one are each dropped as the strict path drops them."""
+        for text in (self.degraded(), self.degraded().replace("\u2190 1 agent", "\u2190 1 agent \u00b7 \u2193 to manage")):
+            with self.subTest(text[-40:]):
+                proc = self.flagged([text], "--dry-run")
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_a_bare_agents_row_refuses_by_the_agents_check(self):
+        """Planted: a trace that is not a whole agents segment (its noun cut, or beside another counted segment) is
+        not dropped by the flag, so the agents check still refuses it."""
+        for row in ("\u2190 1 agen", "2 workflows \u00b7 \u2190 1 agent"):
+            with self.subTest(row):
+                text = self.degraded().replace("\u2190 1 agent", row)
+                self.assert_refused(self.flagged([text], "--dry-run"), EXIT_REFUSED, "agents row")
+
+    def test_an_agents_row_that_changes_between_reads_refuses(self):
+        later = self.degraded().replace("\u2190 1 agent", "\u2190 2 agents")
+        self.assert_refused(self.flagged([self.degraded(), later], "--dry-run"), EXIT_REFUSED, "changed between two reads")
 
 
 class ScreensBoxRowsTests(unittest.TestCase):

@@ -136,11 +136,11 @@ def preflight(ctx):
     if opts.accept_rules_missing is not None:
         if not opts.accept_rules_missing.strip():
             raise Stop(EXIT_BAD, "--accept-rules-missing takes a reason: what you saw on the seat's pane")
-        # A read that lost the rules can lose cells, so neither the last `⏺` line nor an agents segment on it can be
-        # read reliably enough for the orchestrator to vouch for it.
-        for flag, value in (("--accept-turn", opts.accept_turn), ("--accept-stopped-agents", opts.accept_stopped_agents)):
-            if value is not None:
-                raise Stop(EXIT_BAD, "--accept-rules-missing cannot be combined with %s" % flag)
+        # A read that lost the rules can lose cells, so the last `⏺` line on it cannot be read reliably enough for the
+        # orchestrator to vouch for a turn that did not end on the path. --accept-stopped-agents may join it: that vouch
+        # is for the seat's agents list, which the orchestrator checks on the pane, not for text on the read.
+        if opts.accept_turn is not None:
+            raise Stop(EXIT_BAD, "--accept-rules-missing cannot be combined with --accept-turn")
     if not os.path.isdir(ctx.records):
         raise Stop(EXIT_BAD, "--dir is not a directory: %s" % opts.dir)
     if not os.path.isfile(ctx.continuation):
@@ -331,22 +331,37 @@ def judge_lost(ctx, lines, where):
     read can still show must hold: a bare `❯` row between blank rows and a footer `screens.degraded_box` accepts, no
     trace of an agents segment (its tail may be the cells the read lost), and the last turn ending on the continuation
     path with only the harness's own lines after it (`done_line_reason`, which also refuses a message echoed after the
-    turn). The agent's idle state and the whole-screen comparison of the reads are `gate`'s and `pre_close`'s."""
+    turn). With --accept-stopped-agents the footer drops the agents segments `screens.strip_agents` drops on the strict
+    path, and a trace it leaves (a cut noun, a segment beside another counted one) still refuses. The agent's idle
+    state and the whole-screen comparison of the reads are `gate`'s and `pre_close`'s."""
     def refuse(why):
         raise Stop(EXIT_REFUSED, "the gate (%s): %s, and --accept-rules-missing does not pass this read: %s"
                    % (where, screens.RULES_LOST, why))
 
-    k, why = screens.degraded_box(lines)
+    agents_ok = ctx.opts.accept_stopped_agents is not None
+    k, why = screens.degraded_box(lines, agents_ok=agents_ok)
     if k is None:
         refuse(why)
-    if screens.agents_trace(lines[k + 1:]):
-        refuse("the footer holds an agents row, which a read that lost cells cannot judge; wait for it to clear")
+    footer = lines[k + 1:]
+    if agents_ok:
+        if screens.agents_trace(strip_lines(footer)):
+            refuse("the footer holds an agents row that is not one whole agents segment, which "
+                   "--accept-stopped-agents does not pass on a read that lost cells")
+    elif screens.agents_trace(footer):
+        refuse("the footer holds an agents row, which a read that lost cells cannot judge; wait for it to clear, or "
+               "look at the pane and also pass --accept-stopped-agents \"<why>\" only if its agents are stopped or done")
     why = screens.done_line_reason(lines, ctx.paths, k, recap=True)
     if why is not None:
         refuse("the last turn must end on the continuation path (%s)" % why)
     done = screens.done_tail(lines, k, recap=True)[0]  # found: the path's done line holds, so it is the last one
     return Judged(lines, k, "", done, "path", screens.last_bullet(lines, k),
+                  screens.agents_segments(footer) if agents_ok else [],
                   restored=screens.restored_seen(lines, k, recap=True), degraded=True)
+
+
+def strip_lines(lines):
+    """`lines` with the agents segments `screens.strip_agents` drops taken out."""
+    return [screens.strip_agents(line)[0] for line in lines]
 
 
 def focus_hint(ctx):

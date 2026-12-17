@@ -53,11 +53,14 @@ prints the flags) holds every step.
   a focused run still refused (below). The refusal itself stays: the flag is yours to give, never a path the command
   takes on its own, because a stale buffer can hide a later turn or a draft. It stands in for the rules alone. The read
   must still show a bare `❯` row between blank rows, a footer with no shell, task, monitor or trace of an agents
-  segment (a lost cell can turn `← 1 agent · ↓ to manage` into a bare `← 1 agent`, so wait for it to clear), and the last turn ending
+  segment (a lost cell can turn `← 1 agent · ↓ to manage` into a bare `← 1 agent`), and the last turn ending
   on the continuation path with only the harness's own lines after it. Every pane showing the terminal must report its
   agent idle on a listing before the first read, after the second and before the close, and the reads must match on
-  every row, footer included. It cannot be combined with `--accept-turn` or `--accept-stopped-agents`. The reason is
-  printed on the `gate:` line and saved beside the prompt row.
+  every row, footer included. An agents row refuses it alone: wait for the row to clear, or, after checking the seat's
+  agents list as `--accept-stopped-agents` (above) requires, pass that flag too. Together they drop the agents segments
+  `--accept-stopped-agents` drops on a read with rules, and any trace left (a cut noun, a segment beside another counted
+  one) still refuses. It cannot be combined with `--accept-turn`. The reasons are printed on the `gate:` line and saved
+  beside the prompt row.
 - **The auto-compact hint and the idle-subscription notice** need no flag: the gate skips the right-aligned
   `<N>% until auto-compact` / `auto-compact next` line (real capture, once, in the slot above the box) and the wrapped
   `∷ ... asked to be told when this session is next idle —` notice with its `it will get one automated status notice`

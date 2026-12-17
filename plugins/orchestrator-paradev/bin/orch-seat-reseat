@@ -51,8 +51,10 @@ which lost the input box's rules (no rule line at all, a bare `❯` row) shows t
 empty prompt row. It stands in for the rules alone: the read must still show the bare `❯` row between blank rows, an
 idle footer with no trace of an agents segment, and the last turn ending on the continuation path with only the
 harness's own lines after it; every pane showing the terminal must report its agent idle (on a listing before the first
-read, after the second, and before the close); and the reads must match on every row, footer included. It is refused
-with --accept-turn or --accept-stopped-agents. The reason is printed on the `gate:` line and saved with the prompt row.
+read, after the second, and before the close); and the reads must match on every row, footer included. With
+--accept-stopped-agents as well, the footer drops the agents segments that flag drops on a read with rules, and any trace
+left (a cut noun, a segment beside another counted one) still refuses. It is refused with --accept-turn. The reason is
+printed on the `gate:` line and saved with the prompt row.
 
 Output: verdict lines on stdout (`gate:`, `restored:` (only when the seat's session was resumed by a restart; a second wording ("restarted during the re-seat"), before `closed:`, when the line first shows after the gate), `lint:`, `model check:`, `launched:`, `banner:`, `landed:`, `prompt row
 saved:`, `closed:`, `dead pane`, `shown:`, `re-seated:`); a refusal or failure is one line on stderr,
