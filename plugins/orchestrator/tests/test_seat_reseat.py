@@ -561,7 +561,8 @@ class GateTests(SeatReseatCase):
     def test_rules_missing_says_what_to_do_when_focusing_does_not_help(self):
         proc = self.dry(self.screen("finished-degraded-box.txt"))
         self.assert_refused(proc, EXIT_REFUSED, "if a focused run still refuses", "--accept-rules-missing",
-                            "references/reseat.md")
+                            "else hold and tell your partner")
+        self.assertNotIn("by hand", proc.stderr)
 
     def test_rules_missing_with_a_stale_row_pane_and_the_listing_failing_never_names_it(self):
         self.cli("orch-roster", "--dir", self.records, "set", SEAT, "pane=STALE-PANE")
@@ -2185,6 +2186,30 @@ class AcceptRulesMissingTests(SeatReseatCase):
     def test_a_message_after_the_turn_refuses(self):
         text = self.degraded().replace("\u276f\u00a0", "\u203a Message from @orch-example: one more thing\n\n\u276f\u00a0")
         self.assert_refused(self.flagged([text], "--dry-run"), EXIT_REFUSED, "message arrived after the last turn")
+
+    def test_a_one_line_recap_passes(self):
+        text = self.degraded().replace("done 7:14 AM\n", "done 7:14 AM\n\u203b recap: short text.\n")
+        proc = self.flagged([text], "--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_a_line_under_a_recap_refuses(self):
+        """Planted: with no rule there is no width to tell a recap's wrap from a line drawn under it, so the recap
+        must be one line; a message (or a turn's line whose `⏺` cell the read lost) under it is not swallowed."""
+        for under in ("\u203a Message from @orch-example: one more thing", "  I ran the build and it passed"):
+            with self.subTest(under):
+                text = self.degraded().replace("done 7:14 AM\n", "done 7:14 AM\n\u203b recap: short text.\n%s\n" % under)
+                self.assert_refused(self.flagged([text], "--dry-run"), EXIT_REFUSED, "--accept-rules-missing", "recap")
+
+    def test_a_path_that_may_be_a_longer_paths_tail_refuses(self):
+        """Planted: with no rule there is no width to tell whether the row above wrapped into the path, so a path that
+        starts its row under a row ending in a path is not taken as the turn's mention."""
+        text = self.degraded().replace("  at the path below.\n\n", "  copied to /srv/backup\n")
+        self.assert_refused(self.flagged([text], "--dry-run"), EXIT_REFUSED, "--accept-rules-missing", "longer path")
+
+    def test_a_branch_named_agent_is_not_an_agents_row(self):
+        text = self.degraded().replace("questions: 5 acro s 4", "questions: 5 acro s 4 \u00b7 \u2387 fix/agent-idle")
+        proc = self.flagged([text], "--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_a_turn_not_on_the_path_refuses_and_accept_turn_cannot_help(self):
         text = self.degraded().replace(self.cont, "/elsewhere/other-CONTINUATION.md")

@@ -90,6 +90,11 @@ def json_of(cmd, what):
         raise Stop(EXIT_FAILED, "%s printed no JSON" % what)
 
 
+def panes_listing(workspace):
+    """One `superset panes list` of `workspace`, parsed (Stop when it fails)."""
+    return json_of(["superset", "panes", "list", "--workspace", workspace, "--json"], "superset panes list")
+
+
 def address_fields(text):
     """The `key: value` lines of ONE `orch-inbox address get` output, as a dict: the first value of a key wins and an
     empty value is no value, so every field a caller reads comes from the same read."""

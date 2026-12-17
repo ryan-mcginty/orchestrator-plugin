@@ -49,12 +49,15 @@ prints the flags) holds every step.
   dropped segment are printed on the `gate:` line, saved beside the prompt row, and must match on every read. The
   segment's spelling is one peer's report, not a capture; a different spelling is simply refused.
 - **`--accept-rules-missing "<why>"`** is your assertion, after looking at the seat's pane yourself, that a read which
-  lost the input box's rules shows the seat stopped on its continuation with an empty prompt row. Pass it only after
-  a focused run still refused (below). The refusal itself stays: the flag is yours to give, never a path the command
+  lost the input box's rules shows the seat stopped on its continuation with an empty prompt row. Try a focused run
+  first (below): the command cannot tell whether the pane was focused, so that order is yours to keep. The refusal
+  itself stays: the flag is yours to give, never a path the command
   takes on its own, because a stale buffer can hide a later turn or a draft. It stands in for the rules alone. The read
   must still show a bare `❯` row between blank rows, a footer with no shell, task, monitor or trace of an agents
   segment (a lost cell can turn `← 1 agent · ↓ to manage` into a bare `← 1 agent`), and the last turn ending
-  on the continuation path with only the harness's own lines after it. Every pane showing the terminal must report its
+  on the continuation path with only the harness's own lines after it. With no rule there is no width, so such a read
+  joins no path wrapped over two rows, takes a recap of one line only, and refuses a path that starts its row under a
+  row ending in a path (it may be a longer path's tail): those screens refuse with the flag too. Every pane showing the terminal must report its
   agent idle on a listing before the first read, after the second and before the close, and the reads must match on
   every row, footer included. An agents row refuses it alone: wait for the row to clear, or, after checking the seat's
   agents list as `--accept-stopped-agents` (above) requires, pass that flag too. Together they drop the agents segments
@@ -90,7 +93,8 @@ prints the flags) holds every step.
   command it names and run again. It names the pane `panes list` shows for the row's terminal, never a `pane=` kept on
   the row; when that `pane=` is stale it also names the `orch-roster set` line that refreshes it (the gate writes
   nothing). Focusing is not known to refresh a hidden terminal's buffer: if a focused run still refuses, look at the
-  pane and pass `--accept-rules-missing` (above) or re-seat by hand (`references/reseat.md`). A run that moves
+  pane and pass `--accept-rules-missing` (above), or hold and tell your partner. The by-hand steps
+  (`references/reseat.md`) keep none of the checks the flag keeps, so an exit 3 is never a reason for them. A run that moves
   `terminal=` sets a row's `pane=` to `-` in the same write, then to the successor's pane once it is shown.
 
 ## Exit 6: two sessions live

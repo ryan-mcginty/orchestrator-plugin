@@ -331,7 +331,9 @@ def judge_lost(ctx, lines, where):
     read can still show must hold: a bare `❯` row between blank rows and a footer `screens.degraded_box` accepts, no
     trace of an agents segment (its tail may be the cells the read lost), and the last turn ending on the continuation
     path with only the harness's own lines after it (`done_line_reason`, which also refuses a message echoed after the
-    turn). With --accept-stopped-agents the footer drops the agents segments `screens.strip_agents` drops on the strict
+    turn). With no rule there is no width, so a recap must be one line (`screens.recap_block_end`), a path that may be
+    a longer path's tail refuses (`screens.unknown_width_tail`), and a path wrapped over rows is not joined. With
+    --accept-stopped-agents the footer drops the agents segments `screens.strip_agents` drops on the strict
     path, and a trace it leaves (a cut noun, a segment beside another counted one) still refuses. The agent's idle
     state and the whole-screen comparison of the reads are `gate`'s and `pre_close`'s."""
     def refuse(why):
@@ -344,7 +346,7 @@ def judge_lost(ctx, lines, where):
         refuse(why)
     footer = lines[k + 1:]
     if agents_ok:
-        if screens.agents_trace(strip_lines(footer)):
+        if screens.agents_trace(screens.strip_agents_lines(footer)):
             refuse("the footer holds an agents row that is not one whole agents segment, which "
                    "--accept-stopped-agents does not pass on a read that lost cells")
     elif screens.agents_trace(footer):
@@ -352,16 +354,15 @@ def judge_lost(ctx, lines, where):
                "look at the pane and also pass --accept-stopped-agents \"<why>\" only if its agents are stopped or done")
     why = screens.done_line_reason(lines, ctx.paths, k, recap=True)
     if why is not None:
-        refuse("the last turn must end on the continuation path (%s)" % why)
+        refuse("the last turn must end on the continuation path (%s; a read with no rules joins no wrapped path and "
+               "takes a one-line recap only)" % why)
+    if screens.unknown_width_tail(lines, ctx.paths, screens.turn_path_line(lines, ctx.paths, k)):
+        refuse("the continuation path starts its row under a row ending in a path, so it may be a longer path's tail, "
+               "which a read with no rules cannot rule out")
     done = screens.done_tail(lines, k, recap=True)[0]  # found: the path's done line holds, so it is the last one
     return Judged(lines, k, "", done, "path", screens.last_bullet(lines, k),
                   screens.agents_segments(footer) if agents_ok else [],
                   restored=screens.restored_seen(lines, k, recap=True), degraded=True)
-
-
-def strip_lines(lines):
-    """`lines` with the agents segments `screens.strip_agents` drops taken out."""
-    return [screens.strip_agents(line)[0] for line in lines]
 
 
 def focus_hint(ctx):
@@ -370,7 +371,7 @@ def focus_hint(ctx):
     `pane=` gets the `orch-roster set` line that refreshes it, printed and not run: the gate writes nothing. Focusing
     is not known to refresh a hidden terminal's buffer, so the hint also says what to do when it does not."""
     then = ("; if a focused run still refuses, look at the pane: pass --accept-rules-missing \"<why>\" only if it shows "
-            "the seat stopped on its continuation with an empty prompt row, else re-seat by hand (references/reseat.md)")
+            "the seat stopped on its continuation with an empty prompt row, else hold and tell your partner")
     try:
         pane = pane_of(ctx, ctx.predecessor)
     except Stop as stop:
@@ -395,8 +396,7 @@ def gate_judge(ctx, read, where):
 
 def pane_states(ctx):
     """The agent state of each pane showing the seat's terminal, from one `panes list` (Stop when it fails)."""
-    listing = paradevws.json_of(["superset", "panes", "list", "--workspace", ctx.workspace, "--json"],
-                                "superset panes list")
+    listing = paradevws.panes_listing(ctx.workspace)
     return paradevws.agent_states(listing).get(ctx.predecessor), listing
 
 
@@ -412,7 +412,7 @@ def check_idle(states, where):
 def same_screen(first, second):
     """Two reads the same on every row, footer included (trailing whitespace aside): the comparison a read with no
     rules gets, since nothing in it marks where the turn ends and the status line begins."""
-    return [l.rstrip() for l in first.lines] == [l.rstrip() for l in second.lines]
+    return screens.same_above(first.lines, len(first.lines), second.lines, len(second.lines))
 
 
 def same_turn(first, second):
@@ -596,8 +596,7 @@ def read_back(ctx):
 
 def pane_of(ctx, tid):
     """The first pane showing `tid`, from one `panes list`, or None."""
-    listing = paradevws.json_of(["superset", "panes", "list", "--workspace", ctx.workspace, "--json"],
-                                "superset panes list")
+    listing = paradevws.panes_listing(ctx.workspace)
     return (paradevws.panes_of(listing).get(tid) or [None])[0]
 
 
@@ -628,8 +627,7 @@ def judged(ctx, tid):
     if proc.returncode != 0:
         return "the roster could not be read for the close guard: %s" % ((proc.stderr or "").strip() or proc.returncode)
     owned = closeguard.owned(closeguard.parse_roster(proc.stdout), {})
-    listing = paradevws.json_of(["superset", "panes", "list", "--workspace", ctx.workspace, "--json"],
-                                "superset panes list")
+    listing = paradevws.panes_listing(ctx.workspace)
     live = closeguard.Live(paradevws.sessions(ctx.workspace).keys(), closeguard.listed_panes(listing))
     own = closeguard.Own(os.environ.get("SUPERSET_TERMINAL_ID") or None, os.environ.get("SUPERSET_WORKSPACE_ID") or None)
     verdict = closeguard.judge({"kind": "terminal", "id": tid, "workspace": ctx.workspace}, owned, live, own)
@@ -712,8 +710,7 @@ def show(ctx, listing):
     focus = None
     try:
         if listing is None:
-            listing = paradevws.json_of(["superset", "panes", "list", "--workspace", ctx.workspace, "--json"],
-                                        "superset panes list")
+            listing = paradevws.panes_listing(ctx.workspace)
         pane = (paradevws.panes_of(listing).get(ctx.successor) or [None])[0]
         if pane is None:
             out = paradevws.json_of(paradevws.new_tab_cmd(ctx.workspace, ctx.successor), "superset panes new-tab")

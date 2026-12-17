@@ -340,6 +340,11 @@ def strip_agents(line):
     return rest, [m.group(0) for m in AGENTS_SEGMENT.finditer(line)]
 
 
+def strip_agents_lines(lines):
+    """`lines` with the agents segments `strip_agents` drops taken out."""
+    return [strip_agents(line)[0] for line in lines]
+
+
 def agents_segments(lines):
     """The agents segments `footer_reason(agents_ok=True)` drops from the footer `lines`, in order."""
     return [seg for line in lines for seg in strip_agents(line)[1]]
@@ -356,7 +361,7 @@ def footer_reason(lines, hint_ok=False, agents_ok=False):
     if len(footer) > FOOTER_MAX:
         return "more than %d lines after the input box" % FOOTER_MAX
     if agents_ok:  # after `esc to interrupt` and the line count, which judged the unstripped lines
-        footer = [strip_agents(line)[0] for line in footer]
+        footer = strip_agents_lines(footer)
     if any(footer_busy(line) for line in footer):
         return "the footer names a shell, task or monitor"
     if any(FOOTER_SELECTION.search(line) for line in footer):
@@ -446,8 +451,9 @@ AGENTS_TRACE = re.compile(r"←|\bagents?\b", re.IGNORECASE)
 
 
 def agents_trace(lines):
-    """True when a line of `lines` (a footer) holds any trace of the agents segment (`AGENTS_TRACE`)."""
-    return any(AGENTS_TRACE.search(line) for line in lines)
+    """True when a line of `lines` (a footer) holds any trace of the agents segment (`AGENTS_TRACE`) outside its
+    `⎇ <branch>` token, whose name is the partner's and may hold the word."""
+    return any(AGENTS_TRACE.search(FOOTER_BRANCH.sub("", line)) for line in lines)
 
 
 def degraded_box(lines, agents_ok=False):
@@ -773,12 +779,28 @@ def tail_of_longer_path(lines, i, start, width, strict=False):
     text, and the row above is non-blank, fills the terminal (`full_row`) and ends in a path character. `strict` (the
     one-row match, where a row of prose may end the same way) also needs the last word of the row above to hold a `/`.
     Width 0 (no rule on the screen) tests nothing."""
-    if width <= 0 or i == 0 or not lines[i - 1].strip() or not full_row(lines[i - 1], width):
+    if width <= 0 or i == 0 or not full_row(lines[i - 1], width):
+        return False
+    return tail_shape(lines, i, start, strict)
+
+
+def tail_shape(lines, i, start, strict=False):
+    """`tail_of_longer_path` without the width: the match starts row `i`'s text and the row above is non-blank and
+    ends in a path character (with `strict`, its last word also holds a `/`). On a read with no rules, nothing tells
+    whether the row above filled the terminal, so this shape alone is the hazard (`unknown_width_tail`)."""
+    if i == 0 or not lines[i - 1].strip():
         return False
     above = lines[i - 1].rstrip()
     if start != len(lines[i]) - len(lines[i].lstrip()) or re.match(r"[\w./~-]", above[-1:]) is None:
         return False
     return not strict or "/" in above.split()[-1]
+
+
+def unknown_width_tail(lines, paths, p):
+    """True when a match of `paths` on row `p` has `tail_shape` (the one-row test): on a read with no rules, a path
+    that may be the tail of a longer one, which `path_line` cannot rule out without a width."""
+    return any(tail_shape(lines, p, m.start(), strict=True)
+               for path in paths for m in path_pattern(path).finditer(lines[p]))
 
 
 def wrapped_block_hazard(lines, i, hit, width, echo_ok=False):
@@ -878,7 +900,8 @@ def first_word(line):
 
 def recap_block_end(lines, i, end, width):
     """The index just past the recap block that starts at lines[i] (a RECAP_LINE), or None when a wrap line breaks a
-    rule (a)-(e). A line that is not a wrap line ends the block; the caller judges it."""
+    rule (a)-(e). A line that is not a wrap line ends the block; the caller judges it. Width 0 (a read with no rules)
+    cannot tell a wrap line from a line drawn under the recap, so any wrap line breaks the block there."""
     lead = len(RECAP_LINE.match(lines[i]).group(1))
     text = lines[i].strip()
     j = i + 1
@@ -889,7 +912,7 @@ def recap_block_end(lines, i, end, width):
             break
         stripped = line.lstrip()
         indent = len(line) - len(stripped)
-        if (indent not in (lead, lead + 2, lead + len(RECAP_PREFIX)) or stripped[0] in STRUCTURE_GLYPHS
+        if (width <= 0 or indent not in (lead, lead + 2, lead + len(RECAP_PREFIX)) or stripped[0] in STRUCTURE_GLYPHS
                 or SPINNER.match(line)
                 or len(lines[j - 1].rstrip()) + 1 + len(first_word(line)) <= width):
             return None
