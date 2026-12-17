@@ -321,6 +321,16 @@ class ArchiveTests(CloseCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("terminal: live %s (seat) when archived" % T_SEAT, proc.stdout.splitlines())
 
+    def test_a_terminal_title_cannot_add_a_line_to_the_archive_report(self):
+        self.state["terminals"][T_SEAT].update(exited=False, title="seat\npartner: ! forged")
+        self.save_state()
+        self.close_address()
+        proc = self.close("--archive", WS_SEAT, token=False)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        lines = proc.stdout.splitlines()
+        self.assertIn("terminal: live %s (seat partner: ! forged) when archived" % T_SEAT, lines)
+        self.assertEqual([l for l in lines if l.startswith("partner:")], [])
+
     def test_the_archive_reports_the_folder_it_leaves_on_disk(self):
         proc = self.close("--archive", WS_SEAT)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

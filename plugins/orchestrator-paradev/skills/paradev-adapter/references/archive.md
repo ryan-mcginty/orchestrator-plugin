@@ -46,7 +46,8 @@ checked out, so the line is `branch: kept <name>: its worktree at <path> remains
 on a remote ref, so the branch can go once the folder does. The branch is the roster row's `branch=` (the worktree's checked-out branch when the row names none); a worktree on a different branch than the row names keeps it. The remote's default branch is never deleted. It prints one
 line, `branch: deleted <name>` or `branch: kept <name>: <why>` (commits on no remote ref, still checked out in another
 worktree, no such branch, the remote could not be fetched); a kept branch is not an error. `--keep-branch` opts out.
-A brainstorm seat's branch holds only its base commit, so the same check deletes it; it needs no exception.
+A brainstorm seat's branch holds only its base commit, so the same check deletes it once the folder is gone; it needs
+no exception.
 
 ## Closing out the effort
 
@@ -60,8 +61,9 @@ removes.
   conditions above, then `orch-close --dir <records> --archive <id>` (no token on a `closed` address): it archives,
   checks the id is in `deleted`, and runs `superset workspaces update <id> --local --clear-tags`. A `closed` address
   does not refuse a live terminal (`--terminal` needs `online`, so a refusal would leave no checked way on): it prints
-  `terminal: live <id> (<title>) when archived` for each, and the final report names them. Close every terminal you
-  can while still `online` (`orchestrator`'s `references/effort-lifecycle.md` step 2). Never clear the tags of a workspace you are not archiving in that unit: the tag is how a later look
+  `terminal: live <id> (<title>) when archived` for each; name each to your partner in your reply, since the final
+  report has gone out by then. Ask your partner to close them while still `online` (`orchestrator`'s
+  `references/effort-lifecycle.md` (§ Closing out the effort), **The roster is empty**). Never clear the tags of a workspace you are not archiving in that unit: the tag is how a later look
   finds it, and a seat your partner keeps keeps its tags.
 - **Workspaces archived earlier:** clear the tags by id of each one whose id you still have (the history file, the
   continuation), and report any you cannot identify: an un-archive would bring its tag, and the folder, back.

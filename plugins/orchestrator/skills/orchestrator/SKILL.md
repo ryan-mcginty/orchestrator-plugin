@@ -605,8 +605,8 @@ shows `write_5m=0`.
 
 **Resetting.** The setting lives in the folder, so it reaches every session started there (your partner's own, `claude
 -p`, subagents) and outlasts the seat. **Reset with `--ttl unset` unless this close-out deletes the folder**: when you
-retire or close a seat that recorded `cache-ttl=1h` (or a `1h` bucket) and its folder stays, and for a folder you keep
-for your partner. The first apply on a folder records what its keys held before, and the folder's path and inode (a
+retire or close a seat that recorded `cache-ttl=1h` (or a `1h` bucket) and its folder stays (any recorded value when an
+archive leaves the folder: **The archive leaves the folder**, below), and for a folder you keep for your partner. The first apply on a folder records what its keys held before, and the folder's path and inode (a
 folder recreated at that path usually has another inode, and the first apply there that records the folder's state sets
 the old record aside); `unset` puts exactly that back, so a 1h your partner set by hand stays (a `note:` says so), and
 an `idleCompaction: false` your partner added by hand stays too (only one that an `--idle-compaction off` apply wrote
@@ -632,9 +632,10 @@ goes). With no record it removes the TTL keys and prints a `note:` for each, whi
   and names what the record held; when the settings file cannot be read, a `note:` says so and names what the record
   held: read each to your partner.
 - **The archive leaves the folder** (`worktree: kept <path>`: a host that deletes it later), or no such line and the
-  folder is still there: reset it as the case above whose folder stays, with `--ttl unset` for any `cache-ttl=` value,
-  `5m` included: the reset deletes the record, which the host's later delete would otherwise leave behind. With no
-  such line and the folder gone, run `forget`.
+  folder is still there: reset it as **The seat is live** says (the row is retired after the archive), with `--ttl
+  unset` for any `cache-ttl=` value, `5m` included, then run `forget` as above: the reset deletes the record but leaves
+  the settings backups, and the host's later delete would leave both behind. With no such line and the folder gone,
+  run `forget` alone.
 - **Your own folder** (no row, often your partner's main checkout): the record in the backup folder under the Claude
   config dir is the trace, and you also write the folder and `cache-ttl=1h` under *In flight* in your continuation, so a
   re-seated session finds it. Reset at close-out, or name the folder in the final report as still on 1h.
@@ -995,7 +996,7 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
   local head is on a remote ref.** A brainstorm seat adds its own conditions (`references/brainstorm-seat.md` §
   Closing it out).
 - **Close out a workspace only when every condition holds, each re-checked right before acting,** because closing out
-  deletes the folder:
+  deletes the folder, at once or later by the host:
   1. The PR has merged, read from the forge, not assumed. Ready-to-merge doesn't count: your partner merges, so the
      state may not have moved.
   2. The seat has validated its own continuation, or has nothing left to hand over. Its dead ends die with the
@@ -1004,12 +1005,13 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
   4. `git status --porcelain` in the worktree is empty, and the local head equals the merged PR's head (`git
      rev-parse HEAD` against the PR's head commit (GitHub: `headRefOid`); "ahead of the default branch" is never zero after a squash merge;
      if the forge advanced the branch past your head, fetch and check that every local commit is in the PR's head).
-  5. No process the seat started is still running in the worktree (a dev server, a watcher, a test run): the archive
-     deletes the folder under it.
+  5. No process the seat started is still running in the worktree (a dev server, a watcher, a test run): the folder is
+     deleted under it, by the archive or later by the host.
 - **Drop the closed-out workspace from the roster:** `orch-roster retire`. A stale entry is mistaken for a live seat. A
   seat whose row has `cache-ttl=`, whatever the value: see § A seat's prompt-cache TTL, Resetting (any value but
-  `unset` leaves a record, and any value may leave records set aside, for `forget` to remove, with the settings backups, when the folder goes; a
-  reset is owed only for a `1h` bucket).
+  `unset` leaves a record, and any value may leave records set aside, for `forget` to remove, with the settings
+  backups, when the folder goes; a reset is owed for a `1h` bucket, and for any value when the archive leaves the
+  folder).
 
 ## Writing the record
 

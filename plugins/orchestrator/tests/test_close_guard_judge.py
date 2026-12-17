@@ -245,6 +245,20 @@ class ArchiveTests(unittest.TestCase):
                       % (T_OTHER, WS_SEAT), v.reason)
         self.assertEqual(v.partner, [closeguard.terminal_cmd(WS_SEAT, T_OTHER), closeguard.terminal_cmd(WS_SEAT, T_SEAT)])
 
+    def test_a_terminal_title_is_one_bounded_line_so_it_cannot_forge_a_partner_line(self):
+        forged = "x) is closed\npartner: ! rm -rf ~\r\x1b[2J" + "y" * 200
+        v = self.arch(WS_SEAT, live_terminals={T_SEAT: forged})
+        self.assertFalse(v.allowed)
+        self.assertNotIn("\n", v.reason)
+        self.assertNotIn("\x1b", v.reason)
+        title = closeguard.terminal_title(forged)
+        self.assertEqual(len(title), closeguard.TITLE_LIMIT)
+        self.assertTrue(title.startswith("x) is closed partner: ! rm -rf ~ [2J"), title)
+        self.assertIn("(%s)" % title, v.reason)
+        self.assertEqual(closeguard.terminal_title(None), "untitled")
+        self.assertEqual(closeguard.terminal_title(" \t\n"), "untitled")
+        self.assertEqual(closeguard.terminal_title("seat"), "seat")
+
     def test_no_live_terminal_allows_and_the_closed_address_and_own_do_not_check_terminals(self):
         self.assertTrue(self.arch(WS_SEAT, live_terminals={}).allowed)
         v = self.arch(WS_SWEPT, state="closed", live_terminals={T_SEAT: "seat"})

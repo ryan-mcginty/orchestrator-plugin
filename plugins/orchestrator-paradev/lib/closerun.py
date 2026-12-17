@@ -263,6 +263,12 @@ def branch_facts(target, live, rows):
     return branchdelete.repo_of(path), named or checked_out, path, why
 
 
+def assess(repo, branch, own_worktree):
+    """branchdelete's verdict on `branch`, counting the head of its merged pull request as on a remote ref."""
+    return branchdelete.assess(repo, branch, pr_numbers=lambda: branchdelete.merged_pr_numbers(repo, branch),
+                               own_worktree=own_worktree)
+
+
 def branch_step(facts, own):
     """Print the one `branch:` line for the workspace being archived, deleting the branch when it is safe. For `own`
     the worktree is detached first (git will not delete a checked-out branch), which is why this runs before the
@@ -274,8 +280,7 @@ def branch_step(facts, own):
     if why_keep:
         say("branch: kept %s: %s" % (branch, why_keep))
         return
-    verdict = branchdelete.assess(repo, branch, pr_numbers=lambda: branchdelete.merged_pr_numbers(repo, branch),
-                                  own_worktree=path if own else None)
+    verdict = assess(repo, branch, path if own else None)
     if not verdict.delete:
         say("branch: kept %s: %s" % (branch, verdict.reason))
         return
@@ -303,9 +308,8 @@ def branch_step_left(facts):
     if not repo or not branch or why_keep:
         branch_step(facts, own=False)  # each of these keeps the branch with its own reason
         return
-    verdict = branchdelete.assess(repo, branch, pr_numbers=lambda: branchdelete.merged_pr_numbers(repo, branch),
-                                  own_worktree=path)
-    why = "every commit is on a remote ref: safe to delete once the folder is gone" if verdict.delete else verdict.reason
+    verdict = assess(repo, branch, path)
+    why = verdict.reason + (": safe to delete once the folder is gone" if verdict.delete else "")
     say("branch: kept %s: its worktree at %s remains (%s)" % (branch, path, why))
 
 
@@ -333,7 +337,7 @@ def act_archive(call, target, owned, live, rows):
     say("archived: %s" % wid)
     if not own:
         for tid in sorted(live.live_terminals):  # only on a closed address: an online one refuses them
-            say("terminal: live %s (%s) when archived" % (tid, live.live_terminals[tid] or "untitled"))
+            say("terminal: live %s (%s) when archived" % (tid, closeguard.terminal_title(live.live_terminals[tid])))
     left = worktree_left(facts[2])
     if not own:
         if keep:

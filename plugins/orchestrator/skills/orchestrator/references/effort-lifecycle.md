@@ -19,11 +19,12 @@ While `online`, in this order:
    on a remote ref, and says why when it keeps it. An archive that leaves the folder on disk keeps the branch with it:
    the line says so. Report any other effort branch; never delete it.
 2. **The roster is empty,** every seat closed out by the slice rules (`orchestrator` § One workspace per slice),
-   except seats your partner names to keep. Close every terminal of a workspace step 11 will archive now, while
-   `online`: after `closed` no checked close reaches one, and an archive may leave its session running. Name each
-   kept seat in the final report and say its watcher is now your partner's to read: no orchestrator will. A folder
-   you set to 1h with `orch-cache-ttl` (your own, or a kept seat's) is reset as `orchestrator` § A seat's
-   prompt-cache TTL says, or named in the report as still on 1h.
+   except seats your partner names to keep. A terminal still live in a workspace step 11 will archive (a swept one,
+   on no roster row, which a checked close does not reach) is your partner's to close: ask now, while `online`, and
+   name any left in the final report, since an archive may leave its session running. Name each kept seat in the
+   final report and say its watcher is now your partner's to read: no orchestrator will. A folder you set to 1h with
+   `orch-cache-ttl` (your own, or a kept seat's) is reset as `orchestrator` § A seat's prompt-cache TTL says, or named
+   in the report as still on 1h.
 3. **Durable records re-read:** close any state that decays (project memory, hand-over notes that read as live).
 4. **Every parked item** ruled, filed, or put to your partner now.
 5. **Your own workspace's only copies.** The slice conditions "the PR has merged" and "`git status --porcelain` is
