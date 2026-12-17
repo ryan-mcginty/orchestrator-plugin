@@ -819,6 +819,22 @@ class ContextSeamLibTests(unittest.TestCase):
         self.assertIn("Auto-compact is on", contextseam.compaction_sentence(True))
         self.assertIn("could not be determined", contextseam.compaction_sentence(None))
 
+    def test_hook_beside_a_broken_or_older_lib_exits_0_silently(self):
+        for name, module in (("older", None), ("exiting", "raise SystemExit(3)\n")):
+            root = os.path.join(self.tmp, name)
+            os.makedirs(os.path.join(root, "hooks"))
+            os.makedirs(os.path.join(root, "lib", "orchlib"))
+            open(os.path.join(root, "lib", "orchlib", "__init__.py"), "w").close()  # older: no contextseam at all
+            if module is not None:
+                with open(os.path.join(root, "lib", "orchlib", "contextseam.py"), "w") as fh:
+                    fh.write(module)
+            shutil.copy(HOOK, os.path.join(root, "hooks", "context_seam.py"))
+            env = dict(os.environ, CLAUDE_PLUGIN_ROOT=root, CLAUDE_PLUGIN_DATA=os.path.join(self.tmp, "data"))
+            proc = subprocess.run([sys.executable, os.path.join(root, "hooks", "context_seam.py")],
+                                  input='{"session_id": "s"}', stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  universal_newlines=True, env=env, timeout=30)
+            self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""), name)
+
     def test_run_writes_nothing_for_a_subagent_or_with_the_warning_off(self):
         data = os.path.join(self.tmp, "data")
         path = self.transcript([assistant(10 ** 6)])

@@ -19,8 +19,6 @@ PLUGIN_ROOT = os.environ.get("CLAUDE_PLUGIN_ROOT") or os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "lib"))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
 
-from orchlib import contextseam
-
 
 def read_hook_input():
     try:
@@ -38,6 +36,8 @@ def emit(event, message, system_message=None):
 
 
 def main():
+    from orchlib import contextseam  # inside the wrapper: a lib/ without the module must still exit 0
+
     manifest = os.path.join(PLUGIN_ROOT, ".claude-plugin", "plugin.json")
     return contextseam.run(read_hook_input(), os.environ, manifest, emit)
 
@@ -45,6 +45,6 @@ def main():
 if __name__ == "__main__":
     try:
         code = main()
-    except Exception:  # the hook observes; no failure may block or print
+    except BaseException:  # the hook observes; no failure may block or print
         code = 0
     sys.exit(0 if code is None else code)
