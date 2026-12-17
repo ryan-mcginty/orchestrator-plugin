@@ -99,8 +99,7 @@ prints the flags) holds every step.
   nothing). Focusing is not known to refresh a hidden terminal's buffer: if a focused run still refuses, read the
   focused pane again and pass `--accept-rules-missing` (above) only if that read shows the seat idle, or hold and tell
   your partner. The by-hand steps
-  (`references/reseat.md`) keep none of the checks the flag keeps, so an exit 3 is never a reason for them. A run that moves
-  `terminal=` sets a row's `pane=` to `-` in the same write, then to the successor's pane once it is shown.
+  (`references/reseat.md`) keep none of the checks the flag keeps, so an exit 3 is never a reason for them.
 
 ## Exit 6: two sessions live
 

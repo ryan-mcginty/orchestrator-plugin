@@ -434,7 +434,7 @@ class Reader:
                 else:
                     by = "hand-over (prev_terminal, address online for this session)"
                 if note == "degraded":
-                    by += "; input box rules missing from the read, accepted on corroboration"
+                    by += "; %s, accepted on corroboration" % screens.RULES_GONE
                 prompt = "empty" if screens.is_blank(screens.prompt_text(screens.lines_of(text))) else "has text"
             elif cls == "running":
                 reason = None
