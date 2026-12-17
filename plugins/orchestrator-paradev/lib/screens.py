@@ -212,8 +212,10 @@ FOOTER_SELECTION = re.compile(r"esc to cancel|enter to select|to navigate", re.I
 FOOTER_MAX = 8
 # The most rows between the input box's two rules that `above_box` looks across for the top rule (a wrapped draft).
 BOX_ROWS_MAX = 10
-# The cause alone; `orch-seat-reseat` puts the command that focuses the seat's current pane after it.
-RULES_LOST = "input box rules missing from the read: the buffer may be stale"
+# The cause alone; `orch-seat-reseat` puts the two rows around the prompt row (`box_rows_seen`) and the command that
+# focuses the seat's current pane after it.
+RULES_GONE = "input box rules missing from the read"
+RULES_LOST = RULES_GONE + ": the buffer may be stale"
 RULES_MISSING = RULES_LOST + "; focus the pane and run again"
 NO_BOX = "no input box (two rules around a `❯` row) at the end of the screen"
 PROMPT_NUMBERED = re.compile(r"^❯\s*\d+\.")
@@ -387,6 +389,64 @@ def rules_missing(lines):
     holds text (a numbered choice, a draft) is not this shape."""
     rows = [line for line in lines if line.startswith("❯")]
     return last_rule(lines) is None and bool(rows) and is_blank(rows[-1][1:])
+
+
+def row_seen(line, edge):
+    """One row of a read, named by its shape and never by its text (a titled rule's title and a draft are the partner's
+    words): `blank`, a titled rule and its width, the count of `─` with its width and the classes of the other
+    characters, or text with its width and its classes. A control character is shown escaped (`\\r`, `\\x1b`): it is
+    the evidence a read was mangled. `edge` names a row past the end of the read."""
+    if line is None:
+        return "nothing (%s)" % edge
+    if is_blank(line):
+        return "blank"
+    width = display_width(line.rstrip(" "))
+    if TITLED_RULE.match(line) and line.count("─") >= 10:
+        return "a titled rule, %d columns" % width
+    kinds = set()
+    for c in line:
+        if c == "─":
+            continue
+        if unicodedata.category(c) == "Cc":
+            kinds.add(ascii(c)[1:-1])
+        elif c.isdigit():
+            kinds.add("digits")
+        elif c.isalpha():
+            kinds.add("letters")
+        elif is_blank(c):
+            kinds.add("spaces")
+        elif "\u2500" <= c <= "\u257f":
+            kinds.add("box-drawing characters")
+        else:
+            kinds.add("other characters")
+    named = ", ".join(sorted(kinds))
+    rules = line.count("─")
+    if rules:
+        return "%d `─` in %d columns%s" % (rules, width, ", with " + named if named else "")
+    return "text in %d columns (%s)" % (width, named)
+
+
+def box_rows_seen(lines):
+    """What stands directly above and below the last `❯` row, where an input box's two rules belong: the evidence a
+    rules-missing refusal carries, so a lost read (both blank) is told apart from a mangled rule without a capture."""
+    rows = [i for i, line in enumerate(lines) if line.startswith("❯")]
+    if not rows:
+        return "no `❯` row"
+    k = rows[-1]
+    return "above the `❯` row: %s; below it: %s" % (
+        row_seen(lines[k - 1] if k > 0 else None, "the top of the read"),
+        row_seen(lines[k + 1] if k + 1 < len(lines) else None, "the end of the read"))
+
+
+# Any trace of the footer's agents segment. A read that lost the input box's rules can lose cells too, so a segment
+# whose `↓ to manage` tail is gone reads as a bare `← 1 agent`, which `footer_reason` passes: a path that judges such a
+# read (`orch-seat-reseat --accept-rules-missing`) refuses any of it.
+AGENTS_TRACE = re.compile(r"←|\bagents?\b", re.IGNORECASE)
+
+
+def agents_trace(lines):
+    """True when a line of `lines` (a footer) holds any trace of the agents segment (`AGENTS_TRACE`)."""
+    return any(AGENTS_TRACE.search(line) for line in lines)
 
 
 def degraded_box(lines):

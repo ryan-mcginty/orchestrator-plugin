@@ -12,7 +12,8 @@ nothing in flight). Then, from the orchestrator's session:
 ```
 orch-seat-reseat --dir <records> --seat <roster name> --model <a model name the launcher accepts>
                  --continuation <the seat's continuation> --token <your token> --no-seat-work
-                 [--accept-turn "<why>"] [--accept-stopped-agents "<why>"] [--ignore-terminal <id> ...]
+                 [--accept-turn "<why>"] [--accept-stopped-agents "<why>"] [--accept-rules-missing "<why>"]
+                 [--ignore-terminal <id> ...]
 ```
 
 Give the Bash call a timeout above the run's budget (600000 ms). The command holds the gate, the launch, the
@@ -47,6 +48,16 @@ prints the flags) holds every step.
   its line; a shell, task, monitor, `esc to interrupt` or any other `to manage` source still refuses. The reason and the
   dropped segment are printed on the `gate:` line, saved beside the prompt row, and must match on every read. The
   segment's spelling is one peer's report, not a capture; a different spelling is simply refused.
+- **`--accept-rules-missing "<why>"`** is your assertion, after looking at the seat's pane yourself, that a read which
+  lost the input box's rules shows the seat stopped on its continuation with an empty prompt row. Pass it only after
+  a focused run still refused (below). The refusal itself stays: the flag is yours to give, never a path the command
+  takes on its own, because a stale buffer can hide a later turn or a draft. It stands in for the rules alone. The read
+  must still show a bare `❯` row between blank rows, a footer with no shell, task, monitor or trace of an agents
+  segment (a lost cell can turn `← 1 agent · ↓ to manage` into a bare `← 1 agent`, so wait for it to clear), and the last turn ending
+  on the continuation path with only the harness's own lines after it. Every pane showing the terminal must report its
+  agent idle on a listing before the first read, after the second and before the close, and the reads must match on
+  every row, footer included. It cannot be combined with `--accept-turn` or `--accept-stopped-agents`. The reason is
+  printed on the `gate:` line and saved beside the prompt row.
 - **The auto-compact hint and the idle-subscription notice** need no flag: the gate skips the right-aligned
   `<N>% until auto-compact` / `auto-compact next` line (real capture, once, in the slot above the box) and the wrapped
   `∷ ... asked to be told when this session is next idle —` notice with its `it will get one automated status notice`
@@ -70,10 +81,14 @@ prints the flags) holds every step.
 - **`--ignore-terminal <id>`** passes the fence for a live terminal that is not a session for this seat (your
   partner's shell). Pass it only after you have read that terminal: a successor an earlier run or a by-hand re-seat
   started looks exactly like it, and the fence refuses both so that a seat never gets two successors.
-- **A refusal that says the input box rules are missing** is a background pane whose read lost them: run the
-  `panes focus` command it names and run again. It names the pane `panes list` shows for the row's terminal, never a
-  `pane=` kept on the row; when that `pane=` is stale it also names the `orch-roster set` line that refreshes it (the
-  gate writes nothing). After a re-seat, a row that keeps `pane=` gets the successor's pane.
+- **A refusal that says the input box rules are missing** is a read that lost them, usually a background pane's. It
+  says what stands where the two rules belong (`blank` for a lost read, or a rule's `─` count, width and the classes of
+  any other characters; never a title or other text), so quote that part when you report it. Run the `panes focus`
+  command it names and run again. It names the pane `panes list` shows for the row's terminal, never a `pane=` kept on
+  the row; when that `pane=` is stale it also names the `orch-roster set` line that refreshes it (the gate writes
+  nothing). Focusing is not known to refresh a hidden terminal's buffer: if a focused run still refuses, look at the
+  pane and pass `--accept-rules-missing` (above) or re-seat by hand (`references/reseat.md`). A run that moves
+  `terminal=` sets a row's `pane=` to `-` in the same write, then to the successor's pane once it is shown.
 
 ## Exit 6: two sessions live
 

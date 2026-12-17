@@ -358,12 +358,7 @@ class Reader:
 
     def idle_reason(self, tid, states):
         """None when `states` (the agent state of each pane showing `tid`) says the agent is idle in every pane."""
-        if not states:
-            return "no pane lists an agent for this terminal, so its state is unknown"
-        if any(state != "idle" for state in states):
-            return "the pane listing reports the agent %s, not idle" % ", ".join(
-                sorted(set(st or "absent (no Claude agent on the pane)" for st in states)))
-        return None
+        return paradevws.idle_reason(states)
 
     def corroboration_reason(self, tid, lines, k):
         """None when a degraded input box (a bare `❯` row at lines[k], its rules lost from the read) is corroborated,
@@ -529,13 +524,13 @@ def run(args):
         shown = panes.get(own, [])
         print("own terminal: %s (%s) shown in %d pane(s)" % (own, own_source, len(shown)))
         if not shown:
-            print("  show it: superset panes new-tab --workspace %s --terminal %s --json, then superset panes focus "
-                  "--workspace %s --pane <paneId from its output> --json (check again before running "
-                  "it: a pane opened by agents create may not be listed yet)" % (wid, own, wid))
+            print("  show it: %s, then %s (check again before running it: a pane opened by agents create may not be "
+                  "listed yet)" % (" ".join(paradevws.new_tab_cmd(wid, own)),
+                                   " ".join(paradevws.focus_cmd(wid, "<paneId from its output>"))))
         elif len(shown) > 1:
             print("  note: %d panes show your terminal; closing any one ends your session; leave them" % len(shown))
         elif shown[0] in background_panes(listing):
-            print("  focus it: superset panes focus --workspace %s --pane %s --json" % (wid, shown[0]))
+            print("  focus it: %s" % " ".join(paradevws.focus_cmd(wid, shown[0])))
         # the exact `me` line for this session: the row names this terminal (and its pane when one shows it), never
         # the predecessor's
         print("  roster: orch-roster me --dir %s --name <name> --workspace %s --terminal %s%s" % (

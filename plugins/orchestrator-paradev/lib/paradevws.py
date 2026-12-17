@@ -141,3 +141,24 @@ def agent_states(listing):
         state = agent.get("state") if isinstance(agent, dict) and agent.get("id") == "claude" else None
         by_terminal.setdefault(pane["terminalId"], []).append(state if isinstance(state, str) else None)
     return by_terminal
+
+
+def idle_reason(states):
+    """None when `states` (the agent state of each pane showing one terminal, `agent_states`) says the agent is idle in
+    every pane, else why not. No pane showing the terminal is not idle: its state is unknown."""
+    if not states:
+        return "no pane lists an agent for this terminal, so its state is unknown"
+    if any(state != "idle" for state in states):
+        return "the pane listing reports the agent %s, not idle" % ", ".join(
+            sorted(set(st or "absent (no Claude agent on the pane)" for st in states)))
+    return None
+
+
+def new_tab_cmd(workspace, tid):
+    """The `panes new-tab` call that opens a pane on `tid`; its output's `paneId` is the pane to focus."""
+    return ["superset", "panes", "new-tab", "--workspace", workspace, "--terminal", tid, "--json"]
+
+
+def focus_cmd(workspace, pane):
+    """The `panes focus` call that makes `pane` the active one."""
+    return ["superset", "panes", "focus", "--workspace", workspace, "--pane", pane, "--json"]

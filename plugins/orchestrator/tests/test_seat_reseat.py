@@ -6,9 +6,10 @@ terminals (`terminals list`), the panes (`panes list`), and per terminal a seque
 serves the next one and the last one repeats). `agents create` with the model check's sentinel model is rejected with
 an accepted-model list, as the real launcher does; with a real model it adds a successor terminal. `panes close` ends
 the pane's terminal and `terminals close` disposes one, as `docs/platform-notes.md` records. `STUB_FAIL` makes chosen
-operations fail (`<op>` from the first call, `<op>@<n>` from the n-th). `orch-roster`, `orch-inbox` and
-`orch-continuation-lint` are the real core commands; `orch-roster` sits behind a wrapper that fails a write naming a
-field in `STUB_ROSTER_FAIL`.
+operations fail (`<op>` from the first call, `<op>@<n>` from the n-th); `panes-<n>.json`, when present, is the n-th
+`panes list`'s layout. `orch-roster`, `orch-inbox` and `orch-continuation-lint` are the real core commands;
+`orch-roster` sits behind a wrapper that fails a write naming a field in `STUB_ROSTER_FAIL` (an entry holding `=`: a
+field that starts with it).
 
 Screens come from `fixtures/screens/` (see `test_own_workspace.py` for their provenance), with `@@CONTINUATION@@`
 replaced by the test's continuation path. The successor's screens (`booting`, `landed`, `not landed`) are synthetic:
@@ -141,7 +142,8 @@ STUB = textwrap.dedent(r'''
             sys.exit(2)
         if fails(op):
             fail(op)
-        print(json.dumps(load("panes.json")))
+        nth = "panes-%s.json" % open(os.path.join(d, "count-panes-list")).read()  # a layout for the n-th listing only
+        print(json.dumps(load(nth if os.path.exists(os.path.join(d, nth)) else "panes.json")))
         sys.exit(0)
     if op == "panes close":
         if fails(op):
@@ -193,7 +195,7 @@ ROSTER_WRAPPER = textwrap.dedent(r'''
     with open(os.path.join(os.environ["STUB_DIR"], "calls.log"), "a") as fh:
         fh.write(json.dumps(["orch-roster"] + args) + "\n")
     bad = [f for f in os.environ.get("STUB_ROSTER_FAIL", "").split(",") if f]
-    if "set" in args and any(a.startswith(f + "=") for f in bad for a in args):
+    if "set" in args and any(a.startswith(f if "=" in f else f + "=") for f in bad for a in args):
         sys.stderr.write("orch-roster: refused (test)\n")
         sys.exit(3)
     os.execv(sys.executable, [sys.executable, os.environ["REAL_ROSTER"]] + args)
@@ -541,6 +543,58 @@ class GateTests(SeatReseatCase):
         self.assert_refused(proc, EXIT_REFUSED, "running")
         self.assertNotIn("panes list", self.ops())
 
+    def test_rules_missing_says_what_stands_around_the_prompt_row(self):
+        """The real lost-rules read: both rows where the rules belong are blank, and the refusal says so."""
+        proc = self.dry(self.screen("finished-degraded-box.txt"))
+        self.assert_refused(proc, EXIT_REFUSED, "(above the `❯` row: blank; below it: blank)")
+
+    def test_rules_missing_never_prints_a_titled_rows_title(self):
+        """A titled rule over a lost bottom rule is described by its width; the title is the partner's text."""
+        lines = self.screen("finished-degraded-box.txt").split("\n")
+        k = lines.index("❯\u00a0")
+        title = "─── MarkerTitleSeven (Branch) "
+        lines[k - 1] = title + "─" * (120 - len(title))
+        proc = self.dry("\n".join(lines))
+        self.assert_refused(proc, EXIT_REFUSED, "(above the `❯` row: a titled rule, 120 columns; below it: blank)")
+        self.assertNotIn("MarkerTitleSeven", proc.stderr)
+
+    def test_rules_missing_says_what_to_do_when_focusing_does_not_help(self):
+        proc = self.dry(self.screen("finished-degraded-box.txt"))
+        self.assert_refused(proc, EXIT_REFUSED, "if a focused run still refuses", "--accept-rules-missing",
+                            "references/reseat.md")
+
+    def test_rules_missing_with_a_stale_row_pane_and_the_listing_failing_never_names_it(self):
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "pane=STALE-PANE")
+        self.world(pred=[self.screen("finished-degraded-box.txt")] * 2)
+        proc = self.run_cmd("--dry-run", env={"STUB_FAIL": "panes list"})
+        self.assert_refused(proc, EXIT_REFUSED, "rules missing", "panes list")
+        self.assertNotIn("STALE-PANE", proc.stderr)
+
+    def test_rules_missing_with_a_stale_row_pane_and_no_pane_showing_names_new_tab_not_it(self):
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "pane=STALE-PANE")
+        self.world(pred=[self.screen("finished-degraded-box.txt")] * 2, panes=layout([]))
+        proc = self.run_cmd("--dry-run")
+        self.assert_refused(proc, EXIT_REFUSED, "superset panes new-tab --workspace %s --terminal %s --json" % (WS, PRED))
+        self.assertNotIn("STALE-PANE", proc.stderr)
+
+    def test_rules_missing_at_the_second_read_gets_the_hint(self):
+        self.world(pred=[self.screen("finished.txt"), self.screen("finished-degraded-box.txt")])
+        proc = self.run_cmd("--dry-run")
+        self.assert_refused(proc, EXIT_REFUSED, "second read", "rules missing", self.FOCUS % (WS, PANE_PRED))
+
+    def test_rules_missing_before_the_close_gets_no_focus_hint(self):
+        """The pre-close read is judged without the pane hint: the exit-6 line already names both close commands, and
+        the pre-close step lists the panes once, before its read."""
+        self.world(pred=[self.screen("finished.txt")] * 2 + [self.screen("finished-degraded-box.txt")])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stderr)
+        self.assertIn("rules missing", proc.stderr)
+        self.assertNotIn("superset panes focus", proc.stderr)
+        self.assertNotIn("--accept-rules-missing", proc.stderr)
+        ops = self.ops()
+        self.assertEqual(ops[ops.index("terminals read succ") + 1:ops.index("terminals read succ") + 3],
+                         ["panes list", "terminals read pred"])
+
     def test_message_echo_above_the_done_line_passes(self):
         """The echo, its turn, then the done line and the idle-subscription notice. The echo and notice strings are a
         peer's observation; the order (echo above its turn's done line) is that of `finished-recap-wrapped-real.txt`."""
@@ -725,10 +779,42 @@ class RunTests(SeatReseatCase):
 
     def test_a_failed_pane_write_is_a_followup_naming_the_command(self):
         self.cli("orch-roster", "--dir", self.records, "set", SEAT, "pane=%s" % PANE_PRED)
-        proc = self.run_cmd(env={"STUB_ROSTER_FAIL": "pane"})
+        proc = self.run_cmd(env={"STUB_ROSTER_FAIL": "pane=pane-new"})
         self.assertEqual(proc.returncode, EXIT_FOLLOWUP, proc.stderr)
         self.assertIn("set %s pane=pane-new-%s" % (SEAT, SUCC[-4:]), proc.stderr)
-        self.assertEqual(self.row()["terminal"], SUCC)
+        self.assertEqual((self.row()["terminal"], self.row()["pane"]), (SUCC, "-"))
+
+    def test_a_row_with_a_pane_has_it_cleared_in_the_terminal_write(self):
+        """The record write that moves `terminal=` also sets `pane=-`, so a failed show leaves no closed pane on the
+        row."""
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "pane=%s" % PANE_PRED)
+        proc = self.run_cmd(env={"STUB_FAIL": "panes new-tab"})
+        self.assertEqual(proc.returncode, EXIT_FOLLOWUP, proc.stderr)
+        self.assertIn("roster terminal model successor session pane", self.ops())
+        self.assertEqual((self.row()["terminal"], self.row()["pane"]), (SUCC, "-"))
+
+    def test_a_row_without_a_pane_gets_no_pane_in_the_terminal_write(self):
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("roster terminal model successor session", self.ops())
+
+    def test_the_finishing_commands_clear_a_row_pane(self):
+        """Every printed by-hand command that moves `terminal=` clears a row's `pane=` with it."""
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "pane=%s" % PANE_PRED)
+        self.world(pred=[self.screen("finished.txt"), self.screen("finished.txt"),
+                         self.screen("finished-prompt-text.txt")])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stderr)
+        self.assertIn("set %s terminal=%s successor=- session=pending pane=-" % (SEAT, SUCC), proc.stderr)
+        proc = self.run_cmd()  # the row's `successor=` refuses a second run, with the same finishing command
+        self.assertEqual(proc.returncode, EXIT_REFUSED, proc.stderr)
+        self.assertIn("set %s terminal=%s successor=- session=pending pane=-" % (SEAT, SUCC), proc.stderr)
+
+    def test_the_finishing_commands_name_no_pane_for_a_row_without_one(self):
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "successor=%s" % SUCC)
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, "set %s terminal=%s successor=- session=pending" % (SEAT, SUCC))
+        self.assertNotIn("pane=", proc.stderr)
 
     def test_landed_by_running(self):
         self.world(succ=[successor_screen(self.cont, "booting"), self.screen_raw("running.txt")])
@@ -2012,6 +2098,178 @@ class RestoredLineNamedTests(SeatReseatCase):
         proc = self.dry(self.after_done(RESTORED))
         self.assertIn("gate: ok (prompt row empty; the last turn ended on the continuation path; two reads match)",
                       proc.stdout)
+
+
+IDLE = {"id": "claude", "state": "idle"}
+WHY = "looked at the pane: stopped on its continuation, prompt row empty"
+
+
+class AcceptRulesMissingTests(SeatReseatCase):
+    """`--accept-rules-missing "<why>"`: the orchestrator's assertion, after looking at the pane, that a read which lost
+    the input box's rules shows a seat stopped on its continuation with an empty prompt row. Every other gate check
+    still runs; each test below but the first two plants one thing the flag must not pass."""
+
+    def degraded(self, agents=False):
+        """`finished-degraded-box.txt` (a real capture of a read that lost the rules), by default without its `← 1 agent` row."""
+        text = self.screen("finished-degraded-box.txt")
+        return text if agents else "\n".join(l for l in text.split("\n") if "← 1 agent" not in l)
+
+    def flagged(self, pred, *extra, panes=None, env=None):
+        self.world(pred=pred, panes=panes or layout([[(PANE_PRED, PRED, IDLE)]]))
+        return self.run_cmd("--accept-rules-missing", WHY, *extra, env=env)
+
+    def later_panes(self, n, state):
+        """The n-th `panes list` reports the agent in `state`."""
+        self.put("panes-%d.json" % n, layout([[(PANE_PRED, PRED, {"id": "claude", "state": state})]]))
+
+    def test_the_flag_passes_a_rules_missing_screen_and_says_so(self):
+        proc = self.flagged([self.degraded()], "--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("gate: ok (prompt row not readable: input box rules missing from the read, accepted "
+                      "(--accept-rules-missing: %s); the last turn ended on the continuation path; two reads match)"
+                      % WHY, proc.stdout)
+
+    def test_a_run_with_the_flag_closes_and_saves_the_reason(self):
+        proc = self.flagged([self.degraded()])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("closed: %s (pane %s)" % (PRED, PANE_PRED), proc.stdout)
+        saved = [l for l in proc.stdout.splitlines() if l.startswith("prompt row saved: ")]
+        self.assertEqual(len(saved), 1, proc.stdout)
+        with open(saved[0].split(": ", 1)[1], encoding="utf-8") as fh:
+            self.assertIn("accept-rules-missing reason: %s" % WHY, fh.read())
+
+    def test_without_the_flag_the_same_screen_refuses(self):
+        self.world(pred=[self.degraded()], panes=layout([[(PANE_PRED, PRED, IDLE)]]))
+        proc = self.run_cmd("--dry-run")
+        self.assert_refused(proc, EXIT_REFUSED, "rules missing")
+
+    def test_the_flag_needs_a_reason_and_stands_alone(self):
+        for extra in ((" ",), ("--accept-turn", "x"), ("--accept-stopped-agents", "x")):
+            with self.subTest(extra):
+                args = ("--accept-rules-missing",) + extra if extra == (" ",) else ("--accept-rules-missing", WHY) + extra
+                proc = self.run_cmd("--dry-run", *args)
+                self.assert_refused(proc, EXIT_BAD, "--accept-rules-missing")
+
+    def test_a_running_turn_refuses(self):
+        text = self.degraded().replace("\u273b Crunched", "\u2722 Pondering\u2026 (12s \u00b7 esc to interrupt)\n\u273b Crunched")
+        self.assert_refused(self.flagged([text], "--dry-run"), EXIT_REFUSED, "running")
+
+    def test_a_queued_message_refuses(self):
+        text = self.degraded().replace("\u273b Crunched", "  \u23bf  Queued \u00b7 press up to edit\n\u273b Crunched")
+        self.assert_refused(self.flagged([text], "--dry-run"), EXIT_REFUSED, "queued")
+
+    def test_a_draft_in_the_prompt_row_refuses(self):
+        text = self.degraded().replace("\u276f\u00a0", "\u276f\u00a0a draft the partner typed")
+        self.assert_refused(self.flagged([text], "--dry-run"), EXIT_REFUSED, "does not end idle")
+
+    def test_no_blank_row_around_the_prompt_row_refuses(self):
+        lines = self.degraded().split("\n")
+        k = lines.index("\u276f\u00a0")
+        lines[k + 1] = "   12"
+        self.assert_refused(self.flagged(["\n".join(lines)], "--dry-run"), EXIT_REFUSED, "--accept-rules-missing",
+                            "no blank line directly above and below")
+
+    def test_an_agents_row_refuses_bare_or_with_its_tail(self):
+        for text in (self.degraded(agents=True), self.degraded(agents=True).replace("\u2190 1 agent", "\u2190 1 agent \u00b7 \u2193 to manage")):
+            with self.subTest(text[-40:]):
+                self.assert_refused(self.flagged([text], "--dry-run"), EXIT_REFUSED, "--accept-rules-missing")
+
+    def test_a_bare_agents_row_refuses_by_the_agents_check(self):
+        """Planted: `footer_reason` passes a bare `← 1 agent` row, so only the agents check refuses it."""
+        self.assert_refused(self.flagged([self.degraded(agents=True)], "--dry-run"), EXIT_REFUSED, "agents row")
+
+    def test_a_shell_in_the_footer_refuses(self):
+        text = self.degraded().replace("questions: 5 acro s 4", "questions: 5 \u00b7 1 shell")
+        self.assert_refused(self.flagged([text], "--dry-run"), EXIT_REFUSED, "shell, task or monitor")
+
+    def test_a_message_after_the_turn_refuses(self):
+        text = self.degraded().replace("\u276f\u00a0", "\u203a Message from @orch-example: one more thing\n\n\u276f\u00a0")
+        self.assert_refused(self.flagged([text], "--dry-run"), EXIT_REFUSED, "message arrived after the last turn")
+
+    def test_a_turn_not_on_the_path_refuses_and_accept_turn_cannot_help(self):
+        text = self.degraded().replace(self.cont, "/elsewhere/other-CONTINUATION.md")
+        self.assert_refused(self.flagged([text], "--dry-run"), EXIT_REFUSED, "continuation path")
+
+    def test_an_agent_not_idle_refuses(self):
+        for agent in ({"id": "claude", "state": "working"}, None):
+            with self.subTest(agent):
+                proc = self.flagged([self.degraded()], "--dry-run", panes=layout([[(PANE_PRED, PRED, agent)]]))
+                self.assert_refused(proc, EXIT_REFUSED, "--accept-rules-missing", "not idle")
+
+    def test_no_pane_showing_the_terminal_refuses(self):
+        proc = self.flagged([self.degraded()], "--dry-run", panes=layout([]))
+        self.assert_refused(proc, EXIT_REFUSED, "--accept-rules-missing", "state is unknown")
+
+    def test_the_pane_listing_failing_refuses(self):
+        proc = self.flagged([self.degraded()], "--dry-run", env={"STUB_FAIL": "panes list"})
+        self.assert_refused(proc, EXIT_REFUSED, "--accept-rules-missing", "panes list")
+
+    def test_an_agent_not_idle_before_the_first_read_refuses(self):
+        """Planted: only the listing taken before the first read shows the agent working."""
+        self.later_panes(1, "working")
+        proc = self.flagged([self.degraded()], "--dry-run")
+        self.assert_refused(proc, EXIT_REFUSED, "(first read)", "not idle")
+
+    def test_the_agent_leaving_idle_by_the_second_read_refuses(self):
+        self.later_panes(2, "working")
+        proc = self.flagged([self.degraded()], "--dry-run")
+        self.assert_refused(proc, EXIT_REFUSED, "after the second read", "not idle")
+
+    def test_reads_that_differ_only_below_the_prompt_row_refuse(self):
+        later = self.degraded().replace("20                        21", "20                        22")
+        self.assertNotEqual(later, self.degraded())
+        proc = self.flagged([self.degraded(), later], "--dry-run")
+        self.assert_refused(proc, EXIT_REFUSED, "changed between two reads")
+
+    def test_a_read_that_loses_the_rules_after_a_strict_one_refuses(self):
+        proc = self.flagged([self.screen("finished.txt"), self.degraded()], "--dry-run")
+        self.assert_refused(proc, EXIT_REFUSED, "changed between two reads")
+
+    def test_the_agent_leaving_idle_before_the_close_keeps_both(self):
+        self.later_panes(3, "working")
+        proc = self.flagged([self.degraded()])
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stderr)
+        self.assertIn("not idle", proc.stderr)
+        self.assertNotIn("panes close", self.ops())
+
+    def test_a_screen_that_changes_before_the_close_keeps_both(self):
+        later = self.degraded().replace("20                        21", "20                        22")
+        proc = self.flagged([self.degraded(), self.degraded(), later])
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stderr)
+        self.assertNotIn("panes close", self.ops())
+
+    def test_a_strict_screen_with_the_flag_claims_nothing(self):
+        self.world(pred=[self.screen("finished.txt")])
+        proc = self.run_cmd("--dry-run", "--accept-rules-missing", WHY)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("gate: ok (prompt row empty;", proc.stdout)
+        self.assertNotIn("--accept-rules-missing", proc.stdout)
+
+
+class ScreensBoxRowsTests(unittest.TestCase):
+    """`box_rows_seen`: what stands directly above and below the last `❯` row, named without its text."""
+
+    def seen(self, above, below):
+        return screens.box_rows_seen(["\u23fa done", above, "\u276f\u00a0", below, "  footer"])
+
+    def test_blank_rows(self):
+        self.assertEqual(self.seen("", "\u00a0 "), "above the `\u276f` row: blank; below it: blank")
+
+    def test_a_rule_overdrawn_with_digits_shows_its_count_and_the_digits(self):
+        self.assertEqual(self.seen("\u2500" * 60 + "20" + "\u2500" * 58, ""),
+                         "above the `\u276f` row: 118 `\u2500` in 120 columns, with digits; below it: blank")
+
+    def test_a_rule_with_a_carriage_return_names_it(self):
+        self.assertIn("120 `\u2500` in 121 columns, with \\r", self.seen("\u2500" * 120 + "\r", ""))
+
+    def test_another_box_glyph_and_text_name_classes_not_text(self):
+        got = self.seen("\u2501" * 120, "  secret words 42")
+        self.assertEqual(got, "above the `\u276f` row: text in 120 columns (box-drawing characters); below it: text in "
+                              "17 columns (digits, letters, spaces)")
+
+    def test_the_screen_edges(self):
+        self.assertEqual(screens.box_rows_seen(["\u276f\u00a0"]),
+                         "above the `\u276f` row: nothing (the top of the read); below it: nothing (the end of the read)")
 
 
 if __name__ == "__main__":
