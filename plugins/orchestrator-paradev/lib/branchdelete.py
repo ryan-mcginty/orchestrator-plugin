@@ -123,7 +123,8 @@ def remote_of(repo, branch):
         return upstream  # an option-shaped value is returned as it is, so `assess` refuses it by name
     key = url_key(upstream)
     if key is not None:
-        for name in sorted(names, key=lambda n: n != "origin"):
+        # an option-shaped remote name is never passed to git (`git remote get-url --all <name>` reads it as an option)
+        for name in sorted((n for n in names if not n.startswith("-")), key=lambda n: n != "origin"):
             if any(url_key(url) == key for url in remote_urls(repo, name)):
                 return name
     return "origin"

@@ -356,6 +356,21 @@ class OptionShapedNameTests(RepoCase):
         self.assertFalse(verdict.delete)
         self.assertIn("option-shaped", verdict.reason)
 
+    def test_an_option_shaped_remote_name_is_never_passed_to_git_when_the_upstream_is_a_url(self):
+        git(self.work, "config", "remote.--push.url", "https://forge/a/evil.git")
+        self.assertIn("--push", branchdelete.remote_names(self.work))  # control: git lists the planted remote
+        git(self.work, "config", "branch.feat.remote", "https://forge/a/evil.git")
+        calls = []
+        real = branchdelete.git
+        branchdelete.git = lambda *a, **k: calls.append(a) or real(*a, **k)
+        try:
+            remote = branchdelete.remote_of(self.work, "feat")
+        finally:
+            branchdelete.git = real
+        self.assertNotEqual(remote, "--push")
+        self.assertEqual([a for a in calls if a[1:3] == ("remote", "get-url") and a[-1].startswith("-")], [])
+        self.assertEqual([a for a in calls if any(".--push." in str(x) for x in a)], [])
+
     def test_delete_refuses_an_option_shaped_branch_without_running_git(self):
         self.plant()
         calls = []

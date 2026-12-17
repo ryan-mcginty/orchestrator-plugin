@@ -647,6 +647,17 @@ class BranchTests(CloseCase):
         self.assertTrue(self.exists(self.SEAT_BRANCH))
         self.assertEqual(git(self.trees[WS_SEAT], "branch", "--show-current"), self.SEAT_BRANCH)
 
+    def test_a_folder_the_archive_leaves_on_a_detached_head_does_not_hold_the_branch_so_it_is_deleted(self):
+        self.commit(self.trees[WS_SEAT], "work")
+        self.push(WS_SEAT, self.SEAT_BRANCH)
+        git(self.trees[WS_SEAT], "switch", "-q", "--detach")
+        proc = self.close("--archive", WS_SEAT, env=dict(self.env, STUB_REMOVE_TREE=""))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("worktree: kept %s: the host archive leaves the folder on disk until the host deletes the "
+                      "workspace" % self.trees[WS_SEAT], self.lines(proc))
+        self.assertIn("branch: deleted %s" % self.SEAT_BRANCH, self.lines(proc))
+        self.assertFalse(self.exists(self.SEAT_BRANCH))
+
     def test_a_folder_the_archive_leaves_with_a_unique_commit_keeps_the_branch_with_the_count(self):
         self.commit(self.trees[WS_SEAT], "only-here")
         proc = self.close("--archive", WS_SEAT, env=dict(self.env, STUB_REMOVE_TREE=""))

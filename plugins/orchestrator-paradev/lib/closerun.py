@@ -302,11 +302,12 @@ def worktree_left(path):
 
 
 def branch_step_left(facts):
-    """The `branch:` line when the archive left the worktree, which still has the branch checked out: never a delete;
-    the check runs with that worktree excused, so the line says whether the branch may go once the folder does."""
+    """The `branch:` line when the archive left the worktree. While it has the branch checked out: never a delete; the
+    check runs with that worktree excused, so the line says whether the branch may go once the folder does. A folder
+    on another branch or a detached head does not hold it, so the ordinary step runs."""
     repo, branch, path, why_keep = facts
-    if not repo or not branch or why_keep:
-        branch_step(facts, own=False)  # each of these keeps the branch with its own reason
+    if not repo or not branch or why_keep or branchdelete.current_branch(path) != branch:
+        branch_step(facts, own=False)  # each of these keeps the branch with its own reason, or deletes it when safe
         return
     verdict = assess(repo, branch, path)
     why = verdict.reason + (": safe to delete once the folder is gone" if verdict.delete else "")
