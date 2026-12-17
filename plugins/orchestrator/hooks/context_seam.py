@@ -151,19 +151,22 @@ HELD_SUFFIX = "; auto-compaction is now held off in this session (it will end at
 
 
 def hold_applies(env, data_dir, session, manifest, state):
-    """The hold is on for this session: the option is not off, the setting itself is not already off, and the session
-    is marked, or is a self re-seat's predecessor whose hand-over hold the gate still honours (its live record and a
-    soft record it claimed while marked). Any other unmarked `seam_all_sessions` session is never held."""
+    """The hold is on for this session: the option is not off, the setting itself is not already off, and the
+    session's records put it under the hold (`activation.under_hold`). Any other unmarked `seam_all_sessions` session
+    is never held."""
     if not data_dir or state is False or not config.autocompact_hold(env, manifest):
         return False
     try:
         from orchlib import activation  # only a notice that is about to be printed pays for this import
-        if activation.is_marked(data_dir, session):
-            return True
-        return activation.held_live(data_dir, session) and os.path.exists(
-            os.path.join(data_dir, activation.SEAM, "%s.soft" % session))
+        return activation.under_hold(data_dir, session)
     except Exception:
         return False
+
+
+def soft_name(session_id):
+    """The soft record's name, from `activation`: called only once `hold_applies` has imported it."""
+    from orchlib import activation
+    return activation.soft_name(session_id)
 
 
 def main():
@@ -235,7 +238,7 @@ def main():
     held = hold_applies(env, data_dir, payload.get("session_id"), manifest, state)
     # The first soft or hard notice of a held session claims the soft record `gate.sh block` waits for, so the hold
     # engages only after the session has been told. A compaction removes the record again (activation.session_start).
-    claimed = held and claim_marker(state_dir, "%s.soft" % session_id)
+    claimed = held and claim_marker(state_dir, soft_name(session_id))
 
     if is_hard:
         message = (

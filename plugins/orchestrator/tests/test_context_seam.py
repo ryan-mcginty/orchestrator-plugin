@@ -441,6 +441,17 @@ class HoldTests(HookCase):
         self.assertIn(self.HELD, text)
         self.assertNotIn("is now held off", system)  # its hold was announced while it was marked
 
+    def test_live_record_without_a_soft_record_says_on(self):
+        self.held_predecessor()
+        os.remove(os.path.join(self.data, "seam", self.session + ".soft"))  # never told while it was marked
+        self.configure(soft=100000, hard=300000)
+        self.env_extra["CLAUDE_PLUGIN_OPTION_SEAM_ALL_SESSIONS"] = "true"
+        self.write_json(os.path.join(self.cfg_dir, "settings.json"), {"autoCompactEnabled": True})
+        text, system = self.both(self.fire(100000))
+        self.assertIn("Auto-compact is on", text)
+        self.assertNotIn(self.HELD, text + system)
+        self.assertFalse(self.soft_record())  # an unmarked session is never claimed into a hold
+
     def test_predecessor_past_the_hold_says_on(self):
         self.held_predecessor(minutes=61)
         self.configure(soft=100000, hard=300000)

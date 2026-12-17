@@ -177,6 +177,48 @@ class MarkerTests(ActivationCase):
         self.assertEqual(os.listdir(elsewhere), [])
         self.assertFalse(activation.is_marked(self.data, SID))
 
+    def hold_record(self, sid=SID, seconds=60):
+        held = os.path.join(self.data, activation.HELD, sid)
+        os.makedirs(os.path.dirname(held), mode=0o700, exist_ok=True)
+        open(held, "w").close()
+        self.age(held, seconds)
+        return held
+
+    def soft(self, sid=SID):
+        os.makedirs(os.path.join(self.data, activation.SEAM), exist_ok=True)
+        open(os.path.join(self.data, activation.SEAM, activation.soft_name(sid)), "w").close()
+
+    def test_held_live_is_a_regular_record_under_the_bound(self):
+        bound = activation.HOLD_MINUTES * 60
+        self.assertFalse(activation.held_live(self.data, SID, now=NOW))  # no record
+        self.hold_record(seconds=bound - 60)
+        self.assertTrue(activation.held_live(self.data, SID, now=NOW))
+        self.hold_record(seconds=bound + 1)
+        self.assertFalse(activation.held_live(self.data, SID, now=NOW))
+        for bad in ("../x", "", "a" * 65, None):
+            self.assertFalse(activation.held_live(self.data, bad, now=NOW), bad)
+
+    def test_held_live_never_counts_a_symlink_or_a_directory(self):
+        target = os.path.join(self.tmp, "fresh")
+        open(target, "w").close()
+        os.makedirs(os.path.join(self.data, activation.HELD), mode=0o700)
+        os.symlink(target, os.path.join(self.data, activation.HELD, SID))
+        self.assertFalse(activation.held_live(self.data, SID))
+        os.makedirs(os.path.join(self.data, activation.HELD, OTHER))
+        self.assertFalse(activation.held_live(self.data, OTHER))
+
+    def test_under_hold_is_marked_or_a_live_record_with_its_soft_record(self):
+        self.assertFalse(activation.under_hold(self.data, SID))
+        self.hold_record()
+        self.assertFalse(activation.under_hold(self.data, SID))  # never told while marked: no hold
+        self.soft()
+        self.assertTrue(activation.under_hold(self.data, SID))
+        self.hold_record(seconds=activation.HOLD_MINUTES * 60 + 1)
+        self.assertFalse(activation.under_hold(self.data, SID))  # past the bound
+        activation.mark(self.data, OTHER)
+        self.assertTrue(activation.under_hold(self.data, OTHER))  # marked: the notice claims the soft record
+        self.assertFalse(activation.under_hold(self.data, "../x"))
+
     def test_prune_removes_old_hold_records(self):
         for sid in (SID, OTHER):
             activation.mark(self.data, sid)

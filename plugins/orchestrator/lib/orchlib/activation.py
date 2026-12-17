@@ -130,6 +130,22 @@ def held_live(data_dir, session, now=None):
     return stat.S_ISREG(st.st_mode) and (time.time() if now is None else now) - st.st_mtime < HOLD_MINUTES * 60
 
 
+def soft_name(session):
+    """The soft record's file name under `seam/`: the context-seam hook claims it, and `hooks/gate.sh block` holds
+    only while it exists."""
+    return "%s.soft" % session
+
+
+def under_hold(data_dir, session):
+    """`session`'s records put it under the auto-compact hold, as `hooks/gate.sh block` reads them (the option and
+    the setting are the caller's): it is marked, or it is a self re-seat's predecessor with a live hold record
+    (`held_live`) and the soft record it claimed while marked. A predecessor that was never told while marked is not
+    held. For the seam notice's wording only: the gate decides."""
+    if is_marked(data_dir, session):
+        return True
+    return held_live(data_dir, session) and os.path.exists(os.path.join(data_dir, SEAM, soft_name(session)))
+
+
 def touch(data_dir, session, now=None):
     """Refresh a marked session's marker so a session in use is never pruned. A watch is not refreshed: it ages from
     its creation, so its 24 h bound holds."""
