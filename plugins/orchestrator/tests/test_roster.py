@@ -655,5 +655,55 @@ class CliTests(Records):
         self.assertEqual(self.run_cli("pr", "remove", "5", "repo=o/r").returncode, 0)
 
 
+class RetiredNameTests(unittest.TestCase):
+    """`add` over a name whose only row is retired is refused, in one line that names the purge step to run, quoted,
+    for the records folder given; the line says whether the row records an archive."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = os.path.join(self._tmp.name, "my records")  # a space: the printed step must quote it
+        os.mkdir(self.dir)
+
+    def put(self, text):
+        with open(os.path.join(self.dir, "roster"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, CLI, "--dir", self.dir] + list(args), capture_output=True, text=True)
+
+    def test_an_archived_retired_row_prints_the_quoted_purge_step_and_purge_then_add_works(self):
+        self.put("retired name=watch workspace=Ww terminal=Tw archived=2026-12-01T10:00:00Z\n")
+        proc = self.run_cli("add", "watch", "from=watch")
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(proc.stdout, "")
+        lines = proc.stderr.strip().splitlines()
+        self.assertEqual(len(lines), 1, proc.stderr)
+        self.assertIn("a retired row named 'watch' exists (workspace Ww, archived 2026-12-01T10:00:00Z)", lines[0])
+        step = "orch-roster purge --dir '%s' watch" % self.dir
+        self.assertIn(step, lines[0])
+        self.assertIn("copy the row to the history file", lines[0])
+        self.assertIn("or add under another name", lines[0])
+        argv = subprocess.run(["sh", "-c", "printf '%s\\n' " + step], capture_output=True, text=True).stdout.split("\n")
+        self.assertEqual(argv[:5], ["orch-roster", "purge", "--dir", self.dir, "watch"])  # the step parses back
+        self.assertEqual(self.run_cli("purge", "watch").returncode, 0)
+        self.assertEqual(self.run_cli("add", "watch", "from=watch").returncode, 0)
+
+    def test_a_retired_row_with_no_archive_says_its_workspace_may_still_exist(self):
+        self.put("retired name=watch workspace=Ww terminal=Tw\n")
+        proc = self.run_cli("add", "watch", "from=watch")
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        line = proc.stderr.strip()
+        self.assertNotIn("\n", line)
+        self.assertIn("(workspace Ww, no archived=: it may still exist)", line)
+        self.assertIn("once its workspace is archived", line)
+
+    def test_a_name_with_a_shell_character_is_quoted_in_the_step(self):
+        self.put("retired name=w$x archived=2026-12-01T10:00:00Z\n")
+        proc = self.run_cli("add", "w$x", "from=w")
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertIn("orch-roster purge --dir '%s' 'w$x'" % self.dir, proc.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

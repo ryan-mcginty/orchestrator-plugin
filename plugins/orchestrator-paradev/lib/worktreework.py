@@ -26,6 +26,14 @@ submodule that its gitlink records.
 
 `held_work(path)` returns None when the worktree cannot be read, "" when it holds nothing, else one line saying what it
 holds. No argument parsing and no exits.
+
+A session workspace (`paradevws.is_session`) is read by `session_held` instead. Its folder is a repository of its own:
+the `.git` folder is inside it, the host makes one commit with an empty tree on `main`, and there is no remote. So the
+project reasoning above does not hold there: a commit on a branch, a stash, a tag, another worktree's branch and index,
+all live in the folder's own `.git` and go with the folder. Nothing in a session folder is kept by a reviewed tree
+either, so a file a `.gitignore` inside it ignores counts as work too. What stays unread there: commits reachable only
+from a reflog (an amend or a reset leaves one; reading it would refuse after every amend) and a commit message (an
+amended empty first commit with another message reads as the host's).
 """
 import os
 import shutil
@@ -172,3 +180,72 @@ def excluded_untracked(path):
     if proc.returncode != 0:
         return None
     return len([name for name in proc.stdout.split("\0") if name])
+
+
+def session_commits(path):
+    """"" when the folder's repository holds at most one commit, with an empty tree (the one the host makes), else one
+    line; None when git cannot say. `rev-list --all` counts what every ref and HEAD reach: each branch, tag, stash and
+    note, and a detached HEAD. An unborn repository holds none."""
+    proc = branchdelete.git(path, "rev-list", "--all")
+    if proc.returncode != 0:
+        return None
+    commits = proc.stdout.split()
+    if len(commits) > 1:
+        return ("the session folder's own repository holds %d commits (every ref and HEAD counted, the host's first one "
+                "included), and that repository is deleted with the folder: copy out what they hold first (git log "
+                "--all --stat in the folder)" % len(commits))
+    if not commits:
+        return ""
+    tree = branchdelete.git(path, "ls-tree", commits[0])
+    if tree.returncode != 0:
+        return None
+    if tree.stdout.strip():
+        return ("the session folder's repository has one commit and its one commit holds files, and that repository is "
+                "deleted with the folder: copy them out first (if the host made that commit, this check is older than "
+                "the CLI)")
+    return ""
+
+
+def other_worktrees(path):
+    """"" when the folder's repository has no worktree but the folder, else one line; None when git cannot say. A
+    worktree added elsewhere keeps its files, but its branch and index live in the folder's `.git`."""
+    proc = branchdelete.git(path, "worktree", "list", "--porcelain")
+    if proc.returncode != 0:
+        return None
+    others = len([line for line in proc.stdout.splitlines() if line.startswith("worktree ")]) - 1
+    if others > 0:
+        return ("the session folder's repository has %s (git worktree list in the folder): its branch and index live in "
+                "the folder's repository, deleted with it" % _plural(others, "other worktree"))
+    return ""
+
+
+def ignored_in_tree(path):
+    """"" when no `.gitignore` inside the folder ignores a path that is there, else one line; None when git cannot say.
+    Only the folder's own `.gitignore` files are applied (`--exclude-per-directory`, no `--exclude-standard`): a rule
+    outside the folder (`.git/info/exclude`, `core.excludesFile`) stays `excluded_untracked`'s note, or every archive
+    on a machine with a global `.DS_Store` rule would be refused."""
+    proc = branchdelete.git(path, "--no-optional-locks", "ls-files", "--others", "--ignored", "--directory",
+                            "--no-empty-directory", "-z", "--exclude-per-directory=.gitignore")
+    if proc.returncode != 0:
+        return None
+    count = len([name for name in proc.stdout.split("\0") if name])
+    if count:
+        return ("%s a .gitignore inside the session folder ignores: no reviewed tree keeps a session folder's "
+                ".gitignore, so %s work" % (_plural(count, "path"), "it is" if count == 1 else "they are"))
+    return ""
+
+
+def session_held(path):
+    """`held_work` for a session workspace's folder: None when it cannot be read, "" when it holds nothing beyond the
+    host's empty first commit, else one line. The commit read runs first: a detached commit there is the session line,
+    since the branch `held_work` would offer goes with the folder too."""
+    if not path or not os.path.isdir(path) or not reads_own_folder(path):
+        return None
+    for read in (session_commits, other_worktrees):
+        found = read(path)
+        if found is None or found:
+            return found
+    held = held_work(path)
+    if held is None or held:
+        return held
+    return ignored_in_tree(path)
