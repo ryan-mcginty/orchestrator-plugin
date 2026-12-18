@@ -77,6 +77,21 @@ def data_dir_for(explicit, env, script):
     return explicit or env.get("CLAUDE_PLUGIN_DATA") or derive_data_dir(script, env) or None
 
 
+def own_data_dir(explicit, env, script):
+    """`(data dir, own)` for a pre-allowed command that takes `--data-dir` and removes state there. When the plugin's
+    own data dir can be found (`data_dir_for` without the flag), a flag must name that folder, compared by real path,
+    and the found path is returned, never the caller's spelling: ValueError when it names another folder, so a call
+    the allow list runs unasked cannot steer a removal elsewhere. When none can be found (a plugin loaded in place) the
+    flag is taken as given and `own` is False: the caller then removes nothing there and trusts no state it reads.
+    `(None, False)` when there is neither."""
+    found = data_dir_for(None, env, script)
+    if found:
+        if explicit and os.path.realpath(explicit) != os.path.realpath(found):
+            raise ValueError("--data-dir %s is not the hooks' own data dir (%s)" % (explicit, found))
+        return found, True
+    return explicit or None, False
+
+
 def write(data_dir, cwd, target, now=None, marked=False):
     private.make_dirs(pointer_dir(data_dir))
     path = pointer_path(data_dir, cwd)

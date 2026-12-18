@@ -7,7 +7,8 @@ How to read `orch-check-in`'s output; reached from `orchestrator` § Planning th
 `orch-check-in --dir <records>` prints one line per `seat` row of the roster file and one per `pr` row, read from the
 session state the plugin's hook writes, never from a screen. Run it with a Bash timeout of 300000 ms: it can spend
 about 40 s per seat and 100 s per PR. It is not read-only: each PR read rewrites that PR's watch state. Pass
-`--full` to print every row, `--data-dir <dir>` when it cannot find the plugin data dir.
+`--full` to print every row, `--data-dir <dir>` when it cannot find the plugin data dir (a plugin loaded in place: it
+then removes nothing there, and says so in its last line).
 
 **Exit 1 means something is flagged, never a failure: do not chain it with `&&`.** Exit 0 nothing flagged; exit 2 usage,
 no roster file, a roster that does not parse, or no data dir.
