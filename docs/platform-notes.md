@@ -883,6 +883,11 @@ adapter uses one: `paradev-adapter`'s `references/create.md` (§ A seat that nee
   `.git` still there afterwards), as for a project workspace. When the host deletes a session folder was not probed.
 - **A session started by the create** (`--agent claude --model haiku --prompt ...`) ran its prompt with no
   folder-trust question first; its banner showed the folder as the working directory, and its footer `⎇ main`.
+- **A session started later on the tagged workspace** (`superset agents create --workspace <id> --local --agent claude
+  --model haiku --prompt ...`, the order `create.md` gives) behaved the same: it returned a `sessionId`, ran its prompt
+  with no folder-trust question, and the user-level plugins' commands ran there. Its `orch-mark --dir <records> --from
+  <seat>` printed `registered:` against a roster row with `workspace=` and `worktree=` and no `branch=`, and
+  `orch-check-in` read that seat with `local=` the folder's first commit.
 
 ## The question tool's multi-select answer (documented and probed)
 
