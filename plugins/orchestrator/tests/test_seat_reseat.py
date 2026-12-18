@@ -1350,6 +1350,15 @@ class ScreensFooterTests(unittest.TestCase):
             with self.subTest(row):
                 self.assertIn("shell, task or monitor", screens.footer_reason([row]))
 
+    def test_a_stalled_hand_over_named_for_a_busy_word_is_idle(self):
+        """The questions footer names other efforts' stalled hand-overs: their folder names are not this session's."""
+        for seg in ("hand-over stalled: task-runner 2h (bound 20m)",
+                    "hand-overs stalled: shell 1d (bound 180m), ci monitor, to manage 3h (bound 60m)"):
+            with self.subTest(seg):
+                row = "  ask:auto (/orch-ask-mode) · %s · questions: 1 across 1" % seg
+                self.assertIsNone(screens.footer_reason([row]))
+                self.assertIn("shell, task or monitor", screens.footer_reason([row + " · 1 shell"]))  # the control
+
     def test_the_bare_tasks_hint_keeps_the_footer_busy_unless_the_caller_vouches(self):
         hint = ["  ⎇ fix/shell-prompts", "  /tasks to see subagents"]
         self.assertIn("shell, task or monitor", screens.footer_reason(hint))
@@ -2447,7 +2456,7 @@ class AcceptRulesMissingTests(SeatReseatCase):
         self.assertIn("closed: %s (pane %s)" % (PRED, PANE_PRED), proc.stdout)
 
     def test_a_strict_read_needs_no_focus(self):
-        """The check guards the flag's vouch only: a read with its rules passes from a background pane, as before."""
+        """The check guards the flag's vouch only: a read with its rules needs no focused pane."""
         self.world(pred=[self.screen("finished.txt")], panes=layout([[(PANE_PRED, PRED, IDLE)]]))
         proc = self.run_cmd("--dry-run", "--accept-rules-missing", WHY)
         self.assertEqual(proc.returncode, 0, proc.stderr)

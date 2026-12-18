@@ -76,8 +76,9 @@ prints the flags) holds every step.
   wrap lines (reported, never captured), the `✘ Auto-update failed · Run claude doctor` notice (real capture, alone or
   joined to the other notices), and a resumed session's `∷ Copied to <address>. The original stays with the account that
   started it.` (real capture, after the session was copied to another Claude account; the address is the only part
-  that varies, so the line with any other text on it still refuses). The footer rule ignores only the status line's `⎇ <branch>` token: a branch named for a
-  shell is idle, and every other shell, task or monitor word still refuses. A hint beside a joined notice row, a weekly-limit line or an effort line is
+  that varies, so the line with any other text on it still refuses). The footer rule ignores only the status line's `⎇ <branch>` token and the questions footer's
+  `hand-over stalled:` segment (other efforts' folder names): a branch or an effort named for a shell is idle, and every
+  other shell, task or monitor word still refuses. A hint beside a joined notice row, a weekly-limit line or an effort line is
   refused until a capture backs it.
 - **A titled top rule and a restored session's line** need no flag. The input box's top rule may carry the session's
   title inline (`──── <title> (Branch) ─`, a real capture); it counts when it is as wide as the plain bottom rule and

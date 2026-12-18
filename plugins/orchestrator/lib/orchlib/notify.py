@@ -97,10 +97,6 @@ def _header(own_name, own_dir, own_scanned, addr):
                       "Sent: %s" % sent, reply, SENDER_NOTE, "", ""])
 
 
-def _utc(seconds):
-    return datetime.datetime.utcfromtimestamp(seconds).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def _stale_target(dom, addr, data_dir):
     """The `check:` line for an online address whose name and ref may reach no live session, or None.
 
@@ -131,7 +127,7 @@ def _stale_target(dom, addr, data_dir):
             return None
         return ("check: %s's session restarted at %s, after its address was last written at %s: the name and ref "
                 "below may reach no live session (unchanged ones mean its holder has not re-stamped the address); "
-                "find the live name in ListAgents before you send" % (dom.name, _utc(started), _utc(written)))
+                "find the live name in ListAgents before you send" % (dom.name, address.stamp(started), address.stamp(written)))
     except (OSError, ValueError, TypeError, OverflowError):
         return None
 

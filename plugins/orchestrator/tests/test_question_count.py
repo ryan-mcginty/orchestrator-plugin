@@ -687,6 +687,7 @@ class StalledTests(CountCase):
 
     def test_a_name_that_is_not_utf8_prints_as_a_question_mark(self):
         self.assertEqual(questioncount._printable("ds-\udcff"), "ds-?")  # what os.listdir gives for a bad byte
+        self.assertEqual(questioncount._printable("a · task"), "a ? task")  # the segment separator never prints
         self.domain("a", 0, session="s1")
         try:
             os.makedirs(os.path.join(os.fsencode(self.root), b"ds-\xff"))

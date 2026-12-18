@@ -20,7 +20,7 @@ PLUGIN = os.path.dirname(HERE)
 CLI = os.path.join(PLUGIN, "bin", "orch-notify")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import inbox, notify, scope
+from orchlib import address, inbox, notify, scope
 
 TOKEN = "tok-own"
 SINCE = "2026-12-03T10:00:00Z"
@@ -465,7 +465,7 @@ class StaleTarget(NotifyCase):
         self.assertIn("check: a's session restarted at %s, after its address was last written at %s: the name and "
                       "ref below may reach no live session (unchanged ones mean its holder has not re-stamped the "
                       "address); find the live name in ListAgents before you send" % (
-                          notify._utc(self.T0 + 3600), notify._utc(self.T0)), out)
+                          address.stamp(self.T0 + 3600), address.stamp(self.T0)), out)
         self.assertLess(out.index("check: "), out.index("SendMessage"))  # read before the line it qualifies
 
     def test_started_before_the_address_was_written_says_nothing(self):  # the control: a boot, then the address

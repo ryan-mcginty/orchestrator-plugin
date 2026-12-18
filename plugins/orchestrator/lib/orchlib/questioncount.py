@@ -327,8 +327,9 @@ def scan(root):
 
 def _printable(name):
     """A domain name fit for a status line: every character that does not print (an escape, a newline) becomes `?`,
+    and so does `·`, the footer's segment separator (a reader of the footer finds where the segment ends by it),
     capped at NAME_MAX. The name is a folder name, and the status line is a terminal."""
-    return "".join(c if c.isprintable() else "?" for c in name)[:NAME_MAX]
+    return "".join(c if c.isprintable() and c != "·" else "?" for c in name)[:NAME_MAX]
 
 
 def stalled_text(readable, now):
