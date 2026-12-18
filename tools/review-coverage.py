@@ -9,9 +9,10 @@ a rename is its new name, a deletion its old one.
 A path counts as read when the run received its head content:
   - a `diff --git` header in the result of `git diff <base>...<head>`, or
   - the result of `git show <head>:<path>`,
-where each side is any spelling git resolves to the same commit (a ref, a full SHA, a prefix). Either command counts
-alone or piped into read-only filters (sed, head, tail, grep, cut, cat, nl, wc); a piped diff counts only the headers
-that reach the result. Any other shape (a chain, a redirect to a file, a pipe into anything else) counts nothing.
+where each side is any spelling git resolves to the same commit (a ref, a full SHA, a prefix), and a diff header counts
+only with at least one line of its own after it. Either command counts alone or piped into filters that pass content
+through (sed, head, tail, grep, cut, cat, nl); a piped diff counts only the headers that reach the result. Any part of
+a path's head content counts: the check is for another base or a skipped path, not for every line read. Any other shape (a chain, a redirect to a file, a pipe into anything else) counts nothing.
 A result that failed, or that was cut to a preview because it was too large, counts nothing; a Read of the saved full
 output counts as that command's result, a partial Read included (`git diff` headers are read from what it returned).
 
@@ -32,7 +33,7 @@ SAVED = re.compile(r"Full output saved to: (\S+)")
 # A Read result numbers its lines (`<spaces><n><tab or arrow>`); a Bash result is the command's output as printed.
 HEADER_BASH = re.compile(r"^diff --git (.*)$", re.M)
 HEADER_READ = re.compile(r"^\s*\d+[\t\u2192]diff --git (.*)$", re.M)
-FILTERS = ("sed", "head", "tail", "grep", "cut", "cat", "nl", "wc")
+FILTERS = ("sed", "head", "tail", "grep", "cut", "cat", "nl")  # each passes file content through
 # Redirections that leave a counted result as the command's own output.
 QUIET = (["2", ">", "/dev/null"], ["2", ">&", "1"])
 ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
@@ -80,6 +81,31 @@ def header_path(rest):
     return plain.group(1) if plain else None
 
 
+def shown(path):
+    """`path` as the report prints it: C-quoted, as git does, when it holds a control character, a quote or a backslash,
+    so a file name cannot forge or hide a line of the report."""
+    if not re.search(r'[\x00-\x1f\x7f"\\]', path):
+        return path
+    out = []
+    for ch in path:
+        back = next((k for k, v in ESCAPES.items() if v == ord(ch)), None)
+        out.append("\\" + back if back else "\\%03o" % ord(ch) if ord(ch) < 32 or ord(ch) == 127 else ch)
+    return '"%s"' % "".join(out)
+
+
+def diff_paths(text, header):
+    """The `b/` paths of the `diff --git` headers in `text` that are followed by at least one line of their own: a
+    header alone (a `grep '^diff --git'` result) shows none of the file."""
+    found = list(header.finditer(text))
+    paths = set()
+    for i, m in enumerate(found):
+        end = found[i + 1].start() if i + 1 < len(found) else len(text)
+        path = header_path(m.group(1))
+        if path and text[m.end():end].strip():
+            paths.add(path)
+    return paths
+
+
 def _text(content):
     if isinstance(content, str):
         return content
@@ -115,7 +141,7 @@ def _stages(command):
 
 
 def _source(tool, given, resolve, base, head):
-    """What one tool call can count for: ("diff", None) for a head diff, ("show", path) for a show of a head path,
+    """What one tool call can count for: ("diff", None) for a head diff, ("show", paths) for a show of head paths,
     ("read", file) for a Read; else None."""
     if tool == "Read":
         return ("read", given.get("file_path")) if isinstance(given.get("file_path"), str) else None
@@ -134,10 +160,12 @@ def _source(tool, given, resolve, base, head):
                 return ("diff", None)
         return None
     if argv[1] == "show":
+        paths = []
         for arg in argv[2:]:
             rev, sep, path = arg.partition(":")
             if sep and path and resolve(rev) == head:
-                return ("show", path)
+                paths.append(path)
+        return ("show", tuple(paths)) if paths else None
     return None
 
 
@@ -169,22 +197,17 @@ def paths_read(rows, resolve, base, head):
                     if found:
                         saved[found.group(1)] = source
                     continue
-                if source[0] == "diff":
-                    read.update(p for p in (header_path(m.group(1)) for m in header.finditer(text)) if p)
-                else:
-                    read.add(source[1])
+                read.update(diff_paths(text, header) if source[0] == "diff" else source[1])
     return read
 
 
 def load(path):
     rows = []
-    with open(path, encoding="utf-8") as fh:
-        for line in fh:
-            if line.strip():
-                try:
-                    rows.append(json.loads(line))
-                except ValueError:
-                    raise BadInput("%s is not a stream-json run (a line is not JSON)" % path)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            rows = [json.loads(line) for line in fh if line.strip()]
+    except ValueError:  # a line that is not JSON, or bytes that are not UTF-8 (a run cut mid-write)
+        raise BadInput("%s is not a stream-json run (a line is not JSON or not UTF-8)" % path)
     if not any(isinstance(r, dict) and r.get("type") == "result" for r in rows):
         raise BadInput("%s holds no result row: not a finished stream-json run" % path)
     return rows
@@ -236,7 +259,7 @@ def main(argv):
         return 2
     got = paths_read(rows, resolve, base, head)
     for path in expected:
-        print("- %s: %s" % (path, "read" if path in got else "not read"))
+        print("- %s: %s" % (shown(path), "read" if path in got else "not read"))
     return 0 if set(expected) <= got else 1
 
 

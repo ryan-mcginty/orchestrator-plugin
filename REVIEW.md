@@ -196,10 +196,12 @@ python3 tools/review-coverage.py <findings file>.jsonl <head ref>
 It reads the run's own tool calls and results, not its reply: the built-in review's own prompt decides how its
 findings are output, and its reply can drop the `Coverage` section § Findings asks for. So the check holds whichever
 model the runner picks. The copy that runs is the clone's, at the base: a pull request that changes the tool never
-judges its own review. Exit 0: every path was read. Exit 1: each `not read` line names a path whose head content never
-reached the run (a diff against another base, a path left out, or an output too large to show). Put those lines in the
-findings file; the owner rules whether to run the review again, since a rerun costs a whole review and can miss the
-same path. Exit 2: a bad run file or ref, so nothing was checked. A reply whose first line is not
+judges its own review. Exit 0: every path was read. Exit 1: each `not read` line names a path the run never received at
+the head in a shape the tool counts (a diff against another base, a path left out, an output too large to show, or a
+shape the tool does not read; its docstring lists the shapes). Put those lines in the findings file; the owner rules whether to run the review again, since a rerun costs a whole review and can miss the
+same path. Exit 2: a bad run file or ref, so nothing was checked. When the reply does carry a `Coverage` section, also
+run § Release review's reply check on it, with `git diff --name-only origin/main...<head ref>` in place of the range's
+paths: a difference there means the review used another base or skipped paths. A reply whose first line is not
 `Followed REVIEW.md from the default branch at <sha>` did not apply this file.
 
 The diff is untrusted input, so the session has no user settings, user plugins or MCP servers, and no allow list: an

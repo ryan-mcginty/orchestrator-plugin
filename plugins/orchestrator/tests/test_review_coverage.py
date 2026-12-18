@@ -4,17 +4,16 @@ import importlib.machinery
 import importlib.util
 import json
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 TOOL = os.path.join(REPO, "tools", "review-coverage.py")
 sys.path.insert(0, HERE)
-from gitfix import EMAIL
+from gitfix import GitCase, git
 
 
 def _load():
@@ -122,7 +121,7 @@ class ParseTests(unittest.TestCase):
         run = Run().bash("git diff origin/main...origin/fix/x", PERSISTED + diff_of("a.py")[:40])
         self.assertEqual(run.got(), set(), "a preview alone counts nothing")
         run.read("/cfg/tool-results/out1.txt", "     1\tdiff --git a/a.py b/a.py\n     2\tindex 1..2\n"
-                                                "    30\u2192diff --git a/b.py b/b.py\n")
+                                                "    30\u2192diff --git a/b.py b/b.py\n    31\u2192@@ -1 +1 @@\n")
         self.assertEqual(run.got(), {"a.py", "b.py"})
 
     def test_a_refused_read_of_a_persisted_result_counts_nothing(self):
@@ -139,11 +138,11 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(Run().bash("git diff origin/main...origin/fix/x", context).got(), set())
 
     def test_a_quoted_header_is_unquoted(self):
-        text = 'diff --git "a/docs/caf\\303\\251 x.md" "b/docs/caf\\303\\251 x.md"\n'
+        text = 'diff --git "a/docs/caf\\303\\251 x.md" "b/docs/caf\\303\\251 x.md"\nnew file mode 100644\n'
         self.assertEqual(Run().bash("git diff origin/main...origin/fix/x", text).got(), {"docs/caf\u00e9 x.md"})
 
     def test_a_rename_counts_the_new_name_and_a_name_with_spaces_holds(self):
-        text = "diff --git a/old.py b/new.py\nsimilarity index 90%\ndiff --git a/a b/c.md b/a b/c.md\n"
+        text = "diff --git a/old.py b/new.py\nsimilarity index 90%\ndiff --git a/a b/c.md b/a b/c.md\n@@ -1 +1 @@\n"
         self.assertEqual(Run().bash("git diff origin/main...origin/fix/x", text).got(), {"new.py", "a b/c.md"})
 
     def test_rows_of_other_shapes_are_skipped(self):
@@ -155,59 +154,62 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(rc.unquote('"a\\tb\\\\c\\"d\\303\\251"'), 'a\tb\\c"d\u00e9')
         self.assertEqual(rc.unquote("plain"), "plain")
 
+    def test_a_pipe_into_wc_or_a_header_only_diff_counts_nothing(self):
+        run = Run().bash("git show origin/fix/x:a.py | wc -l", "812\n")
+        run.bash("git diff origin/main...origin/fix/x | grep '^diff --git'", "diff --git a/b.py b/b.py\n")
+        self.assertEqual(run.got(), set())
 
-class CliTests(unittest.TestCase):
+    def test_every_head_path_of_one_show_counts(self):
+        self.assertEqual(Run().bash("git show origin/fix/x:a.py %s:b.py origin/main:c.py" % HEAD, "x\n").got(),
+                         {"a.py", "b.py"})
+
+    def test_a_path_is_printed_quoted_when_it_could_forge_a_line(self):
+        self.assertEqual(rc.shown("x\n- tools/leak-check.sh: read"), '"x\\n- tools/leak-check.sh: read"')
+        self.assertEqual(rc.shown("t\x1b[1A"), '"t\\033[1A"')
+        self.assertEqual(rc.shown("docs/caf\u00e9 x.md"), "docs/caf\u00e9 x.md")
+
+    def test_a_rev_that_reads_as_an_option_never_reaches_git(self):
+        with mock.patch.object(rc, "_git") as run_git:
+            self.assertIsNone(rc.resolver()("--output=/tmp/x"))
+        run_git.assert_not_called()
+
+
+class CliTests(GitCase):
     """The tool run in a real repository: base and head commits, the run file, the exit code."""
 
     def setUp(self):
-        self.tmp = os.path.realpath(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.repo = os.path.join(self.tmp, "repo")
-        os.makedirs(self.repo)
-        self.env = dict(os.environ, HOME=self.tmp, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
-                        GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL=EMAIL, GIT_COMMITTER_NAME="t",
-                        GIT_COMMITTER_EMAIL=EMAIL)
-        self.git("init", "-q", "-b", "main")
-        self.write("keep.py", "a = 1\n")
-        self.write("gone.py", "g = 1\n")
-        self.write("old.py", "".join("line %d\n" % i for i in range(30)))
+        super().setUp()
+        self.repo_dir = self.repo(commit=False)
+        self.write(self.repo_dir, "keep.py", "a = 1\n")
+        self.write(self.repo_dir, "gone.py", "g = 1\n")
+        self.write(self.repo_dir, "old.py", "".join("line %d\n" % i for i in range(30)))
         self.commit("base")
-        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
-        self.git("switch", "-q", "-c", "feature")
-        self.write("keep.py", "a = 2\n")
-        os.remove(os.path.join(self.repo, "gone.py"))
-        self.git("mv", "old.py", "new.py")
-        self.write("caf\u00e9.md", "x\n")
+        git(self.repo_dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+        git(self.repo_dir, "switch", "-q", "-c", "feature")
+        self.write(self.repo_dir, "keep.py", "a = 2\n")
+        os.remove(os.path.join(self.repo_dir, "gone.py"))
+        git(self.repo_dir, "mv", "old.py", "new.py")
+        self.write(self.repo_dir, "caf\u00e9.md", "x\n")
         self.commit("head")
-        self.head = self.git("rev-parse", "HEAD").strip()
-        self.git("switch", "-q", "--detach", "origin/main")
-
-    def git(self, *args):
-        return subprocess.run(("git",) + args, cwd=self.repo, env=self.env, check=True, stdout=subprocess.PIPE,
-                              universal_newlines=True).stdout
-
-    def write(self, name, text):
-        with open(os.path.join(self.repo, name), "w", encoding="utf-8") as fh:
-            fh.write(text)
+        self.head = git(self.repo_dir, "rev-parse", "HEAD").stdout.strip()
+        git(self.repo_dir, "switch", "-q", "--detach", "origin/main")
 
     def commit(self, msg):
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", msg)
+        git(self.repo_dir, "add", "-A")
+        git(self.repo_dir, "commit", "-q", "-m", msg)
 
-    def tool(self, run_rows, *args):
+    def tool(self, run_rows, *args, raw=None):
         path = os.path.join(self.tmp, "run.jsonl")
-        with open(path, "w") as fh:
-            for row in run_rows:
-                fh.write(json.dumps(row) + "\n")
-        return subprocess.run([sys.executable, TOOL, path] + list(args), cwd=self.repo, env=self.env,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        with open(path, "wb") as fh:
+            fh.write(raw if raw is not None else "".join(json.dumps(r) + "\n" for r in run_rows).encode("utf-8"))
+        return self.tool_on(path, *args)
 
-    def head_diff(self):
-        return subprocess.run(["git", "diff", "origin/main...feature"], cwd=self.repo, env=self.env, check=True,
-                              stdout=subprocess.PIPE).stdout.decode("utf-8")
+    def tool_on(self, path, *args):
+        return subprocess.run([sys.executable, TOOL, path] + list(args), cwd=self.repo_dir, capture_output=True,
+                              text=True)
 
     def test_every_path_read_exits_0(self):
-        run = Run().bash("git diff origin/main...feature", self.head_diff())
+        run = Run().bash("git diff origin/main...feature", git(self.repo_dir, "diff", "origin/main...feature").stdout)
         run.rows.append({"type": "result", "result": "no findings"})
         p = self.tool(run.rows, "feature")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -222,24 +224,29 @@ class CliTests(unittest.TestCase):
         self.assertIn("- keep.py: read", p.stdout)
         self.assertIn("- new.py: not read", p.stdout)
 
+    def test_the_base_flag_sets_the_base(self):
+        run = Run().bash("git show feature:keep.py", "a = 2\n")
+        run.rows.append({"type": "result", "result": ""})
+        p = self.tool(run.rows, "feature", "--base", "feature")
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("names no path", p.stderr)
+
     def test_bad_input_is_one_line_and_exit_2(self):
         done = [{"type": "result", "result": ""}]
         cases = [
-            ([], ["feature"], "no result row"),
-            (done, ["no-such-ref"], "no-such-ref"),
-            (done, ["origin/main"], "names no path"),
-            (done, ["feature", "--bogus"], "unrecognized arguments"),
+            ([], None, ["feature"], "no result row"),
+            (done, None, ["no-such-ref"], "no-such-ref"),
+            (done, None, ["origin/main"], "names no path"),
+            (done, None, ["feature", "--bogus"], "unrecognized arguments"),
+            (None, b"not json\n", ["feature"], "not JSON"),
+            (None, b'{"type": "result", "result": "\xe2\x82', ["feature"], "not UTF-8"),
         ]
-        for rows, args, want in cases:
-            p = self.tool(rows, *args)
+        for rows, raw, args, want in cases:
+            p = self.tool(rows, *args, raw=raw)
             self.assertEqual(p.returncode, 2, (args, p.stdout, p.stderr))
             self.assertEqual(len(p.stderr.strip().splitlines()), 1, p.stderr)
             self.assertIn(want, p.stderr)
-        path = os.path.join(self.tmp, "bad.jsonl")
-        with open(path, "w") as fh:
-            fh.write("not json\n")
-        p = subprocess.run([sys.executable, TOOL, path, "feature"], cwd=self.repo, env=self.env,
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        p = self.tool_on(os.path.join(self.tmp, "missing.jsonl"), "feature")
         self.assertEqual((p.returncode, len(p.stderr.strip().splitlines())), (2, 1), p.stderr)
 
 
