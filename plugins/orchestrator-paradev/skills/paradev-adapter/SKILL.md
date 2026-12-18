@@ -88,7 +88,11 @@ once the address is `closed`; no token needed then; a session workspace's folder
 host's empty first commit, `references/archive.md` § A session workspace; while `online`, no live terminal or chat session in the workspace:
 close the seat's first, and its refusal's `partner:` lines close any other) and `--archive <your workspace id> --own` (closed address
 only; it clears your tags first, since an older CLI's archive ends your session). An archive prints a `worktree:` line
-and a `branch:` line saying what it left (`references/archive.md`).
+and a `branch:` line saying what it left (`references/archive.md`). **A probe workspace** (a throwaway one a seat or
+you made, on no roster row): create it with `--agent` in one call, record its terminal with `orch-roster launched`, and
+archive it with `orch-close --archive` alone, while its launch terminal is still open: the archive closes that terminal
+itself. A `--terminal` close first, or a workspace created without `--agent` and given one later, leaves the archive
+refused (`references/archive.md` § A probe workspace).
 
 `orch-close` enforces this rule: close only terminals on your records (the roster file's `seat` rows, a `retired` row's
 terminal, a `retired-terminal` row with `seat=`, or one `orch-roster launched` row's terminal within 30 minutes of the
