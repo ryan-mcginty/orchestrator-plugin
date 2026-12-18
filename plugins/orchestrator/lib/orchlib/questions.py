@@ -789,7 +789,7 @@ def map_reply(question, reply, reached=False):
     single-select: an exact label, else `skip` (any case) leaves it open, else the typed text with `other`. A pick
     list: the parts that are labels, in option order, with the rest in `notes`. On a pick list with no label (no
     reply, a blank one, an empty list, or text only), `reached` (`form_reached`) records it with no pick, typed text
-    in `notes`; otherwise it stays open. A pick list with a comma in a label and text in the reply records nothing,
+    in `notes`, except `skip` alone (any case), which leaves it open as on a single-select; otherwise it stays open. A pick list with a comma in a label and text in the reply records nothing,
     because the tool joins labels with ", " and the reply cannot be split back reliably (`add` refuses such a label,
     so only a form built against the rule reaches this)."""
     multi = question.get("multiSelect") is True
@@ -807,6 +807,8 @@ def map_reply(question, reply, reached=False):
             return None, 'ambiguous: a pick list with a comma in a label ("%s") cannot be split reliably' % comma
         parts = [p.strip() for p in reply.strip().split(",")]
         picks = [l for l in labels if l in parts]
+        if not picks and reply.strip().lower() == "skip":
+            return None, "skip"
         if not picks and not reached:
             return None, "no option picked: %s" % NOT_REACHED
         rest = [p for p in parts if p and p not in labels]
@@ -927,6 +929,13 @@ def form_filed_line(records, rows):
     return " ".join(parts)
 
 
+def _clarify_step(qid, records):
+    """What to do with typed text recorded as an answer that may be a request to clarify."""
+    return ("if they ask for clarification rather than answer, run orch-questions acted %s --dir %s --token <yours> "
+            "(it is recorded, so it cannot be withdrawn), answer in prose, then ask it again as a new question the way "
+            "orch-questions how says." % (qid, records))
+
+
 def form_recorded_line(records, rows, mark=None):
     """The `additionalContext` the Post hook prints after `record_form`; `mark` is the by-hand mark step to add when
     the replies changed the open count and no mark hook is running."""
@@ -941,15 +950,10 @@ def form_recorded_line(records, rows, mark=None):
             parts.append(mark)
     for r in rows:
         if r["status"] == "typed":
-            parts.append("%s = typed text \"%s\": if they ask for clarification rather than answer, run orch-questions "
-                         "acted %s --dir %s --token <yours> (it is recorded, so it cannot be withdrawn), answer in "
-                         "prose, then ask it again as a new question the way orch-questions how says."
-                         % (_label(r), r["choice"], r["id"], records))
+            parts.append("%s = typed text \"%s\": %s" % (_label(r), r["choice"], _clarify_step(r["id"], records)))
         elif r["status"] == "recorded" and r["choice"] == NONE_PICKED and r.get("notes"):
-            parts.append("%s = nothing picked, with typed text \"%s\": if they ask for clarification rather than "
-                         "answer, run orch-questions acted %s --dir %s --token <yours>, answer in prose, then ask it "
-                         "again as a new question the way orch-questions how says."
-                         % (_label(r), r["notes"], r["id"], records))
+            parts.append("%s = nothing picked, with typed text \"%s\": %s"
+                         % (_label(r), r["notes"], _clarify_step(r["id"], records)))
     left = [r for r in rows if r["status"] == "left open"]
     if left:
         parts.append("Left open (the sidebar mark and the footers keep showing them; /orch-questions answers them "
@@ -984,7 +988,8 @@ def form_failed_line(records, event, call, error, filed=None):
         return said
     ids = bound_ids(records, call) if records else []
     return ("orch-questions: replies NOT recorded (%s): run orch-questions answer <id> --dir %s --token <yours> "
-            "--choice <label> (--none for a pick list submitted with nothing ticked) for each of %s"
+            "--choice <label> (--none for a pick list submitted with nothing ticked, only when every single-select "
+            "in its form has a reply) for each of %s"
             % (error, records, ", ".join(ids) or "the bound questions"))
 
 
