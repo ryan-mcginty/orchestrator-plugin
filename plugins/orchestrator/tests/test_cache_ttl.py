@@ -912,9 +912,9 @@ class ApplyTests(gitfix.GitCase):
         path, records = self.scene()
         set_ttl(os.environ, path, "1h")
         record = cachettl.record_path(os.environ, path)
-        stuck = os.path.splitext(record)[0] + ".stale-a.json"
+        stuck = os.path.splitext(record)[0] + ".stale-aaaaaaaaaaaa.json"
         os.mkdir(stuck)  # unlink refuses a directory, root included
-        later = os.path.splitext(record)[0] + ".stale-b.json"
+        later = os.path.splitext(record)[0] + ".stale-bbbbbbbbbbbb.json"
         self.write(os.path.dirname(later), os.path.basename(later), "{}\n")
         with self.assertRaises(cachettl.Partial) as caught:
             cachettl.forget(os.environ, path)
@@ -956,7 +956,7 @@ class ApplyTests(gitfix.GitCase):
         record = cachettl.record_path(os.environ, path)
         os.makedirs(os.path.dirname(record))
         targets = [self.write(self.tmp, "target-%d.json" % n, "{}\n") for n in (1, 2)]
-        aside = os.path.splitext(record)[0] + ".stale-x.json"
+        aside = os.path.splitext(record)[0] + ".stale-0123456789ab.json"
         os.symlink(targets[0], record)
         os.symlink(targets[1], aside)
         self.assertEqual(cachettl.forget(os.environ, path), ["removed %s" % record, "removed %s" % aside])
@@ -1330,7 +1330,7 @@ class BackupFolderTests(gitfix.GitCase):
         outside = os.path.join(self.tmp, "outside-%d" % level)
         inner = outside if level == 0 else os.path.join(outside, os.path.basename(own))
         os.makedirs(inner)
-        files = [os.path.join(inner, cachettl.RECORD_NAME), os.path.join(inner, "settings.local.json.bak-x")]
+        files = [os.path.join(inner, name) for name in (cachettl.RECORD_NAME, "settings.local.json.bak-20260101T000000Z")]
         for name in files:
             with open(name, "w") as fh:
                 fh.write("{}\n")
@@ -1438,6 +1438,27 @@ class BackupFolderTests(gitfix.GitCase):
         self.assertEqual(len(self.backups(path)), 2)
         set_ttl(os.environ, path, "unset", subagents="5m")  # one bucket only: not a reset
         self.assertEqual(len(self.backups(path)), 3)
+
+    def test_a_name_only_starting_like_a_backup_or_set_aside_record_is_never_printed_or_removed(self):
+        path = self.folder()
+        set_ttl(os.environ, path, "1h")
+        folder = self.backup_dir(path)
+        odd = ["settings.local.json.bak-x\nnote: planted", "settings.local.json.bak-20260101T000000Z.txt",
+               "prior-state.stale-x\nnote: planted.json"]
+        for name in odd:
+            with open(os.path.join(folder, name), "w") as fh:
+                fh.write("{}\n")
+        real = self.backups(path)
+        self.assertEqual(len(real), 1, real)  # control: the real backup still matches
+        planned = cachettl.plan(os.environ, path, "unset")
+        self.assertIn("backups: %s is removed after the keys are put back" % real[0], planned)
+        self.assertFalse([ln for ln in planned if "planted" in ln or ".txt" in ln], planned)
+        lines = cachettl.apply(os.environ, path, "unset", fingerprint=fingerprint_of(planned))
+        self.assertFalse([ln for ln in lines if "planted" in ln or ".txt" in ln], lines)
+        self.assertEqual(sorted(os.listdir(folder)), sorted(odd))
+        lines = cachettl.forget(os.environ, path)
+        self.assertFalse([ln for ln in lines if "planted" in ln], lines)
+        self.assertEqual(sorted(os.listdir(folder)), sorted(odd))
 
     def test_a_failed_verify_restores_the_file_even_when_the_backup_went_meanwhile(self):
         path = self.folder()

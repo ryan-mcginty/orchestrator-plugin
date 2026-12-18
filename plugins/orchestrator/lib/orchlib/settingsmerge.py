@@ -560,8 +560,10 @@ def _stamp():
 
 def is_backup_of(path, name):
     """Whether the folder entry `name` is one of the copies `_write_backup` makes of `path` (`<basename>.bak-<UTC ts>`,
-    `-<n>` added on a clash); the name pattern lives here and in `_write_backup` only."""
-    return name.startswith(os.path.basename(path) + ".bak-")
+    `-<n>` added on a clash); the name pattern lives here, `_stamp` and `_write_backup` only. The whole name must have
+    that shape: a reset prints and removes what matches, so another name (one holding a newline included) is neither
+    listed nor removed."""
+    return re.fullmatch(re.escape(os.path.basename(path)) + r"\.bak-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?", name) is not None
 
 
 def backups_of(path, backup_dir):

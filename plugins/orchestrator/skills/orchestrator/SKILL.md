@@ -587,8 +587,8 @@ the question, whatever it says, and your partner answers it.
 **Every write is plan, show, yes, apply.** That covers setting 1h, changing it, and the reset at retire and close-out,
 for a seat's folder and your own alike; no yes carries over from another folder, another request or an earlier run.
 
-1. `orch-cache-ttl plan <flags>` reads and writes nothing: it prints the settings change, the other diffs, any `note:` lines
-   and a `fingerprint:` line.
+1. `orch-cache-ttl plan <flags>` reads and writes nothing: it prints the settings change, the exclude, backup, record
+   and roster lines, any `note:` lines and a `fingerprint:` line.
 2. Show your partner the plan as printed, the notes included, and wait for a yes to that plan. The plan prints each
    value the write changes, old and new, and a count of the other keys kept, not the file's other values (it can hold
    an `env` token), so show and record that change; a question that quotes the file puts those values on disk.

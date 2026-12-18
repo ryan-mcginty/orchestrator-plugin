@@ -144,7 +144,9 @@ def _backup_folder(env, folder):
 
 
 def _is_set_aside(name):
-    return name.startswith(os.path.splitext(RECORD_NAME)[0] + ".stale-") and name.endswith(".json")
+    """Whether `name` is one `_aside_path` makes; the whole name, since `forget` prints and removes what matches."""
+    return re.fullmatch(re.escape(os.path.splitext(RECORD_NAME)[0]) + r"\.stale-[0-9a-f]{12}(?:-[0-9]+)?\.json",
+                        name) is not None
 
 
 def _is_settings_backup(name):

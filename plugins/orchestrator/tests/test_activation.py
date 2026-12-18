@@ -547,6 +547,30 @@ class WatchTests(ActivationCase):
         activation.prune(self.data, NOW, set(), lambda o: "online")
         self.assertFalse(os.path.exists(tmp))
 
+    def test_prune_never_walks_a_symlinked_watch_root(self):
+        outside = os.path.join(self.tmp, "outside")
+        stale = os.path.join(outside, SID)  # an old entry-less folder: in a real root it goes (the control below)
+        os.makedirs(stale)
+        self.age(stale, 120)
+        os.symlink(outside, os.path.join(self.data, activation.WATCH))
+        activation.prune(self.data, NOW, set(), lambda o: "online")
+        self.assertTrue(os.path.exists(stale))
+        os.unlink(os.path.join(self.data, activation.WATCH))
+        os.makedirs(self.watch_dir())
+        self.age(self.watch_dir(), 120)
+        activation.prune(self.data, NOW, set(), lambda o: "online")
+        self.assertFalse(os.path.exists(self.watch_dir()))
+
+    def test_prune_never_removes_an_entry_through_a_symlinked_watch_folder(self):
+        activation.watch(self.data, OTHER, [origin("/r/closed")])  # a real root, and the entry's real shape
+        outside = os.path.join(self.tmp, "outside")
+        shutil.copytree(self.watch_dir(OTHER), outside)
+        entry = os.path.join(outside, os.listdir(outside)[0])
+        os.symlink(outside, self.watch_dir())
+        activation.prune(self.data, NOW, set(), lambda o: "closed")
+        self.assertTrue(os.path.exists(entry))
+        self.assertFalse(os.path.exists(self.watch_dir(OTHER)))  # control: the real folder's closed entry went
+
 
 class SeedTests(ActivationCase):
     def ps(self, env):
