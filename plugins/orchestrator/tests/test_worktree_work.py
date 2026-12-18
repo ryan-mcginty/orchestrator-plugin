@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGINS = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(PLUGINS, "orchestrator-paradev", "lib"))
 sys.dont_write_bytecode = True
-import worktreework  # noqa: E402 - the lib path is inserted just above
+import worktreework  # the lib path is inserted just above
 
 GIT_ENV = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
                GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@localhost", GIT_COMMITTER_NAME="t",
@@ -292,7 +292,7 @@ class PlantedViolations(Repo):
             attr, nothing = self.STUBS[read]
             with self.subTest(case=name, stubbed=attr):
                 self.build(name)
-                with mock.patch.object(worktreework, attr, lambda *_a, **_k: nothing):
+                with mock.patch.object(worktreework, attr, lambda *_a, _none=nothing, **_k: _none):
                     self.assertEqual(self.held(), "", "%s still held with %s stubbed" % (name, attr))
                 checked += 1
         self.assertEqual(checked, len(self.HIDDEN))
