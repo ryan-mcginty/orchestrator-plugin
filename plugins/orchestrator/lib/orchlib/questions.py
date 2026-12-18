@@ -37,7 +37,7 @@ HEADER_MAX = 12
 NONE_PICKED = "(none picked)"
 # Why an empty pick list stays open: `form_reached` is false, so the person may never have reached it.
 NOT_REACHED = ("unanswered: the form does not show it was reached (no answers came back, or a single-select in it "
-               "has no reply)")
+               "has no answer other than skip)")
 # A folder's ids are removed when the same id is in one of these later folders.
 _LATER = {"open": ("answered", "acted", "withdrawn"), "answered": ("acted",), "withdrawn": ("acted",)}
 
@@ -768,10 +768,11 @@ def file_form(records, session, call, items, now=None):
 
 def form_reached(items, answers):
     """Whether a returned form shows the person reached its pick lists: `answers` is a dict (a Post that carried
-    none is not a submitted form) and every single-select in `items` has a non-blank text reply under a text no other
-    item shares. The tool result has no key for a pick list submitted with nothing ticked, and none for a question
-    the person skipped past (`docs/platform-notes.md` § The question tool's multi-select answer), so only an answered
-    single-select shows the form was walked; a form of pick lists only is taken as reached."""
+    none is not a submitted form) and every single-select in `items` has a text answer under a text no other item
+    shares: non-blank and not `skip` alone (any case), which defers the question rather than answers it. The tool
+    result has no key for a pick list submitted with nothing ticked, and none for a question the person skipped past
+    (`docs/platform-notes.md` § The question tool's multi-select answer), so only an answered single-select shows the
+    form was walked; a form of pick lists only is taken as reached."""
     if not isinstance(answers, dict) or not isinstance(items, list):
         return False
     texts = [i.get("question") for i in items if isinstance(i, dict)]
@@ -779,7 +780,7 @@ def form_reached(items, answers):
         if not isinstance(i, dict) or i.get("multiSelect") is True:
             continue
         reply = answers.get(i.get("question"))
-        if texts.count(i.get("question")) > 1 or not isinstance(reply, str) or not reply.strip():
+        if texts.count(i.get("question")) > 1 or not isinstance(reply, str) or reply.strip().lower() in ("", "skip"):
             return False
     return True
 
@@ -789,9 +790,10 @@ def map_reply(question, reply, reached=False):
     single-select: an exact label, else `skip` (any case) leaves it open, else the typed text with `other`. A pick
     list: the parts that are labels, in option order, with the rest in `notes`. On a pick list with no label (no
     reply, a blank one, an empty list, or text only), `reached` (`form_reached`) records it with no pick, typed text
-    in `notes`, except `skip` alone (any case), which leaves it open as on a single-select; otherwise it stays open. A pick list with a comma in a label and text in the reply records nothing,
-    because the tool joins labels with ", " and the reply cannot be split back reliably (`add` refuses such a label,
-    so only a form built against the rule reaches this)."""
+    in `notes`, except `skip` alone (any case), which leaves it open as on a single-select; otherwise it stays open.
+    A pick list with a comma in a label and text in the reply records nothing, because the tool joins labels with
+    ", " and the reply cannot be split back reliably (`add` refuses such a label, so only a form built against the
+    rule reaches this)."""
     multi = question.get("multiSelect") is True
     empty = reply is None or reply == [] or (isinstance(reply, str) and not reply.strip())
     if empty and multi and reached:
@@ -952,7 +954,8 @@ def form_recorded_line(records, rows, mark=None):
         if r["status"] == "typed":
             parts.append("%s = typed text \"%s\": %s" % (_label(r), r["choice"], _clarify_step(r["id"], records)))
         elif r["status"] == "recorded" and r["choice"] == NONE_PICKED and r.get("notes"):
-            parts.append("%s = nothing picked, with typed text \"%s\": %s"
+            parts.append("%s = nothing picked, with typed text \"%s\": read the text before you act on none: it may "
+                         "name picks or ask for something else; %s"
                          % (_label(r), r["notes"], _clarify_step(r["id"], records)))
     left = [r for r in rows if r["status"] == "left open"]
     if left:
@@ -988,8 +991,8 @@ def form_failed_line(records, event, call, error, filed=None):
         return said
     ids = bound_ids(records, call) if records else []
     return ("orch-questions: replies NOT recorded (%s): run orch-questions answer <id> --dir %s --token <yours> "
-            "--choice <label> (--none for a pick list submitted with nothing ticked, only when every single-select "
-            "in its form has a reply) for each of %s"
+            "--choice <label> (--none for a pick list submitted with nothing ticked, when every single-select in "
+            "its form has an answer other than skip) for each of %s"
             % (error, records, ", ".join(ids) or "the bound questions"))
 
 

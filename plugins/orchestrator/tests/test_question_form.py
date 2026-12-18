@@ -278,8 +278,8 @@ FRUIT = item("Which fruit?", "Fruit", ("Apple", "Pear"), multi=True)
 
 class EmptyPickTests(FormCase):
     """A pick list submitted with nothing ticked is answered with no pick, when the form shows it was reached: every
-    single-select in the form has a reply of its own (the tool result cannot tell an unticked pick list from one the
-    person never reached)."""
+    single-select in the form has an answer of its own, a label or typed text but not `skip` (the tool result cannot
+    tell an unticked pick list from one the person never reached)."""
 
     def assert_none_picked(self, row, notes=None):
         self.assertEqual((row["status"], row["choice"], row["notes"]), ("recorded", questions.NONE_PICKED, notes))
@@ -324,12 +324,18 @@ class EmptyPickTests(FormCase):
         self.assertIn("single-select", out[1]["why"])
         self.assertEqual(len(self.names("open")), 2)
 
-    def test_skip_on_the_single_select_counts_as_reached(self):
+    def test_skip_on_the_single_select_keeps_an_empty_pick_list_open(self):  # `skip` defers, so it shows no walk
         form = [item(), FRUIT]
         self.file(form)
-        out = self.record(form, {"Which way?": "skip"})
-        self.assertEqual([r["status"] for r in out], ["left open", "recorded"])
-        self.assertEqual(out[1]["choice"], questions.NONE_PICKED)
+        for reply in ("skip", " SKIP "):
+            with self.subTest(reply=reply):
+                out = self.record(form, {"Which way?": reply})
+                self.assertEqual([r["status"] for r in out], ["left open", "left open"])
+                self.assertIn("single-select", out[1]["why"])
+        self.assertEqual(self.names("answered"), [])
+        out = self.record(form, {"Which way?": "typed text"})  # control: typed text is an answer, so it was reached
+        self.assertEqual([(r["status"], r["choice"]) for r in out],
+                         [("typed", "typed text"), ("recorded", questions.NONE_PICKED)])
 
     def test_no_answers_dict_records_nothing(self):  # a Post that carried no answers is not a submitted form
         self.file([FRUIT])
@@ -355,6 +361,7 @@ class EmptyPickTests(FormCase):
         line = questions.form_recorded_line(self.records, out)
         self.assertIn("= %s + what is Pear?" % questions.NONE_PICKED, line)
         self.assertIn("if they ask for clarification", line)
+        self.assertIn("read the text before you act on none: it may name picks", line)
         self.assertIn("acted %s --dir %s --token <yours> (it is recorded, so it cannot be withdrawn)"
                       % (out[0]["id"], self.records), line)
         self.file([FRUIT], call="toolu_2")  # control: an empty pick with no notes gets no hint
@@ -364,8 +371,8 @@ class EmptyPickTests(FormCase):
 
     def test_post_failure_line_names_none(self):  # a failed Post leaves the by-hand step: an empty pick has no label
         line = questions.form_failed_line(self.records, "PostToolUse", "toolu_1", "boom")
-        self.assertIn("--choice <label> (--none for a pick list submitted with nothing ticked, only when every "
-                      "single-select in its form has a reply)", line)
+        self.assertIn("--choice <label> (--none for a pick list submitted with nothing ticked, when every "
+                      "single-select in its form has an answer other than skip)", line)
 
     def test_skip_alone_on_a_pick_list_stays_open(self):  # as on a single-select: `skip` defers, it does not answer
         self.file([FRUIT])
@@ -400,7 +407,9 @@ class FormReachedTests(unittest.TestCase):
         reached = questions.form_reached
         self.assertTrue(reached([FRUIT], {}))
         self.assertTrue(reached([item(), FRUIT], {"Which way?": "A"}))
-        self.assertTrue(reached([item(), FRUIT], {"Which way?": "skip"}))
+        self.assertFalse(reached([item(), FRUIT], {"Which way?": "skip"}))  # `skip` defers: no walk shown
+        self.assertFalse(reached([item(), FRUIT], {"Which way?": " Skip "}))
+        self.assertTrue(reached([item(), FRUIT], {"Which way?": "skip it, A"}))  # not `skip` alone: typed text
         self.assertTrue(reached([item(), FRUIT], {"Which way?": "typed text"}))
         self.assertFalse(reached([item(), FRUIT], {}))
         self.assertFalse(reached([item(), FRUIT], {"Which way?": " "}))
