@@ -494,19 +494,26 @@ def _unmatched(items, other):
     return out
 
 
+def _shares_a_value(a, b):
+    """Whether objects `a` and `b` hold a key with the same value, which either one printed whole would show."""
+    return any(k in b and _canon(a[k]) == _canon(b[k]) for k in a)
+
+
 def _list_changes(path, old, new, out):
     """The entries removed and added. An object removed and an object added where one is the other with parts taken
-    out (a hook group that lost a hook) are one entry changed, shown by its changed parts, so the parts it keeps (the
-    group's other hooks) are never printed; any other entry is wholly gone or wholly new and is printed whole."""
+    out (a hook group that lost a hook), or failing that, that share a key holding the same value (a group whose flag
+    changed), are one entry changed, shown by its changed parts, so the parts it keeps (the group's other hooks, its
+    command) are never printed; any other entry is wholly gone or wholly new and is printed whole."""
     removed, added = _unmatched(old, new), [item for _, item in _unmatched(new, old)]
     paired = []
-    for after in [a for a in added if isinstance(a, dict)]:
-        for n, (i, before) in enumerate(removed):
-            if isinstance(before, dict) and (_within(after, before) or _within(before, after)):
-                paired.append((i, before, after))
-                del removed[n]
-                added.remove(after)
-                break
+    for same in (lambda a, b: _within(a, b) or _within(b, a), _shares_a_value):
+        for after in [a for a in added if isinstance(a, dict)]:
+            for n, (i, before) in enumerate(removed):
+                if isinstance(before, dict) and same(after, before):
+                    paired.append((i, before, after))
+                    del removed[n]
+                    added.remove(after)
+                    break
     out.extend("%s: removed %s" % (path, json.dumps(item)) for _, item in removed)
     out.extend("%s: added %s" % (path, json.dumps(item)) for item in added)
     for i, before, after in sorted(paired, key=lambda x: x[0]):

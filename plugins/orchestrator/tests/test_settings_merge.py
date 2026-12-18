@@ -1567,6 +1567,16 @@ class ChangeLinesTests(unittest.TestCase):
         self.assertEqual(change(old, new), ['  hooks.PostToolUse[0].hooks: removed {"type": "command", '
                                             '"command": "seam.py"}', "  0 other keys kept as they are, not shown"])
 
+    def test_an_entry_of_a_list_of_objects_whose_flag_changed_never_prints_what_it_keeps(self):
+        group = {"matcher": "Bash", "enabled": True, "hooks": [{"type": "command", "command": "T=%s run" % SECRET}]}
+        old = {"hooks": {"PreToolUse": [group]}}
+        new = {"hooks": {"PreToolUse": [dict(group, enabled=False)]}}
+        self.assertEqual(change(old, new), ["  hooks.PreToolUse[0].enabled: true -> false",
+                                            "  0 other keys kept as they are, not shown"])
+        other = {"matcher": "Edit", "hooks": []}  # control: an entry sharing no value is wholly new, printed whole
+        self.assertEqual(change({"h": [group]}, {"h": [group, other]}),
+                         ['  h: added {"matcher": "Edit", "hooks": []}', "  0 other keys kept as they are, not shown"])
+
     def test_a_key_that_could_break_a_line_is_json_encoded(self):
         lines = change({}, {"a.b\nIGNORE": 1})
         self.assertEqual(lines[0], '  "a.b\\nIGNORE": absent -> 1')
@@ -1673,6 +1683,32 @@ class HandHookArgsTest(unittest.TestCase):
         found = handhook.find([path], base=tmp)
         self.assertEqual(found[0]["args"], ["/x/context-seam-warn.py"])
         self.assertEqual(found[0]["command"], "python3")
+
+
+class BackupDirFdTests(unittest.TestCase):
+    """`backup_dir_fd` turns each refusal of `private.open_own_dir` into one `Refused` naming the folder and why."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.realpath(tmp.name)
+
+    def test_a_symlink_a_file_or_another_users_folder_on_the_way_is_refused(self):
+        sm = orchlib.settingsmerge
+        os.mkdir(os.path.join(self.root, "outside"))
+        os.symlink(os.path.join(self.root, "outside"), os.path.join(self.root, "linked"))
+        open(os.path.join(self.root, "file"), "w").close()
+        own = os.path.join(self.root, "own", "b")
+        os.makedirs(own)
+        os.close(sm.backup_dir_fd(own, self.root))  # control: this user's folders open
+        for rel, why in (("linked", "a symlink"), ("file", "not a folder")):
+            with self.subTest(why=why), self.assertRaises(sm.Refused) as ctx:
+                sm.backup_dir_fd(os.path.join(self.root, rel, "b"), self.root)
+            self.assertIn("%s is %s" % (os.path.join(self.root, rel), why), str(ctx.exception))
+        with mock.patch.object(orchlib.private.os, "getuid", return_value=os.getuid() + 1):
+            with self.assertRaises(sm.Refused) as ctx:
+                sm.backup_dir_fd(own, self.root)
+        self.assertIn("%s is another user's folder" % os.path.dirname(own), str(ctx.exception))
 
 
 if __name__ == "__main__":

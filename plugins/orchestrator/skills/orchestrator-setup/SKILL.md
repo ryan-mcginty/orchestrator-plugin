@@ -17,15 +17,15 @@ first one did.
 
 ## The rules for every write
 
-1. **Plan, show, wait, apply.** Run `orch-settings-merge plan <op>`, then paste its change lines into your reply as
-   a code block, every line exactly as printed, in the same message as the question. For a settings file they are a
+1. **Plan, show, wait, apply.** Run `orch-settings-merge plan <op>`, then paste its change lines into your reply as a
+   code block, every line exactly as printed, in the same message as the question. For a settings file they are a
    `settings: <path>` line, each value the write changes at its key path with its old and new value (a list as the
-   entries added and removed), and a count of the keys kept: a value the write keeps is never printed, since a
-   settings file can hold a token. For the policy and a profile they are a unified diff. Every consent prompt before a
-   write carries those lines themselves: a summary of them, a description of what they change, or "the plan above"
-   are not the plan, because the person must be able to approve the exact change. Tool output can be collapsed on the
-   person's screen, so it does not count as shown. Apply only after a plain yes to those lines. A yes to a different
-   question, or to an earlier plan, is not a yes.
+   entries added and removed, an object entry that changed by its changed parts), and a count of the keys kept: a value
+   the write keeps is never printed, since a settings file can hold a token. For the policy and a profile they are a
+   unified diff. Every consent prompt before a write carries those lines themselves: a summary of them, a description of
+   what they change, or "the plan above" are not the plan, because the person must be able to approve the exact change.
+   Tool output can be collapsed on the person's screen, so it does not count as shown. Apply only after a plain yes to
+   those lines. A yes to a different question, or to an earlier plan, is not a yes.
    - `plan` ends with a `fingerprint:` line. Apply with exactly that value:
      `orch-settings-merge apply <op> --fingerprint <value>`. The fingerprint is a hash of the operation, its value,
      the bytes of every file the operation reads and the exact bytes `apply` would write, taken when the plan was

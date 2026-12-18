@@ -90,6 +90,27 @@ class OwnDirTests(LinkCase):
         self.assertIn("another user", str(ctx.exception))
         self.assertIn(self.root, str(ctx.exception))
 
+    def test_with_a_root_a_path_not_below_it_is_refused(self):
+        for path in (self.root, os.path.dirname(self.root), os.path.join(os.path.dirname(self.root), "elsewhere")):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                private.open_own_dir(path, self.root)
+
+    def test_with_a_root_a_file_or_another_users_folder_on_the_way_is_refused_by_its_path(self):
+        with self.assertRaises(OSError) as ctx:
+            private.open_own_dir(os.path.join(self.root, "real", "below"), self.root)
+        self.assertEqual((ctx.exception.errno, ctx.exception.filename), (errno.ENOTDIR, os.path.join(self.root, "real")))
+        below = os.path.join(self.root, "a", "b")
+        os.makedirs(below)
+        os.close(private.open_own_dir(below, self.root))  # control: this user's folders open
+        real = os.getuid
+        private.os.getuid = lambda: real() + 1
+        try:
+            with self.assertRaises(OSError) as ctx:
+                private.open_own_dir(below, self.root)
+        finally:
+            private.os.getuid = real
+        self.assertEqual((ctx.exception.errno, ctx.exception.filename), (errno.EPERM, os.path.join(self.root, "a")))
+
 
 class RecordsLockBinTests(LinkCase):
     def test_a_linked_records_lock_is_one_stderr_line_and_exit_2(self):
