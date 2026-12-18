@@ -215,6 +215,47 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--prompt") + 1], launcher.PROBE_PROMPT)
         self.assertEqual(len(cmd), len(self.launch("claude-test-1")))
 
+    def test_check_command_keeps_effort(self):
+        launch = self.launch("claude-test-1")
+        launch[launch.index("--prompt"):launch.index("--prompt")] = ["--effort", "low"]
+        cmd = launcher.check_command(launch)
+        self.assertEqual(cmd[cmd.index("--effort") + 1], "low")
+        self.assertEqual(cmd[cmd.index("--model") + 1], launcher.SENTINEL_MODEL)
+
+    def test_check_effort_takes_the_claude_levels_only(self):
+        for level in ("low", "medium", "high", "xhigh", "max"):
+            launcher.check_effort("claude", level)
+        launcher.check_effort("claude", None)  # omitted: no flag passed
+        launcher.check_effort("codex", "turbo")  # another agent's level passes through
+        for level, says in (("bogus", "is not a level"), ("HIGH", "is not a level"), ("ultracode", "dynamic workflows"),
+                            ("", "must be non-empty"), (" ", "must be non-empty")):
+            with self.subTest(level=level):
+                with self.assertRaises(Stop) as caught:
+                    launcher.check_effort("claude", level)
+                self.assertEqual(caught.exception.code, 2)
+                self.assertIn("--effort", str(caught.exception))
+                self.assertIn(says, str(caught.exception))
+        with self.assertRaises(Stop):
+            launcher.check_effort("codex", "")
+
+    def test_banner_effort_reads_the_tail(self):
+        self.assertEqual(launcher.banner_effort(banner("Opus 5.5 with high effort · Claude Max")), "high")
+        self.assertEqual(launcher.banner_effort(banner("Haiku 5.5 with low effort · Claude Max")), "low")
+        self.assertIsNone(launcher.banner_effort(banner("Sonnet 5.5 · Claude Max")))
+        self.assertIsNone(launcher.banner_effort(banner("Opus 5.5 with high effort")))  # no ` · `: not a model row
+        # A tail only at the end of the name: a name holding "with" mid-way is not misread.
+        self.assertIsNone(launcher.banner_effort(banner("Model with high effort tuning · Claude Max")))
+        self.assertEqual(launcher.banner_model(banner("Opus 5.5 with high effort · Claude Max")), "Opus 5.5")
+
+    def test_effort_readback_line(self):
+        self.assertIsNone(launcher.effort_readback("high", banner("")[:1]))  # the model row not drawn yet
+        self.assertEqual(launcher.effort_readback("high", banner("Opus 5.5 with high effort · Claude Max")),
+                         "effort read-back: ok (the banner shows high)")
+        line = launcher.effort_readback("low", banner("Opus 5.5 with high effort · Claude Max"))
+        self.assertTrue(line.startswith("effort read-back: the banner shows high, not --effort low"), line)
+        line = launcher.effort_readback("low", banner("Sonnet 5.5 · Claude Max"))
+        self.assertTrue(line.startswith("effort read-back: not shown"), line)
+
     def test_budget_names_each_part_and_the_cap(self):
         launcher.budget([("launch", 100), (None, 30), ("online", 440)])  # exactly the cap passes
         with self.assertRaises(Stop) as caught:
