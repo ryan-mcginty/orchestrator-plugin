@@ -9,7 +9,7 @@ description: Use when asked to stop permission prompts for the orchestrator plug
 
 On default permissions Claude Code asks before a session reads outside its working folder and before it runs a command
 it has no allow rule for. Every seat reads the records folder and runs the plugin's commands, so a person is asked the
-same things in every seat after every restart. This skill offers three groups, each with its own diff and its own yes:
+same things in every seat after every restart. This skill offers three groups, each with its own plan and its own yes:
 
 1. the records folder, so sessions read it without asking;
 2. the plugin's own everyday commands (not those that close or re-seat a session, run a program, point a project's next session at a file, change who holds the address, message another effort or answer a migration notice); some of them still write to the records folder or a session's own state, as the step says;
@@ -153,8 +153,8 @@ Tell the person why it is shaped this way:
 
 Then `orch-settings-merge plan allow-rules plugin`. It adds the missing rules after the ones already there, keeps every
 other entry, and counts a rule written `Bash(orch-inbox:*)` as present. When a plugin update has dropped a command from
-the list, the same diff removes its old rule, even when the person wrote that exact rule by hand; say so before the yes when the
-diff has `-` lines.
+the list, the same plan removes its old rule, even when the person wrote that exact rule by hand; say so before the yes when the
+plan has `removed` lines.
 
 ### 3. The read-only Paradev list
 
@@ -174,7 +174,7 @@ arguments admits `--repo <owner>/<repo>` and refuses the other-host forms (`docs
 other hosts). Earlier versions allowed ten `gh` reads and carved those forms out with ask entries; this run removes
 both, so a raw `gh` read asks again outside bypass. The plugin's own `pr-watch` and `check-in`, allowed in step 2,
 cover the usual reads and take a plain `<owner>/<repo>` only; the raw `gh` reads other skills show (`carrying-a-pr`
-§ GitHub commands, a failed job's log among them) ask. Say before the yes that the diff's `-` lines remove those
+§ GitHub commands, a failed job's log among them) ask. Say before the yes that the plan's `removed` lines remove those
 `gh` rules even where the person wrote one by hand; a no keeps them.
 
 Then `orch-settings-merge plan allow-rules general`.
@@ -212,7 +212,7 @@ either note.
 
 | Mistake | Why it fails |
 | --- | --- |
-| One question for all three groups | Each group is its own diff and its own yes; a yes to one is not a yes to another. |
+| One question for all three groups | Each group is its own plan and its own yes; a yes to one is not a yes to another. |
 | Adding `Bash(orch-*)` or a rule for a risky command to "save prompts" | A wildcard also allows `orch-close` and `orch-reseat`; those are meant to ask. |
 | Writing a project's `.claude/settings.json` | This skill writes the user file only; a repo commits its own rules. |
 | Editing `settings.json` by hand | It skips the backup, the atomic write and the re-parse. |

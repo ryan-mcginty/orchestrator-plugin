@@ -281,7 +281,7 @@ only after the soft notice, so with the defaults it never engages on a 200k wind
 ## Setup
 
 Run the `orchestrator-setup` skill once per machine for the machine steps, and once per repo for that repo's profile (see
-the steps and "The repo profile entry" below). It changes nothing without a yes: every write shows the exact diff,
+the steps and "The repo profile entry" below). It changes nothing without a yes: every write shows the exact change,
 backs the file up first, merges rather than overwrites, is idempotent and re-parses the result. A second run with the
 same answers reports "no change". It:
 
@@ -295,7 +295,7 @@ same answers reports "no change". It:
    `orch-boot`, until you answer. "Leave it" needs no write, and the legacy file is read, never written. A second line, for `/orc-settings` groups you accepted (`orch-migrate list` names them: `allow-rules-plugin`, `allow-rules-general`), appears the same way while an update has added rules to a group or dropped one, or while the file holds a group's old ask entries though none of its allow rules (while old ask entries remain, the re-run only removes and the line counts no additions); a no to the group ends it;
 4. asks the policy questions and writes your answers to `$CLAUDE_CONFIG_DIR/orchestrator-policy.md` (default
    `~/.claude/orchestrator-policy.md`). It then runs `orc-settings` (step 4b), which offers three
-   groups, each with its own diff and your yes: your records folder in `permissions.additionalDirectories` (on default
+   groups, each with its own plan and your yes: your records folder in `permissions.additionalDirectories` (on default
    permissions Claude Code asks before each session reads outside its workspace, and the one-session answer is lost on
    every restart, so each seat asks again; the listing ends that read prompt and writes still ask), the plugin's own
    everyday commands (not those that close or re-seat a session, run a program, point a project's next session at a file, change who holds the address (`orch-boot` included), message another effort or answer a migration notice, nor the two `hook-sync` commands only hooks run), and a read-only Paradev list, both in
