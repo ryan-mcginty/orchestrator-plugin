@@ -312,8 +312,8 @@ class SwitchTests(Hook):
         self.assertNotIn("orch-close --dir", res.stderr)
 
     def test_a_workspace_delete_is_refused_as_its_own_verb_with_what_it_does(self):
-        """Before, the delete was named and formed as the archive: the session was pointed at an action that keeps the
-        folder the delete removes."""
+        """A delete named and formed as the archive points the session at an action that keeps the folder the delete
+        removes."""
         self.guarded_effort()
         self.refuse()
         res = self.run_hook("superset workspaces delete w1 --local --json")

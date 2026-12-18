@@ -19,14 +19,16 @@ archive itself on an older CLI:
    git config hides untracked files, a skip-worktree or assume-unchanged file differs, or a submodule's change is
    ignored: the judge reads past each, and checks the worktree before any live terminal or chat, so a refusal for one of
    those means the worktree holds no work. It also refuses commits on a detached HEAD that no ref holds: create a branch on them
-   (`git -C <worktree> branch <name>`) or switch back to the workspace's branch, then run it again. A `note:` counting
+   (`git -C <worktree> branch <name>`), then run it again: switching back to the workspace's branch first leaves them
+   on no ref, lost with the folder. A `note:` counting
    untracked files hidden by `.git/info/exclude` or `core.excludesFile` does not refuse: read them, and copy out any
    only copy (condition 3).
 5. No process the seat started is still running in the worktree, and the seat's terminal is closed
    (`paradev-adapter` § Close through the pane): on an `online` address `orch-close` refuses the archive while any
    terminal or chat session the workspace lists is live, naming each, since the host archive leaves a live session
-   running where no checked close reaches it. `orch-close` closes no chat session: its refusal offers a `partner:` line
-   for each chat whose id it can print, your partner's to type or to close in the app.
+   running where no checked close reaches it. `orch-close` has no chat close of its own: a chat on a terminal the
+   refusal names ends with that terminal's close; for any other chat whose id it can print, the refusal offers a
+   `partner:` line, your partner's to type or to close in the app.
 
 A seat with no PR (a review seat, a brainstorm seat): conditions 1 and the PR-head half of 4 do not apply;
 the worktree holds no work (the `--dry-run` of condition 4) and every local commit is on a remote ref; a brainstorm seat's `git -C

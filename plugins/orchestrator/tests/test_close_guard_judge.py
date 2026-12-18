@@ -287,12 +287,29 @@ class ArchiveTests(unittest.TestCase):
         self.assertLess(v.reason.index("terminal %s" % T_SEAT), v.reason.index("chat session c-1"))
         self.assertEqual(v.partner, [closeguard.terminal_cmd(WS_SEAT, T_SEAT), closeguard.chat_close_cmd(WS_SEAT, "c-1")])
 
+    def test_a_chat_on_a_live_terminal_ends_with_its_close_and_gets_no_line_of_its_own(self):
+        v = self.arch(WS_SEAT, live_terminals={T_SEAT: "seat"},
+                      live_chats={"c-1": {"title": "a chat", "terminal": T_SEAT}, "c-2": CHATS["c-2"]})
+        self.assertFalse(v.allowed)
+        self.assertIn("chat session c-1 (a chat) on terminal %s is listed live in workspace %s: the close of terminal %s "
+                      "ends it" % (T_SEAT, WS_SEAT, T_SEAT), v.reason)
+        self.assertIn("chat session c-2 (untitled) is listed live in workspace %s: your partner's to close" % WS_SEAT,
+                      v.reason)
+        self.assertEqual(v.partner, [closeguard.terminal_cmd(WS_SEAT, T_SEAT), closeguard.chat_close_cmd(WS_SEAT, "c-2")])
+
     def test_a_live_chat_on_a_closed_address_or_own_does_not_refuse(self):
         self.assertTrue(self.arch(WS_SWEPT, state="closed", live_chats=CHATS).allowed)
 
     def test_a_chat_id_that_is_not_id_shaped_is_never_printed_or_offered(self):
         v = self.arch(WS_SEAT, live_chats={"c\npartner: ! rm -rf ~": {"title": "x", "terminal": "t\nforged"}})
         self.assertFalse(v.allowed)
+        self.assertIn("chat session <unprintable id> (x) on terminal <unprintable id> is listed live", v.reason)
+        self.assertNotIn("\n", v.reason)
+        self.assertEqual(v.partner, [])
+
+    def test_an_id_with_a_trailing_newline_is_not_id_shaped(self):
+        """`$` matches before a final newline; the id rule must not, or the newline reaches a printed line."""
+        v = self.arch(WS_SEAT, live_chats={"c-1\n": {"title": "x", "terminal": "t-1\n"}})
         self.assertIn("chat session <unprintable id> (x) on terminal <unprintable id> is listed live", v.reason)
         self.assertNotIn("\n", v.reason)
         self.assertEqual(v.partner, [])
@@ -468,7 +485,7 @@ CHATS = {"c-1": {"title": "a chat", "terminal": "t-x"}, "c-2": {"title": None, "
 
 
 def judge_blind_to_chats(target, owned_, live, own):
-    """A planted violation: the judge before chats were read, fed a listing with its chats dropped."""
+    """A planted violation: a judge that reads no chats, fed a listing with its chats dropped."""
     live.live_chats = {}
     return closeguard.judge(target, owned_, live, own)
 

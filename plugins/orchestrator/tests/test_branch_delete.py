@@ -5,17 +5,20 @@ and `HOME` points there too.
 The remote is a local bare repo; its `refs/pull/<n>/head` ref is made by hand, the way the forge keeps a pull request's
 head after a squash merge deletes the branch.
 """
+import io
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PARADEV_LIB = os.path.join(os.path.dirname(os.path.dirname(HERE)), "orchestrator-paradev", "lib")
 sys.path.insert(0, PARADEV_LIB)
 import branchdelete  # the lib path is inserted just above
+import closerun  # the lib path is inserted just above
 
 
 def git(cwd, *args, check=True):
@@ -500,6 +503,20 @@ class PrLookupTests(unittest.TestCase):
                        {"stdout": '[{"number": "x"}, {"nope": 1}]'}):
             run, _ = self.fake(**kwargs)
             self.assertEqual(branchdelete.merged_pr_numbers("/repo", "feat", run), [], kwargs)
+
+
+
+class PrintedGitTextTests(unittest.TestCase):
+    def test_a_byte_that_is_not_utf8_prints_escaped_on_a_strict_stdout(self):
+        """git's text is decoded with surrogateescape, so a Latin-1 branch reaches a verdict line as a lone surrogate:
+        printed raw, a strict stdout raises mid-close, after the archive has run."""
+        name = branchdelete.decoded(b"caf\xe9")
+        raw = io.BytesIO()
+        strict = io.TextIOWrapper(raw, encoding="utf-8", errors="strict")
+        with mock.patch.object(sys, "stdout", strict):
+            closerun.say("branch: kept %s: commits on no remote ref" % name)
+        strict.flush()
+        self.assertEqual(raw.getvalue(), b"branch: kept caf\\udce9: commits on no remote ref\n")
 
 
 if __name__ == "__main__":

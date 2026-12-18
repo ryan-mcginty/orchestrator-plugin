@@ -152,8 +152,9 @@ def held_work(path):
     if commits is None:
         return None
     if commits:
-        return ("a detached HEAD holds %s no branch or other ref holds: create a branch on it (git -C %s branch <name>) "
-                "or switch back to the workspace's branch, then run again" % (_plural(commits, "commit"), path))
+        return ("a detached HEAD holds %s no branch or other ref holds: create a branch on it (git -C %s branch <name>)"
+                ", then run again; switching away first leaves them on no ref, lost with the folder" % (
+                    _plural(commits, "commit"), path))
     return ""
 
 

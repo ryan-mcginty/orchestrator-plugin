@@ -49,7 +49,8 @@ FORMED = frozenset((("panes", "close"), ("terminals", "close"), ("workspaces", "
 VALUE_OPTS = frozenset(("--api-key",))  # the global options that take a value
 FORM_VALUE_OPTS = frozenset(("--api-key", "--workspace", "--pane", "--terminal", "--host"))
 HELP = frozenset(("-h", "--help"))
-ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
+# `\Z`, not `$`: `$` also matches before a final newline, which would carry a line break into a printed id.
+ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}\Z")
 MAX_DEPTH = 6
 
 # Words that start a command position without being a program.

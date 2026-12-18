@@ -181,10 +181,11 @@ class Live(object):
     None (not readable); `elsewhere`: terminal id -> True when another records folder names it; `now`: epoch seconds;
     `live_terminals`: for an archive, terminal id -> title of every terminal the workspace lists that has not exited;
     `live_chats`: for an archive, chat session id -> {"title", "terminal"} of every chat session the workspace lists as
-    live (`live_chats_of`)."""
+    live (`live_chats_of`); `chats_unread`: the Stop of a chat listing that failed on an online address, raised by the
+    caller only once the judge allows, so every other refusal is still printed."""
 
     def __init__(self, terminals=(), panes=None, workspaces=None, dirty=None, elsewhere=None, now=None,
-                 live_terminals=None, live_chats=None):
+                 live_terminals=None, live_chats=None, chats_unread=None):
         self.terminals = set(terminals)
         self.panes = panes or {}
         self.workspaces = workspaces or {}
@@ -193,6 +194,7 @@ class Live(object):
         self.now = time.time() if now is None else now
         self.live_terminals = live_terminals or {}
         self.live_chats = live_chats or {}
+        self.chats_unread = chats_unread
 
 
 class Own(object):
@@ -437,7 +439,8 @@ def _live_sessions(wid, owned_, terminals, chats):
     """The refusal of an online archive while a terminal or a chat session in the workspace is live: the host archive
     leaves it running in a workspace no listing names any more, where no checked close reaches it. A closed address is
     not refused: `--terminal` needs an online address, so a refusal there would leave no checked way on. `orch-close`
-    has no chat close, so every chat is the partner's; one whose id cannot be printed gets no `partner:` line."""
+    has no chat close: a chat on a terminal named here ends with that terminal's close (`chats_on`), so it gets no line
+    of its own to close; any other chat is the partner's, and one whose id cannot be printed gets no `partner:` line."""
     order = sorted(terminals, key=lambda t: (t in owned_.seat_terminals, t))  # the partner's terminals first
     named = []
     for tid in order:
@@ -449,7 +452,12 @@ def _live_sessions(wid, owned_, terminals, chats):
             named.append("terminal %s (%s) is live in workspace %s and on no seat-side row: your partner's to close"
                          % (tid, title, wid))
     partner = [terminal_cmd(wid, tid) for tid in order]
+    ending = dict((sid, tid) for tid in order for sid in chats_on(chats, tid))
     for sid in sorted(chats):
+        if sid in ending:
+            named.append("%s is listed live in workspace %s: the close of terminal %s ends it" % (
+                chat_label(sid, chats[sid]), wid, ending[sid]))
+            continue
         named.append("%s is listed live in workspace %s: your partner's to close" % (chat_label(sid, chats[sid]), wid))
         if shown_id(sid) == sid:
             partner.append(chat_close_cmd(wid, sid))

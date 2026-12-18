@@ -2,9 +2,9 @@
 no git setting the worktree carries hides it.
 
 Each hidden case is a temp repo with one setting that makes a plain `git status --porcelain` read clean while the
-worktree holds work. `PlantedViolations` runs the same cases through that plain check (the one `orch-close` used before)
-and expects it to miss them, and runs each against `held_work` with one of its reads stubbed out, so a check that loses
-any one read fails here.
+worktree holds work. `PlantedViolations` runs the same cases through that plain check (the planted violation) and
+expects it to miss them, and runs each against `held_work` with one of its reads stubbed out, so a check that loses any
+one read fails here.
 """
 import os
 import shutil
@@ -35,7 +35,7 @@ def git(cwd, *args):
 
 
 def plain_status_dirty(path):
-    """The check `orch-close` ran before: `git status --porcelain` non-empty."""
+    """The plain check, the planted violation: `git status --porcelain` non-empty."""
     proc = subprocess.run(["git", "-C", path, "status", "--porcelain"], capture_output=True, text=True, env=GIT_ENV)
     return bool(proc.stdout.strip())
 
@@ -193,7 +193,7 @@ class HeldWorkTests(Repo):
 
     def test_a_detached_commit_pushed_to_a_url_with_no_tracking_ref_is_refused_with_the_way_out(self):
         """Pushed, but no local ref says so: the read cannot tell it from unpushed work, so it refuses and names the way
-        out (a branch on it, or switching back)."""
+        out (a branch on it)."""
         remote = os.path.join(self.tmp, "remote.git")
         subprocess.run(["git", "init", "-q", "--bare", remote], check=True, capture_output=True, env=GIT_ENV)
         self.detached_commit_on_no_ref()
@@ -301,7 +301,7 @@ class ReadFailureTests(Repo):
 
 
 class PlantedViolations(Repo):
-    """The plain `git status --porcelain` the judge used before reads every hidden case clean, and `held_work` with any
+    """A plain `git status --porcelain` reads every hidden case clean, and `held_work` with any
     one of its reads stubbed out misses the cases that read alone catches."""
 
     def test_the_plain_status_misses_every_hidden_case(self):

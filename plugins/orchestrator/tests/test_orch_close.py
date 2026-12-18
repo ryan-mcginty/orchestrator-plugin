@@ -473,6 +473,14 @@ class ChatArchiveTests(CloseCase):
         self.assertIn("superset sessions list failed", proc.stdout + proc.stderr)
         self.assertEqual(self.mutating(), [])
 
+    def test_a_failed_chat_read_online_still_prints_a_cheaper_refusal_first(self):
+        """The chat read's failure is raised only once the judge would allow, so a worktree holding work is named."""
+        with open(os.path.join(self.trees[WS_SEAT], "unsaved.txt"), "w") as fh:
+            fh.write("work")
+        proc = self.close("--archive", WS_SEAT, "--dry-run", env=dict(self.env, STUB_FAIL="sessions list"))
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("the worktree of %s holds work the archive could lose" % WS_SEAT, proc.stdout)
+
     def test_a_failed_chat_read_on_a_closed_address_is_a_note_and_the_archive_runs(self):
         self.close_address()
         proc = self.close("--archive", WS_SEAT, token=False, env=dict(self.env, STUB_FAIL="sessions list"))
@@ -585,7 +593,8 @@ class HiddenWorkArchiveTests(CloseCase):
         proc = self.close("--archive", WS_SEAT, token=False)
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         self.assertIn("a detached HEAD holds 1 commit no branch or other ref holds: create a branch on it (git -C %s "
-                      "branch <name>) or switch back to the workspace's branch, then run again" % self.tree, proc.stdout)
+                      "branch <name>), then run again; switching away first leaves them on no ref, lost with the folder"
+                      % self.tree, proc.stdout)
 
     def test_untracked_files_an_exclude_outside_the_tree_hides_are_a_note(self):
         with open(os.path.join(self.tree, ".git", "info", "exclude"), "a") as fh:

@@ -17,7 +17,10 @@ from closeguard import EXIT_BAD, EXIT_FAILED, EXIT_NOT_CLOSED, EXIT_REFUSED
 from paradevws import Stop
 
 
-say = paradevws.out_line
+def say(line):
+    """One output line. git's text is decoded with surrogateescape (`branchdelete.decoded`), so a byte that is not UTF-8
+    (a Latin-1 branch or path) is printed as its escape: stdout's strict encoder would raise on it mid-close."""
+    paradevws.out_line(line.encode("utf-8", "backslashreplace").decode("utf-8"))
 
 
 def quoted(cmd):
@@ -140,8 +143,8 @@ def flat(stop):
 
 def live_chats(wid, closed):
     """The chat sessions `superset sessions list` shows live in `wid` (`closeguard.live_chats_of`). A host with no chat
-    runtime has none. Any other failed or unreadable listing is a Stop 1 on an online address, where it would refuse,
-    and a printed note on a closed one, where a live chat is only printed (the close-out has no other checked path)."""
+    runtime has none. Any other failed or unreadable listing is a Stop 1 on an online address, which `run` raises once
+    the judge allows (so a cheaper refusal is still printed), and a printed note on a closed one, where a live chat is only printed (the close-out has no other checked path)."""
     try:
         data = paradevws.json_of(closeguard.chats_cmd(wid), "superset sessions list")
         chats = closeguard.live_chats_of(data)
@@ -224,6 +227,8 @@ def run(args):
         verdict = closeguard.judge(target, owned, live, own)
         if not verdict.allowed:
             raise Refused(verdict.reason, verdict.partner)
+        if live.chats_unread is not None:  # a chat could be live: never an allow, but after every cheaper refusal
+            raise live.chats_unread
     except Refused as why:
         say("refused: %s" % why)
         for cmd in [raw] if why.partner is None else why.partner:  # [] offers nothing: never the raw form in its place
@@ -246,13 +251,17 @@ def gather(call, records, target, args, env_terminal, env_workspace, session_id,
     wid = target["workspace"]
     if target["kind"] == "archive":
         workspaces = live_workspaces()
-        dirty, terminals, chats = {}, {}, {}
+        dirty, terminals, chats, unread = {}, {}, {}, None
         if not target.get("own") and wid in workspaces:
             dirty[wid] = worktree_work(wid, workspaces[wid].get("path"))
             terminals = dict((tid, s.get("title")) for tid, s in paradevws.sessions(wid).items()
                              if tid and not s.get("exited"))
-            chats = live_chats(wid, owned.state == "closed")
-        return (closeguard.Live(workspaces=workspaces, dirty=dirty, live_terminals=terminals, live_chats=chats),
+            try:
+                chats = live_chats(wid, owned.state == "closed")
+            except Stop as stop:
+                unread = stop
+        return (closeguard.Live(workspaces=workspaces, dirty=dirty, live_terminals=terminals, live_chats=chats,
+                                chats_unread=unread),
                 closeguard.Own(env_terminal, env_workspace))
     sessions = paradevws.sessions(wid)
     listing = paradevws.panes_listing(wid)

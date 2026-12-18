@@ -207,6 +207,12 @@ class TableTests(unittest.TestCase):
         self.assertNotIn("curl", pairs[0].form)
         self.assertNotIn("whoami", pairs[0].form)
 
+    def test_an_id_ending_in_a_newline_is_a_placeholder_in_a_form(self):
+        pairs, _why = closeverbs.destructive("superset panes close --workspace 'w1\n' --pane p1")
+        self.assertNotIn("\n", pairs[0].form)
+        self.assertEqual(closeverbs.literal("w1\n", "<id>"), "<id>")
+        self.assertEqual(closeverbs.literal("w1", "<id>"), "w1")
+
     def test_the_word_test_runs_first(self):
         """A call with neither program word is never parsed: a parser that would raise is not reached."""
         original = closeverbs.Walk.text
@@ -250,7 +256,7 @@ class PlantedViolations(unittest.TestCase):
         self.assertGreaterEqual(len([m for m in misses if m[0] == "negative"]), len(NEGATIVE) - 1)  # "" is also "refused"
 
     def test_a_detector_that_reads_delete_as_archive_fails(self):
-        """The map before: a delete was named and formed as the archive, which keeps the folder the delete removes."""
+        """A planted map that reads a delete as the archive, which keeps the folder the delete removes."""
         with mock.patch.dict(closeverbs.VERBS, {"delete": "archive"}):
             missed = {c for kind, c, _g in table_misses(closeverbs.destructive) if kind == "positive"}
         self.assertIn("superset ws delete w1", missed)
