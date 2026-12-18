@@ -763,16 +763,20 @@ class ModelCheckTests(ReseatCase):
         self.assertIn("cannot check", proc.stderr)
         self.assertIn("--no-model-check", proc.stderr)
 
-    def test_a_check_that_started_a_session_is_closed_in_code_and_is_its_own_outcome(self):
-        before = self.snapshot()
-        proc = self.go(STUB_CHECK="creates")
-        self.refused(proc, before, checks=1)
-        self.assertIn("started a session", proc.stderr)
-        self.assertIn("closed: term-probe", proc.stderr)
+    def test_a_check_that_started_a_session_is_closed_in_code_and_defers_to_the_banner(self):
+        # A launcher below 2.0.20 that took the sentinel validates nothing: its probe session is closed and the banner
+        # read-back checks the model, as on 2.0.20, rather than an exit that sends the agent to --no-model-check.
+        proc = self.go(STUB_CHECK="creates", STUB_SCREEN="Test Model 1 \u00b7 Claude Max")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(self.check_calls()), 1)
         self.assertIn(["terminals", "close", "--workspace", "ws-1", "--local", "--terminal", "term-probe", "--json"],
                       self.calls())
         self.assertNotIn("superset terminals close", proc.stderr)  # never a raw command for the agent to paste
-        self.assertIn("Nothing was written", proc.stderr)
+        self.assertIn("model check: not run (the launcher took the invalid sentinel model, so it does not validate "
+                      "models (CLI 2.0.13); the probe's session term-probe was closed); the banner read-back checks it",
+                      proc.stderr)
+        self.assertIn('model read-back: ok (the banner shows "Test Model 1")', proc.stderr)
+        self.assertIn("handed over", proc.stdout)
 
     def test_a_check_session_that_cannot_be_closed_is_reported_to_the_partner(self):
         before = self.snapshot()
@@ -1043,6 +1047,31 @@ class ModelReadbackTests(unittest.TestCase):
             model.step(reseating, "1")
         self.assertEqual(caught.exception.code, EXIT_READBACK)
         self.assertEqual(self.closed, ["term-successor"])
+
+    def test_a_first_strike_gets_its_second_read_past_the_window(self):
+        # A slow poll ($ORCH_RESEAT_POLL) can put the second read after MODEL_READ_SECONDS: the strike still decides.
+        self.screens = [self.UNRECOGNISED, self.UNRECOGNISED]
+        model = self.readback()
+        reseating = lambda: {"state": "reseating", "epoch": "1"}
+        self.assertFalse(model.step(reseating, "1"))
+        model.until = time.time() - 1
+        with self.assertRaises(selfreseat.Stop) as caught:
+            model.step(reseating, "1")
+        self.assertEqual(caught.exception.code, EXIT_READBACK)
+        self.assertEqual(self.closed, ["term-successor"])
+
+    def test_a_successor_that_goes_online_during_the_close_is_named_not_left_as_reseating(self):
+        self.screens = [self.UNRECOGNISED, self.UNRECOGNISED]
+        model = self.readback()
+        reads = [{"state": "reseating", "epoch": "1"}, {"state": "online", "epoch": "2", "name": "orch-successor"}]
+        address = lambda: reads.pop(0)
+        self.assertFalse(model.step(address, "1"))
+        with self.assertRaises(selfreseat.Stop) as caught:
+            model.step(address, "1")
+        self.assertEqual(caught.exception.code, EXIT_READBACK)
+        self.assertEqual(self.closed, ["term-successor"])
+        self.assertIn("the address went online at epoch 2", str(caught.exception))
+        self.assertNotIn("`reseating` stands", str(caught.exception))
 
     def test_a_banner_still_unread_at_the_cap_closes_nothing(self):
         model = self.readback()

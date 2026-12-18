@@ -295,9 +295,10 @@ def handed_over(now, successor):
 class ModelReadback(object):
     """The model check a launcher that does not validate defers to, run one screen read per pass of the online poll so
     the address is still read on every pass. Only positive evidence closes the successor: Claude Code's banner saying
-    it does not recognise --model (`launcher.readback_model`) on two reads in a row, with the address read once more
-    first. A banner row still unread after MODEL_READ_SECONDS, or a failed read, closes nothing: the hand-over goes on
-    unchecked and says so, since a successor that boots and goes online must never be closed under it."""
+    it does not recognise --model (`launcher.readback_model`) on two reads in a row (a first strike gets its second
+    read even past the window), with the address read once more before the close and again after it. A banner row
+    still unread after MODEL_READ_SECONDS, or a failed read, closes nothing: the hand-over goes on unchecked and says so,
+    since a successor that boots and goes online must never be closed under it."""
 
     def __init__(self, args, successor, call_timeout):
         self.args, self.successor, self.call_timeout = args, successor, call_timeout
@@ -310,7 +311,7 @@ class ModelReadback(object):
         here); raises Stop 4 after closing a successor on an unrecognised model; else False."""
         if self.done:
             return False
-        if time.time() >= self.until:
+        if not self.strikes and time.time() >= self.until:  # a standing strike always gets its second read
             say("model read-back: not read (the banner's model row did not show within %ds); the hand-over goes on "
                 "without it" % MODEL_READ_SECONDS)
             self.done = True
@@ -340,6 +341,11 @@ class ModelReadback(object):
             self.successor, None)
         outcome = ("Closed the launch %s" % self.successor if closed is None else
                    "The launch %s could not be closed (%s): name it to your partner" % (self.successor, closed))
+        after = address()  # the successor may have gone online between the read above and the close
+        if moved_online(after, epoch):
+            raise Stop(EXIT_READBACK, "read-back failed: %s. %s, but the address went online at epoch %s on it "
+                                      "meanwhile: the address now names a session that may be closed. Do not set the "
+                                      "address yourself. Tell your partner." % (detail, outcome, after["epoch"]))
         raise Stop(EXIT_READBACK, "read-back failed: %s. %s. `reseating` stands; do not set online yourself. Tell "
                                   "your partner." % (detail, outcome))
 

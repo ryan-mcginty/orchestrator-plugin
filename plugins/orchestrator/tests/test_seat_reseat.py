@@ -406,9 +406,9 @@ class InputTests(SeatReseatCase):
         proc = self.run_cmd(env=env)
         self.assert_refused(proc, EXIT_BAD, "orch-inbox")
 
-    def test_probe_that_starts_a_session_is_its_own_stop(self):
-        proc = self.run_cmd(env={"STUB_CHECK": "creates"})
-        self.assert_refused(proc, EXIT_BAD, "term-probe", "closed: term-probe")
+    def test_probe_that_starts_a_session_it_cannot_close_is_its_own_stop(self):
+        proc = self.run_cmd(env={"STUB_CHECK": "creates", "STUB_FAIL": "terminals close"})
+        self.assert_refused(proc, EXIT_BAD, "term-probe", "could not close it")
         self.assertNotIn("superset terminals close", proc.stderr)
 
 
@@ -1138,6 +1138,28 @@ class NonValidatingLauncherTests(SeatReseatCase):
         self.assertIn('model read-back: ok (the banner shows "Test Model 1")', out)
         self.assertLess(out.index('model read-back: ok (the banner shows "Test Model 1")'),
                         out.index("landed: yes (path on screen)"))
+
+    def test_a_probe_that_started_a_session_is_closed_and_defers_to_the_banner(self):
+        # Below 2.0.20 a launcher that still took the sentinel validates nothing: the probe's session is closed and the
+        # banner judges the model, as on 2.0.20.
+        self.world(succ=[self.succ("Test Model 1 \u00b7 Claude Max")])
+        proc = self.run_cmd(env={"STUB_CHECK": "creates"})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(self.sentinel_calls()), 1)
+        self.assertIn(["terminals", "close"], [c[:2] for c in self.calls() if "term-probe" in c])
+        out = proc.stdout.splitlines()
+        self.assertIn("model check: not run (the launcher took the invalid sentinel model, so it does not validate "
+                      "models (CLI 2.0.13); the probe's session term-probe was closed); the banner read-back checks it",
+                      out)
+        self.assertIn('model read-back: ok (the banner shows "Test Model 1")', out)
+
+    def test_an_empty_read_before_the_model_row_is_judged_is_retried_at_once(self):
+        # Two empty reads, then the landed screen: at the 3 s landed poll the run's 2 s --landed-timeout would close
+        # the launch.
+        self.world(succ=["", "", self.succ("Test Model 1 \u00b7 Claude Max")])
+        proc = self.run_cmd(env=self.V20)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("landed: yes (path on screen)", proc.stdout.splitlines())
 
     def test_an_unrecognised_model_closes_the_launch_and_leaves_the_seat(self):
         self.world(succ=[self.succ("%s \u00b7 Claude Max" % MODEL)])

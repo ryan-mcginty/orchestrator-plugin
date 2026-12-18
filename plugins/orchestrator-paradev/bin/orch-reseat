@@ -30,7 +30,8 @@ rejected by the launcher before it creates anything (probed on CLI 2.0.13; see d
 accepted names, which are read from that rejection. A model not in the list is refused with the list printed. If the
 list or the version cannot be read (another agent, a timeout, an unfamiliar message), the check FAILS CLOSED: exit 2
 naming the reason; --no-model-check, for that case only, skips layer (2). A check call that succeeds started a
-session: exit 2 naming it, closed. From 2.0.20 the launcher takes any model (a probe would start a session), so none
+session, so that launcher validates nothing: the session is closed and the check is deferred to the banner, as from
+2.0.20 (exit 2 naming it when it could not be closed). From 2.0.20 the launcher takes any model (a probe would start a session), so none
 runs (`model check: not run (launcher does not validate models: CLI <v>); the banner read-back checks it`) and layer
 (2) moves after the launch: inside the online poll, one `superset terminals read` of the successor per pass, for up
 to 20 s, judges the row under the banner (lib/launcher.py `readback_model`). Claude Code's `isn't recognized` notice,
@@ -55,7 +56,8 @@ A call that times out after `reseating` is one failed poll, never a stop; a `res
 back (`reseating` held by this token means it landed and the run continues; `online` means it did not, exit 3).
 
 Exit codes: 0 handed over; 2 bad input (including a bad $ORCH_RESEAT_POLL, timeouts summing past the 570 s cap, a model
-the launcher does not accept or a check that could not be made, or a check that started a session) or a
+the launcher does not accept or a check that could not be made, or a check that started a session it could not
+close) or a
 command missing from PATH (nothing written); 3 the gate refused
 (nothing written); 4 launched and the read-back failed (a model Claude Code does not recognise included: the successor
 closed), or the `reseating` write timed out and could not be read back (`reseating` may stand); 5 the launch failed

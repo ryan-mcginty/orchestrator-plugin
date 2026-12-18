@@ -94,13 +94,15 @@ class LauncherTests(unittest.TestCase):
         self.assertNotIn("terminals close", str(caught.exception))  # no raw command is ever printed
 
     def test_probe_session_is_closed_through_the_callback(self):
+        # A launcher below VALIDATES_BELOW that still took the sentinel validates nothing: once the probe's session is
+        # closed the check defers to the banner read-back, as on 2.0.20, so --no-model-check is never the way on.
         os.environ["LAUNCHER_STUB"] = "creates"
         closed = []
-        with self.assertRaises(Stop) as caught:
-            launcher.model_check("claude", "claude-test-1", self.launch("claude-test-1"), "ws-1", 10,
-                                 close=lambda tid: closed.append(tid))
+        state, detail = launcher.model_check("claude", "claude-test-1", self.launch("claude-test-1"), "ws-1", 10,
+                                             close=lambda tid: closed.append(tid))
         self.assertEqual(closed, ["term-probe"])
-        self.assertIn("closed: term-probe", str(caught.exception))
+        self.assertEqual(state, "deferred")
+        self.assertIn("the probe's session term-probe was closed", detail)
         with self.assertRaises(Stop) as caught:
             launcher.model_check("claude", "claude-test-1", self.launch("claude-test-1"), "ws-1", 10,
                                  close=lambda tid: "no such terminal")
@@ -148,25 +150,35 @@ class LauncherTests(unittest.TestCase):
 
     def test_readback_model_judges_each_banner_claude_code_draws(self):
         # The model lines Claude Code 2.1.352 drew under its banner for each --model (probed, docs/platform-notes.md).
-        for model, shown in (("opus", "Opus 5.5 with high effort · Claude Ultra"),
-                             ("claude-opus-5-5", "Opus 5.5 with high effort · Claude Ultra"),
-                             ("sonnet[1m]", "Sonnet 5.5 · Claude Ultra"), ("haiku", "Haiku 5.5 · Claude Ultra")):
+        for model, shown in (("opus", "Opus 5.5 with high effort · Claude Max"),
+                             ("claude-opus-5-5", "Opus 5.5 with high effort · Claude Max"),
+                             ("sonnet[1m]", "Sonnet 5.5 · Claude Max"), ("haiku", "Haiku 5.5 · Claude Max")):
             with self.subTest(model):
                 self.assertEqual(launcher.readback_model(model, banner(shown)), ("ok", shown.split(" with ")[0].split(" · ")[0]))
         for model in ("__orch_probe_invalid__", "claude-opus-9-9"):
             with self.subTest(model):
-                lines = banner("%s · Claude Ultra" % model, 'Model "%s" isn\'t recognized · context assumed' % model)
+                lines = banner("%s · Claude Max" % model, 'Model "%s" isn\'t recognized · context assumed' % model)
                 state, why = launcher.readback_model(model, lines)
                 self.assertEqual(state, "unrecognised")
                 self.assertIn("isn't recognized", why)
-                state, why = launcher.readback_model(model, banner("%s · Claude Ultra" % model))  # the notice folded
+                state, why = launcher.readback_model(model, banner("%s · Claude Max" % model))  # the notice folded
                 self.assertEqual((state, "shows the name as given" in why), ("unrecognised", True))
-                state, why = launcher.readback_model(model, banner("Opus 5.5 · Claude Ultra",  # the notice alone
+                state, why = launcher.readback_model(model, banner("Opus 5.5 · Claude Max",  # the notice alone
                                                                    'Model "%s" isn\'t recognized' % model))
                 self.assertEqual(state, "unrecognised")
         # Another family's name is reported, never refused: `default` shows as `Opus 5.5` (probed).
-        self.assertEqual(launcher.readback_model("sonnet", banner("Opus 5.5 · Claude Ultra")), ("unnamed", "Opus 5.5"))
+        self.assertEqual(launcher.readback_model("sonnet", banner("Opus 5.5 · Claude Max")), ("unnamed", "Opus 5.5"))
         self.assertIn("shares no word with --model sonnet", launcher.readback_line("unnamed", "Opus 5.5", "sonnet"))
+
+    def test_readback_model_never_calls_a_variant_of_the_name_given_ok(self):
+        # Claude Code may draw an unknown name with another case or without a `[1m]` tail, and its notice then quotes
+        # that form: either is still the name shown as given.
+        for model, shown in (("claude-opus-9-9[1m]", "claude-opus-9-9"), ("Claude-Opus-9-9", "claude-opus-9-9"),
+                             ("claude-opus-9-9", "Claude-Opus-9-9[1m]")):
+            with self.subTest(model=model, shown=shown):
+                self.assertEqual(launcher.readback_model(model, banner("%s \u00b7 Claude Max" % shown))[0], "unrecognised")
+                lines = banner("Opus 5.5 \u00b7 Claude Max", 'Model "%s" isn\'t recognized' % shown)  # the notice alone
+                self.assertEqual(launcher.readback_model(model, lines)[0], "unrecognised")
 
     def test_readback_model_on_screens_read_through_the_launcher(self):
         # `terminals read` of sessions CLI 2.0.20 launched with each --model (2026-12-18; path and plan scrubbed).

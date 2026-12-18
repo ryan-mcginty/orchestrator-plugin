@@ -27,6 +27,9 @@ VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 # The banner's logo glyphs before the model line's text. `_` is kept: an unrecognised name is shown as given.
 LOGO = re.compile(r"^[^A-Za-z0-9_~/\[]+")
 EFFORT = re.compile(r"\s+with\s+\S+\s+effort$")
+# Claude Code's notice for a --model it does not know (2.1.352), matched on any quoted name: between the banner and the
+# first prompt row it can only name the model this launch passed, however Claude Code rewrote its case or tail.
+NOTICE = re.compile(r'Model "[^"]*" isn\'t recognized')
 CANNOT = ("cannot check the model: %s. Nothing was written. Only when this says the list or the launcher's version "
           "could not be read, and only with a name you know the launcher takes, pass --no-model-check")
 
@@ -123,7 +126,8 @@ def check_line(state, detail):
 
 def model_check(agent, model, launch, workspace, call_timeout, close=None):
     """Ask the launcher which models it accepts. Returns ("accepted", None), ("rejected", message), ("cannot", reason)
-    or ("deferred", reason); raises Stop when the check itself started a session. `close(terminal id)` ends such a
+    or ("deferred", reason). A probe that started a session is `deferred` once that session is closed, and raises Stop
+    when it could not be (or there is no `close`). `close(terminal id)` ends such a
     session (None: closed, else why not): the id comes from this run's own `agents create` output, so it is closed here,
     never printed as a raw command; with no `close` it is reported to the partner.
 
@@ -152,15 +156,18 @@ def model_check(agent, model, launch, workspace, call_timeout, close=None):
     if isinstance(data, dict):
         started = data.get("sessionId") or data.get("terminalId")
     if proc.returncode == 0 or started:
-        if started and close is not None:
-            why = close(started)
-            outcome = "closed: %s" % started if why is None else "could not close it (%s): report it to your partner" % why
-        else:
-            outcome = "report it to your partner%s" % (" (session %s)" % started if started else "")
+        # The launcher took the sentinel, so it validates nothing whatever its version says. Once the probe's own
+        # session is closed this is the same case as a launcher at VALIDATES_BELOW or later: the banner read-back
+        # checks the model. A session it could not close (or one with no id) stops the run for the partner.
+        why = close(started) if started and close is not None else "no close was possible"
+        if why is None:
+            return "deferred", ("the launcher took the invalid sentinel model, so it does not validate models (CLI %s); "
+                                "the probe's session %s was closed" % (text, started))
+        outcome = ("could not close it (%s): report it to your partner" % why if started and close is not None else
+                   "report it to your partner%s" % (" (session %s)" % started if started else ""))
         raise Stop(EXIT_BAD, "the model check started a session%s (the launcher took the invalid sentinel model, so "
-                             "this launcher does not validate models: run again with --no-model-check and a name you "
-                             "know Claude Code takes); %s. Nothing was written" % (" %s" % started if started else "",
-                                                                                  outcome))
+                             "this launcher does not validate models); %s. Nothing was written" % (
+                                 " %s" % started if started else "", outcome))
     if proc.returncode == 124:
         return "cannot", ("the check call %s, so a session may have started: look with `superset terminals list "
                           "--workspace %s --local` and report any you did not start to your partner" % (
@@ -220,15 +227,20 @@ def readback_model(model, lines):
     i = banner_row(lines)
     if i is not None:
         end = next((k for k in range(i, len(lines)) if lines[k].lstrip().startswith("\u276f")), len(lines))
-        if any('Model "%s" isn\'t recognized' % model in line for line in lines[i:end]):
+        if any(NOTICE.search(line) for line in lines[i:end]):  # the notice can only name the model just launched
             return "unrecognised", "Claude Code does not recognise --model %r: its banner says the model isn't recognized" % model
     name = banner_model(lines)
     if name is None:
         return None, None
-    if name == model:
+    if bare(name) == bare(model):  # a variant of --model (case, a `[1m]` tail) is still the name shown as given
         return "unrecognised", "Claude Code does not recognise --model %r: its banner shows the name as given" % model
     words = re.findall(r"[a-z]{3,}", re.sub(r"\([^)]*\)", "", name).lower())
     return ("ok" if any(word in model.lower() for word in words) else "unnamed"), name
+
+
+def bare(name):
+    """A model name compared without case or a `[...]` tail (`sonnet[1m]`): Claude Code may draw either way."""
+    return re.sub(r"\[[^\]]*\]$", "", name.strip()).casefold()
 
 
 def readback_line(state, name, model):
