@@ -197,16 +197,17 @@ For the plugin group and the Paradev group, record the answer so the session-sta
 
 Then the report.
 
-Read the settings file back and show the person the lines this run added or removed under `permissions.allow` and
-`permissions.ask`, and the `permissions.additionalDirectories` list. Then one line per group: what was added or removed (counts), the backup path,
-or `no change`, or `declined`. A plan prints two kinds of `note:` line, each relayed verbatim before that group's
-question. One names a rule of the group that the user file's `permissions.ask` or `permissions.deny` also lists
-exactly, which outranks the allow rule (a broader ask or deny pattern is not checked). The other names an allow entry
-the run keeps, such as `Bash(orch-*)` or `Bash(gh pr view --repo *)`, that lets a roster write or a `gh` read naming
-another host run with no prompt once the old ask entries are gone: tell the person, before the yes, that it stays
-unless they remove it by hand. That note reads only the user file's allow list: an ask or deny entry of the person's
-own that still stops the command is not looked at. An entry in a project's or a local settings file is not checked by
-either note.
+Never read the settings file back for the report: it can hold an `env` token, and reading it puts every value in the
+transcript. Show the person the change lines each group's `apply` printed (the entries added or removed under
+`permissions.allow`, `permissions.ask` and `permissions.additionalDirectories`, never the values kept). Then one line
+per group: what was added or removed (counts), the backup path, or `no change`, or `declined`. A plan prints two kinds
+of `note:` line, each relayed verbatim before that group's question. One names a rule of the group that the user file's
+`permissions.ask` or `permissions.deny` also lists exactly, which outranks the allow rule (a broader ask or deny pattern
+is not checked). The other names an allow entry the run keeps, such as `Bash(orch-*)` or `Bash(gh pr view --repo *)`,
+that lets a roster write or a `gh` read naming another host run with no prompt once the old ask entries are gone: tell
+the person, before the yes, that it stays unless they remove it by hand. That note reads only the user file's allow
+list: an ask or deny entry of the person's own that still stops the command is not looked at. An entry in a project's or
+a local settings file is not checked by either note.
 
 ## Common mistakes
 

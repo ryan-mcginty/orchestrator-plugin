@@ -1685,6 +1685,46 @@ class HandHookArgsTest(unittest.TestCase):
         self.assertEqual(found[0]["command"], "python3")
 
 
+class FailedApplyBackupTests(unittest.TestCase):
+    """A failed apply removes the backup it made through the backup folder, never through a link swapped in for it."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.realpath(tmp.name)
+        self.target = os.path.join(self.root, "proj", "s.json")
+        os.makedirs(os.path.dirname(self.target))
+        with open(self.target, "w") as fh:
+            fh.write('{"a": 2}\n')  # not the `old` passed below, so the write fails after the backup is made
+        self.backup_dir = os.path.join(self.root, "cfg", "backups", "proj")
+
+    def fail(self, swap):
+        sm = orchlib.settingsmerge
+        real = tempfile.mkstemp
+
+        def mkstemp(*args, **kwargs):
+            if swap:  # the backup folder is swapped for a link to a folder holding a file of the backup's name
+                name = os.listdir(self.backup_dir)[0]
+                os.rename(self.backup_dir, self.backup_dir + ".moved")
+                outside = os.path.join(self.root, "outside")
+                os.makedirs(outside)
+                open(os.path.join(outside, name), "w").close()
+                os.symlink(outside, self.backup_dir)
+            return real(*args, **kwargs)
+        with mock.patch.object(sm.tempfile, "mkstemp", mkstemp), self.assertRaises(sm.WriteFailed):
+            sm.apply_edit(self.target, '{"a": 1}\n', '{"a": 3}\n', sm.verify_json('{"a": 3}\n'), managed=set(),
+                          backup_dir=self.backup_dir, backup_root=os.path.join(self.root, "cfg"))
+
+    def test_the_backup_goes_when_the_folder_is_the_one_it_was_made_in(self):
+        self.fail(swap=False)
+        self.assertEqual(os.listdir(self.backup_dir), [])
+
+    def test_nothing_is_removed_through_a_link_swapped_in_for_the_backup_folder(self):
+        self.fail(swap=True)
+        self.assertEqual(len(os.listdir(os.path.join(self.root, "outside"))), 1)
+        self.assertEqual(len(os.listdir(self.backup_dir + ".moved")), 1)  # the real backup stays for a reset to remove
+
+
 class BackupDirFdTests(unittest.TestCase):
     """`backup_dir_fd` turns each refusal of `private.open_own_dir` into one `Refused` naming the folder and why."""
 

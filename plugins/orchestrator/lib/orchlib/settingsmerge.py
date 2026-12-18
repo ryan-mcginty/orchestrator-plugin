@@ -648,6 +648,26 @@ def _restore_beside(path, old, mode):
         raise
 
 
+def _drop_backup(backup, backup_dir, backup_root):
+    """Remove a backup this apply made and no longer needs. With `backup_dir`, by name through a fresh fd on that
+    folder, walked from `backup_root` as `_write_backup` walked it, so a folder swapped for a link since is refused and
+    nothing is removed through it; the backup then stays, and a reset or `forget` removes it."""
+    if not backup_dir:
+        if os.path.exists(backup):
+            os.unlink(backup)
+        return
+    try:
+        fd = backup_dir_fd(backup_dir, backup_root or os.path.dirname(backup_dir))
+    except (Refused, OSError):
+        return
+    try:
+        os.unlink(os.path.basename(backup), dir_fd=fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 def apply_edit(path, old, new, verify, *, managed, backup_dir=None, backup_root=None, expect_real=None):
     """Write `new` to `path` (backing up `old` first). Returns the backup path or None. Raises WriteFailed, or Managed
     before creating anything when `path` is one of the `managed` settings files under any spelling. With `expect_real`
@@ -696,8 +716,8 @@ def apply_edit(path, old, new, verify, *, managed, backup_dir=None, backup_root=
         verify(read_text(path))
     except Exception as exc:
         if not replaced:
-            if backup and os.path.exists(backup):
-                os.unlink(backup)  # nothing was written, so the backup records nothing
+            if backup:
+                _drop_backup(backup, backup_dir, backup_root)  # nothing was written, so the backup records nothing
         elif old is None:
             if os.path.exists(path):
                 os.unlink(path)  # nothing existed before, so nothing unverified may stay
@@ -715,8 +735,8 @@ def apply_edit(path, old, new, verify, *, managed, backup_dir=None, backup_root=
                     os.replace(backup, path)
                 if orig_mode is not None:
                     os.chmod(path, orig_mode)  # the backup is owner-only; the restored file gets its own mode back
-            elif backup and os.path.exists(backup) and current == old:
-                os.unlink(backup)
+            elif backup and current == old:
+                _drop_backup(backup, backup_dir, backup_root)
         raise WriteFailed("%s: %s" % (path, exc))
     return backup
 
