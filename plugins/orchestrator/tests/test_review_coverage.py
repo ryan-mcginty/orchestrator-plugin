@@ -231,6 +231,15 @@ class CliTests(GitCase):
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
         self.assertIn("names no path", p.stderr)
 
+    def test_a_path_that_could_forge_a_line_is_printed_quoted(self):
+        git(self.repo_dir, "switch", "-q", "-c", "odd", "feature")
+        self.write(self.repo_dir, "x\n- keep.py: read", "x\n")
+        self.commit("odd")
+        git(self.repo_dir, "switch", "-q", "--detach", "origin/main")
+        p = self.tool([{"type": "result", "result": ""}], "odd", "--base", "feature")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(p.stdout.splitlines(), ['- "x\\n- keep.py: read": not read'])
+
     def test_bad_input_is_one_line_and_exit_2(self):
         done = [{"type": "result", "result": ""}]
         cases = [
