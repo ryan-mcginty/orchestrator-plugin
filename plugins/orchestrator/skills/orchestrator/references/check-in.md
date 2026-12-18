@@ -11,11 +11,12 @@ about 40 s per seat and 100 s per PR. It is not read-only: each PR read rewrites
 then removes nothing there, and says so in its last line).
 
 **Exit 1 means something is flagged, never a failure: do not chain it with `&&`.** Exit 0 nothing flagged; exit 2 usage,
-no roster file, a roster that does not parse, or no data dir.
+no roster file, a roster that does not parse, no data dir, or a `--data-dir` naming another folder than the plugin's
+own.
 
 A flag is a reason to look, never a verdict. Line 1 always prints: `CHECK-IN <time> data=<dir> files=<n> seats=<n>
 flagged=<n> new=<n> still=<n> calm=<n>; log <path>`. Then only the rows whose state changed since the last run print;
-a quiet run is that one line. `new` is a flag not seen on the last run, `still` one already shown, `calm` a seat with
+a quiet run is that one line (with a data dir taken as given, also its last `->` line). `new` is a flag not seen on the last run, `still` one already shown, `calm` a seat with
 no flag. Detail goes to the log on disk. A row starting `! ` is flagged and ends in `flags=<list>`.
 
 A seat row: `<name> activity=<..> proc=<..> session=<..> report=<age> running=<..> local=<sha> last="<line>"`.
@@ -29,7 +30,8 @@ A seat row: `<name> activity=<..> proc=<..> session=<..> report=<age> running=<.
 - `report=`: age of the newest inbox item from the row's `from`, `none`, or `unknown`.
 - `partner=waiting <age>`: the seat waits on your partner in its own pane (a form, a prose question it marked, or a
   brainstorm seat's finished turn), shown only then. A text field, not a flag: it never reprints a quiet row. The
-  check-in also clears the entry of a seat whose session ended or whose process is gone, and drops one whose `from`
+  check-in also clears the entry of a seat whose session ended or whose process is gone (not on the states of a data
+  dir taken as given), and drops one whose `from`
   has no live seat row.
 - `running=`: the longest tool call or detached job in the seat's worktree, `(+n)` for more; `none`; `unknown`.
 

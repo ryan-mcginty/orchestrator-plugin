@@ -82,7 +82,8 @@ def own_data_dir(explicit, env, script):
     own data dir can be found (`data_dir_for` without the flag), a flag must name that folder, compared by real path,
     and the found path is returned, never the caller's spelling: ValueError when it names another folder, so a call
     the allow list runs unasked cannot steer a removal elsewhere. When none can be found (a plugin loaded in place) the
-    flag is taken as given and `own` is False: the caller then removes nothing there and trusts no state it reads.
+    flag is taken as given and `own` is False: the caller then removes nothing there and moves no waiting entry on the
+    states it reads (writes there, such as a mark, still happen).
     `(None, False)` when there is neither."""
     found = data_dir_for(None, env, script)
     if found:

@@ -1942,13 +1942,17 @@ class OwnDataDirTests(World):
         self.seat("a")
         self.waiting("S-end")
         planted = statefix.plant(self.data, "S-end", self.now)
+        self.state("S-x", terminal="T-other", at=50)  # unmarked, and no row claims it: its watch entry is releasable
+        activation.watch(self.data, "S-x", [activation.Origin(os.path.realpath(self.records), "a", "c4",
+                                                              self.now - 3600)])
         lines, _ = self.check(own=False)
         self.assertLessEqual(planted, statefix.tree(self.data))
+        self.assertTrue(os.path.exists(os.path.join(self.data, "watch", "S-x")))
         self.assertEqual(seatwait.read(self.records, "a")[0], "waiting")
         self.assertEqual(lines[-1], checkin.NOT_OWN % self.data)
-        lines, _ = self.check(own=True)  # control: the own dir is pruned and the ended seat's entry goes idle
+        lines, _ = self.check(own=True)  # control: the own dir is pruned and released, the ended seat's entry goes idle
         self.assertNotIn(checkin.NOT_OWN % self.data, lines)
-        for rel in ("active/S-old", "held/S-old", "watch/S-old/"):
+        for rel in ("active/S-old", "held/S-old", "watch/S-old/", "watch/S-x/"):
             self.assertNotIn(rel, statefix.tree(self.data))
         self.assertEqual(seatwait.read(self.records, "a")[0], "idle")
 
