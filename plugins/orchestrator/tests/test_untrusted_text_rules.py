@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGINS = os.path.dirname(os.path.dirname(HERE))
 REPO = os.path.dirname(PLUGINS)
 
-SEAT = os.path.join(PLUGINS, "orchestrator", "skills", "orchestrated-seat", "SKILL.md")
+SEAT_REVIEW = os.path.join(PLUGINS, "orchestrator", "skills", "orchestrated-seat", "references", "reviewing-a-pr.md")
 ORCH = os.path.join(PLUGINS, "orchestrator", "skills", "orchestrator", "SKILL.md")
 CONT = os.path.join(PLUGINS, "orchestrator", "skills", "context-continuation", "SKILL.md")
 CARRY = os.path.join(PLUGINS, "orchestrator", "skills", "carrying-a-pr", "SKILL.md")
@@ -49,21 +49,21 @@ def missing(text, needles):
 
 class UntrustedTextRulesTests(unittest.TestCase):
     def test_review_at_base_rule_is_stated(self):
-        body = section(read(SEAT), "Reviewing someone else's PR")
+        body = section(read(SEAT_REVIEW), "Reviewing someone else's PR")
         self.assertNotEqual(body, "")
         self.assertEqual(missing(body, REVIEW_RULES), [])
         self.assertIn("default branch", section(read(QUEUE), "What the orchestrator does"))
         self.assertIn("another unmerged branch (a stacked PR)", read(CREATE))
 
     def test_a_removed_rule_fails(self):
-        body = section(read(SEAT), "Reviewing someone else's PR")
+        body = section(read(SEAT_REVIEW), "Reviewing someone else's PR")
         for needle in REVIEW_RULES:
             self.assertEqual(missing(body.replace(needle, ""), REVIEW_RULES), [needle])
 
     def test_the_forge_text_rule_is_worded_the_same_where_it_is_restated(self):
         """One rule in two homes (a review seat may never load carrying-a-pr): both carry the same distinctive words."""
         words = ("only through a variable",)
-        for path in (CARRY, SEAT):
+        for path in (CARRY, SEAT_REVIEW):
             self.assertEqual(missing(" ".join(read(path).split()), words), [], path)
 
     def test_review_items_run_in_order_with_the_execution_gate_fifth(self):
@@ -71,7 +71,7 @@ class UntrustedTextRulesTests(unittest.TestCase):
         def numbers(body):
             return [int(n) for n in re.findall(r"^(\d+)\. \*\*", body, re.M)]
 
-        text = read(SEAT)
+        text = read(SEAT_REVIEW)
         start = text.index("## Reviewing someone else's PR")
         body = text[start:text.index("## Posting a review on someone else's PR")]
         self.assertEqual(numbers(body), list(range(1, 9)))
@@ -96,7 +96,7 @@ class UntrustedTextRulesTests(unittest.TestCase):
         self.assertNotIn("alone on the last line", step_four(planted))
 
     def test_the_section_sits_before_posting(self):
-        text = read(SEAT)
+        text = read(SEAT_REVIEW)
         self.assertLess(text.index("## Reviewing someone else's PR"), text.index("## Posting a review on someone else's PR"))
 
     def test_the_dispatch_item_names_the_section(self):
