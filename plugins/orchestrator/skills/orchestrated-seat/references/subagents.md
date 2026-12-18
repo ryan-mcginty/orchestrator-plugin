@@ -1,9 +1,9 @@
 # Subagents and gate runs
 
-The `orchestrated-seat` § Subagent selection rules for spawning a subagent, acting on what one returns, and running a
-build, a test or a gate; reached from that section's pointer. The rules that stay in `SKILL.md`: delegate any bounded
-work whose output you can verify and always pass `model:`, never choose a model by spend, bulk output goes to disk (a
-subagent returns paths and counts), the machine-wide lanes, and releasing them before a wait.
+The `orchestrated-seat` § Subagent selection rules, reached from that section's pointer. The rules that stay in
+`SKILL.md`: delegate any bounded work whose output you can verify and always pass `model:`, never choose a model by
+spend, bulk output goes to disk (a subagent returns paths and counts), the machine-wide lanes, and releasing them before
+a wait.
 
 ## Subagent selection
 

@@ -1,8 +1,8 @@
 # Implementing a change
 
-The `orchestrated-seat` § Project standards rules for a seat that changes the repo's tree; reached from that section's
-pointer. The rules that stay in `SKILL.md`: the repo's standards apply to every slice, never a secret's literal value,
-what naming a skill authorises, and when a skill that serves one step loads.
+The `orchestrated-seat` § Project standards rules, reached from that section's pointer. The rules that stay in
+`SKILL.md`: the repo's standards apply to every slice, never a secret's literal value, what naming a skill authorises,
+and when a skill that serves one step loads.
 
 ## Project standards
 

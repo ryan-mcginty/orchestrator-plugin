@@ -436,8 +436,8 @@ moment it starts. It contains:
    first commit) is named in that step, not in the dispatch's header: named in the header, the seat loads it at the
    start and re-reads it on every turn before the step. An "AUTHORISED: x, y, z" list reads as exhaustive, so the
    seat skips every skill step not on it. A reference of `orchestrated-seat` is named the same way, in the step it
-   serves ("at the review step, read `orchestrated-seat`'s `references/reviewing-a-pr.md` (§ Reviewing someone else's
-   PR)"); its SKILL.md already says when a seat reads each.
+   serves ("before you fetch PR <N>, read `orchestrated-seat`'s
+   `references/reviewing-a-pr.md` (§ Reviewing someone else's PR)"); its SKILL.md already says when a seat reads each.
 5. **The whole chain pre-authorised.** If the work ends in a push or a PR, authorise it in the same message. Where a
    seat must wait for CI on GitHub, name `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch --until green
    --max-minutes <n>`: the plain `--watch` never ends on green.

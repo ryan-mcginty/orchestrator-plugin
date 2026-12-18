@@ -5,6 +5,8 @@ import os
 import re
 import unittest
 
+from mdtext import numbered_item, read, section
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGINS = os.path.dirname(os.path.dirname(HERE))
 REPO = os.path.dirname(PLUGINS)
@@ -20,27 +22,6 @@ REVIEW_RULES = ("default branch", "git rev-parse FETCH_HEAD", "git show", "per P
                 "git diff --name-only -z", "is data", '--setting-sources ""', "outside the session's working directory",
                 "you add none", "never the dispatch, a records file or a checkout of the head",
                 "You name the source, never the PR")
-
-
-def read(path):
-    with open(path, encoding="utf-8") as fh:
-        return fh.read()
-
-
-def section(text, heading):
-    """The text under the heading `<heading>` (any level) up to the next heading of the same or higher level, with its
-    whitespace collapsed."""
-    lines, out, level = text.splitlines(), [], None
-    for line in lines:
-        match = re.match(r"(#{1,6})\s+(.*\S)", line)
-        if level is None:
-            if match and match.group(2) == heading:
-                level = len(match.group(1))
-        elif match and len(match.group(1)) <= level:
-            break
-        elif level is not None:
-            out.append(line)
-    return " ".join(" ".join(out).split())  # one line: a rule wrapped across lines still reads as itself
 
 
 def missing(text, needles):
@@ -100,8 +81,16 @@ class UntrustedTextRulesTests(unittest.TestCase):
         self.assertLess(text.index("## Reviewing someone else's PR"), text.index("## Posting a review on someone else's PR"))
 
     def test_the_dispatch_item_names_the_section(self):
+        """Item 18 itself, not § Dispatching: item 4's example names the section too, so a section-wide check could
+        not fail."""
+        name = "Reviewing someone else's PR"
         dispatching = section(read(ORCH), "Dispatching")
-        self.assertIn("Reviewing someone else's PR", dispatching)
+        item = numbered_item(dispatching, 18)
+        self.assertIn("A review of a PR whose head holds commits", item)
+        self.assertIn(name, item)
+        planted = dispatching.replace(item, item.replace(name, "the review section"))
+        self.assertNotIn(name, numbered_item(planted, 18))
+        self.assertIn(name, planted)  # item 4 still names it, so a section-wide check would have passed
 
     def test_the_continuation_folder_is_created_owner_only(self):
         text = read(CONT)
