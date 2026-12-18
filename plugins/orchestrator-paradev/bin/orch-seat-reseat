@@ -56,8 +56,9 @@ empty prompt row. It stands in for the rules alone: the read must still show the
 idle footer with no trace of an agents segment, and the last turn ending on the continuation path with only the
 harness's own lines after it; every pane showing the terminal must report its agent idle (on a listing before the first
 read, after the second, and before the close); the listing before the first read must show a pane of the terminal
-focused (`active` in an `active` tab; a sidebar tab also needs the sidebar open), else exit 3 naming the `panes focus`
-command, which the model check and the launch may later move, so no later listing is judged for it; and the reads
+focused (`active` in the main-area tab `activeTabId` names, the sidebar not full screen; a sidebar pane never counts),
+else exit 3 naming the `panes focus` or `panes new-tab` command (or, for a listing with no focus fields, saying to hold),
+which the model check and the launch may later move, so no later listing is judged for it; and the reads
 must match on every row, footer included. With
 --accept-stopped-agents as well, the footer drops the agents segments that flag drops on a read with rules, and any trace
 left (a cut noun, a segment beside another counted one) still refuses. It is refused with --accept-turn. The reason is

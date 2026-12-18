@@ -343,7 +343,7 @@ An orchestrator can leave questions for you on disk instead of interrupting you.
 `questions: N here (/orch-questions)`, the count across every orchestrator, and
 `ask:<mode>` (`/orch-ask-mode` switches how it asks), and `seats waiting on you: N` when a seat asked you something in its
 own pane and waits (a seat registers with `orch-mark --dir --from`; see the reference; with the Paradev preset the
-waiting seat's own sidebar row also starts with `💬 `), and `hand-over stalled: <domain> <age> (bound <b>)` for any
+waiting seat's own sidebar row also starts with `💬 `), and `hand-over stalled: <domain> <age> (bound <N>m)` for any
 effort whose address has stood `reseating` past its bound (nobody holds it and no successor is coming: finish or
 restart its hand-over, as the reference's troubleshooting entry *A stale `reseating`* says), in an orchestrator's own
 pane only: a plain session and a seat's session show nothing. It reads the policy's `records-root` (default `$HOME/orch-records`)

@@ -498,6 +498,15 @@ def stalled(addr, records, clock=time.time):
     return _since(addr, records, clock), addr["bound_minutes"]
 
 
+def past_bound_text(since_text, bound_minutes):
+    """`reseating since <since>, past its <N>-minute bound`: what `wait_online` logs and `orch-notify send` prints for
+    a stalled hand-over. `since_text` is shown only when it parses as a `since:` value; otherwise `_since` fell back to
+    the file's mtime, and that is what the text says. The text is another effort's, so an unparsed value is never
+    printed."""
+    shown = since_text if parse_since(since_text) is not None else "(file mtime)"
+    return "reseating since %s, past its %d-minute bound" % (shown, bound_minutes)
+
+
 def wait_online(records, interval=10.0, bound_minutes=None, clock=time.time, sleep=time.sleep, log=None):
     """Block until the address is online (return 0) or a reseating outlives its bound (return 2).
 
@@ -526,7 +535,7 @@ def wait_online(records, interval=10.0, bound_minutes=None, clock=time.time, sle
             return 2
         since = _since(addr, records, clock)
         if passed:
-            _say(log, "reseating since %s, past its %d-minute bound" % (addr["since"] or "(file mtime)", bound))
+            _say(log, past_bound_text(addr["since"], bound))
             return 2
         # Never sleep past the bound: a long interval would otherwise report an expired reseating a whole interval late.
         sleep(min(interval, max(since + bound * 60 - clock(), 0.01)))

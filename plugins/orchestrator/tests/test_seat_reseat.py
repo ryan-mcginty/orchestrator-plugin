@@ -2251,8 +2251,8 @@ class AcceptRulesMissingTests(SeatReseatCase):
         return self.run_cmd("--accept-rules-missing", WHY, *extra, env=env)
 
     def later_panes(self, n, state):
-        """The n-th `panes list` reports the agent in `state`."""
-        self.put("panes-%d.json" % n, layout([[(PANE_PRED, PRED, {"id": "claude", "state": state})]]))
+        """The n-th `panes list` reports the agent in `state`, its pane focused."""
+        self.put("panes-%d.json" % n, focused(layout([[(PANE_PRED, PRED, {"id": "claude", "state": state})]]), PANE_PRED))
 
     def test_the_flag_passes_a_rules_missing_screen_and_says_so(self):
         proc = self.flagged([self.degraded()], "--dry-run")
@@ -2351,10 +2351,12 @@ class AcceptRulesMissingTests(SeatReseatCase):
             with self.subTest(agent):
                 proc = self.flagged([self.degraded()], "--dry-run", panes=layout([[(PANE_PRED, PRED, agent)]]))
                 self.assert_refused(proc, EXIT_REFUSED, "--accept-rules-missing", "not idle")
+                self.assertNotIn("needs the seat's pane focused", proc.stderr)  # refused for its own cause, not focus
 
     def test_no_pane_showing_the_terminal_refuses(self):
         proc = self.flagged([self.degraded()], "--dry-run", panes=layout([]))
         self.assert_refused(proc, EXIT_REFUSED, "--accept-rules-missing", "state is unknown")
+        self.assertNotIn("needs the seat's pane focused", proc.stderr)  # refused for its own cause, not focus
 
     def test_the_pane_listing_failing_refuses(self):
         proc = self.flagged([self.degraded()], "--dry-run", env={"STUB_FAIL": "panes list"})
@@ -2370,6 +2372,7 @@ class AcceptRulesMissingTests(SeatReseatCase):
         self.later_panes(1, "working")
         proc = self.flagged([self.degraded()], "--dry-run")
         self.assert_refused(proc, EXIT_REFUSED, "(first read)", "not idle")
+        self.assertNotIn("needs the seat's pane focused", proc.stderr)  # refused for its own cause, not focus
 
     def test_the_agent_leaving_idle_by_the_second_read_refuses(self):
         self.later_panes(2, "working")
@@ -2386,23 +2389,54 @@ class AcceptRulesMissingTests(SeatReseatCase):
     def test_focus_needs_the_pane_and_its_tab(self):
         tab_only = layout([[(PANE_PRED, PRED, IDLE)]])
         tab_only["tabs"][0]["active"] = True  # the tab is in view, another pane of it is the focused one
+        tab_only["activeTabId"] = "tab-0"
         pane_only = layout([[(PANE_OTHER, SUCC)], [(PANE_PRED, PRED, IDLE)]])
         pane_only["tabs"][1]["panes"][0]["active"] = True  # the tab's own active pane, behind the active tab
         pane_only["tabs"][0]["active"] = True
+        pane_only["activeTabId"] = "tab-0"
         for name, listing in (("tab only", tab_only), ("pane only", pane_only)):
             with self.subTest(name):
                 proc = self.flagged([self.degraded()], "--dry-run", panes=listing)
                 self.assert_refused(proc, EXIT_REFUSED, "needs the seat's pane focused")
 
-    def test_a_sidebar_pane_counts_only_while_the_sidebar_is_open(self):
-        listing = layout([[(PANE_OTHER, SUCC)]])
-        listing["sidebar"]["tabs"] = [{"id": "tab-side", "title": None, "active": True, "activePaneId": PANE_PRED,
-                                       "panes": [dict(pane(PANE_PRED, PRED, IDLE), active=True)]}]
-        self.assert_refused(self.flagged([self.degraded()], "--dry-run", panes=listing), EXIT_REFUSED,
-                            "needs the seat's pane focused")
-        listing["sidebar"]["open"] = True  # the control: the same listing with the sidebar shown
+    def test_a_sidebar_pane_never_counts(self):
+        """Fail closed: no listing seen shows how the sidebar's own focus reads, so an open sidebar's active pane does
+        not pass, and the remedy is a main-area tab."""
+        listing = focused(layout([[(PANE_OTHER, SUCC)]]), PANE_OTHER)
+        listing["sidebar"].update(open=True, activeTabId="tab-side", tabs=[
+            {"id": "tab-side", "title": None, "active": True, "activePaneId": PANE_PRED,
+             "panes": [dict(pane(PANE_PRED, PRED, IDLE), active=True)]}])
         proc = self.flagged([self.degraded()], "--dry-run", panes=listing)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assert_refused(proc, EXIT_REFUSED, "needs the seat's pane focused", "a sidebar pane never counts",
+                            "superset panes new-tab --workspace %s --terminal %s" % (WS, PRED))
+
+    def test_a_full_screen_sidebar_hides_a_focused_main_pane(self):
+        listing = focused(layout([[(PANE_PRED, PRED, IDLE)]]), PANE_PRED)
+        listing["sidebar"]["fullScreen"] = True
+        proc = self.flagged([self.degraded()], "--dry-run", panes=listing)
+        self.assert_refused(proc, EXIT_REFUSED, "needs the seat's pane focused", "the sidebar is full screen",
+                            "superset panes focus --workspace %s --pane %s" % (WS, PANE_PRED))
+        listing["sidebar"]["fullScreen"] = False  # the control: the same listing with the sidebar not over it
+        self.assertEqual(self.flagged([self.degraded()], "--dry-run", panes=listing).returncode, 0)
+
+    def test_a_listing_that_cannot_say_which_pane_is_focused_holds(self):
+        no_tab_id = focused(layout([[(PANE_PRED, PRED, IDLE)]]), PANE_PRED)
+        del no_tab_id["activeTabId"]
+        no_pane_field = focused(layout([[(PANE_PRED, PRED, IDLE)]]), PANE_PRED)
+        del no_pane_field["tabs"][0]["panes"][0]["active"]
+        for name, listing in (("no activeTabId", no_tab_id), ("no pane active", no_pane_field)):
+            with self.subTest(name):
+                proc = self.flagged([self.degraded()], "--dry-run", panes=listing)
+                self.assert_refused(proc, EXIT_REFUSED, "does not say which pane is focused",
+                                    "hold, and tell your partner")
+                self.assertNotIn("panes focus", proc.stderr)  # a remedy that cannot help is not offered
+
+    def test_the_remedy_names_the_first_main_area_pane_of_several(self):
+        listing = layout([[(PANE_PRED, PRED, IDLE), (PANE_PRED2, PRED, IDLE)]])
+        proc = self.flagged([self.degraded()], "--dry-run", panes=listing)
+        self.assert_refused(proc, EXIT_REFUSED, "--pane %s" % PANE_PRED)
+        proc = self.flagged([self.degraded()], "--dry-run", panes=focused(listing, PANE_PRED2))
+        self.assertEqual(proc.returncode, 0, proc.stderr)  # the control: one of the two focused passes
 
     def test_focus_is_judged_on_the_listing_before_the_first_read_only(self):
         """The model check's probe and the successor's launch may move focus later: a later unfocused listing passes."""
@@ -2611,9 +2645,34 @@ class PaneHelperTests(unittest.TestCase):
         listing = focused(layout([[(PANE_OTHER, SUCC)], [(PANE_PRED, PRED), (PANE_PRED2, PRED)]]), PANE_PRED2)
         self.assertEqual(paradevws.focused_pane(listing, PRED), PANE_PRED2)  # the focused one, not the first
         self.assertIsNone(paradevws.focused_pane(listing, SUCC))
-        listing["tabs"][1]["active"] = "true"  # not the boolean: not active
+        listing["tabs"][1]["panes"][1]["active"] = "true"  # not the boolean: not active
         self.assertIsNone(paradevws.focused_pane(listing, PRED))
         self.assertIsNone(paradevws.focused_pane({}, PRED))
+
+    def test_the_active_tab_is_the_one_active_tab_id_names(self):
+        listing = focused(layout([[(PANE_OTHER, SUCC)], [(PANE_PRED, PRED)]]), PANE_PRED)
+        self.assertEqual(paradevws.active_tab(listing)["id"], "tab-1")
+        listing["tabs"][1]["active"] = False  # the tab's own flag is not read: `activeTabId` is the one notion
+        self.assertEqual(paradevws.focused_pane(listing, PRED), PANE_PRED)
+        listing["activeTabId"] = "tab-0"
+        self.assertIsNone(paradevws.focused_pane(listing, PRED))
+        for missing in (None, "tab-9"):
+            listing["activeTabId"] = missing
+            self.assertIsNone(paradevws.active_tab(listing))
+
+    def test_focus_unknown(self):
+        listing = layout([[(PANE_PRED, PRED)]])
+        self.assertFalse(paradevws.focus_unknown(listing))  # `activeTabId` null and panes carry `active`: known
+        self.assertFalse(paradevws.focus_unknown(layout([])))
+        del listing["tabs"][0]["panes"][0]["active"]
+        self.assertTrue(paradevws.focus_unknown(listing))
+        self.assertTrue(paradevws.focus_unknown({"tabs": []}))
+
+    def test_main_pane_skips_the_sidebar(self):
+        listing = layout([[(PANE_OTHER, SUCC)]])
+        listing["sidebar"]["tabs"] = [{"id": "s", "panes": [pane(PANE_PRED, PRED)]}]
+        self.assertIsNone(paradevws.main_pane(listing, PRED))
+        self.assertEqual(paradevws.first_pane(listing, PRED), PANE_PRED)  # the control: the pane is listed
 
     def test_the_dry_run_lists_the_panes_command_the_run_uses(self):
         self.assertEqual(paradevws.panes_list_cmd(WS), ["superset", "panes", "list", "--workspace", WS, "--json"])

@@ -332,7 +332,7 @@ def _printable(name):
 
 
 def stalled_text(readable, now):
-    """`hand-over stalled: <domain> <age> (bound <b>)` for each domain whose address has stood `reseating` past its
+    """`hand-over stalled: <domain> <age> (bound <N>m)` for each domain whose address has stood `reseating` past its
     bound (`address.stalled`), several joined under `hand-overs stalled:`; `""` when none has. Past the bound nobody
     holds that effort and no successor is coming, so every orchestrator's footer shows it: the partner is the one who
     can act."""
@@ -347,7 +347,7 @@ def stalled_text(readable, now):
                               clock=lambda: now)
         if got is not None:
             since, bound = got
-            parts.append("%s %s (bound %s)" % (_printable(d.name), format_age(now - since), format_age(bound * 60)))
+            parts.append("%s %s (bound %dm)" % (_printable(d.name), format_age(now - since), bound))
     if not parts:
         return ""
     return ("hand-over stalled: " if len(parts) == 1 else "hand-overs stalled: ") + ", ".join(parts)
@@ -410,7 +410,10 @@ def segment(env, payload, now=None):
         if waiting:
             text = text + SEP + "seats waiting on you: %s" % waiting if text else "seats waiting on you: %s" % waiting
     row = "ask:%s (/orch-ask-mode)" % ask_mode(env, here.path, policy)[0] if here is not None else "ask:?"
-    stalled = stalled_text(readable, now)
+    try:
+        stalled = stalled_text(readable, now)
+    except Exception:  # the stalled text drops alone; the rest of the row still shows
+        stalled = ""
     if stalled:
         row = row + SEP + stalled
     return row + SEP + text if text else row

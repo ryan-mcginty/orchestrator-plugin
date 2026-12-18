@@ -5,6 +5,7 @@ scratch dir; nothing reads a real config.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -612,7 +613,7 @@ class StalledTests(CountCase):
     def test_past_its_bound_shows_in_another_orchestrators_pane(self):
         self.domain("a", 0, session="s1")
         self.reseating("ds")
-        self.assertEqual(self.seg_at("s1", self.T0 + 44 * 3600), ROW + SEP + "hand-over stalled: ds 1d (bound 3h)")
+        self.assertEqual(self.seg_at("s1", self.T0 + 44 * 3600), ROW + SEP + "hand-over stalled: ds 1d (bound 180m)")
 
     def test_within_its_bound_shows_nothing(self):  # the control: the same domain, one second inside the bound
         self.domain("a", 0, session="s1")
@@ -632,7 +633,7 @@ class StalledTests(CountCase):
         self.reseating("b2", bound=60)
         self.reseating("b3", bound=60 * 24 * 30)  # within its bound: not listed
         self.assertEqual(self.seg_at("s1", self.T0 + 2 * 3600),
-                         ROW + SEP + "hand-overs stalled: b1 2h (bound 20m), b2 2h (bound 1h)")
+                         ROW + SEP + "hand-overs stalled: b1 2h (bound 20m), b2 2h (bound 60m)")
 
     def test_no_bound_is_not_judged(self):  # `orch-reseat` and `address set` always write one; a hand edit may not
         self.domain("a", 0, session="s1")
@@ -661,14 +662,48 @@ class StalledTests(CountCase):
         self.domain("a", 0, address="orch\nstate: online\nsession: s1\n")
         self.domain("b", 0, address="orch\nstate: online\nsession: s1\n")  # a tie: here is unknown
         self.reseating("ds")
-        self.assertEqual(self.seg_at("s1", self.T0 + 86400), "ask:?" + SEP + "hand-over stalled: ds 1d (bound 3h)")
+        self.assertEqual(self.seg_at("s1", self.T0 + 86400), "ask:?" + SEP + "hand-over stalled: ds 1d (bound 180m)")
 
     def test_a_name_that_does_not_print_is_replaced_and_capped(self):
         self.domain("a", 0, session="s1")
         self.reseating("x\x1b[31my" + "z" * 60)
         seg = self.seg_at("s1", self.T0 + 86400)
         self.assertNotIn("\x1b", seg)
-        self.assertIn("hand-over stalled: x?[31my" + "z" * 33 + " 1d (bound 3h)", seg)  # 40 characters
+        self.assertIn("hand-over stalled: x?[31my" + "z" * 33 + " 1d (bound 180m)", seg)  # 40 characters
+
+    def test_the_bound_prints_in_whole_minutes(self):  # never floored to a larger unit: 90 minutes is not `1h`
+        self.domain("a", 0, session="s1")
+        self.reseating("ds", bound=90)
+        self.assertEqual(self.seg_at("s1", self.T0 + 119 * 60), ROW + SEP + "hand-over stalled: ds 1h (bound 90m)")
+
+    def test_a_failure_in_the_stalled_part_drops_only_its_text(self):  # planted: the bound arithmetic raises
+        self.domain("a", 2, session="s1")
+        self.reseating("ds")
+        want = ROW + SEP + "questions: 2 here (/orch-questions)" + SEP + "2 across 1"
+        with mock.patch.object(address, "stalled", side_effect=RuntimeError("planted")):
+            self.assertEqual(self.seg_at("s1", self.T0 + 86400), want)
+        self.assertEqual(self.seg_at("s1", self.T0 + 86400),  # control: without the fault the stalled text shows
+                         ROW + SEP + "hand-over stalled: ds 1d (bound 180m)" + SEP + want[len(ROW + SEP):])
+
+    def test_a_name_that_is_not_utf8_prints_as_a_question_mark(self):
+        self.assertEqual(questioncount._printable("ds-\udcff"), "ds-?")  # what os.listdir gives for a bad byte
+        self.domain("a", 0, session="s1")
+        try:
+            os.makedirs(os.path.join(os.fsencode(self.root), b"ds-\xff"))
+        except OSError as exc:  # a file system that refuses the name (APFS) cannot hold the case
+            self.skipTest("the file system refuses a non-UTF-8 name: %s" % exc)
+        with open(os.path.join(os.fsencode(self.root), b"ds-\xff", b"ORCHESTRATOR"), "w", encoding="utf-8") as fh:
+            fh.write("orch\nstate: reseating\nbound_minutes: 20\nsince: %s\n" % self.SINCE)
+        self.assertEqual(self.seg_at("s1", self.T0 + 3600), ROW + SEP + "hand-over stalled: ds-? 1h (bound 20m)")
+
+    def test_the_command_prints_it(self):  # the status line's own path: `orch-questions count` on stdin
+        self.domain("a", 0, session="s1")
+        self.reseating("ds")
+        proc = subprocess.run([sys.executable, CLI, "count"], input=json.dumps({"session_id": "s1"}),
+                              capture_output=True, text=True, timeout=60, env=dict(os.environ, **self.env))
+        self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+        self.assertRegex(proc.stdout, r"^%s%shand-over stalled: ds \d+[smhd] \(bound 180m\)\n$" % (
+            re.escape(ROW), re.escape(SEP)))
 
     def test_the_address_module_loads_only_while_something_is_reseating(self):
         self.domain("a", 0, session="s1")

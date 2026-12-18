@@ -800,6 +800,14 @@ class ReviewFixTests(InboxCase):
         self.assertEqual(address.stalled({"state": "reseating", "since": None, "bound_minutes": 1}, self.records,
                                          clock=lambda: mtime + 61), (mtime, 1))
 
+    def test_past_bound_text_shows_only_a_since_that_parses(self):
+        from orchlib import address
+
+        self.assertEqual(address.past_bound_text("2026-12-03T10:00:00Z", 20),
+                         "reseating since 2026-12-03T10:00:00Z, past its 20-minute bound")
+        for unparsed in (None, "", "yesterday \x1b[31m"):  # another effort's raw text is never printed
+            self.assertEqual(address.past_bound_text(unparsed, 20), "reseating since (file mtime), past its 20-minute bound")
+
     def test_publish_data_stages_publishes_and_cleans_up(self):
         from orchlib import inbox
 

@@ -417,20 +417,26 @@ def check_focused(listing, ctx, where):
     """Under --accept-rules-missing, on a read that lost the rules: refuse unless the listing taken before the first
     read shows the seat's pane focused (`paradevws.focused_pane`). The flag stands for the orchestrator's own read of
     the pane after focusing it; a pane that is not focused when the run starts means that read did not happen as the
-    flag says. Only that listing: the model check's probe and the successor's launch come later and may move focus.
-    `listing` is a Stop when the listing failed."""
+    flag says. It proves the workspace's own focus at the run's start, not that the vouched read came after it. Only
+    that listing: the model check's probe and the successor's launch come later and may move focus. `listing` is a
+    Stop when the listing failed."""
     if isinstance(listing, Stop):
         why = str(listing)
     elif paradevws.focused_pane(listing, ctx.predecessor) is not None:
         return
+    elif paradevws.focus_unknown(listing):
+        why = ("panes list does not say which pane is focused (no `activeTabId`, or no pane `active`), and focusing "
+               "cannot change that: hold, and tell your partner")
     else:
-        pane = paradevws.first_pane(listing, ctx.predecessor)
+        pane = paradevws.main_pane(listing, ctx.predecessor)
         if pane is None:
             remedy = "run %s and focus the pane it prints" % quoted(paradevws.new_tab_cmd(ctx.workspace, ctx.predecessor))
         else:
             remedy = "focus it: %s" % quoted(paradevws.focus_cmd(ctx.workspace, pane))
-        why = ("panes list shows no focused pane for %s (an active pane in an active tab); %s, read it again "
-               "(superset terminals read), then run again" % (ctx.predecessor, remedy))
+        if (listing.get("sidebar") or {}).get("fullScreen") is True:
+            remedy = "the sidebar is full screen over the main area: take it out of full screen in the app, then " + remedy
+        why = ("panes list shows no focused pane for %s (an active pane in the active main-area tab; a sidebar pane "
+               "never counts); %s, read it again (superset terminals read), then run again" % (ctx.predecessor, remedy))
     raise Stop(EXIT_REFUSED, "the gate (%s): %s, and --accept-rules-missing needs the seat's pane focused when the run "
                              "starts: %s" % (where, screens.RULES_LOST, why))
 
