@@ -397,11 +397,9 @@ Several orchestrators can share one machine, and every seat shows up in one agen
   secrets, nothing your partner marked private. For a finding about another effort, run `orch-notify match --words
   "<text>"` when you don't know which,
   then `orch-notify send --to <domain> --about <file> --dir <records> --token <yours>`, and send each `SendMessage`
-  line it prints. A `check:` line before one says its name may be from before a restart (that session restarted, or
-  ended, after its address was last written): send the line as printed, never to a name picked from `ListAgents`
-  (it can still show a pre-clear name or an exited session, and nothing there says which session holds that effort);
-  the item waits in that effort's inbox for its holder either way, so tell your partner if the finding cannot wait.
-  No `check:` line is no proof the name is live. A `stalled:` line, with no `SendMessage` line,
+  line it prints. A `check:` line before one says its name may be from before a restart: do what that line says
+  (its two forms are in the `orch-notify` script's docstring). No `check:` line is no proof the name is live. A `stalled:` line, with no
+  `SendMessage` line,
   is a hand-over past its bound: no doorbell exists, so tell your partner. Write it for a reader outside your repo: no secrets, no names your partner keeps private. Exit 1 is
   not a failure: never chain `orch-notify` with `&&`. Efforts outside the records root are not reached.
 - **The shared `.git` is shared by everyone:** the remote default branch moves under you, and every branch is visible

@@ -711,8 +711,8 @@ class StalledTests(CountCase):
                          want + SEP + "hand-over stalled: st 1d (bound 120m)")
 
     def test_a_name_that_is_not_utf8_prints_as_a_question_mark(self):
-        self.assertEqual(questioncount._printable("st-\udcff"), "st-?")  # what os.listdir gives for a bad byte
-        self.assertEqual(questioncount._printable("a · task"), "a ? task")  # the segment separator never prints
+        self.assertEqual(questioncount.printable_name("st-\udcff"), "st-?")  # what os.listdir gives for a bad byte
+        self.assertEqual(questioncount.printable_name("a · task"), "a ? task")  # the segment separator never prints
         self.domain("a", 0, session="s1")
         try:
             os.makedirs(os.path.join(os.fsencode(self.root), b"st-\xff"))

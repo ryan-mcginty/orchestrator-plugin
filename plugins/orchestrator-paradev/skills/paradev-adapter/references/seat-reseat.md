@@ -99,8 +99,9 @@ prints the flags) holds every step.
 - **A refusal that says the input box rules are missing** is a read that lost them, usually a background pane's. It
   says what stands where the two rules belong (`blank` for a lost read, or a rule's `─` count, width and the classes of
   any other characters; never a title or other text), so quote that part when you report it. Run the `panes focus`
-  command it names and run again. It names the pane `panes list` shows for the row's terminal, never a `pane=` kept on
-  the row; when that `pane=` is stale it also names the `orch-roster set` line that refreshes it (the gate writes
+  or `panes new-tab` command it names and run again. It names the main-area pane `panes list` shows for the row's
+  terminal (a sidebar pane never counts, as under `--accept-rules-missing`; with none, `panes new-tab`), never a
+  `pane=` kept on the row; when that `pane=` is stale it also names the `orch-roster set` line that refreshes it (the gate writes
   nothing). Focusing is not known to refresh a hidden terminal's buffer: if a focused run still refuses, read the
   focused pane again and pass `--accept-rules-missing` (above) only if that read shows the seat idle, or hold and tell
   your partner. The by-hand steps

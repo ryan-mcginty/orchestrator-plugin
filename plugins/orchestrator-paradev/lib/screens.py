@@ -204,8 +204,9 @@ FOOTER_BUSY = re.compile(r"\bshells?\b|\btasks?\b|\bmonitors?\b|to manage", re.I
 FOOTER_BRANCH = re.compile(r"⎇[ \u00a0]+\S+")
 # The core's questions footer segment for other efforts' stalled hand-overs, `hand-over stalled: <domain> <age> (bound
 # <N>m)`, several joined by `, `: the names are other efforts' folder names, not this session's shells. It runs to the
-# last `(bound <N>m)` before the next ` · ` (the footer prints no `·` inside a name), so text after it is still read.
-FOOTER_STALLED = re.compile(r"hand-overs? stalled: [^·]*\(bound \d+m\)")
+# next `·` or the end of the line: the footer prints no `·` inside a name, so text after a separator is still read, and
+# the core prints the segment last on its row, so a row the pane cuts mid-segment is still dropped whole.
+FOOTER_STALLED = re.compile(r"hand-overs?[ \u00a0]+stalled:[^·]*")
 
 
 def footer_busy(line):

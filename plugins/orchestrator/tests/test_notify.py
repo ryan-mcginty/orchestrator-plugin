@@ -2,7 +2,7 @@
 
 Every test builds its own records root in a temp dir. Every subprocess and every in-process call runs with HOME and
 CLAUDE_CONFIG_DIR under that temp dir, `--root` or not, so no test can resolve (or write into) a real records root.
-Domain names are the generic `own`, `a`, `b`, `c`, `shut`, `st`.
+Domain names are the generic `own`, `a`, `a0`, `b`, `c`, `shut`, `st`.
 """
 import json
 import os
@@ -429,11 +429,21 @@ class Stalled(NotifyCase):
         self.assertIn("stalled: st has no orchestrator", proc.stdout)
         self.assertNotIn("stalled: c ", proc.stdout)  # c is reseating with no bound: nothing to judge
 
+    def test_a_bound_too_large_to_judge_loses_no_receiver(self):  # planted: a 400-digit bound on one receiver
+        self.standard()
+        self.domain("a0", addr_text("a0-orch", state="reseating") + "bound_minutes: %s\n" % ("9" * 400))
+        proc = self.send("--all")
+        self.assertEqual(proc.returncode, 1, proc.stderr)  # 1: b has no address under --all; no traceback
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertRegex(proc.stdout, r"to a0 \(since [^)]*\); no doorbell: the orchestrator is reseating")
+        self.assertIn("skipped shut: closed", proc.stdout)  # a receiver after it (domains run in name order)
+        self.assertLess(proc.stdout.index("to a0 "), proc.stdout.index("skipped shut"))
+
     def test_a_name_with_an_escape_prints_without_it(self):  # planted: a folder name carrying a terminal escape
         self.standard()
         self.domain("x\x1b[31my", addr_text("x-orch", state="reseating") + "bound_minutes: 20\n")
         proc = self.send("--all")
-        self.assertIn("stalled: xy has no orchestrator", proc.stdout)  # the escape sequence removed whole
+        self.assertIn("stalled: x?[31my has no orchestrator", proc.stdout)  # as the footer prints it
         self.assertNotIn("stalled: x\x1b", proc.stdout)
 
 
@@ -500,18 +510,26 @@ class StaleTarget(NotifyCase):
         self.assertNotIn("check:", self.send_a())
 
     def test_a_name_with_an_escape_prints_without_it(self):  # planted: a folder name carrying a terminal escape
-        self.domain("y\x1b[2Jz", addr_text("y-orch", ref="ref-y") + "session: sess-y\n")
+        path = self.domain("y\x1b[2Jz", addr_text("y-orch", ref="ref-y") + "session: sess-y\n")
+        os.utime(os.path.join(path, "ORCHESTRATOR"), (self.T0, self.T0))  # written before the end below
         self.state(session="sess-y", event="end", at="2026-12-02T03:04:05Z", reason="clear")
         self.own = self.domain("own", addr_text("own-orch", ref="ref-own", token=TOKEN))
         out = self.send("--to", "y\x1b[2Jz").stdout
-        self.assertIn("check: the session yz's address names ended", out)
+        self.assertIn("check: the session y?[2Jz's address names ended", out)
         self.assertNotIn("check: the session y\x1b", out)
         path = self.domain("w\x1b[2Jv", addr_text("w-orch", ref="ref-w") + "session: sess-w\n")
         os.utime(os.path.join(path, "ORCHESTRATOR"), (self.T0, self.T0))
         self.state(session="sess-w", pid=42, pid_start=self.lstart(self.T0 + 3600))
         out = self.send("--to", "w\x1b[2Jv").stdout
-        self.assertIn("check: wv's session restarted", out)
+        self.assertIn("check: w?[2Jv's session restarted", out)
         self.assertNotIn("check: w\x1b", out)
+
+    def test_an_end_before_the_address_was_written_says_nothing(self):  # its holder re-stamped after the end
+        self.target()
+        self.state(event="end", at="2026-11-29T00:00:00Z", reason="other")  # before T0, the address file's mtime
+        self.assertNotIn("check:", self.send_a())
+        self.state(event="end", at="not a time", reason="other")  # control: an end with no readable time still counts
+        self.assertIn("check: the session a's address names ended", self.send_a())
 
     def test_ended_session(self):
         self.target()

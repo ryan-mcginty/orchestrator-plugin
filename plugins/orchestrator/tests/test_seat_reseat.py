@@ -1383,6 +1383,9 @@ class ScreensFooterTests(unittest.TestCase):
         last = "  ask:auto (/orch-ask-mode) · questions: 1 across 1 · hand-overs stalled: a 1d (bound 20m), " \
                "shell 1d (bound 20m), tasks 1d (bound 20m), +2 more"  # where the core prints it: last, capped
         self.assertIsNone(screens.footer_reason([last]))
+        cut = "  ask:auto (/orch-ask-mode) · questions: 1 across 1 · hand-overs stalled: a 1d (bound 20m), task-runner 1d (bou"
+        self.assertIsNone(screens.footer_reason([cut]))  # a row the pane cut mid-segment
+        self.assertIsNone(screens.footer_reason([cut.replace("hand-overs stalled", "hand-overs\u00a0stalled")]))
 
     def test_the_bare_tasks_hint_keeps_the_footer_busy_unless_the_caller_vouches(self):
         hint = ["  ⎇ fix/shell-prompts", "  /tasks to see subagents"]

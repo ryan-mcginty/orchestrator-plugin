@@ -102,21 +102,21 @@ def _header(own_name, own_dir, own_scanned, addr):
 # holds the other effort, so a picked name can reach the wrong one.
 GUESS_NOT = ("send it as printed, never to a name picked from ListAgents (the item waits in its inbox for its holder "
              "either way); tell your partner if the finding cannot wait")
-NAME_SHOWN = 60  # a domain name on a `stalled:` or `check:` line: a folder name, so a newline or an escape never prints
 
 
 def _shown(name):
-    """A domain (folder) name fit for a line `send` prints: control characters and escapes removed, capped."""
-    return sessionstate.sanitise(name, NAME_SHOWN)
+    """A domain (folder) name on a `stalled:` or `check:` line, as the footer prints it: a newline or an escape never
+    prints."""
+    return questioncount.printable_name(name)
 
 
 def _stale_target(dom, addr, data_dir):
     """The `check:` line for an online address whose name and ref may reach no live session, or None.
 
     Read from the plugin's own session-state file for the address's `session:` id (one small read, no `ps`, no app
-    call): the session ended (its last event is `end`: it exited, or a `/clear` moved it to a new id), or its Claude
-    process started after the address file was last written (a `--resume` keeps the id and starts a new process, and
-    a resumed session may come back under a new name and ref). The file's mtime, not `since`: `address rename`, the
+    call): the session ended after the address file was last written (its last event is `end`: it exited, or a
+    `/clear` moved it to a new id; an end with no readable time counts), or its Claude process started after that (a
+    `--resume` keeps the id and starts a new process, and a resumed session may come back under a new name and ref). The file's mtime, not `since`: `address rename`, the
     holder's step after a restart, moves neither `since` nor the epoch but rewrites the file. Best effort: with no
     data dir, no `session:` line or no state file there is nothing to judge, a SessionStart the hook skipped leaves no
     `pid_start` to compare, and nothing is said. It never raises: a doorbell is never lost to the check on it."""
@@ -127,7 +127,11 @@ def _stale_target(dom, addr, data_dir):
         state = sessionstate.load(data_dir, session)
         if not isinstance(state, dict):
             return None
+        written = os.path.getmtime(address.address_path(dom.path))
         if state.get("event") == "end":
+            ended = address.parse_since(state.get("at")) if isinstance(state.get("at"), str) else None
+            if ended is not None and ended <= written:  # re-stamped after it ended: its holder wrote the address since
+                return None
             return ("check: the session %s's address names ended at %s (%s): its name and ref may reach no live "
                     "session; %s" % (
                         _shown(dom.name), sessionstate.sanitise(state.get("at"), 30) or "?",
@@ -135,7 +139,6 @@ def _stale_target(dom, addr, data_dir):
         started = sessionstate.process_started(state)
         if started is None:
             return None
-        written = os.path.getmtime(address.address_path(dom.path))
         if started <= written:
             return None
         return ("check: %s's session restarted at %s, after its address was last written at %s: the name and ref "

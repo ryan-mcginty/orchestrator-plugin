@@ -14,12 +14,13 @@ Lines after a receiver's row (`send`):
                          hand-over is stalled`): nobody holds that effort and no successor is coming. Tell your
                          partner; the item waits in its inbox for the next holder. Within the bound the row says
                          `no doorbell: the orchestrator is reseating` and nothing else is needed
-  check: <domain>'s ...  printed before the `SendMessage` line it qualifies: the session the address names ended, or
-                         its process started after the address was last written (a restart resumed it, maybe under a
+  check: <domain>'s session restarted ...  or  check: the session <domain>'s address names ended ...
+                         printed before the `SendMessage` line it qualifies: the session the address names ended, or
+                         its process started, after the address was last written (a restart resumed it, maybe under a
                          new name and ref, and its holder has not re-stamped the address): that line may reach no live
-                         session. Send it as printed, never to a name picked from ListAgents (the item waits in
-                         its inbox for its holder either way); tell your partner if it cannot wait. Read from the plugin data dir's
-                         session-state files (--data-dir, which must be a directory, else $CLAUDE_PLUGIN_DATA, else
+                         session. Send it as printed, never to a name picked from ListAgents (the item waits in its
+                         inbox for its holder either way); tell your partner if it cannot wait. Read from the plugin
+                         data dir's session-state files (--data-dir, which must be a directory, else $CLAUDE_PLUGIN_DATA, else
                          the installed plugin's); best effort: no `check:` line is no proof the name is live. Neither
                          line changes the exit code
   match --dir <own records> --words <text> [--root <dir>]

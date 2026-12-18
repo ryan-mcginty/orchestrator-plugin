@@ -800,6 +800,18 @@ class ReviewFixTests(InboxCase):
         self.assertEqual(address.stalled({"state": "reseating", "since": None, "bound_minutes": 1}, self.records,
                                          clock=lambda: mtime + 61), (mtime, 1))
 
+    def test_stalled_never_judges_a_bound_that_is_not_a_sane_minute_count(self):
+        from orchlib import address
+
+        self.go_online("t1", 0)
+        self.go_reseating("t1", 1, bound="10")
+        addr = address.read(self.records)
+        later = address.parse_since(addr["since"]) + 86400
+        for bound in (0, -5, 10 ** 400):  # another effort's file: a hand edit, or a value too large to add to a time
+            with self.subTest(bound=bound if bound < 10 ** 6 else "huge"):
+                self.assertIsNone(address.stalled(dict(addr, bound_minutes=bound), self.records, clock=lambda: later))
+        self.assertIsNotNone(address.stalled(addr, self.records, clock=lambda: later))  # control: the sane bound
+
     def test_past_bound_text_shows_only_a_since_that_parses(self):
         from orchlib import address
 

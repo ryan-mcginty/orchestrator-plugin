@@ -492,10 +492,18 @@ def stalled(addr, records, clock=time.time):
     """`(since, bound_minutes)` for a `reseating` address whose bound has passed (`since` in seconds since the epoch, as
     `_since` reads it), else None: another state, no bound on the address, or the bound not yet passed. Past its bound
     nobody holds the effort and nobody is coming, so the footer and `orch-notify send` both report it from here as the
-    partner's problem. `addr` needs only `state`, `since` and `bound_minutes`."""
-    if addr.get("state") != "reseating" or not bound_passed(addr, records, clock=clock):
+    partner's problem. `addr` needs only `state`, `since` and `bound_minutes`. A bound that is not a positive number of
+    minutes, or too large to add to a time, is not judged: it is another effort's file, and one bad value must not
+    raise in every reader's footer and send."""
+    bound = addr.get("bound_minutes")
+    if addr.get("state") != "reseating" or not isinstance(bound, int) or bound <= 0:
         return None
-    return _since(addr, records, clock), addr["bound_minutes"]
+    try:
+        if not bound_passed(addr, records, clock=clock):
+            return None
+    except OverflowError:
+        return None
+    return _since(addr, records, clock), bound
 
 
 def past_bound_text(since_text, bound_minutes):

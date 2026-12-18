@@ -326,8 +326,9 @@ def scan(root):
     return domains
 
 
-def _printable(name):
-    """A domain name fit for a status line: every character that does not print (an escape, a newline) becomes `?`,
+def printable_name(name):
+    """A domain name fit for a status line or a printed line (`orch-notify send` uses it too, so one folder reads the
+    same in both): every character that does not print (an escape, a newline) becomes `?`,
     and so does `·`, the footer's segment separator (a reader of the footer finds where the segment ends by it),
     capped at NAME_MAX. The name is a folder name, and the status line is a terminal."""
     return "".join(c if c.isprintable() and c != "·" else "?" for c in name)[:NAME_MAX]
@@ -349,7 +350,7 @@ def stalled_text(readable, now):
                               clock=lambda: now)
         if got is not None:
             since, bound = got
-            parts.append("%s %s (bound %dm)" % (_printable(d.name), format_age(now - since), bound))
+            parts.append("%s %s (bound %dm)" % (printable_name(d.name), format_age(now - since), bound))
     if not parts:
         return ""
     more = ", +%d more" % (len(parts) - STALLED_MAX) if len(parts) > STALLED_MAX else ""
