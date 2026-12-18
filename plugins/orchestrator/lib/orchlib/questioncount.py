@@ -30,6 +30,7 @@ KNOWN_KEYS = ("state", "ref", "token", "epoch", "since", "bound_minutes", "prev_
 STATES = ("online", "reseating", "closed")
 SEP = " · "
 NAME_MAX = 40  # a domain name the footer prints: a folder name, capped so one long name cannot push the rest off
+STALLED_MAX = 3  # stalled hand-overs the footer names; the rest are counted (`+N more`), so many cannot fill the row
 MODES = ("auto", "footer", "form")
 MODE_FILE = "ask-mode"
 MODE_READ_BYTES = 64
@@ -334,9 +335,9 @@ def _printable(name):
 
 def stalled_text(readable, now):
     """`hand-over stalled: <domain> <age> (bound <N>m)` for each domain whose address has stood `reseating` past its
-    bound (`address.stalled`), several joined under `hand-overs stalled:`; `""` when none has. Past the bound nobody
-    holds that effort and no successor is coming, so every orchestrator's footer shows it: the partner is the one who
-    can act."""
+    bound (`address.stalled`), several joined under `hand-overs stalled:`, the first STALLED_MAX named and the rest
+    counted as `+N more`; `""` when none has. Past the bound nobody holds that effort and no successor is coming, so
+    every orchestrator's footer shows it: the partner is the one who can act."""
     reseating = [d for d in readable if d.state == "reseating"]
     if not reseating:
         return ""
@@ -351,7 +352,8 @@ def stalled_text(readable, now):
             parts.append("%s %s (bound %dm)" % (_printable(d.name), format_age(now - since), bound))
     if not parts:
         return ""
-    return ("hand-over stalled: " if len(parts) == 1 else "hand-overs stalled: ") + ", ".join(parts)
+    more = ", +%d more" % (len(parts) - STALLED_MAX) if len(parts) > STALLED_MAX else ""
+    return ("hand-over stalled: " if len(parts) == 1 else "hand-overs stalled: ") + ", ".join(parts[:STALLED_MAX]) + more
 
 
 def _stamp(domain, now):
@@ -411,13 +413,13 @@ def segment(env, payload, now=None):
         if waiting:
             text = text + SEP + "seats waiting on you: %s" % waiting if text else "seats waiting on you: %s" % waiting
     row = "ask:%s (/orch-ask-mode)" % ask_mode(env, here.path, policy)[0] if here is not None else "ask:?"
+    row = row + SEP + text if text else row
     try:
         stalled = stalled_text(readable, now)
     except Exception:  # the stalled text drops alone; the rest of the row still shows
         stalled = ""
-    if stalled:
-        row = row + SEP + stalled
-    return row + SEP + text if text else row
+    # Last: other efforts' hand-overs never push this pane's own questions and waiting seats off a narrow row.
+    return row + SEP + stalled if stalled else row
 
 
 def print_segment(payload_file):

@@ -2,7 +2,7 @@
 
 Every test builds its own records root in a temp dir. Every subprocess and every in-process call runs with HOME and
 CLAUDE_CONFIG_DIR under that temp dir, `--root` or not, so no test can resolve (or write into) a real records root.
-Domain names are the generic `own`, `a`, `b`, `c`, `shut`.
+Domain names are the generic `own`, `a`, `b`, `c`, `shut`, `st`.
 """
 import json
 import os
@@ -406,28 +406,35 @@ class Stalled(NotifyCase):
 
     def test_past_its_bound_is_named_for_the_partner(self):
         self.standard()
-        self.domain("ds", addr_text("ds-orch", state="reseating", ref="ref-ds") + "bound_minutes: 20\n")
-        proc = self.send("--to", "ds")
+        self.domain("st", addr_text("st-orch", state="reseating", ref="ref-st") + "bound_minutes: 20\n")
+        proc = self.send("--to", "st")
         self.assertEqual(proc.returncode, 0, proc.stderr)  # the item was written: the exit table counts writes
-        self.assertEqual(len(self.items(os.path.join(self.root, "ds"))), 1)
-        self.assertRegex(proc.stdout, r"to ds; no doorbell: its hand-over is stalled \(reseating since %s, past its "
+        self.assertEqual(len(self.items(os.path.join(self.root, "st"))), 1)
+        self.assertRegex(proc.stdout, r"to st; no doorbell: its hand-over is stalled \(reseating since %s, past its "
                                       r"20-minute bound\)\n" % re.escape(SINCE))
-        self.assertIn("stalled: ds has no orchestrator and none is coming: tell your partner", proc.stdout)
+        self.assertIn("stalled: st has no orchestrator and none is coming: tell your partner", proc.stdout)
         self.assertNotIn("SendMessage", proc.stdout)
 
     def test_within_its_bound_stays_the_quiet_skip(self):  # the control: the same address with a bound not yet reached
         self.standard()
-        self.domain("ds", addr_text("ds-orch", state="reseating") + "bound_minutes: %d\n" % (60 * 24 * 365 * 50))
-        proc = self.send("--to", "ds")
-        self.assertIn("to ds; no doorbell: the orchestrator is reseating", proc.stdout)
+        self.domain("st", addr_text("st-orch", state="reseating") + "bound_minutes: %d\n" % (60 * 24 * 365 * 50))
+        proc = self.send("--to", "st")
+        self.assertIn("to st; no doorbell: the orchestrator is reseating", proc.stdout)
         self.assertNotIn("stalled", proc.stdout)
 
     def test_under_all_too(self):
         self.standard()
-        self.domain("ds", addr_text("ds-orch", state="reseating") + "bound_minutes: 20\n")
+        self.domain("st", addr_text("st-orch", state="reseating") + "bound_minutes: 20\n")
         proc = self.send("--all")
-        self.assertIn("stalled: ds has no orchestrator", proc.stdout)
+        self.assertIn("stalled: st has no orchestrator", proc.stdout)
         self.assertNotIn("stalled: c ", proc.stdout)  # c is reseating with no bound: nothing to judge
+
+    def test_a_name_with_an_escape_prints_without_it(self):  # planted: a folder name carrying a terminal escape
+        self.standard()
+        self.domain("x\x1b[31my", addr_text("x-orch", state="reseating") + "bound_minutes: 20\n")
+        proc = self.send("--all")
+        self.assertIn("stalled: xy has no orchestrator", proc.stdout)  # the escape sequence removed whole
+        self.assertNotIn("stalled: x\x1b", proc.stdout)
 
 
 class StaleTarget(NotifyCase):
@@ -464,7 +471,7 @@ class StaleTarget(NotifyCase):
         out = self.send_a()
         self.assertIn("check: a's session restarted at %s, after its address was last written at %s: the name and "
                       "ref below may reach no live session (unchanged ones mean its holder has not re-stamped the "
-                      "address); find the live name in ListAgents before you send" % (
+                      "address); send it as printed, never to a name picked from ListAgents" % (
                           address.stamp(self.T0 + 3600), address.stamp(self.T0)), out)
         self.assertLess(out.index("check: "), out.index("SendMessage"))  # read before the line it qualifies
 
@@ -491,6 +498,20 @@ class StaleTarget(NotifyCase):
         self.assertIn("check:", self.send_a())  # control: resumed after the address was written, not yet re-stamped
         address.rename(path, "tok-a", "a-orch", ref="ref-a")
         self.assertNotIn("check:", self.send_a())
+
+    def test_a_name_with_an_escape_prints_without_it(self):  # planted: a folder name carrying a terminal escape
+        self.domain("y\x1b[2Jz", addr_text("y-orch", ref="ref-y") + "session: sess-y\n")
+        self.state(session="sess-y", event="end", at="2026-12-02T03:04:05Z", reason="clear")
+        self.own = self.domain("own", addr_text("own-orch", ref="ref-own", token=TOKEN))
+        out = self.send("--to", "y\x1b[2Jz").stdout
+        self.assertIn("check: the session yz's address names ended", out)
+        self.assertNotIn("check: the session y\x1b", out)
+        path = self.domain("w\x1b[2Jv", addr_text("w-orch", ref="ref-w") + "session: sess-w\n")
+        os.utime(os.path.join(path, "ORCHESTRATOR"), (self.T0, self.T0))
+        self.state(session="sess-w", pid=42, pid_start=self.lstart(self.T0 + 3600))
+        out = self.send("--to", "w\x1b[2Jv").stdout
+        self.assertIn("check: wv's session restarted", out)
+        self.assertNotIn("check: w\x1b", out)
 
     def test_ended_session(self):
         self.target()

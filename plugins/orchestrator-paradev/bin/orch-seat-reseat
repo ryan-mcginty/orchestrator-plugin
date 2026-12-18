@@ -17,7 +17,8 @@ stopping at the first refusal:
      but the row's, unless named by --ignore-terminal after a look (a successor of an earlier run looks the same as an
      owner's shell); the seat's screen, read twice --read-gap apart with the model check between: not running, no
      queued message, the idle input box (rules missing: the refusal says what stands where the two rules belong and
-     names the `panes focus` command for the pane `panes list` shows for the row's terminal, and the `orch-roster set`
+     names the `panes focus` command for the main-area pane `panes list` shows for the row's terminal (else `panes
+     new-tab`: a sidebar pane never counts, as under --accept-rules-missing), and the `orch-roster set`
      line for a stale `pane=` on the row; focus it and run again, or see --accept-rules-missing), the last turn's done
      line with only the harness's own lines after it, the continuation path directly above that line (or
      --accept-turn), and the two reads the same.

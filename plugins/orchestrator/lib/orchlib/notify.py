@@ -97,6 +97,19 @@ def _header(own_name, own_dir, own_scanned, addr):
                       "Sent: %s" % sent, reply, SENDER_NOTE, "", ""])
 
 
+# What a `check:` line asks of the sender. Not "find the name in ListAgents": it can still show a pre-clear name
+# (`orchestrator` § The inbox and the address file) or an exited session as idle, and nothing there says which session
+# holds the other effort, so a picked name can reach the wrong one.
+GUESS_NOT = ("send it as printed, never to a name picked from ListAgents (the item waits in its inbox for its holder "
+             "either way); tell your partner if the finding cannot wait")
+NAME_SHOWN = 60  # a domain name on a `stalled:` or `check:` line: a folder name, so a newline or an escape never prints
+
+
+def _shown(name):
+    """A domain (folder) name fit for a line `send` prints: control characters and escapes removed, capped."""
+    return sessionstate.sanitise(name, NAME_SHOWN)
+
+
 def _stale_target(dom, addr, data_dir):
     """The `check:` line for an online address whose name and ref may reach no live session, or None.
 
@@ -116,9 +129,9 @@ def _stale_target(dom, addr, data_dir):
             return None
         if state.get("event") == "end":
             return ("check: the session %s's address names ended at %s (%s): its name and ref may reach no live "
-                    "session; find the live name in ListAgents before you send the line below" % (
-                        dom.name, sessionstate.sanitise(state.get("at"), 30) or "?",
-                        sessionstate.sanitise(state.get("reason"), 30) or "no reason"))
+                    "session; %s" % (
+                        _shown(dom.name), sessionstate.sanitise(state.get("at"), 30) or "?",
+                        sessionstate.sanitise(state.get("reason"), 30) or "no reason", GUESS_NOT))
         started = sessionstate.process_started(state)
         if started is None:
             return None
@@ -127,7 +140,7 @@ def _stale_target(dom, addr, data_dir):
             return None
         return ("check: %s's session restarted at %s, after its address was last written at %s: the name and ref "
                 "below may reach no live session (unchanged ones mean its holder has not re-stamped the address); "
-                "find the live name in ListAgents before you send" % (dom.name, address.stamp(started), address.stamp(written)))
+                "%s" % (_shown(dom.name), address.stamp(started), address.stamp(written), GUESS_NOT))
     except (OSError, ValueError, TypeError, OverflowError):
         return None
 
@@ -149,7 +162,7 @@ def _doorbell(path, dom, own_name, data_dir=None, clock=time.time):
             return "; no doorbell: the orchestrator is reseating (the next holder lists the inbox)", [], since
         return ("; no doorbell: its hand-over is stalled (%s)" % address.past_bound_text(addr["since"], stalled[1]),
                 ["stalled: %s has no orchestrator and none is coming: tell your partner, who finishes or restarts "
-                 "that effort's hand-over (the item waits in its inbox for the next holder)" % dom.name], since)
+                 "that effort's hand-over (the item waits in its inbox for the next holder)" % _shown(dom.name)], since)
     target = addr["name"] + (" [%s]" % addr["ref"] if addr["ref"] else "")
     stale = _stale_target(dom, addr, data_dir)
     bell = 'SendMessage to "%s": "%s (peer finding from %s)"' % (target, path, own_name)

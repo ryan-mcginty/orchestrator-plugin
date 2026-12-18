@@ -50,7 +50,7 @@ prints the flags) holds every step.
   segment's spelling is one peer's report, not a capture; a different spelling is simply refused.
 - **`--accept-rules-missing "<why>"`** is your assertion, from your own read of the seat's pane after focusing it, that
   a read which lost the input box's rules shows the seat stopped on its continuation with an empty prompt row. Focus
-  the seat's pane (the `panes focus` command the refusal names), read it again (`superset terminals read`), and pass
+  the seat's pane (the `panes focus` or `panes new-tab` command the refusal names), read it again (`superset terminals read`), and pass
   the flag only if that focused read shows the seat idle that way; quote what it showed as the reason. The command
   checks the workspace's own focus when the run starts, not the read: it refuses (exit 3) unless the `panes list` it
   takes before its first read shows a pane of the seat's terminal `active` in the main-area tab `activeTabId` names,

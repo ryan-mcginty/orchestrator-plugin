@@ -377,17 +377,32 @@ def focus_hint(ctx):
             "--accept-rules-missing \"<why>\" only if that focused read shows the seat stopped on its continuation with "
             "an empty prompt row, else hold and tell your partner")
     try:
-        pane = pane_of(ctx, ctx.predecessor)
+        listing = paradevws.panes_listing(ctx.workspace)
     except Stop as stop:
         return "focus the pane and run again (the pane listing failed: %s)%s" % (stop, then)
+    pane, remedy = focus_remedy(listing, ctx)
     if pane is None:
-        return "no pane shows %s: run %s, focus the pane it prints, and run again%s" % (
-            ctx.predecessor, quoted(paradevws.new_tab_cmd(ctx.workspace, ctx.predecessor)), then)
-    hint = "focus the pane and run again: %s" % quoted(paradevws.focus_cmd(ctx.workspace, pane))
+        return "no main-area pane shows %s: %s, then run again%s" % (ctx.predecessor, remedy, then)
+    hint = "%s, then run again" % remedy
     held = ctx.row.get("pane")
     if held and held not in (pane, NO_PANE):
         hint += "; the row's pane=%s is stale: %s" % (held, quoted(ctx.roster_cmd("pane=%s" % pane)))
     return hint + then
+
+
+def focus_remedy(listing, ctx):
+    """(pane, remedy): the main-area pane showing the seat's terminal (`paradevws.main_pane`, or None) and what puts
+    it in focus as `paradevws.focused_pane` judges it: `panes focus` on that pane, else `panes new-tab` (a sidebar pane
+    never counts), after taking a full-screen sidebar off the main area. The one remedy the plain rules-missing
+    refusal and the focus check both name, so the pane a refusal names is one the check accepts once focused."""
+    pane = paradevws.main_pane(listing, ctx.predecessor)
+    if pane is None:
+        remedy = "run %s and focus the pane it prints" % quoted(paradevws.new_tab_cmd(ctx.workspace, ctx.predecessor))
+    else:
+        remedy = "focus the pane: %s" % quoted(paradevws.focus_cmd(ctx.workspace, pane))
+    if (listing.get("sidebar") or {}).get("fullScreen") is True:
+        remedy = "the sidebar is full screen over the main area: take it out of full screen in the app, then " + remedy
+    return pane, remedy
 
 
 def gate_judge(ctx, read, where):
@@ -428,13 +443,7 @@ def check_focused(listing, ctx, where):
         why = ("panes list does not say which pane is focused (no `activeTabId`, or no pane `active`), and focusing "
                "cannot change that: hold, and tell your partner")
     else:
-        pane = paradevws.main_pane(listing, ctx.predecessor)
-        if pane is None:
-            remedy = "run %s and focus the pane it prints" % quoted(paradevws.new_tab_cmd(ctx.workspace, ctx.predecessor))
-        else:
-            remedy = "focus it: %s" % quoted(paradevws.focus_cmd(ctx.workspace, pane))
-        if (listing.get("sidebar") or {}).get("fullScreen") is True:
-            remedy = "the sidebar is full screen over the main area: take it out of full screen in the app, then " + remedy
+        remedy = focus_remedy(listing, ctx)[1]
         why = ("panes list shows no focused pane for %s (an active pane in the active main-area tab; a sidebar pane "
                "never counts); %s, read it again (superset terminals read), then run again" % (ctx.predecessor, remedy))
     raise Stop(EXIT_REFUSED, "the gate (%s): %s, and --accept-rules-missing needs the seat's pane focused when the run "

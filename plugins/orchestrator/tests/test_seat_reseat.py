@@ -566,6 +566,28 @@ class GateTests(SeatReseatCase):
         self.assert_refused(proc, EXIT_REFUSED, "rules missing",
                             "superset panes new-tab --workspace %s --terminal %s --json" % (WS, PRED))
 
+    def test_rules_missing_with_the_terminal_only_in_the_sidebar_names_new_tab(self):
+        """The hint names what the focus check accepts: a sidebar pane never counts there, so it is never named here."""
+        listing = layout([[(PANE_OTHER, SUCC)]])
+        listing["sidebar"].update(open=True, activeTabId="tab-side", tabs=[
+            {"id": "tab-side", "title": None, "active": True, "activePaneId": PANE_PRED,
+             "panes": [pane(PANE_PRED, PRED, IDLE)]}])
+        self.world(pred=[self.screen("finished-degraded-box.txt")] * 2, panes=listing)
+        proc = self.run_cmd("--dry-run")
+        self.assert_refused(proc, EXIT_REFUSED, "rules missing", "no main-area pane shows %s" % PRED,
+                            "superset panes new-tab --workspace %s --terminal %s --json" % (WS, PRED))
+        self.assertNotIn("--pane %s" % PANE_PRED, proc.stderr)
+
+    def test_rules_missing_under_a_full_screen_sidebar_says_so(self):
+        listing = layout([[(PANE_PRED, PRED, IDLE)]])
+        listing["sidebar"]["fullScreen"] = True
+        self.world(pred=[self.screen("finished-degraded-box.txt")] * 2, panes=listing)
+        proc = self.run_cmd("--dry-run")
+        self.assert_refused(proc, EXIT_REFUSED, "the sidebar is full screen", self.FOCUS % (WS, PANE_PRED))
+        listing["sidebar"]["fullScreen"] = False  # the control: the same listing with the sidebar not over it
+        self.world(pred=[self.screen("finished-degraded-box.txt")] * 2, panes=listing)
+        self.assertNotIn("full screen", self.run_cmd("--dry-run").stderr)
+
     def test_rules_missing_with_the_pane_listing_failing_keeps_the_plain_hint(self):
         self.world(pred=[self.screen("finished-degraded-box.txt")] * 2)
         proc = self.run_cmd("--dry-run", env={"STUB_FAIL": "panes list"})
@@ -1353,11 +1375,14 @@ class ScreensFooterTests(unittest.TestCase):
     def test_a_stalled_hand_over_named_for_a_busy_word_is_idle(self):
         """The questions footer names other efforts' stalled hand-overs: their folder names are not this session's."""
         for seg in ("hand-over stalled: task-runner 2h (bound 20m)",
-                    "hand-overs stalled: shell 1d (bound 180m), ci monitor, to manage 3h (bound 60m)"):
+                    "hand-overs stalled: shell 1d (bound 120m), ci monitor, to manage 3h (bound 60m)"):
             with self.subTest(seg):
                 row = "  ask:auto (/orch-ask-mode) · %s · questions: 1 across 1" % seg
                 self.assertIsNone(screens.footer_reason([row]))
                 self.assertIn("shell, task or monitor", screens.footer_reason([row + " · 1 shell"]))  # the control
+        last = "  ask:auto (/orch-ask-mode) · questions: 1 across 1 · hand-overs stalled: a 1d (bound 20m), " \
+               "shell 1d (bound 20m), tasks 1d (bound 20m), +2 more"  # where the core prints it: last, capped
+        self.assertIsNone(screens.footer_reason([last]))
 
     def test_the_bare_tasks_hint_keeps_the_footer_busy_unless_the_caller_vouches(self):
         hint = ["  ⎇ fix/shell-prompts", "  /tasks to see subagents"]
