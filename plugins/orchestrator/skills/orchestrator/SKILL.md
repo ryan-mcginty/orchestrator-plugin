@@ -397,7 +397,9 @@ Several orchestrators can share one machine, and every seat shows up in one agen
   secrets, nothing your partner marked private. For a finding about another effort, run `orch-notify match --words
   "<text>"` when you don't know which,
   then `orch-notify send --to <domain> --about <file> --dir <records> --token <yours>`, and send each `SendMessage`
-  line it prints. Write it for a reader outside your repo: no secrets, no names your partner keeps private. Exit 1 is
+  line it prints. A `check:` line under one says its name may be from before a restart: find the live name in
+  `ListAgents` before you send, and check there whenever a target may have restarted (no `check:` line is no proof). A
+  `stalled:` line is a hand-over past its bound: tell your partner. Write it for a reader outside your repo: no secrets, no names your partner keeps private. Exit 1 is
   not a failure: never chain `orch-notify` with `&&`. Efforts outside the records root are not reached.
 - **The shared `.git` is shared by everyone:** the remote default branch moves under you, and every branch is visible
   from every worktree; never assume your base is current or a branch name is free.

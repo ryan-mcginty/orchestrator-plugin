@@ -413,6 +413,28 @@ def check_idle(states, where):
                    % (where, screens.RULES_LOST, why))
 
 
+def check_focused(listing, ctx, where):
+    """Under --accept-rules-missing, on a read that lost the rules: refuse unless the listing taken before the first
+    read shows the seat's pane focused (`paradevws.focused_pane`). The flag stands for the orchestrator's own read of
+    the pane after focusing it; a pane that is not focused when the run starts means that read did not happen as the
+    flag says. Only that listing: the model check's probe and the successor's launch come later and may move focus.
+    `listing` is a Stop when the listing failed."""
+    if isinstance(listing, Stop):
+        why = str(listing)
+    elif paradevws.focused_pane(listing, ctx.predecessor) is not None:
+        return
+    else:
+        pane = paradevws.first_pane(listing, ctx.predecessor)
+        if pane is None:
+            remedy = "run %s and focus the pane it prints" % quoted(paradevws.new_tab_cmd(ctx.workspace, ctx.predecessor))
+        else:
+            remedy = "focus it: %s" % quoted(paradevws.focus_cmd(ctx.workspace, pane))
+        why = ("panes list shows no focused pane for %s (an active pane in an active tab); %s, read it again "
+               "(superset terminals read), then run again" % (ctx.predecessor, remedy))
+    raise Stop(EXIT_REFUSED, "the gate (%s): %s, and --accept-rules-missing needs the seat's pane focused when the run "
+                             "starts: %s" % (where, screens.RULES_LOST, why))
+
+
 def same_screen(first, second):
     """Two reads the same on every row, footer included (trailing whitespace aside): the comparison a read with no
     rules gets, since nothing in it marks where the turn ends and the status line begins."""
@@ -443,16 +465,17 @@ def gate(ctx, read):
     except Stop as stop:
         raise Stop(EXIT_REFUSED, "the gate: %s" % stop)
     fence(sessions, ctx.predecessor, set(opts.ignore_terminal or []))
-    before = None
-    if opts.accept_rules_missing is not None:  # the host's state before the first read, judged if that read lost the rules
+    before = listed = None
+    if opts.accept_rules_missing is not None:  # the host's state before the first read, judged if a read lost the rules
         try:
-            before = pane_states(ctx)[0]
+            before, listed = pane_states(ctx)
         except Stop as stop:
-            before = stop
+            before = listed = stop
     started = time.monotonic()
     first = gate_judge(ctx, read, "first read")
     if first.degraded:
         check_idle(before, "first read")
+        check_focused(listed, ctx, "first read")
     if opts.no_model_check:
         check_line = "model check: not run (--no-model-check)"
     else:

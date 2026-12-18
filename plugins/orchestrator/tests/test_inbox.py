@@ -784,6 +784,22 @@ class ReviewFixTests(InboxCase):
         mtime = os.path.getmtime(self.address)
         self.assertIs(address.bound_passed(addr, self.records, bound_minutes=1, clock=lambda: mtime + 61), True)
 
+    def test_stalled_only_for_a_reseating_past_its_bound(self):
+        from orchlib import address
+
+        self.go_online("t1", 0)
+        self.go_reseating("t1", 1, bound="10")
+        addr = address.read(self.records)
+        since = address.parse_since(addr["since"])
+        self.assertIsNone(address.stalled(addr, self.records, clock=lambda: since + 10 * 60))  # at the bound: not past
+        self.assertEqual(address.stalled(addr, self.records, clock=lambda: since + 10 * 60 + 1), (since, 10))
+        online = dict(addr, state="online")  # the same times on another state: nobody is reseating
+        self.assertIsNone(address.stalled(online, self.records, clock=lambda: since + 86400))
+        self.assertIsNone(address.stalled(dict(addr, bound_minutes=None), self.records, clock=lambda: since + 86400))
+        mtime = os.path.getmtime(self.address)  # no `since`: the file's mtime, as the bound arithmetic reads it
+        self.assertEqual(address.stalled({"state": "reseating", "since": None, "bound_minutes": 1}, self.records,
+                                         clock=lambda: mtime + 61), (mtime, 1))
+
     def test_publish_data_stages_publishes_and_cleans_up(self):
         from orchlib import inbox
 

@@ -147,6 +147,23 @@ def first_pane(listing, tid):
     return (panes_of(listing).get(tid) or [None])[0]
 
 
+def focused_pane(listing, tid):
+    """The pane showing `tid` that `listing` marks focused, or None: the pane's `active` is true and so is its tab's,
+    and a sidebar tab also needs the sidebar `open`. Both flags, because a pane's `active` may mean the active pane of
+    its own tab only, and a tab behind another one is not in view. A field that is missing or not `true` is not
+    active."""
+    sidebar = listing.get("sidebar") or {}
+    groups = [(list(listing.get("tabs") or []), True), (list(sidebar.get("tabs") or []), sidebar.get("open") is True)]
+    for tabs, shown in groups:
+        for tab in tabs:
+            if not shown or tab.get("active") is not True:
+                continue
+            for pane in tab.get("panes") or []:
+                if pane.get("terminalId") == tid and pane.get("active") is True:
+                    return pane.get("id")
+    return None
+
+
 def agent_states(listing):
     """Every pane's Claude agent state by the terminal the pane shows: terminal id -> one entry per pane, the agent's
     `state` string, or None for a pane with no Claude agent (or no readable state)."""

@@ -1,13 +1,24 @@
 #!/usr/bin/env python3
 """orch-notify: deliver a finding to the efforts it concerns, and publish what your effort covers.
 
-  send --dir <own records> --token <t> --about <file> (--to <domain>... | --all) [--root <dir>]
+  send --dir <own records> --token <t> --about <file> (--to <domain>... | --all) [--root <dir>] [--data-dir <dir>]
                                             write the file into each chosen effort's inbox (one `orch-inbox` item per
                                             receiver, label `peer-<own domain>`) and print, per receiver, the
                                             `SendMessage to "<name> [<ref>]": "<path> (peer finding from <own>)"` line
                                             for YOU to send: a script cannot send. The holder only. `--all` goes to
                                             every effort whose address is not closed, never your own, and skips a
                                             folder with no address. Rows print as they happen
+
+Lines under a receiver's row (`send`):
+  stalled: <domain> ...  its address has stood `reseating` past its `bound_minutes` (the row says `no doorbell: its
+                         hand-over is stalled`): nobody holds that effort and no successor is coming. Tell your
+                         partner; the item waits in its inbox for the next holder. Within the bound the row says
+                         `no doorbell: the orchestrator is reseating` and nothing else is needed
+  check: <domain>'s ...  the session the address names ended, or its process started after the address was last
+                         written (a restart resumed it, under a new name and ref): the `SendMessage` line above may
+                         reach no live session. Find the live name in ListAgents before you send. Read from the plugin
+                         data dir's session-state files (--data-dir, else $CLAUDE_PLUGIN_DATA, else the installed
+                         plugin's); no `check:` line is no proof the name is live
   match --dir <own records> --words <text> [--root <dir>]
                                             rank the other efforts by their scope files and print the `send` line to
                                             confirm. Writes and sends nothing. The rows are other efforts' private
@@ -38,7 +49,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, cliargs, notify, scope
+from orchlib import address, cliargs, notify, pointer, scope
 
 
 def emit(line):
@@ -56,6 +67,7 @@ def parser():
     p.add_argument("--to", nargs="+")
     p.add_argument("--all", action="store_true")
     p.add_argument("--root")
+    p.add_argument("--data-dir")
     p = sub.add_parser("match")
     p.add_argument("--dir", required=True)
     p.add_argument("--words", required=True)
@@ -71,7 +83,8 @@ def parser():
 
 def run(args):
     if args.cmd == "send":
-        return notify.send(args.dir, args.token, args.about, args.to, args.all, args.root, os.environ, emit)
+        return notify.send(args.dir, args.token, args.about, args.to, args.all, args.root, os.environ, emit,
+                           data_dir=pointer.data_dir_for(args.data_dir, os.environ, os.path.realpath(__file__)))
     if args.cmd == "match":
         return notify.match(args.dir, args.words, args.root, os.environ, emit)
     if args.check:

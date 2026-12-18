@@ -4,12 +4,14 @@ Every test builds its own records root in a temp dir. Every subprocess and every
 CLAUDE_CONFIG_DIR under that temp dir, `--root` or not, so no test can resolve (or write into) a real records root.
 Domain names are the generic `own`, `a`, `b`, `c`, `shut`.
 """
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -41,7 +43,8 @@ class NotifyCase(unittest.TestCase):
         os.makedirs(self.home)
         os.makedirs(self.cfg)
         # H1: the env for every subprocess and every in-process call; never the real HOME.
-        self.env = dict(os.environ, HOME=self.home, CLAUDE_CONFIG_DIR=self.cfg)
+        self.data = os.path.join(self.tmp, "data")  # the plugin data dir: never the installed plugin's
+        self.env = dict(os.environ, HOME=self.home, CLAUDE_CONFIG_DIR=self.cfg, CLAUDE_PLUGIN_DATA=self.data)
         self.root = os.path.join(self.tmp, "root")
         os.makedirs(self.root)
         self.about = os.path.join(self.tmp, "finding.md")
@@ -96,7 +99,7 @@ class NotifyCase(unittest.TestCase):
 
 class Guards(NotifyCase):
     def test_env_guard(self):
-        for var in ("HOME", "CLAUDE_CONFIG_DIR"):
+        for var in ("HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_PLUGIN_DATA"):
             self.assertTrue(self.env[var].startswith(self.tmp + os.sep), var)
 
     def test_default_root_comes_from_the_policy(self):
@@ -396,6 +399,117 @@ class Send(NotifyCase):
     def test_to_and_all_are_exclusive_and_one_is_required(self):
         self.assertEqual(self.send().returncode, 2)
         self.assertEqual(self.send("--to", "a", "--all").returncode, 2)
+
+
+class Stalled(NotifyCase):
+    """A receiver whose address has stood `reseating` past its bound: the row says so and a `stalled:` line follows."""
+
+    def test_past_its_bound_is_named_for_the_partner(self):
+        self.standard()
+        self.domain("ds", addr_text("ds-orch", state="reseating", ref="ref-ds") + "bound_minutes: 20\n")
+        proc = self.send("--to", "ds")
+        self.assertEqual(proc.returncode, 0, proc.stderr)  # the item was written: the exit table counts writes
+        self.assertEqual(len(self.items(os.path.join(self.root, "ds"))), 1)
+        self.assertRegex(proc.stdout, r"to ds; no doorbell: its hand-over is stalled \(reseating since %s, past its "
+                                      r"20-minute bound\)\n" % re.escape(SINCE))
+        self.assertIn("stalled: ds has no orchestrator and none is coming: tell your partner", proc.stdout)
+        self.assertNotIn("SendMessage", proc.stdout)
+
+    def test_within_its_bound_stays_the_quiet_skip(self):  # the control: the same address with a bound not yet reached
+        self.standard()
+        self.domain("ds", addr_text("ds-orch", state="reseating") + "bound_minutes: %d\n" % (60 * 24 * 365 * 50))
+        proc = self.send("--to", "ds")
+        self.assertIn("to ds; no doorbell: the orchestrator is reseating", proc.stdout)
+        self.assertNotIn("stalled", proc.stdout)
+
+    def test_under_all_too(self):
+        self.standard()
+        self.domain("ds", addr_text("ds-orch", state="reseating") + "bound_minutes: 20\n")
+        proc = self.send("--all")
+        self.assertIn("stalled: ds has no orchestrator", proc.stdout)
+        self.assertNotIn("stalled: c ", proc.stdout)  # c is reseating with no bound: nothing to judge
+
+
+class StaleTarget(NotifyCase):
+    """A doorbell whose target may be from before a restart: the plugin's session-state file for the address's
+    `session:` says the session ended, or its process started after the address file was last written."""
+
+    T0 = 1796000000
+
+    def target(self, session="sess-a"):
+        path = self.domain("a", addr_text("a-orch", ref="ref-a") + "session: %s\n" % session)
+        os.utime(os.path.join(path, "ORCHESTRATOR"), (self.T0, self.T0))
+        return path
+
+    def state(self, session="sess-a", **fields):
+        d = os.path.join(self.data, "sessions")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, session + ".json"), "w", encoding="utf-8") as fh:
+            json.dump(dict({"v": 1, "session": session, "event": "stop", "at": "2026-12-01T00:00:00Z"}, **fields), fh)
+
+    @staticmethod
+    def lstart(seconds):  # the form `ps -o lstart=` prints under LC_ALL=C TZ=UTC, as the hook records it
+        return time.strftime("%a %b %d %H:%M:%S %Y", time.gmtime(seconds))
+
+    def send_a(self, *extra):
+        self.own = self.domain("own", addr_text("own-orch", ref="ref-own", token=TOKEN))
+        proc = self.send("--to", "a", *extra)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('SendMessage to "a-orch [ref-a]"', proc.stdout)  # the line is still printed: the name may hold
+        return proc.stdout
+
+    def test_restarted_after_the_address_was_written(self):
+        self.target()
+        self.state(pid=42, pid_start=self.lstart(self.T0 + 3600))
+        out = self.send_a()
+        self.assertIn("check: a's address was last written %s, before its session restarted at %s: its name and ref "
+                      "may reach no live session; find the live name in ListAgents" % (
+                          notify._utc(self.T0), notify._utc(self.T0 + 3600)), out)
+        self.assertLess(out.index("SendMessage"), out.index("check: "))
+
+    def test_started_before_the_address_was_written_says_nothing(self):  # the control: a boot, then the address
+        self.target()
+        self.state(pid=42, pid_start=self.lstart(self.T0 - 5))
+        self.assertNotIn("check:", self.send_a())
+
+    def test_a_rename_after_the_restart_clears_it(self):
+        path = self.target()
+        self.state(pid=42, pid_start=self.lstart(self.T0 + 3600))
+        os.utime(os.path.join(path, "ORCHESTRATOR"), (self.T0 + 3700, self.T0 + 3700))  # rewritten, `since` unchanged
+        self.assertNotIn("check:", self.send_a())
+
+    def test_ended_session(self):
+        self.target()
+        self.state(event="end", at="2026-12-02T03:04:05Z", reason="clear", pid=42, pid_start=self.lstart(self.T0 - 5))
+        self.assertIn("check: the session a's address names ended at 2026-12-02T03:04:05Z (clear)", self.send_a())
+
+    def test_no_state_file_or_no_session_line_says_nothing(self):
+        self.target()
+        self.assertNotIn("check:", self.send_a())
+        self.domain("a", addr_text("a-orch", ref="ref-a"))  # no `session:` line
+        self.state(event="end")
+        self.assertNotIn("check:", self.send_a())
+
+    def test_unparsable_pid_start_says_nothing(self):
+        self.target()
+        self.state(pid=42, pid_start="yesterday")
+        self.assertNotIn("check:", self.send_a())
+
+    def test_data_dir_flag_wins_over_the_environment(self):
+        self.target()
+        self.state(pid=42, pid_start=self.lstart(self.T0 + 3600))
+        empty = os.path.join(self.tmp, "empty-data")
+        os.makedirs(empty)
+        self.assertNotIn("check:", self.send_a("--data-dir", empty))  # the flag names a dir with no state file
+        self.assertIn("check:", self.send_a())  # control: the environment's dir holds it
+
+    def test_process_started_reads_the_hook_form(self):
+        from orchlib import sessionstate
+        self.assertEqual(sessionstate.process_started({"pid_start": "Thu Dec 17 21:58:58 2026"}), 1797544738)
+        self.assertEqual(sessionstate.process_started({"pid_start": "Thu Dec  3 01:02:03 2026"}), 1796259723)
+        for bad in (None, 5, "", "Thu Dec 17 2026"):
+            self.assertIsNone(sessionstate.process_started({"pid_start": bad}), bad)
+        self.assertIsNone(sessionstate.process_started(None))
 
 
 class OriginLine(unittest.TestCase):

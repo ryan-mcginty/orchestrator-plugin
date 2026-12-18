@@ -52,7 +52,9 @@ prints the flags) holds every step.
   a read which lost the input box's rules shows the seat stopped on its continuation with an empty prompt row. Focus
   the seat's pane (the `panes focus` command the refusal names), read it again (`superset terminals read`), and pass
   the flag only if that focused read shows the seat idle that way; quote what it showed as the reason. The command
-  cannot tell whether the pane was focused, so that order is yours to keep. The refusal
+  checks the focus, not the read: it refuses (exit 3) unless the `panes list` it takes before its first read shows a
+  pane of the seat's terminal `active` in an `active` tab (a sidebar tab also needs the sidebar open), and names the
+  `panes focus` command. The re-read is still yours. The refusal
   itself stays: the flag is yours to give, never a path the command
   takes on its own, because a stale buffer can hide a later turn or a draft. It stands in for the rules alone. The read
   must still show a bare `❯` row between blank rows, a footer with no shell, task, monitor or trace of an agents

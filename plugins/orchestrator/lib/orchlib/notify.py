@@ -10,7 +10,7 @@ import re
 import shlex
 import time
 
-from orchlib import address, inbox, questioncount, scope
+from orchlib import address, inbox, questioncount, scope, sessionstate
 
 PEER_PREFIX = "peer-"
 MATCH_NOW_CHARS = 60
@@ -97,23 +97,69 @@ def _header(own_name, own_dir, own_scanned, addr):
                       "Sent: %s" % sent, reply, SENDER_NOTE, "", ""])
 
 
-def _doorbell(path, dom, own_name):
-    """(line_suffix, bell_line_or_None, since) for a receiver just written: the four outcomes of its address."""
+def _utc(seconds):
+    return datetime.datetime.utcfromtimestamp(seconds).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _stale_target(dom, addr, data_dir):
+    """The `check:` line for an online address whose name and ref may reach no live session, or None.
+
+    Read from the plugin's own session-state file for the address's `session:` id (one small read, no `ps`, no app
+    call): the session ended (its last event is `end`: it exited, or a `/clear` moved it to a new id), or its Claude
+    process started after the address file was last written (a `--resume` keeps the id and starts a new process, and
+    a resumed session comes back under a new name and ref). The file's mtime, not `since`: `address rename`, the
+    holder's fix after a restart, moves neither `since` nor the epoch but rewrites the file. With no data dir, no
+    `session:` line or no state file there is nothing to judge, and nothing is said."""
+    session = addr.get("session")
+    if not data_dir or not session:
+        return None
+    state = sessionstate.load(data_dir, session)
+    if state is None:
+        return None
+    if state.get("event") == "end":
+        return ("check: the session %s's address names ended at %s (%s): its name and ref may reach no live session; "
+                "find the live name in ListAgents before you send" % (
+                    dom.name, sessionstate.sanitise(state.get("at"), 30) or "?",
+                    sessionstate.sanitise(state.get("reason"), 30) or "no reason"))
+    started = sessionstate.process_started(state)
+    try:
+        written = os.path.getmtime(address.address_path(dom.path))
+    except OSError:
+        return None
+    if started is None or started <= written:
+        return None
+    return ("check: %s's address was last written %s, before its session restarted at %s: its name and ref may reach "
+            "no live session; find the live name in ListAgents before you send" % (dom.name, _utc(written),
+                                                                                   _utc(started)))
+
+
+def _doorbell(path, dom, own_name, data_dir=None, clock=time.time):
+    """(line_suffix, bell_line_or_None, since, notes) for a receiver just written: the outcomes of its address, and the
+    lines to print after the row (a stalled hand-over, a name that may be from before a restart)."""
     try:
         addr = address.read(dom.path)
     except (address.BadInput, OSError, ValueError) as exc:
-        return "; no doorbell: address unreadable (%s)" % _why(exc), None, None
+        return "; no doorbell: address unreadable (%s)" % _why(exc), None, None, []
     if addr is None:
-        return "; no doorbell: no address", None, None
+        return "; no doorbell: no address", None, None, []
     since = addr["since"] or "none"
     if addr["state"] == "reseating":
-        return "; no doorbell: the orchestrator is reseating (the next holder lists the inbox)", None, since
+        stalled = address.stalled(addr, dom.path, clock=clock)
+        if stalled is None:
+            return "; no doorbell: the orchestrator is reseating (the next holder lists the inbox)", None, since, []
+        return ("; no doorbell: its hand-over is stalled (reseating since %s, past its %d-minute bound)" % (
+                    _utc(stalled[0]), stalled[1]), None, since,
+                ["stalled: %s has no orchestrator and none is coming: tell your partner, who finishes or restarts "
+                 "that effort's hand-over (the item waits in its inbox for the next holder)" % dom.name])
     target = addr["name"] + (" [%s]" % addr["ref"] if addr["ref"] else "")
-    return "", 'SendMessage to "%s": "%s (peer finding from %s)"' % (target, path, own_name), since
+    stale = _stale_target(dom, addr, data_dir)
+    return ("", 'SendMessage to "%s": "%s (peer finding from %s)"' % (target, path, own_name), since,
+            [stale] if stale else [])
 
 
-def send(own_dir, token, about, to, all_, root_arg, env, out):
+def send(own_dir, token, about, to, all_, root_arg, env, out, data_dir=None):
     """Write the `about` file as a finding into each chosen effort's inbox. `out(line)` prints one row at a time.
+    `data_dir` (the plugin's) holds the session-state files a doorbell's target is checked against.
     Returns the exit code (the table is in `bin/orch-notify`); raises address.BadInput (exit 2) or address.Refused
     (exit 3) before any write."""
     root = resolve_root(root_arg, env)
@@ -182,11 +228,13 @@ def send(own_dir, token, about, to, all_, root_arg, env, out):
             out("failed %s: %s" % (dom.name, _why(exc)))
             failed.append(dom.name)
             continue
-        suffix, bell, since = _doorbell(path, dom, own_name)
+        suffix, bell, since, notes = _doorbell(path, dom, own_name, data_dir)
         extra = " (since %s)" % since if all_ and since else ""
         out("wrote %s to %s%s%s" % (path, dom.name, extra, suffix))
         if bell:
             out(bell)
+        for note in notes:
+            out(note)
     if failed:
         out("retry: orch-notify send --dir %s --token <yours> --about %s%s --to %s" % (
             shlex.quote(own_dir), shlex.quote(about), " --root %s" % shlex.quote(root_arg) if root_arg else "",

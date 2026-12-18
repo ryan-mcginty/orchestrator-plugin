@@ -4,7 +4,8 @@ It reads the policy's `records-root` and `ask-mode` (one read), lists each domai
 each `ORCHESTRATOR` address file, and in the orchestrator's own pane lists its `waiting/` (the seats waiting on the
 partner); it opens no question file and takes no lock. It imports only `calendar`, `json`, `os`, `re`, `stat`, `sys`,
 `time`, `orchlib.config`, `orchlib.private` and `orchlib.seatwait`, so a status line never pays for (or breaks on) the
-lock, the inbox, the roster or the policy writer. Its
+lock, the inbox, the roster or the policy writer. One exception, paid only while some address reads `reseating`:
+`orchlib.address`, for the bound arithmetic (`address.stalled`), which has one home. Its
 address reader is its own and small; `tests/test_question_count.py` holds it to `address.parse` on shared fixtures.
 """
 from __future__ import annotations
@@ -28,6 +29,7 @@ KNOWN_KEYS = ("state", "ref", "token", "epoch", "since", "bound_minutes", "prev_
               "handover_since", "closed_session", "prev_session")
 STATES = ("online", "reseating", "closed")
 SEP = " · "
+NAME_MAX = 40  # a domain name the footer prints: a folder name, capped so one long name cannot push the rest off
 MODES = ("auto", "footer", "form")
 MODE_FILE = "ask-mode"
 MODE_READ_BYTES = 64
@@ -149,6 +151,8 @@ class Domain(object):
         self.state = None
         self.session = None
         self.since = None
+        self.since_text = None
+        self.bound_minutes = None
         self.open_names = []
         self.unreadable = False
         self.oldest_epoch = None
@@ -279,6 +283,8 @@ def _read_address(domain):
     domain.state = state
     domain.session = fields.get("session") or None
     domain.since = _parse_since(fields.get("since"))
+    domain.since_text = fields.get("since")
+    domain.bound_minutes = int(fields["bound_minutes"]) if fields.get("bound_minutes") else None
 
 
 def count_open(records):
@@ -317,6 +323,34 @@ def scan(root):
             domain.oldest_epoch = id_epoch(domain.open_names[0])
         domains.append(domain)
     return domains
+
+
+def _printable(name):
+    """A domain name fit for a status line: every character that does not print (an escape, a newline) becomes `?`,
+    capped at NAME_MAX. The name is a folder name, and the status line is a terminal."""
+    return "".join(c if c.isprintable() else "?" for c in name)[:NAME_MAX]
+
+
+def stalled_text(readable, now):
+    """`hand-over stalled: <domain> <age> (bound <b>)` for each domain whose address has stood `reseating` past its
+    bound (`address.stalled`), several joined under `hand-overs stalled:`; `""` when none has. Past the bound nobody
+    holds that effort and no successor is coming, so every orchestrator's footer shows it: the partner is the one who
+    can act."""
+    reseating = [d for d in readable if d.state == "reseating"]
+    if not reseating:
+        return ""
+    from orchlib import address  # only here: every other render stays as light as the module docstring says
+
+    parts = []
+    for d in reseating:
+        got = address.stalled({"state": d.state, "since": d.since_text, "bound_minutes": d.bound_minutes}, d.path,
+                              clock=lambda: now)
+        if got is not None:
+            since, bound = got
+            parts.append("%s %s (bound %s)" % (_printable(d.name), format_age(now - since), format_age(bound * 60)))
+    if not parts:
+        return ""
+    return ("hand-over stalled: " if len(parts) == 1 else "hand-overs stalled: ") + ", ".join(parts)
 
 
 def _stamp(domain, now):
@@ -376,6 +410,9 @@ def segment(env, payload, now=None):
         if waiting:
             text = text + SEP + "seats waiting on you: %s" % waiting if text else "seats waiting on you: %s" % waiting
     row = "ask:%s (/orch-ask-mode)" % ask_mode(env, here.path, policy)[0] if here is not None else "ask:?"
+    stalled = stalled_text(readable, now)
+    if stalled:
+        row = row + SEP + stalled
     return row + SEP + text if text else row
 
 
