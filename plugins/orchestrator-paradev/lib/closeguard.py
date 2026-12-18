@@ -10,10 +10,10 @@ not against a hostile agent.
 """
 import calendar
 import json
-import re
 import time
 import urllib.parse
 
+import closeverbs
 import launcher
 import orcname
 import paradevws
@@ -37,9 +37,8 @@ LAUNCHED_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 # bundle, not seen on a populated listing; docs/platform-notes.md § Close guard hook.
 CHATS_LIMIT = 200
 NO_CHAT_RUNTIME = "chat sessions are not available on this host"  # the host's error when it has no chat runtime
-# What an id must look like to be printed or put in a `partner:` line (the detector's `closeverbs.ID`; the hook's lib and
-# this one do not import each other). A chat id is any non-empty string the host was given.
-ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
+# What stands in for an id that does not look like one (`closeverbs.ID`): a chat id is any non-empty string the host was
+# given.
 UNPRINTABLE_ID = "<unprintable id>"
 
 
@@ -397,9 +396,9 @@ def terminal_title(raw):
 
 
 def shown_id(value):
-    """`value` when it looks like an id (`ID`), else UNPRINTABLE_ID: a host id is printed in a verdict line and a
+    """`value` when it looks like an id (`closeverbs.ID`), else UNPRINTABLE_ID: a host id is printed in a verdict line and a
     `partner:` command, where a newline in it would start a forged line."""
-    return value if isinstance(value, str) and ID.match(value) else UNPRINTABLE_ID
+    return closeverbs.literal(value, UNPRINTABLE_ID)
 
 
 def live_chats_of(data):

@@ -820,8 +820,12 @@ Superset CLI 2.0.9 and Superset.app 2.0.9, Claude Code 2.1.333.
   listing).** `superset sessions list --workspace <id> --local --json` lists a workspace's chat sessions, each with a
   `sessionId`, a `live` boolean and the `terminalId` it runs on; it starts and messages nothing. `live` means "in the
   host's live registry", so a chat whose agent died stays `live` until it is closed. The host orders rows newest update
-  first, includes closed ones, cuts the list at `--limit` and only then drops rows of an unknown harness, so a full page
-  can hide older rows: `orch-close` asks for 200 and prints a `note:` when it gets that many. A host with no chat runtime
+  first, includes closed ones, cuts the list at `--limit` (1-200, read in `--help`; the command has no paging) and only
+  then drops rows of an unknown harness, so a cut page can hide older rows and can come back shorter than the limit:
+  `orch-close` asks for 200 and prints a `note:` when it gets that many, and a workspace past 200 chat sessions with
+  rows of an unknown harness among the newest can hide an older live one from it unnoticed (a known limit). The close
+  a refusal offers, `superset sessions close --workspace <id> --local --session <id> --json`, is the form `sessions
+  close --help` gives. A host with no chat runtime
   answers "chat sessions are not available on this host", which `orch-close` reads as no chats. Closing a pane, or a
   terminal, ends the chat sessions the host lists on that terminal (a row with no `terminalId` counts as on the terminal
   of its own id): `orch-close` prints a `note:` for each before such a close, and refuses none.

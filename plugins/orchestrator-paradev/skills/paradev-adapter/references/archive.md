@@ -73,8 +73,9 @@ removes.
   `on terminal <id>` when the host names one) for each, and a chat listing it cannot read is a `note:`; name each to
   your partner in your reply, since the final report has gone out by then. Ask your partner to close them while still
   `online` (`orchestrator`'s `references/effort-lifecycle.md` (§ Closing out the effort), **The roster is empty**); that
-  step names live terminals, so raise each live chat session there too: `orch-close --dir <records> --token <yours>
-  --archive <id> --dry-run` names them while `online`. Never clear the tags of a workspace you are not archiving in that unit: the tag is how a later look
+  step names live terminals, so raise each live chat session there too. Read them with `superset sessions list
+  --workspace <id> --local --json` (read-only; a row with `"live": true` is live): a `--dry-run` names them only for a
+  workspace on a roster row, since it refuses any other while `online` before it reads the chats. Never clear the tags of a workspace you are not archiving in that unit: the tag is how a later look
   finds it, and a seat your partner keeps keeps its tags.
 - **Workspaces archived earlier:** clear the tags by id of each one whose id you still have (the history file, the
   continuation), and report any you cannot identify: an un-archive would bring its tag, and the folder, back.

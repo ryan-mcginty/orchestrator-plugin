@@ -133,6 +133,11 @@ def worktree_work(wid, path):
     return held
 
 
+def flat(stop):
+    """A failure's text on one line: a host's stderr can span lines, and a line of it must not start one of ours."""
+    return " ".join(str(stop).splitlines())
+
+
 def live_chats(wid, closed):
     """The chat sessions `superset sessions list` shows live in `wid` (`closeguard.live_chats_of`). A host with no chat
     runtime has none. Any other failed or unreadable listing is a Stop 1 on an online address, where it would refuse,
@@ -149,7 +154,8 @@ def live_chats(wid, closed):
             return {}
         if not closed:
             raise
-        say("note: the chat sessions of %s could not be read (%s); on a closed address they are not refused" % (wid, stop))
+        say("note: the chat sessions of %s could not be read (%s); on a closed address they are not refused" % (
+            wid, flat(stop)))
         return {}
     if len(data) >= closeguard.CHATS_LIMIT:
         say("note: the listing holds the %d most recently updated chat sessions of %s; older ones were not read" % (
@@ -172,7 +178,7 @@ def chats_ending(target, live):
         chats = closeguard.live_chats_of(paradevws.json_of(closeguard.chats_cmd(wid), "superset sessions list"))
     except Stop as stop:
         say("note: the chat sessions of %s could not be read (%s), so none on terminal %s could be named" % (
-            wid, stop, tid))
+            wid, flat(stop), tid))
         return
     if chats is None:
         say("note: superset sessions list printed rows of an unknown shape, so no chat on terminal %s could be named" % tid)

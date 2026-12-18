@@ -32,6 +32,7 @@ import shutil
 import tempfile
 
 import branchdelete
+import paradevws
 
 STATUS = ("--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "status",
           "--porcelain", "--ignore-submodules=none")
@@ -44,10 +45,11 @@ def _plural(count, word):
 
 
 def reads_own_folder(path):
-    """True when git, run in `path`, reads `path` as its work tree."""
+    """True when git, run in `path`, reads `path` as its work tree: the same folder on disk, not the same spelling (a
+    case-insensitive volume prints the on-disk case, which a host-recorded path need not share)."""
     proc = branchdelete.git(path, "rev-parse", "--show-toplevel")
     top = proc.stdout.strip()
-    return proc.returncode == 0 and bool(top) and os.path.realpath(top) == os.path.realpath(path)
+    return proc.returncode == 0 and bool(top) and paradevws.same_dir(top, path)
 
 
 def status_lists(path):
@@ -93,7 +95,10 @@ def flagged_changed(path, names):
     proc = branchdelete.git(path, "rev-parse", "--git-path", "index")
     if proc.returncode != 0 or not proc.stdout.strip():
         return None
-    scratch = tempfile.mkdtemp(prefix="orch-close-index-")
+    try:
+        scratch = tempfile.mkdtemp(prefix="orch-close-index-")
+    except OSError:  # no usable temp folder: git cannot be asked, which is unreadable, never a traceback
+        return None
     try:
         copy = os.path.join(scratch, "index")
         try:
@@ -159,8 +164,10 @@ def excluded_untracked(path):
     counts is one such a rule hides."""
     if not path or not os.path.isdir(path) or not reads_own_folder(path):
         return None
-    proc = branchdelete.git(path, "--no-optional-locks", "ls-files", "--others", "--directory", "-z",
-                            "--exclude-per-directory=.gitignore")
+    # `--no-empty-directory`: with `--directory` alone git lists an empty folder, or one whose files a `.gitignore`
+    # ignores, without looking inside, though status hides both and no rule outside the tree is involved.
+    proc = branchdelete.git(path, "--no-optional-locks", "ls-files", "--others", "--directory", "--no-empty-directory",
+                            "-z", "--exclude-per-directory=.gitignore")
     if proc.returncode != 0:
         return None
     return len([name for name in proc.stdout.split("\0") if name])

@@ -270,8 +270,34 @@ class ExcludedUntrackedTests(Repo):
         self.write("build.log", "x\n")
         self.assertEqual(worktreework.excluded_untracked(self.repo), 0)
 
+    def test_an_empty_folder_or_one_holding_only_gitignored_files_is_not_counted(self):
+        self.write(".gitignore", "*.pyc\n")
+        git(self.repo, "add", ".gitignore")
+        git(self.repo, "commit", "-q", "-m", "ignore pyc")
+        os.makedirs(os.path.join(self.repo, "logs"))
+        self.write("scripts/__pycache__/a.pyc", "x\n")
+        self.assertEqual(self.held(), "")
+        self.assertEqual(worktreework.excluded_untracked(self.repo), 0)
+
     def test_an_unreadable_folder_is_none(self):
         self.assertIsNone(worktreework.excluded_untracked(os.path.join(self.tmp, "missing")))
+
+
+class ReadFailureTests(Repo):
+    def test_no_usable_temp_folder_is_unreadable_not_a_traceback(self):
+        self.write("other.txt", "changed\n")
+        git(self.repo, "update-index", "--skip-worktree", "other.txt")
+        with mock.patch.object(worktreework.tempfile, "mkdtemp", side_effect=FileNotFoundError("no temp folder")):
+            self.assertIsNone(self.held())
+
+    def test_the_folder_spelled_in_another_case_is_still_its_own_checkout(self):
+        # Not a skip: both CI runners pin their skip counts. git prints the on-disk case, the host its recorded one.
+        other_case = self.repo.swapcase()
+        if os.path.isdir(other_case):  # a case-insensitive volume (the macOS default): the same folder
+            self.assertTrue(worktreework.reads_own_folder(other_case))
+            self.assertEqual(worktreework.held_work(other_case), "")
+        else:  # a case-sensitive volume: another spelling is another folder, and there is none
+            self.assertIsNone(worktreework.held_work(other_case))
 
 
 class PlantedViolations(Repo):
