@@ -508,7 +508,8 @@ def _archive_launched(wid, entry, owned_, live):
     if not facts.listing:
         return _no("workspace %s lists no terminal, so nothing the host wrote ties it to the launch rows that name it: "
                    "a probe workspace is archived by orch-close --archive alone while its launch terminal is still "
-                   "listed (a --terminal close first removes that link)" % wid)
+                   "listed (a --terminal close first removes that link); the effort's close-out archives it once the "
+                   "address is closed" % wid)
     for tid in sorted(facts.listing):
         if tid not in rows:
             return _no("terminal %s is listed in %s and no launch row of this folder names it there: not this "

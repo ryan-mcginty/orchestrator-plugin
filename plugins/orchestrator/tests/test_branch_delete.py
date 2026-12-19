@@ -325,6 +325,67 @@ class LaunchBranchTests(RepoCase):
         git(self.work, "worktree", "add", "-q", "-f", other, "probe")
         self.assertIn("also checked out at %s" % other, self.why()[0])
 
+    def test_its_own_worktree_spelled_another_way_is_not_elsewhere(self):
+        # git's path and the host's can name one folder in two spellings (letter case on a case-insensitive volume,
+        # which realpath keeps); a link is the portable stand-in for that second spelling
+        alias = os.path.join(self.tmp, "alias-tree")
+        os.symlink(self.tree, alias)
+        with mock.patch.object(closerun.branchdelete, "checkouts", return_value=[(alias, False)]):
+            self.assertEqual(self.why()[0], "")
+
+
+class OthersNamingTests(unittest.TestCase):
+    """`closerun.others_naming`: the strict search for another records folder naming a probe workspace or its
+    terminals. Only a clean `none` (exit 1, `none` first, no `skipped` line) on every search lets the archive go; each
+    test below plants one answer that must refuse."""
+
+    def answers(self, **by_value):
+        """A fake `call` answering each `orch-roster find` by the id it asks for; ids not given answer a clean none."""
+        asked = []
+
+        def call(cmd, timeout=None):
+            asked.append(cmd)
+            value = cmd[cmd.index("find") + 2]
+            code, out = by_value.get(value, (1, "none\n"))
+            return subprocess.CompletedProcess(cmd, code, out, "")
+        return call, asked
+
+    def why(self, **by_value):
+        call, asked = self.answers(**by_value)
+        return closerun.others_naming(call, "/r/effort", "W1", ["T1"]), asked
+
+    def test_a_clean_none_everywhere_is_no_reason_and_asks_both_ids_under_both_roots(self):
+        why, asked = self.why()
+        self.assertEqual(why, "")
+        self.assertEqual([(c[2], c[3], "--root" in c) for c in asked],
+                         [("--workspace", "W1", False), ("--terminal", "T1", False),
+                          ("--workspace", "W1", True), ("--terminal", "T1", True)])
+
+    def test_a_match_on_the_workspace_refuses(self):
+        self.assertIn("may name W1: match /r/other", self.why(W1=(0, "match /r/other\n"))[0])
+
+    def test_a_match_on_a_launch_terminal_refuses(self):
+        self.assertIn("may name T1: match /r/other", self.why(T1=(0, "match /r/other\n"))[0])
+
+    def test_a_skipped_folder_beside_none_refuses(self):
+        why = self.why(W1=(1, "none\nskipped /r/broken: roster does not parse (x)\n"))[0]
+        self.assertIn("may name W1: skipped /r/broken", why)
+
+    def test_an_exit_1_without_none_first_is_a_crash_and_refuses(self):
+        # an uncaught exception also exits 1, with nothing on stdout: that is no answer, never a none
+        self.assertIn("could not be searched for W1", self.why(W1=(1, ""))[0])
+
+    def test_a_core_without_find_workspace_refuses(self):
+        self.assertIn("has no --workspace", self.why(W1=(2, ""))[0])
+
+    def test_any_other_exit_refuses(self):
+        self.assertIn("exited 3", self.why(T1=(3, ""))[0])
+
+    def test_a_search_that_cannot_run_refuses(self):
+        def call(cmd, timeout=None):
+            raise closerun.Stop(1, "orch-roster not found")
+        self.assertIn("could not be searched for W1", closerun.others_naming(call, "/r/effort", "W1", ["T1"]))
+
 
 class UrlUpstreamTests(RepoCase):
     """`git push -u <url> <branch>` records the URL, not a remote name, as `branch.<b>.remote`."""

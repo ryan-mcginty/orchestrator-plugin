@@ -43,9 +43,10 @@ within 5 s of the workspace's own host `createdAt` (one `workspaces create --age
 reused, or one given an agent later, is refused), no other records folder names it or its terminals, its worktree is
 clean, and its branch (not the default, not a seat row's, checked out nowhere else) has every commit on a ref of its
 fetched remote. The archive closes those terminals first, prints a `closed:` line for each, and reads the workspace
-again: a terminal still listed or work written meanwhile stops it before the archive. A `--terminal` close first
-removes the host's link, so the archive then refuses: archive a probe with `--archive` alone. `--dry-run` names the
-terminals it would close.
+again: a terminal still listed or work written meanwhile stops it before the archive. A stop or a failed archive after
+a launch terminal closed leaves it refused on this route; the effort's close-out archives it on the closed address. A
+`--terminal` close first removes the host's link, so the archive then refuses: archive a probe with `--archive` alone.
+`--dry-run` names the terminals it would close.
 
 Exits: 0 done and re-listed; 1 a CLI call failed; 2 bad input; 3 refused; 6 the close ran and the re-list disagrees.
 """

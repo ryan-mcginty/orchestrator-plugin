@@ -446,7 +446,8 @@ def act_archive(call, target, owned, live, rows, verdict):
     proc = call(closeguard.archive_cmd(wid), timeout=600)
     why = closeguard.archive_failure(proc, wid)
     if why:
-        raise Stop(EXIT_FAILED if proc.returncode != 0 else EXIT_NOT_CLOSED, why)
+        raise Stop(EXIT_FAILED if proc.returncode != 0 else EXIT_NOT_CLOSED,
+                   why + (AFTER_LAUNCH_CLOSE % wid if verdict.closes else ""))
     say("archived: %s" % wid)
     if not own:
         # Only on a closed address (an online one refuses them), or on the launch route, whose terminals were closed
@@ -481,7 +482,8 @@ def act_archive(call, target, owned, live, rows, verdict):
 def others_naming(call, records, wid, terminals):
     """"" when no records folder but `records` names `wid` or one of `terminals`, else why. Searched under the policy's
     records root and under the folder that holds `records`. Strict, unlike `elsewhere`: a skipped folder, a failed
-    search or a core with no `find --workspace` is a reason, since this answer alone lets a workspace go."""
+    search or a core with no `find --workspace` is a reason, since this answer alone lets a workspace go. An exit 1 is
+    a none only with `none` as its first line: a finder that crashed exits 1 too, with nothing to read."""
     for root in (None, os.path.dirname(records)):
         for flag, value in [("--workspace", wid)] + [("--terminal", tid) for tid in sorted(terminals)]:
             cmd = ["orch-roster", "find", flag, value, "--except", records] + (["--root", root] if root else [])
@@ -491,10 +493,11 @@ def others_naming(call, records, wid, terminals):
                 return "the other records folders could not be searched for %s (%s)" % (value, flat(stop))
             if proc.returncode == 2 and flag == "--workspace":
                 return "orch-roster find has no --workspace: update the orchestrator plugin"
-            if proc.returncode not in (0, 1):
-                return "the other records folders could not be searched for %s (orch-roster find exited %s)" % (
-                    value, proc.returncode)
-            for line in (proc.stdout or "").splitlines():
+            lines = (proc.stdout or "").splitlines()
+            if proc.returncode not in (0, 1) or (proc.returncode == 1 and lines[:1] != ["none"]):
+                return "the other records folders could not be searched for %s (orch-roster find exited %s%s)" % (
+                    value, proc.returncode, "" if proc.returncode != 1 else " without a none line")
+            for line in lines:
                 if line.startswith("match ") or line.startswith("skipped "):
                     return "another records folder may name %s: %s" % (value, line)
     return ""
@@ -525,7 +528,7 @@ def launch_branch(path, owned):
     if branch in owned.seat_branches:
         return "branch %s is named by a seat row" % branch, None
     for other, _prunable in branchdelete.checkouts(repo, branch):
-        if other != os.path.realpath(path):
+        if not paradevws.same_dir(other, path):  # by file identity: realpath keeps a letter-case difference
             return "branch %s is also checked out at %s" % (branch, other), None
     return "", (repo, branch, remote)
 
@@ -558,14 +561,20 @@ def count_only_copies(where):
     return "branch %s has %s" % (branch, branchdelete.commits_phrase(count)) if count else ""
 
 
+# A stop once a launch terminal is closed: the listing no longer ties the workspace to its launch rows, so the launch
+# route refuses it from then on, and the closed-address sweep (`closeguard._archive`) is the route left.
+AFTER_LAUNCH_CLOSE = ("; a launch terminal is closed, so --archive refuses %s while the address is online: the effort's "
+                      "close-out archives it once the address is closed (copy out any work first)")
+
+
 def close_launch_terminals(call, wid, tids, path):
     """Close each launch terminal the judge named before the archive runs, then read the workspace again: it must list
     no terminal and its worktree must still hold no work (an agent can write as it ends). Anything else is a Stop, and
-    the archive does not run."""
-    after = ": %s was not archived" % wid
+    the archive does not run; a Stop after the first close names the route left (AFTER_LAUNCH_CLOSE)."""
+    after = ": %s was not archived" % wid + AFTER_LAUNCH_CLOSE % wid
     panes = closeguard.Live(panes=closeguard.listed_panes(paradevws.panes_listing(wid)))
-    for tid in tids:
-        close_one(call, wid, tid, pane_showing(panes, tid), after)
+    for n, tid in enumerate(tids):
+        close_one(call, wid, tid, pane_showing(panes, tid), after if n else ": %s was not archived" % wid)
     try:
         left = closeguard.listed_terminals_of(paradevws.terminals_list(wid))
     except Stop as stop:

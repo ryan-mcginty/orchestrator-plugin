@@ -626,6 +626,15 @@ class FindWorkspace(Root):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(out.stdout.splitlines(), ["match %s" % other])
 
+    def test_the_planted_violation_a_roster_with_a_comment_or_blank_line_still_matches(self):
+        # a comment or blank line is a row of no kind: a reader that treats it as a row crashes, and a crash is no match
+        r = self.folder("e1")
+        self.put_roster(r, "# notes\n\nseat name=a from=a terminal=T1 workspace=W1\n")
+        out = self.find("W1")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.splitlines(), ["match %s" % r])
+        self.assertEqual(out.stderr, "")
+
     def test_a_terminal_id_is_not_a_workspace_match(self):
         self.put_roster(self.folder("e1"), "seat name=a from=a terminal=W1\n")
         out = self.find("W1")

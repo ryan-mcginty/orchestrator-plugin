@@ -17,8 +17,9 @@ archive itself on an older CLI:
    commit is in the PR's head). Read the first half with `orch-close --dir <records> --token <yours> --archive
    <workspace id> --dry-run`, not a plain `git -C <worktree> status --porcelain`, which reads clean when the worktree's
    git config hides untracked files, a skip-worktree or assume-unchanged file differs, or a submodule's change is
-   ignored: the judge reads past each, and checks the worktree before any live terminal or chat, so a refusal for one of
-   those means the worktree holds no work. It also refuses commits on a detached HEAD that no ref holds: create a branch on them
+   ignored: the judge reads past each, and checks a roster row's worktree before any live terminal or chat, so a refusal
+   for one of those means the worktree holds no work (a probe workspace's route checks it later: read its refusal as
+   saying nothing about the worktree). It also refuses commits on a detached HEAD that no ref holds: create a branch on them
    (`git -C <worktree> branch <name>`), then run it again: switching back to the workspace's branch first leaves them
    on no ref, lost with the folder. A `note:` counting
    untracked files hidden by `.git/info/exclude` or `core.excludesFile` does not refuse: read them, and copy out any
@@ -102,9 +103,11 @@ row is archived on this route only when every check holds, each read from the ho
   `branch=`, checked out nowhere else, and every commit on it is on a ref of its remote after a fetch.
 
 The archive then closes those terminals (printing `closed:` for each), lists the workspace again, and stops before the
-archive when a terminal is still listed or the worktree now holds work. A `--terminal` close first removes the host's
-only link between the workspace and the launch row, so the archive then refuses: close nothing first. `--dry-run`
-names the terminals it would close; it fetches the remote to count the commits.
+archive when a terminal is still listed or the worktree now holds work. Once a launch terminal is closed, a stop or a
+failed archive leaves the workspace refused on this route (it lists no launch terminal): the effort's close-out
+archives it on the closed address, as it does any tagged workspace with a clean worktree. A `--terminal` close first
+removes the host's only link between the workspace and the launch row, so the archive then refuses: close nothing
+first. `--dry-run` names the terminals it would close; it fetches the remote to count the commits.
 
 ## Closing out the effort
 

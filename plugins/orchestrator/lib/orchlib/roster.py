@@ -543,8 +543,9 @@ def find_terminal(root, terminal, except_records=None):
 
 
 def _roster_workspaces(folder):
-    """Every workspace id a roster names: `workspace=` of a row of any kind."""
-    return [row["workspace"] for _kind, row in read(folder).rows if row.get("workspace")]
+    """Every workspace id a roster names: `workspace=` of a row of any kind. A comment or blank line is `(None, text)`
+    in `rows`, no row, so it is passed over."""
+    return [row["workspace"] for kind, row in read(folder).rows if kind is not None and row.get("workspace")]
 
 
 def find_workspace(root, workspace, except_records=None):

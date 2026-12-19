@@ -1011,11 +1011,30 @@ class LaunchArchiveTests(CloseCase):
         self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertNotIn(["workspaces", "archive", WS_PROBE, "--local", "--json"], self.calls())
         self.assertNoTraceback(proc)
+        # nothing was closed, so a rerun can still take the launch route: no close-out pointer yet
+        self.assertNotIn("close-out", proc.stdout + proc.stderr)
+
+    def test_an_archive_that_fails_after_the_close_names_the_close_out_and_a_rerun_says_it_too(self):
+        proc = self.close("--archive", WS_PROBE, env=dict(self.env, STUB_ARCHIVE="failed"))
+        self.assertEqual(proc.returncode, 6, proc.stdout + proc.stderr)
+        self.assertNoTraceback(proc)
+        self.assertIn("closed: %s" % T_PROBE, proc.stdout)
+        self.assertIn("the effort's close-out archives it once the address is closed", proc.stdout + proc.stderr)
+        again = self.close("--archive", WS_PROBE)
+        self.assertEqual(again.returncode, 3, again.stdout + again.stderr)
+        self.assertIn("lists no terminal", again.stdout)
+        self.assertIn("the effort's close-out archives it once the address is closed", again.stdout)
+        self.close_address()  # the route both messages name
+        swept = self.close("--archive", WS_PROBE, token=False)
+        self.assertEqual(swept.returncode, 0, swept.stdout + swept.stderr)
+        self.assertIn("archived: %s" % WS_PROBE, swept.stdout)
 
     def test_work_written_as_the_terminal_closes_stops_before_the_archive(self):
         proc = self.close("--archive", WS_PROBE, env=dict(self.env, STUB_TOUCH_ON_CLOSE=os.path.join(self.tree, "late")))
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         self.assertIn("not archived", proc.stderr + proc.stdout)
+        self.assertIn("close-out archives it once the address is closed (copy out any work first)",
+                      proc.stderr + proc.stdout)
         self.assertNotIn(["workspaces", "archive", WS_PROBE, "--local", "--json"], self.calls())
 
     def test_a_terminal_started_as_the_launch_terminal_closes_stops_before_the_archive(self):
