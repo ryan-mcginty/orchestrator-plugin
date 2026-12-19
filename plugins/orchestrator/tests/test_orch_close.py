@@ -1052,10 +1052,6 @@ class LaunchArchiveTests(CloseCase):
         self.assertEqual([c for c in self.roster_calls() if "--workspace" in c and c[:1] == ["find"]], [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 WS_SESSION = "ws-session"
 BRANCH_NONE = "branch: none: a session workspace has no project branch (its repository is its folder's own)"
 
@@ -1190,3 +1186,7 @@ class SessionArchiveTests(CloseCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(self.branch_lines(proc), [BRANCH_NONE])
         self.assertEqual([c[:2] for c in self.mutating()], [["workspaces", "update"], ["workspaces", "archive"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -541,11 +541,9 @@ def _archive_launched(wid, entry, owned_, live):
         return _no("the other records folders were not searched for %s, so its facts were not gathered" % wid)
     if facts.others:
         return _no(facts.others)
-    dirty = live.dirty.get(wid)
-    if dirty is None:
-        return _no("the worktree of %s could not be read as its own git checkout, so its work could not be checked" % wid)
-    if dirty:
-        return _no("the worktree of %s holds work the archive could lose: %s" % (wid, dirty))
+    held = _held(wid, entry, live)
+    if held:
+        return held
     if facts.branch is None:
         return _no("the branch of %s could not be read, so its facts were not gathered" % wid)
     if facts.branch:
