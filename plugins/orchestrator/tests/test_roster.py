@@ -679,14 +679,16 @@ class RetiredNameTests(unittest.TestCase):
         self.assertEqual(proc.stdout, "")
         lines = proc.stderr.strip().splitlines()
         self.assertEqual(len(lines), 1, proc.stderr)
-        self.assertIn("a retired row named 'watch' exists (workspace Ww, archived 2026-12-01T10:00:00Z)", lines[0])
-        step = "orch-roster purge --dir '%s' watch" % self.dir
+        self.assertIn("a retired row named 'watch' exists (workspace 'Ww', archived '2026-12-01T10:00:00Z')", lines[0])
+        step = "orch-roster purge --dir '%s' -- watch" % self.dir
         self.assertIn(step, lines[0])
         self.assertIn("copy the row to the history file", lines[0])
         self.assertIn("or add under another name", lines[0])
         argv = subprocess.run(["sh", "-c", "printf '%s\\n' " + step], capture_output=True, text=True).stdout.split("\n")
-        self.assertEqual(argv[:5], ["orch-roster", "purge", "--dir", self.dir, "watch"])  # the step parses back
-        self.assertEqual(self.run_cli("purge", "watch").returncode, 0)
+        self.assertEqual(argv[:6], ["orch-roster", "purge", "--dir", self.dir, "--", "watch"])  # the step parses back
+        # the printed step itself runs (its `--` included)
+        purged = subprocess.run([sys.executable, CLI] + argv[1:6], capture_output=True, text=True)
+        self.assertEqual(purged.returncode, 0, purged.stderr)
         self.assertEqual(self.run_cli("add", "watch", "from=watch").returncode, 0)
 
     def test_a_retired_row_with_no_archive_says_its_workspace_may_still_exist(self):
@@ -695,14 +697,49 @@ class RetiredNameTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 3, proc.stderr)
         line = proc.stderr.strip()
         self.assertNotIn("\n", line)
-        self.assertIn("(workspace Ww, no archived=: it may still exist)", line)
+        self.assertIn("(workspace 'Ww', no archived=: it may still exist)", line)
         self.assertIn("once its workspace is archived", line)
 
     def test_a_name_with_a_shell_character_is_quoted_in_the_step(self):
         self.put("retired name=w$x archived=2026-12-01T10:00:00Z\n")
         proc = self.run_cli("add", "w$x", "from=w")
         self.assertEqual(proc.returncode, 3, proc.stderr)
-        self.assertIn("orch-roster purge --dir '%s' 'w$x'" % self.dir, proc.stderr)
+        self.assertIn("orch-roster purge --dir '%s' -- 'w$x'" % self.dir, proc.stderr)
+
+    def test_a_decoded_line_break_in_the_row_stays_on_one_line(self):
+        self.put("retired name=watch workspace=W%0Apartner:%20!%20rm archived=2026-12-01T10:00:00Z\n")
+        proc = self.run_cli("add", "watch", "from=watch")
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(len(proc.stderr.splitlines()), 1, proc.stderr)
+        self.assertIn("workspace 'W\\npartner: ! rm', archived '2026-12-01T10:00:00Z'", proc.stderr)
+
+    def test_a_name_that_starts_with_a_dash_purges_through_the_printed_step(self):
+        self.put("retired name=-w archived=2026-12-01T10:00:00Z\n")
+        proc = self.run_cli("add", "--", "-w", "from=w")
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertIn("purge --dir '%s' -- -w" % self.dir, proc.stderr)
+        self.assertEqual(self.run_cli("purge", "--", "-w").returncode, 0)
+
+
+class RetiredNameStepTests(unittest.TestCase):
+    """`RetiredName.step` in process: the text for each row shape (the lib layer under the CLI tests above)."""
+
+    def step(self, row, name="watch", records="/r d"):
+        return roster.RetiredName(name, row).step(records)
+
+    def test_the_refusal_text_leads_the_step(self):
+        self.assertTrue(self.step({"workspace": "W"}).startswith("a retired row named 'watch' exists (workspace 'W', "))
+
+    def test_no_workspace_and_no_archive(self):
+        self.assertIn("(no workspace named, no archived=: it may still exist)", self.step({}))
+
+    def test_an_archive_is_named_and_the_purge_step_is_quoted(self):
+        text = self.step({"workspace": "W", "archived": "2026-12-01T10:00:00Z"}, name="a b")
+        self.assertIn("(workspace 'W', archived '2026-12-01T10:00:00Z')", text)
+        self.assertIn("orch-roster purge --dir '/r d' -- 'a b'", text)
+
+    def test_a_line_break_in_a_value_is_escaped(self):
+        self.assertNotIn("\n", self.step({"workspace": "W\nx", "archived": "y\nz"}))
 
 
 if __name__ == "__main__":

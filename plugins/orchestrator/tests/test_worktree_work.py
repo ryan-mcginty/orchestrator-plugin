@@ -434,6 +434,26 @@ class SessionFolderTests(unittest.TestCase):
         self.assertEqual(worktreework.session_held(self.folder), "")
         self.assertEqual(worktreework.excluded_untracked(self.folder), 1)  # the caller's note counts it
 
+    def exclude_in_folder(self, *lines):
+        with open(os.path.join(self.folder, ".git", "info", "exclude"), "a") as fh:
+            fh.write("".join(line + "\n" for line in lines))
+
+    def test_files_the_folders_own_info_exclude_hides_are_held(self):
+        self.exclude_in_folder("scratch/")
+        self.write("scratch/a.md")
+        self.write("scratch/b.md")
+        self.assertEqual(worktreework.held_work(self.folder), "")  # the project read: a rule outside the tree's files
+        self.assertIn("2 files the session folder's own .git/info/exclude hides",
+                      worktreework.session_held(self.folder))
+
+    def test_the_cache_ttl_settings_file_alone_is_not_held(self):
+        self.exclude_in_folder("/" + worktreework.CACHE_TTL_FILE)  # the line `orch-cache-ttl apply` adds
+        self.write(worktreework.CACHE_TTL_FILE, "{}\n")
+        self.assertEqual(worktreework.session_held(self.folder), "")
+        self.write(".claude/notes.md")  # the folder it is in is no exception: another file there is work
+        self.exclude_in_folder("/.claude/notes.md")
+        self.assertIn("1 file the session folder's own .git/info/exclude hides", worktreework.session_held(self.folder))
+
     def test_a_linked_worktree_of_the_folders_repository_is_held(self):
         git(self.folder, "worktree", "add", "-q", os.path.join(self.tmp, "linked"), "-b", "side")
         self.assertIn("1 other worktree", worktreework.session_held(self.folder))
@@ -447,10 +467,12 @@ class SessionFolderTests(unittest.TestCase):
     def test_each_session_read_stubbed_out_misses_its_cases(self):
         """Every read the session check adds is load-bearing: with it answering "nothing", its cases read clean."""
         commits = tuple(n for n in self.COMMITS if n != "detached_commit")  # the project read holds that one too
-        cases = {"session_commits": commits, "other_worktrees": ("linked",), "ignored_in_tree": ("ignored",)}
+        cases = {"session_commits": commits, "other_worktrees": ("linked",), "ignored_in_tree": ("ignored",),
+                 "excluded_in_folder": ("excluded",)}
         builders = {"linked": lambda: git(self.folder, "worktree", "add", "-q", os.path.join(self.tmp, "linked"),
                                           "-b", "side"),
-                    "ignored": lambda: (self.write("out/r.json"), self.write("out/.gitignore", "*\n"))}
+                    "ignored": lambda: (self.write("out/r.json"), self.write("out/.gitignore", "*\n")),
+                    "excluded": lambda: (self.exclude_in_folder("scratch/"), self.write("scratch/r.md"))}
         for attr, names in cases.items():
             for name in names:
                 with self.subTest(attr=attr, case=name):

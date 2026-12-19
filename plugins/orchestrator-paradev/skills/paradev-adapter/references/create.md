@@ -101,7 +101,10 @@ with the folder, so a seat in one writes everything it keeps to the records or e
 
 1. Step 1 above (your own workspace) holds as written. **Look before you create:** `superset workspaces list --local
    --tag <domain> --json`, and in the unfiltered list any `type: session` workspace named for this slice (an
-   untagged one is a create whose tag step never ran). One that is there is the one to use.
+   untagged one may be a create whose tag step never ran). A tagged one on your roster is the one to use. An untagged
+   one is yours only when your own records name its id (a roster row, or the continuation of the create that made
+   it): one that isn't on your roster isn't yours, whatever its name (step 3), so tell your partner and create under
+   another name.
 2. **Create it with no agent:** `superset workspaces create --local --session --name <domain>-<slice> --json`. Keep
    `workspace.id` (`type` reads `session`).
 3. **Tag it at once:** `superset workspaces update <id> --local --tag <domain>`, the same fix step 5 gives a reused
@@ -109,10 +112,13 @@ with the folder, so a seat in one writes everything it keeps to the records or e
    mark its seat.
 4. **Read its folder from the listing:** the `worktreePath` of its entry in `superset workspaces list --local
    --json`. Never build it from the name: the host cuts the folder name and suffixes it (`-2`) when that is taken.
+   Nothing checks the row's folder against the listing, so a built path shows only as a seat that is never
+   recognised at its start.
 5. **Add the seat's row with its place:** `orch-roster add --dir <records> <name> from=<the exact --from the dispatch
    names> workspace=<id> worktree=<worktreePath> dispatched=now`, with **no `branch=`**: every session folder is on
    `main`, so `branch=main` would claim any newly launched session whose folder is on `main`. The workspace and the
-   folder are what recognise the new session at its start.
+   folder are what recognise the new session at its start. `orch-roster add` takes a `branch=` here without
+   complaint, so leaving it out is yours to check.
 6. **Launch the seat:** `superset agents create --workspace <id> --local --agent <preset> --model <a model name the
    launcher accepts> --prompt "Read <dispatch path> and follow it." --json`. Its `sessionId` is the seat's terminal
    id. Then step 6 above (the banner read-back, `terminal=` once it matches, the prompt-landing check), and § Make a
@@ -133,6 +139,11 @@ with the folder, so a seat in one writes everything it keeps to the records or e
   Read the result anyway.
 - Step 7's name prediction: the session name is still `<folder name>-<2 hex>`, and since the folder name is cut, the
   seats of one effort can share the stem. Take the name from the seat's own `ListAgents` line, as there.
+
+**Not skipped: the cache TTL.** A session seat takes the 1h TTL like any other, after item 6 leaves its session
+standing (the project path's "after step 5"). `orch-cache-ttl apply` writes its settings file into the session folder
+and its exclude line into the folder's own `.git/info/exclude`; the archive leaves that one file out of what it counts
+as work (`references/archive.md` § A session workspace), and the reset follows the archive as for any seat.
 
 The close-out conditions of a session workspace are in `references/archive.md` (§ A session workspace).
 
