@@ -99,11 +99,11 @@ partner is asked first. The launcher has no TTL option, so how the seat is creat
   1. Step 4's row, then step 4's `superset workspaces create` without `--agent`, `--model`, `--effort` and `--prompt`.
      It starts no session.
   2. **Then read `alreadyExists` before anything else.** `true` on a workspace that isn't this slice's on your roster:
-     fetch nothing, apply nothing, launch nothing, and tell your partner; a create with no agent started no session,
-     so there is nothing to close. `true` on this slice's workspace with a live `seat` row: stop, since it has its
-     session.
+     fetch nothing, apply nothing, launch nothing, retire the row (the closing rule below), and tell your partner; a
+     create with no agent started no session, so there is nothing to close. `true` on this slice's workspace with a
+     live `seat` row: stop, since it has its session.
   3. Step 4's base assert, with `<new worktree>` from `workspaces get`. A fail stops here, before the apply and the
-     launch.
+     launch, under the closing rule below.
   4. `orch-cache-ttl plan --path <new worktree> --ttl 1h --subagents unset --dir <records> --seat <name>`, then
      `apply` with its fingerprint, under the closed list. The plan's `seat <name> has no worktree= on its row` note is
      the expected one: the row gains `worktree=` only with `terminal=` (step 5). Note the apply's time for the check
@@ -114,8 +114,13 @@ partner is asked first. The launcher has no TTL option, so how the seat is creat
      `terminal=`, `workspace=` and `worktree=` in one write once the banner matches, the prompt-landing check), and the
      core's check that 1h took.
 
-  If item 5 ends without a seat (a failed launch, a mismatched banner), reset the folder with `--path <new worktree>
-  --ttl unset --dir <records> --seat <name>` before the row is retired: its record lets the reset run without a yes.
+  **Any stop after item 1 with no seat** (item 2's foreign workspace, a failed base assert, a refused or failed
+  apply, a failed launch, a mismatched banner): retire the row (`orch-roster retire --dir <records> <name>`), so its
+  `branch=` claims no later session started on that branch. Before that, if item 4 wrote anything (an apply that
+  exited 0, or one that printed `settings written; roster not: ...`), reset the folder with `--path <new worktree>
+  --ttl unset --dir <records> --seat <name>`: the apply writes its record before the settings, so the reset runs
+  without a yes. A workspace this create made (`alreadyExists: false`) holds no session; leave it for the close-out
+  archive and name it to your partner.
 
 The setting outlasts the seat: the core section says how and when to reset it, and `archive.md` what to run before an
 archive.
