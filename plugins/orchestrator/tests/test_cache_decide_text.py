@@ -25,7 +25,10 @@ RULES = (
     (ORCH, "a key with an old value is asked", "`<key>: absent -> \"1h\"`"),
     (ORCH, "exit 5 is a re-plan, not a question", "exit 5 means plan again, not ask"),
     (ORCH, "the 1h check after the first turn", "orch-cache-ttl check --path <worktree> --since <the apply's time>"),
-    (ORCH, "only 5m with no 1h fails", "`write_1h=0` and `write_5m` above 0: failed."),
+    (ORCH, "one 5m-only read is not yet a fail", "`write_1h=0` and `write_5m` above 0: not yet a fail on one read."),
+    (ORCH, "only 5m with no 1h on two reads fails", "`write_1h=0` and `write_5m` above 0 on two reads: failed."),
+    (ORCH, "a set key is not the default", "the tally shows that setting, not the default."),
+    (ORCH, "the row value names the subagents bucket", "records `cache-ttl=1h,subagents=unset` on the seat's row"),
     (ORCH, "a failed check proposes off with its facts",
      "- cache-ttl: off (1h not honoured: <provider>, <model>, Claude Code <version>, <date>)"),
     (ORCH, "a shared folder stays ask", "A folder your partner also works in stays `ask` whatever the line says"),
@@ -33,6 +36,8 @@ RULES = (
      "**A 1h seat under `decide`: two calls, the TTL between them.**"),
     (CREATE, "the reuse check comes before any apply", "read `alreadyExists` before anything else"),
     (CREATE, "the apply names the folder by --path", "--path <new worktree> --ttl 1h --subagents unset --dir <records> --seat <name>"),
+    (CREATE, "a stop with no seat retires the row",
+     "retire the row (`orch-roster retire --dir <records> <name>`), so its `branch=` claims no later session"),
     (SETUP, "setup asks for the key", "| `cache-ttl` |"),
 )
 

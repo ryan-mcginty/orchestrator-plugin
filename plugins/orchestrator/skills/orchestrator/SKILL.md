@@ -618,11 +618,16 @@ An absent `cache-ttl` line means `ask`: a plugin update never changes what your 
 
 **Measure the default before you choose.** The `billing` line is only the prior: a subscription within its plan
 requests 1h for the main conversation, while an API key, a cloud provider or usage credits past the plan get 5m. Once
-per session, before your first TTL decision, run `orch-cache-ttl check --path <your own folder>` and read it:
+per session, before your first TTL decision, run `orch-cache-ttl check --path <your own folder>`, read it, and
+record the result in your continuation:
 
-- `settings:` shows both keys `unset` and `main:` ends `(1h only)`: the default here is already 1h: write nothing for
-  any seat. The table's 1h is what a seat gets anyway, and a 5m write would lower it.
-- `settings:` shows both keys `unset` and `main:` ends `(5m only)`: the default is 5m, and the table applies.
+- `settings:` shows both keys `unset` and the `main:` verdict (in parentheses) starts `1h only`: the default here is
+  already 1h: write nothing for any seat. The table's 1h is what a seat gets anyway, and a 5m write would lower it.
+- `settings:` shows both keys `unset` and the `main:` verdict starts `5m only`: the default is 5m, and the table
+  applies.
+- `settings:` shows a key set (an earlier apply that a re-seat in the same folder kept, or your partner's own): the
+  tally shows that setting, not the default. Take the measurement your continuation recorded; with none, ask your
+  partner, and write nothing until they answer.
 - `mixed`, or `5m only` while `billing` says a subscription (usage credits, or something unexplained): tell your
   partner, and write nothing until they answer.
 - `no cache writes`, or no transcript yet: check again after your next turn.
@@ -682,7 +687,8 @@ time>`:
   rises by about the context and `write_1h` only by the new tail; record "confirmed" or "passed, unconfirmed".
 - `no cache writes`, or no transcript: not yet. Check again once the prompt has landed and at the seat's first report.
 - `mixed`: record it in the continuation; it is not a fail.
-- `write_1h=0` and `write_5m` above 0: failed. Rule out a local cause first: the `settings:` line, a `note:` about
+- `write_1h=0` and `write_5m` above 0: not yet a fail on one read. Check again after the seat's next turn; when that
+  read shows it again, `write_1h=0` and `write_5m` above 0 on two reads: failed. Rule out a local cause first: the `settings:` line, a `note:` about
   `FORCE_PROMPT_CACHING_5M` or a wider file, a gateway in `ANTHROPIC_BASE_URL`; a local cause is a question to your
   partner about that cause. Otherwise reset the folder (`--ttl unset`; under `decide` with no yes, since the apply left
   its record), write the fail under the continuation's disproved premises, write no more 1h in this effort, and put one
@@ -697,14 +703,16 @@ presumes your partner's. A folder your partner also works in stays `ask` whateve
 reaches their own sessions there. A self re-seat in the same worktree keeps it.
 
 **Setting 1h**, the flags: `--path <worktree> --ttl 1h --subagents unset --dir <records> --seat <name>`, which also
-records `cache-ttl=1h` on the seat's row. Your own folder takes the same flags without `--dir` and `--seat`, since you
+records `cache-ttl=1h,subagents=unset` on the seat's row. Your own folder takes the same flags without `--dir` and `--seat`, since you
 hold an `orchestrator` row, not a `seat` row. A running session switches on its next turn, and a re-seat in the same
 worktree keeps it. `--idle-compaction off` only goes with `--ttl 1h`, and only when your partner asks.
-`orch-cache-ttl check --path <worktree>` shows what a session wrote; a 1h seat shows `write_5m=0`.
+`orch-cache-ttl check --path <worktree>` shows what a session wrote; with `--since <the apply's time>`, a 1h seat
+shows `write_5m=0` in `main:`.
 
 **Resetting.** The setting lives in the folder, so it reaches every session started there (your partner's own, `claude
 -p`, subagents) and outlasts the seat. **Reset with `--ttl unset` unless this close-out deletes the folder**: when you
-retire or close a seat that recorded `cache-ttl=1h` (or a `1h` bucket) and its folder stays (any recorded value when an
+retire or close a seat whose `cache-ttl=` value has a main bucket of `1h` (`1h,subagents=unset` as **Setting 1h**
+writes it, or `1h`) and its folder stays (any recorded value when an
 archive leaves the folder: **The archive leaves the folder**, below), and for a folder you keep for your partner. The first apply on a folder records what its keys held before, and the folder's path and inode (a
 folder recreated at that path usually has another inode, and the first apply there that records the folder's state sets
 the old record aside); `unset` puts exactly that back, so a 1h your partner set by hand stays (a `note:` says so), and
@@ -738,7 +746,7 @@ plan names each one. By case:
   settings backups but leaves any record set aside, and the host's later delete would leave that behind. With no such line and the folder gone,
   run `forget` alone.
 - **Your own folder** (no row, often your partner's main checkout): the record in the backup folder under the Claude
-  config dir is the trace, and you also write the folder and `cache-ttl=1h` under *In flight* in your continuation, so a
+  config dir is the trace, and you also write the folder and its 1h under *In flight* in your continuation, so a
   re-seated session finds it. Reset at close-out, or name the folder in the final report as still on 1h.
 
 
