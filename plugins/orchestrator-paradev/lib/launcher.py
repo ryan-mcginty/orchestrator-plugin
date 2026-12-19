@@ -80,12 +80,9 @@ def check_effort(agent, effort):
                    % (effort, ", ".join(EFFORT_LEVELS)))
 
 
-def with_effort(cmd, effort):
-    """`cmd` with `--effort <effort>` before its `--prompt`, or `cmd` itself when effort is None."""
-    if effort is None:
-        return cmd
-    i = cmd.index("--prompt")
-    return cmd[:i] + ["--effort", effort] + cmd[i:]
+def effort_args(effort):
+    """The launch's `--effort <effort>` arguments, or none when effort is None (omitted: no flag passed)."""
+    return [] if effort is None else ["--effort", effort]
 
 
 def plain_candidate(part):

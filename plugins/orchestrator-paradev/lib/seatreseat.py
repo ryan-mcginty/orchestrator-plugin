@@ -554,10 +554,9 @@ def say_gate(ctx, judged):
 # ---------------------------------------------------------------- launch and read back (exits 4, 5)
 
 def launch_cmd(ctx):
-    return launcher.with_effort(
-        ["superset", "agents", "create", "--workspace", ctx.workspace, "--local", "--agent", ctx.opts.agent,
-         "--model", ctx.opts.model, "--prompt", "Read %s and follow it." % ctx.continuation, "--json"],
-        ctx.opts.effort)
+    return (["superset", "agents", "create", "--workspace", ctx.workspace, "--local", "--agent", ctx.opts.agent,
+             "--model", ctx.opts.model] + launcher.effort_args(ctx.opts.effort)
+            + ["--prompt", "Read %s and follow it." % ctx.continuation, "--json"])
 
 
 def launched_fields(ctx):
