@@ -34,6 +34,9 @@ STUB = textwrap.dedent(r'''
     if mode == "creates":
         print(json.dumps({"kind": "terminal", "sessionId": "term-probe", "label": "Claude"}))
         sys.exit(0)
+    if mode == "no-effort" and "--effort" in sys.argv:
+        sys.stderr.write("error: unknown option '--effort'\n")
+        sys.exit(1)
     sys.stderr.write('Error: Unsupported model "%s" for Claude. Choose one of: haiku, claude-opus-5-5, claude-test-1.\n'
                      % model)
     sys.exit(1)
@@ -129,6 +132,21 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(state, "cannot")
                 self.assertIn("version could not be read", detail)
         self.assertEqual(self.creates(), [])
+
+    def test_an_unreadable_answer_to_a_check_with_effort_names_the_flag(self):
+        # CANNOT tells the partner to pass --no-model-check when no list could be read. On a launcher that refuses
+        # --effort, that would carry the same refused flag into the real launch, so the reason names --effort first.
+        os.environ["LAUNCHER_STUB"] = "no-effort"
+        launch = self.launch("claude-test-1")
+        launch[launch.index("--prompt"):launch.index("--prompt")] = launcher.effort_args("low")
+        state, detail = launcher.model_check("claude", "claude-test-1", launch, "ws-1", 10)
+        self.assertEqual(state, "cannot")
+        self.assertIn("carried no accepted-model list I can read", detail)
+        self.assertIn("the check passed --effort low, which this launcher may not take: run again without --effort "
+                      "before --no-model-check", detail)
+        # Control: the same launcher without --effort answers with its list.
+        self.assertEqual(launcher.model_check("claude", "claude-test-1", self.launch("claude-test-1"), "ws-1", 10),
+                         ("accepted", None))
 
     def test_another_agent_reads_no_version(self):
         self.assertEqual(launcher.model_check("codex", "m", self.launch("m"), "ws-1", 10)[0], "cannot")

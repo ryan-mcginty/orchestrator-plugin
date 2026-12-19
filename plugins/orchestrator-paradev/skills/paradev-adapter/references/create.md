@@ -33,8 +33,9 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    also turns on dynamic workflows), else leave it out. `--skip-branch-prefix` makes `--branch` be used
    exactly as given, not namespaced under the project's branch prefix. Without it the branch can come out with a prefix,
    and the dispatch, the roster and the PR all name the branch you gave. **Assert the new workspace's base:** a create
-   has cut from an old default branch before. The create's JSON carries no worktree path: `<new worktree>` is
-   `worktreePath` in `superset workspaces get <workspace.id> --local --json`. Run
+   has cut from an old default branch before. `<new worktree>` is `worktreePath` in
+   `superset workspaces get <workspace.id> --local --json` (a create with no agent was seen returning no worktree
+   path, `docs/platform-notes.md` § Prompt-cache and effort facts, and the get has it either way). Run
    `git -C <new worktree> fetch origin +refs/heads/<base>:refs/remotes/origin/<base>` (by explicit refspec: in a clone
    whose fetch refspec leaves `<base>` out, a plain `git fetch origin` never updates `origin/<base>`, and the check
    below then passes against a stale ref), then check that

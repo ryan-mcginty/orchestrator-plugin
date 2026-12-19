@@ -3,10 +3,14 @@ rule is a phrase a skill or reference must hold, matched with its whitespace col
 must be reported, so each rule is checked against a planted violation too."""
 import os
 import re
+import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGINS = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(PLUGINS, "orchestrator-paradev", "lib"))
+
+import launcher
 
 ORCH = os.path.join(PLUGINS, "orchestrator", "skills", "orchestrator", "SKILL.md")
 ADAPTER = os.path.join(PLUGINS, "orchestrator-paradev", "skills", "paradev-adapter", "references")
@@ -14,6 +18,17 @@ CREATE = os.path.join(ADAPTER, "create.md")
 RESEAT = os.path.join(ADAPTER, "reseat.md")
 SEAT_RESEAT = os.path.join(ADAPTER, "seat-reseat.md")
 SELF_RESEAT = os.path.join(PLUGINS, "orchestrator-paradev", "skills", "orchestrator-reseat", "SKILL.md")
+SETUP = os.path.join(PLUGINS, "orchestrator", "skills", "orchestrator-setup", "SKILL.md")
+REFERENCE = os.path.join(os.path.dirname(PLUGINS), "docs", "reference.md")
+BIN = os.path.join(PLUGINS, "orchestrator-paradev", "bin")
+
+# Every text that lists the levels --effort takes with the `claude` agent, and how it writes them. The list is
+# launcher.EFFORT_LEVELS; a copy that no longer matches it tells a reader to pick a level the code refuses, or not to
+# pick one it takes. The facts note in docs/platform-notes.md quotes Claude Code's own list and is not a copy.
+LEVEL_LISTS = (
+    (SETUP, "md"), (CREATE, "md"), (REFERENCE, "md"),
+    (os.path.join(BIN, "orch-reseat"), "plain"), (os.path.join(BIN, "orch-seat-reseat"), "plain"),
+)
 
 # (file, why, the phrase, whitespace collapsed). The `worktree=` rule is what lets `orch-cache-ttl --dir --seat` find a
 # created seat's folder: without it on the row, the command exits 2 unless given --path.
@@ -50,6 +65,44 @@ def read(path):
 def missing(texts):
     """The `why` of every rule whose phrase is not in its file's text (`texts`: path -> text)."""
     return [why for path, why, phrase in RULES if collapse(phrase) not in collapse(texts[path])]
+
+
+LIST = {"md": re.compile(r"`low`(?:, `[a-z]+`)*"), "plain": re.compile(r"one of (low(?:, [a-z]+)*)")}
+
+
+def listed(text, form):
+    """The levels the text's first list names, in order, or None when it has no list."""
+    found = LIST[form].search(collapse(text))
+    if not found:
+        return None
+    return tuple(part.strip("`") for part in found.group(found.lastindex or 0).split(", "))
+
+
+def stale_level_lists(texts, levels):
+    """Every file in LEVEL_LISTS whose list (`texts`: path -> text) is not exactly `levels`."""
+    return [path for path, form in LEVEL_LISTS if listed(texts[path], form) != tuple(levels)]
+
+
+class LevelListTests(unittest.TestCase):
+    def setUp(self):
+        self.texts = {path: read(path) for path, _ in LEVEL_LISTS}
+
+    def test_every_copy_matches_the_code(self):
+        self.assertEqual(stale_level_lists(self.texts, launcher.EFFORT_LEVELS), [])
+
+    def test_a_level_added_or_dropped_in_the_code_is_reported_in_every_copy(self):
+        every = [path for path, _ in LEVEL_LISTS]
+        self.assertEqual(stale_level_lists(self.texts, launcher.EFFORT_LEVELS + ("ultra",)), every)
+        self.assertEqual(stale_level_lists(self.texts, launcher.EFFORT_LEVELS[:-1]), every)
+
+    def test_a_copy_that_drops_a_level_is_reported(self):
+        for path, form in LEVEL_LISTS:
+            with self.subTest(os.path.basename(path)):
+                planted = dict(self.texts)
+                last = launcher.EFFORT_LEVELS[-1]
+                cut = (", `%s`" if form == "md" else ", %s") % last
+                planted[path] = collapse(planted[path]).replace(cut, "", 1)
+                self.assertEqual(stale_level_lists(planted, launcher.EFFORT_LEVELS), [path])
 
 
 class SeatLaunchTextTests(unittest.TestCase):

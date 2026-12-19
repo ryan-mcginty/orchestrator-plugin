@@ -202,7 +202,13 @@ def model_check(agent, model, launch, workspace, call_timeout, close=None):
                               proc.stderr.strip() or "timed out", workspace))
     found = REJECTION.search(out)
     if not found or found.group("model") != SENTINEL_MODEL:
-        return "cannot", "the launcher's answer (exit %d) carried no accepted-model list I can read" % proc.returncode
+        reason = "the launcher's answer (exit %d) carried no accepted-model list I can read" % proc.returncode
+        if "--effort" in cmd:
+            # CANNOT's way on is --no-model-check, which would carry a flag this launcher refused into the real
+            # launch, past the point where nothing is written yet.
+            reason += ("; the check passed --effort %s, which this launcher may not take: run again without --effort "
+                       "before --no-model-check" % cmd[cmd.index("--effort") + 1])
+        return "cannot", reason
     text = found.group("names").strip()
     if text.endswith("."):
         text = text[:-1]

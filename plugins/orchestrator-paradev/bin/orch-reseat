@@ -11,9 +11,9 @@ In order, stopping at the first failure:
      lints clean (`orch-continuation-lint --kind orchestrator`). Then the model check (below). Nothing is written
      before the gate and the check hold.
   2. Writes `reseating` (compare-and-swap on the epoch it read) with the bound and this session's terminal id.
-  3. Launches `superset agents create --local --prompt <prompt>` with --model, and --effort when a level is passed. The prompt names the continuation,
-     says the session is the successor, and tells it to run every step of the orchestrator-reseat boot before the
-     continuation's Next step (selfreseat.successor_prompt).
+  3. Launches `superset agents create --local --prompt <prompt>` with --model, and --effort when a level is passed. The
+     prompt names the continuation, says the session is the successor, and tells it to run every step of the
+     orchestrator-reseat boot before the continuation's Next step (selfreseat.successor_prompt).
   4. Reads back: waits for the Claude Code banner on the new terminal, then for the address file to show a newer
      epoch at `state: online`. This is the old session's last act.
 
@@ -62,13 +62,12 @@ the successor (the close, and its re-list at 60 s), which a shell call may cut o
 A call that times out after `reseating` is one failed poll, never a stop; a `reseating` write that times out is read
 back (`reseating` held by this token means it landed and the run continues; `online` means it did not, exit 3).
 
-Exit codes: 0 handed over; 2 bad input (including an --effort the launch would not take, a bad $ORCH_RESEAT_POLL, timeouts summing past the 570 s cap, a model
-the launcher does not accept or a check that could not be made, or a check that started a session it could not
-close) or a
-command missing from PATH (nothing written); 3 the gate refused
-(nothing written); 4 launched and the read-back failed (a model Claude Code does not recognise included: the successor
-closed), or the `reseating` write timed out and could not be read back (`reseating` may stand); 5 the launch failed
-(`reseating` stands).
+Exit codes: 0 handed over; 2 bad input (including an --effort the launch would not take, a bad $ORCH_RESEAT_POLL,
+timeouts summing past the 570 s cap, a model the launcher does not accept or a check that could not be made, or a check
+that started a session it could not close) or a command missing from PATH (nothing written); 3 the gate refused (nothing
+written); 4 launched and the read-back failed (a model Claude Code does not recognise included: the successor closed),
+or the `reseating` write timed out and could not be read back (`reseating` may stand); 5 the launch failed (`reseating`
+stands).
 """
 import os
 import sys

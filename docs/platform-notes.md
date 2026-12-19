@@ -752,10 +752,13 @@ only; re-read these pages before a number here is used for a new decision.
   which requests `xhigh` with ultracode (dynamic workflows) turned on. `--effort` overrides the `modelSettings` and
   `effortLevel` settings for that session and does not persist. Precedence (Claude Code model config):
   `CLAUDE_CODE_EFFORT_LEVEL`, then a level picked in the session (`/effort`, the `/model` picker), then `--effort`,
-  then the settings, then the model's default. A level typed after `/effort` is saved as the person's default.
+  then the settings, then the model's default. A level typed after `/effort` is saved as the person's default. A
+  level the model does not support falls back to the highest supported level at or below it (`xhigh` runs as `high`
+  on Opus 4.6; read, not probed), so by the docs a carried level does not fail a launch on a model that lacks it.
 - **Default levels disagree between the two docs:** the API effort page gives `medium` for Opus 5.5 and Haiku 5.5 and
   `high` for every other model; the Claude Code model config gives `medium` for Fable 5.2, Opus 5.5, Sonnet 5.5 and
-  Haiku 5.5. The plugin never relies on a default: an absent `effort-tiers` line passes no `--effort`. Setting effort to
+  Haiku 5.5. The plugin never relies on a default: an absent `effort-tiers` line passes no `--effort` to a seat, and the
+  orchestrator's self re-seat carries its own session's level (`CLAUDE_EFFORT`). Setting effort to
   the model's default is equivalent to omitting it (API effort page) and does not invalidate the cache (API caching
   page).
 - **A mid-session effort change and the cache:** through the API it can invalidate the message blocks, and on some
