@@ -167,8 +167,10 @@ def defuse_mentions(text):
 
 
 # Markup a release body would render from a commit subject: a link or image (`](`), an HTML tag or autolink (`<` before
-# a letter, `/`, `!` or `?`), a bare URL. A `<` before a space or digit (`x < 3`) renders as text and stays allowed.
-ACTIVE_MARKUP = re.compile(r"\]\(|<[A-Za-z/!?]|://|\bwww\.", re.I)
+# a letter, `/`, `!` or `?`), a bare http, https or ftp URL, a `www.` address. A `<` before a space or digit (`x < 3`)
+# renders as text and stays allowed, and so does a scheme GitHub does not link (`ssh://`). Markup already inside a code
+# span is not markup.
+ACTIVE_MARKUP = re.compile(r"\]\(|<[A-Za-z/!?]|(?:https?|ftp)://|(?<![A-Za-z0-9])www\.", re.I)
 MARKUP_NOTE = ("the title holds markup that a release note would render (a link, an image, an HTML tag or a bare "
                "URL): retitle it in plain words")
 
@@ -183,7 +185,7 @@ def as_inline_code(text):
 
 def note_text(description):
     """The description as a release body gets it: markup that would render is shown as code, mentions are defused."""
-    if ACTIVE_MARKUP.search(description):
+    if ACTIVE_MARKUP.search(re.sub(r"(`+).+?\1", "", description)):
         return as_inline_code(description)
     return defuse_mentions(description)
 

@@ -26,4 +26,4 @@ github_pat_[A-Za-z0-9_]{82,}
 sk-ant-[A-Za-z0-9_-]{20,}
 (AKIA|ASIA)[0-9A-Z]{16}
 xox[abeprs]-[A-Za-z0-9-]{10,}
-xapp-[A-Za-z0-9-]{10,}
+xapp-[0-9]-[A-Z0-9]+-[0-9]+-[A-Za-z0-9]+

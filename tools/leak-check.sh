@@ -276,9 +276,14 @@ done
     printf '%s\n' "sk-""ant-aaaaaaaaaaaaaaaaaaaa"
     printf '%s\n' "AK""IAAAAAAAAAAAAAAAAA"
     printf '%s\n' "xo""xb-aaaaaaaaaa"
-    printf '%s\n' "xa""pp-aaaaaaaaaa"
+    printf '%s\n' "xa""pp-1-A0123-1234567890-abcdef"
+    printf '%s\n' "sk-""ant-api03-aaaaaaaaaaaaaaaaaaaaaaaa"
+    printf '%s\n' "AS""IAAAAAAAAAAAAAAAAA"
+    printf '%s\n' "xo""xp-aaaaaaaaaa"
+    printf '%s\n' "gh""o_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    printf '%s\n' "-----BEGIN OPENSSH PRIV""ATE KEY-----"
 } > "$WORK/canary-generic"
-CANARY_N=17
+CANARY_N=22
 n=$(grep -c -E -f "$WORK/generic" "$WORK/canary-generic")
 [ "$n" -eq "$CANARY_N" ] || fail_guard "generic patterns matched $n of $CANARY_N canary lines: this grep cannot run them"
 # The allowlist drops a hit whose matched text it matches in full, so an entry that matches what a generic pattern
