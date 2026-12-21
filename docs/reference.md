@@ -68,8 +68,10 @@ directory, so a plain session (one that is neither an orchestrator's nor a seat'
 shell per gated hook and writes nothing.
 
 - **Marked:** `${CLAUDE_PLUGIN_DATA}/active/<session id>` exists. An orchestrator's session is marked by `orch-boot`; a
-  seat's session is marked at its start (when an `online` address names it, or after a `/clear` whose pointer a marked
-  session set), by `orch-check-in` when it matches a roster row, or by the seat itself with `orch-mark`
+  seat's session is marked at its start (after a `/clear` whose pointer a marked session set), by `orch-check-in` when
+  it matches a roster row, or by the seat itself with `orch-mark`. An `online` address naming a session marks nothing:
+  any session that can write the records folder can write one, so the orchestrator's marker comes from `orch-boot`
+  alone (the prune at session start and in `orch-check-in` keeps it while an address names the session)
   (`orch-mark --status` reads it; `orch-unmark`, which asks first, undoes it). The context-seam, session-state, prose-ask and question
   hooks run in marked sessions. Every mark (`orch-boot`, session start, `orch-check-in`, `orch-mark`) also deletes the
   session's hold record (`held/<session id>`): a marked session is held as a marked session, with no hand-over bound
@@ -89,7 +91,9 @@ shell per gated hook and writes nothing.
   never remove state in a folder the caller names. When no own data dir can be found (a plugin loaded in place), the
   flag is taken as given: `orch-mark` and `orch-check-in` then remove nothing there (no hold record, watch, old
   state, release or prune; the session-start hook still prunes its own), the check-in moves no waiting entry on its
-  states and says so in a last `->` line, and a registration trusts no holder's state there.
+  states and says so in a last `->` line, and a registration trusts no holder's state there. `orch-boot` in such a
+  session finds no data dir either and prints `-> this session is not marked (no plugin data dir) ...`: run
+  `orch-mark --data-dir <the hooks' data dir>` once in it, since nothing marks it at its next start.
 - **Fail-open:** when the gate cannot read the session id or the data directory it runs the script, so a plain
   session then behaves as it did before the gate. The startup banner's gate is the exception: with no session id or
   data directory no banner can have been armed, so it exits 0 without starting Python.
