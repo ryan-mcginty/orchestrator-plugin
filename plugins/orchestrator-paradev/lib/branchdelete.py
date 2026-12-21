@@ -74,17 +74,27 @@ def decoded(data):
     return (data or b"").decode("utf-8", "surrogateescape")
 
 
+# Settings every call takes, ahead of its subcommand. The repos this runner reads are a seat's worktree and the repo it
+# shares a `.git/config` and `hooks/` with, both writable by the seat, and a command named there runs as the caller:
+# `core.fsmonitor` names one that every call which reads or refreshes the index runs (ls-files, status, update-index,
+# switch, diff, fetch), whether or not the index carries the fsmonitor extension; `hooks/` holds scripts git runs on its
+# own, `switch` its post-checkout one among them. No call here needs either. A `-c` on the command line outranks the
+# config files and the GIT_CONFIG_* variables. Not covered: a content filter a `.gitattributes` names, which status runs
+# on purpose to compare a file with the index (`worktreework`), and the transport settings a fetch reads.
+PINNED = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null")
+
+
 def git(repo, *args, stdin=None, env=None):
-    """`git -C <repo> <args>` as a CompletedProcess with text output (`decoded`, line ends as git wrote them); a git that
-    cannot start or times out is exit 127 / 124. `stdin`: text fed to git, else none. `env`: variables set for this
-    call on top of the caller's environment, from which `local_env_vars` are dropped first."""
+    """`git -C <repo> <PINNED> <args>` as a CompletedProcess with text output (`decoded`, line ends as git wrote them); a
+    git that cannot start or times out is exit 127 / 124. `stdin`: text fed to git, else none. `env`: variables set for
+    this call on top of the caller's environment, from which `local_env_vars` are dropped first."""
     child = dict((k, v) for k, v in os.environ.items() if k not in local_env_vars())
     child["GIT_TERMINAL_PROMPT"] = "0"  # no tty prompt: a remote that asks for credentials is "could not fetch"
     child.update(env or {})
     feed = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin.encode("utf-8", "surrogateescape")}
     try:
-        proc = subprocess.run(["git", "-C", repo] + list(args), capture_output=True, timeout=GIT_TIMEOUT, env=child,
-                              **feed)
+        proc = subprocess.run(["git", "-C", repo] + list(PINNED) + list(args), capture_output=True, timeout=GIT_TIMEOUT,
+                              env=child, **feed)
     except OSError as exc:
         return subprocess.CompletedProcess(args, 127, "", "could not run git: %s" % exc)
     except subprocess.TimeoutExpired:

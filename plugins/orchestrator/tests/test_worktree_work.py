@@ -18,7 +18,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGINS = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(PLUGINS, "orchestrator-paradev", "lib"))
 sys.dont_write_bytecode = True
-import worktreework  # the lib path is inserted just above
+import branchdelete  # the lib path is inserted just above
+import worktreework
 
 GIT_ENV = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
                GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@localhost", GIT_COMMITTER_NAME="t",
@@ -322,6 +323,80 @@ class PlantedViolations(Repo):
                     self.assertEqual(self.held(), "", "%s still held with %s stubbed" % (name, attr))
                 checked += 1
         self.assertEqual(checked, len(self.HIDDEN))
+
+
+class PinnedSettingsTests(Repo):
+    """Every git call goes through `branchdelete.git`, which pins `core.fsmonitor=false` and `core.hooksPath=/dev/null`
+    (`branchdelete.PINNED`), so a command a seat names in its worktree's config or hooks folder never runs as the caller.
+    Each read is run twice against a planted marker command: with the pin taken out (the positive control: it runs the
+    command, so the call is one that would) and as shipped (it does not)."""
+
+    def setUp(self):
+        super().setUp()
+        self.marker = os.path.join(self.tmp, "marker")  # outside the worktree: the tree stays clean
+        self.script = os.path.join(self.tmp, "planted.sh")
+        with open(self.script, "w") as fh:
+            fh.write("#!/bin/sh\ntouch '%s'\n" % self.marker)
+        os.chmod(self.script, 0o755)
+
+    def plant_fsmonitor(self):
+        git(self.repo, "update-index", "--skip-worktree", "other.txt")  # a flagged entry, so the flag reads run
+        git(self.repo, "config", "core.fsmonitor", self.script)
+
+    def fired(self, call, pinned=True):
+        """True when `call` ran the planted command. Before it an unpinned status runs it (the hook is live) and writes
+        the fsmonitor extension into the index, which a pinned call before it may have dropped."""
+        if os.path.exists(self.marker):
+            os.remove(self.marker)
+        if "core.fsmonitor" in git(self.repo, "config", "--list"):
+            git(self.repo, "status", "--porcelain")
+            self.assertTrue(os.path.exists(self.marker), "the planted fsmonitor command did not run unpinned")
+            os.remove(self.marker)
+        if pinned:
+            call()
+        else:
+            with mock.patch.object(branchdelete, "PINNED", ()):
+                call()
+        return os.path.exists(self.marker)
+
+    READS = {
+        "others": lambda path: worktreework.others(path),
+        "flagged_paths": lambda path: worktreework.flagged_paths(path),
+        "flagged_changed": lambda path: worktreework.flagged_changed(path, ["other.txt"]),
+        "status_lists": lambda path: worktreework.status_lists(path),
+        "excluded_untracked": lambda path: worktreework.excluded_untracked(path),
+        "held_work": lambda path: worktreework.held_work(path),
+        "fetch": lambda path: branchdelete.git(path, "fetch", "--quiet", ".", "HEAD"),
+        "diff": lambda path: branchdelete.git(path, "diff", "--quiet"),
+    }
+
+    def test_no_index_read_runs_the_fsmonitor_command_a_seat_names(self):
+        self.plant_fsmonitor()
+        self.assertEqual(worktreework.held_work(self.repo), "")  # clean, so held_work reaches every one of its reads
+        for name, read in sorted(self.READS.items()):
+            with self.subTest(name):
+                self.assertTrue(self.fired(lambda: read(self.repo), pinned=False), "%s: control did not fire" % name)
+                self.assertFalse(self.fired(lambda: read(self.repo)), "%s ran the planted fsmonitor command" % name)
+
+    def test_the_branch_switch_runs_no_hook_a_seat_plants(self):
+        """`branchdelete` switches the seat's worktree off the branch it deletes and back: `switch` runs a
+        post-checkout hook from the shared hooks folder unless `core.hooksPath` is pinned."""
+        hooks = os.path.join(self.repo, ".git", "hooks")
+        os.makedirs(hooks, exist_ok=True)
+        shutil.copy(self.script, os.path.join(hooks, "post-checkout"))
+        seat = os.path.join(self.tmp, "seat")
+        git(self.repo, "worktree", "add", "-q", "-b", "seat", seat)
+        switches = (lambda: branchdelete.git(seat, "switch", "--detach"),
+                    lambda: branchdelete.git(seat, "switch", "--ignore-other-worktrees", "seat"))
+        for control in (True, False):  # each round starts on the branch, so both switches move HEAD
+            git(seat, "switch", "-q", "seat")
+            for switch in switches:
+                if control:
+                    with mock.patch.object(branchdelete, "PINNED", ("-c", "core.fsmonitor=false")):
+                        self.assertTrue(self.fired(switch), "the control: an fsmonitor pin alone runs the hook")
+                else:
+                    self.assertFalse(self.fired(switch), "the pinned switch ran the planted post-checkout hook")
+        self.assertEqual(git(seat, "branch", "--show-current"), "seat")  # the pinned switches did switch
 
 
 class SessionFolderTests(unittest.TestCase):
