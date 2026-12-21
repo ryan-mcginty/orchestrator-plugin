@@ -5,14 +5,20 @@ Sections are matched by heading text. A removed and an added section in one file
 (`difflib.SequenceMatcher` ratio of at least RENAME_RATIO) are one `renamed` section. Sections that only changed
 position, with equal bodies, are not reported. Every `*.md` under `skills/` is compared, keyed by its path under
 `skills/` (`<skill>/SKILL.md`, `<skill>/references/x.md`).
+
+`orch-skill-diff` runs with no prompt and prints what it reads, so nothing is read through a symlink: a `skills` folder
+that is a link has no files, a linked folder below it is not walked, and a linked or non-regular `*.md` is skipped.
+The `bin`, `lib` and `hooks` counts compare a link by its target text, never by what it points at.
 """
 from __future__ import annotations
 
 import difflib
+import errno
 import os
 
-from . import config
+from . import config, private
 
+SKIPPED = (errno.ELOOP, errno.EINVAL)  # `private.read_regular`: a symlink, or not a regular file
 RENAME_RATIO = 0.6
 PREAMBLE = "(preamble)"
 OUTSIDE = ("bin", "lib", "hooks")
@@ -122,14 +128,34 @@ def compare_text(old, new):
 def _md_files(root):
     base = os.path.join(root, "skills")
     found = {}
-    for dirpath, dirnames, filenames in os.walk(base):
+    if os.path.islink(base):
+        return found
+    for dirpath, dirnames, filenames in os.walk(base):  # never follows a linked folder
         dirnames.sort()
         for name in sorted(filenames):
             if name.endswith(".md"):
                 full = os.path.join(dirpath, name)
-                with open(full, "rb") as fh:
-                    found["skills/" + os.path.relpath(full, base).replace(os.sep, "/")] = fh.read().decode("utf-8", "replace")
+                try:
+                    data = private.read_regular(full)
+                except OSError as exc:
+                    if exc.errno in SKIPPED:
+                        continue
+                    raise
+                found["skills/" + os.path.relpath(full, base).replace(os.sep, "/")] = data.decode("utf-8", "replace")
     return found
+
+
+def _bytes_of(full):
+    """A file's bytes for the outside counts: a link's target text, never what it points at; None for anything that
+    is not a regular file."""
+    if os.path.islink(full):
+        return b"link:" + os.fsencode(os.readlink(full))
+    try:
+        return private.read_regular(full)
+    except OSError as exc:
+        if exc.errno in SKIPPED:
+            return None
+        raise
 
 
 def compare(old_root, new_root):
@@ -160,8 +186,7 @@ def outside_counts(old_root, new_root):
                 for f in filenames:
                     if not f.endswith(".pyc"):
                         full = os.path.join(dirpath, f)
-                        with open(full, "rb") as fh:
-                            files[os.path.relpath(full, root)] = fh.read()
+                        files[os.path.relpath(full, root)] = _bytes_of(full)
             return files
         a, b = tree(old_root), tree(new_root)
         counts[name] = sum(1 for k in set(a) | set(b) if a.get(k) != b.get(k))

@@ -28,7 +28,12 @@ path, the project directory and a creation time. `set` refuses a project directo
 pointer keyed on one, since it would reach a `/clear` in every project below it. From a session's folder the hook reads
 that folder's own pointer, else the pointer of the repo root above it (the first folder up holding `.git`), and no other:
 a pointer set on a folder above a nested repo or a submodule is not found from inside it. `set` on a folder that holds no
-`.git` prints a `note:` line saying so. `orch-resume-pointer` is not among the commands `orc-settings` pre-allows, nor are `orch-migrate keep`
+`.git` prints a `note:` line saying so. `set` also refuses (exit 2, one line) a project directory that is neither the
+folder it runs in nor that folder's repo root, so run it from the project, and a continuation that is not an existing
+file under the records root or the plugin data directory once symlinks are resolved, or whose path holds a control or
+line-separator character; it records the resolved path. The hook applies the same test before it names a pointer's
+path: one that fails it (a pointer written by hand or by an older version) puts only a fixed sentence into the session,
+asking for the current path. `orch-resume-pointer` is not among the commands `orc-settings` pre-allows, nor are `orch-migrate keep`
 and `unkeep` (`orch-migrate list` is). Continuation files are written where the session is told to put them,
 by default outside the worktree under the plugin data directory, and are never committed.
 
@@ -36,9 +41,21 @@ by default outside the worktree under the plugin data directory, and are never c
 `0700` folders, with an explicit mode at each write (never the process umask, which every child process would inherit).
 A file the plugin rewrites becomes `0600` at its next write: the address file, the roster, the mode file, the resume
 pointers and the questions. Append-only files (the continuation history, `pr-<n>.log`), lock files and folders that
-already exist keep the mode they have. To tighten an existing records folder run `chmod -R go-rwx <records folder>`
-once. A link or another user's folder at a fixed path under the temp directory is never written through: the seam
-warning, the close-guard log and the workspace mark's retry lock are skipped there. A lock or log file that is itself a link is refused: the command prints one line naming the path (`a symlink is refused`) and exits with its failure code, and a hook carries on.
+already exist keep the mode they have, with one exception: `orch-boot` makes a records folder under the records root
+`0700` when anyone else could enter it, and the records root too when the folder sits directly in it (never `/`,
+`$HOME`, the config dir or a folder above one), printing one `records: <folder> made owner-only (0700)` line per folder
+it changed, since a session's own tools write files there at the umask's mode. A folder outside the records root keeps
+its mode: to tighten one, or the files already in a records folder, run `chmod -R go-rwx <records folder>` once. A link or another user's folder at a fixed path under the temp directory is never written through: the seam
+warning, the close-guard log and the workspace mark's retry lock are skipped there. A lock or log file that is itself a link is refused: the command prints one line naming the path (`a symlink is refused`) and exits with its failure code, and a hook carries on. `orch-check-in` writes its `check-in/` state through the folder it opened, so a `check-in` folder or a `log` that is a link is one line back, never written through.
+
+**What a command reads.** `orch-inbox write --file <path>` and `orch-questions add --file <path>` read a file only when
+it lies in the `--dir` folder or under the records root once symlinks are resolved (`/`, `$HOME` and the config dir are
+never such a root, whatever `--dir` or the policy names), and it is a regular file of yours with one link (not a link to
+a file elsewhere, a hard link, a FIFO or a folder); anything else is exit 2 with one line, and `--file -` reads stdin as before. Both run
+without a prompt and put what they read where an orchestrator reads it, which is why a file elsewhere (another
+session's output, a key) is not read. `orch-skill-diff` reads nothing through a symlink: a linked `skills` folder or
+folder below it is not walked, a linked or non-regular `*.md` is skipped, and the `bin`, `lib` and `hooks` counts
+compare a link by its target text.
 
 ### Which sessions the hooks run in
 

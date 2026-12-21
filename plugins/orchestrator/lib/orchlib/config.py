@@ -195,6 +195,17 @@ def inside(path, folder):
     return target is not None and any(_identity(a) == target for a in _ancestors(path))
 
 
+def resolved_inside(path, folder):
+    """Whether `path` is `folder` or below it once both are resolved through symlinks: the test for letting a path
+    in. `inside` is the test for keeping one out: it also accepts the path as given, so `<folder>/link/x` with `link`
+    pointing elsewhere would pass it. A spelling that resolves differently (another case on a case-insensitive
+    volume) is not inside, which only refuses more."""
+    if not folder:
+        return False
+    real, top = os.path.realpath(path), os.path.realpath(folder)
+    return real == top or real.startswith(top.rstrip(os.sep) + os.sep)
+
+
 def user_settings_path(env):
     """The user `settings.json` of the running session's config dir."""
     return os.path.join(config_dir(env), "settings.json")

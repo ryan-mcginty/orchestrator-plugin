@@ -13,7 +13,7 @@ import os
 import re
 import time
 
-from orchlib import config, private
+from orchlib import config, private, sessionstate
 
 MAX_AGE_SECONDS = 24 * 3600
 
@@ -91,6 +91,65 @@ def own_data_dir(explicit, env, script):
             raise ValueError("--data-dir %s is not the hooks' own data dir (%s)" % (explicit, found))
         return found, True
     return explicit or None, False
+
+
+def check_cwd(cwd):
+    """ValueError unless `--cwd` is a directory (both `set` and `clear`)."""
+    if not os.path.isdir(cwd):
+        raise ValueError("--cwd is not a directory: %s" % cwd)
+
+
+def target_roots(env, data_dir):
+    """The resolved folders a continuation a pointer names may lie under: the records root and the plugin data dir,
+    without any that is `/`, `$HOME`, the config dir or a folder above one."""
+    from orchlib import questioncount
+    protected = [config.home_dir(env), config.config_dir(env)]
+    roots = []
+    for folder in (questioncount.records_root(env), os.path.realpath(data_dir) if data_dir else None):
+        if folder and folder not in roots and not config.too_broad(folder, protected):
+            roots.append(folder)
+    return roots
+
+
+def target_allowed(target, env, data_dir):
+    """Whether a pointer may send a session to `target`: an absolute path holding no control, line-separator or
+    invisible formatting character (the path goes into a session's context as text) that resolves below one of
+    `target_roots`. It keeps a pointer from naming a file outside the folders the plugin and its records use, such as
+    another project's file or a secret; it says nothing of what a file inside them holds."""
+    if not isinstance(target, str) or not os.path.isabs(target) or sessionstate._CONTROL.search(target):
+        return False
+    real = os.path.realpath(target)
+    return any(real != root and config.resolved_inside(real, root) for root in target_roots(env, data_dir))
+
+
+def check_set(cwd, target, env, data_dir, here):
+    """The resolved continuation path `orch-resume-pointer set --cwd <cwd> <target>` records; ValueError (one line)
+    when the pointer would reach a session it should not or name a file it should not:
+
+    - `cwd` covers every project below it (`config.too_broad`: `/`, `$HOME` or above);
+    - `cwd` is neither `here` (the folder the command runs in) nor the repo root above it, compared resolved: the
+      pointer reaches only the project the command runs in, the same two folders the hook reads (`find`). A `cd` in
+      the same command moves `here`; `set` is not pre-allowed, so that form asks outside bypass;
+    - `target` is not an absolute path, is not an existing regular file, or is not `target_allowed`."""
+    check_cwd(cwd)
+    if config.too_broad(cwd, [config.home_dir(env)]):
+        raise ValueError("--cwd covers every project below it (/, $HOME or a folder above $HOME): pass the project "
+                         "root: %s" % cwd)
+    real_cwd = os.path.realpath(cwd)
+    if real_cwd not in (os.path.realpath(here), config.checkout_root(here)):
+        raise ValueError("--cwd %s is not the folder this command runs in (%s) or its repo root: run it from the "
+                         "project folder (cd <project root> first)" % (real_cwd, os.path.realpath(here)))
+    if not isinstance(target, str) or not os.path.isabs(target):
+        raise ValueError("the continuation path must be absolute: %s" % target)
+    if sessionstate._CONTROL.search(target):
+        raise ValueError("the continuation path holds a control or line-separator character: %r" % target)
+    if not os.path.isfile(target):
+        raise ValueError("no such file: %s" % target)
+    if not target_allowed(target, env, data_dir):
+        raise ValueError("the continuation must lie under the records root or the plugin data dir (%s): %s; record "
+                         "no pointer and give your human the path" % (", ".join(target_roots(env, data_dir)) or "none",
+                                                                       target))
+    return os.path.realpath(target)
 
 
 def write(data_dir, cwd, target, now=None, marked=False):

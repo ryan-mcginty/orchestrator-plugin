@@ -195,6 +195,52 @@ class DefaultOutputTests(Case):
         self.assertIn("also changed outside skills/: 1 bin, 2 lib, 0 hooks", out)
 
 
+class LinkTests(Case):
+    """Nothing is read through a link, and a FIFO is skipped: `orch-skill-diff` runs with no prompt and prints what it
+    reads, so a link planted in a version folder would otherwise print a file from anywhere."""
+
+    def setUp(self):
+        super().setUp()
+        self.secret = os.path.join(self.tmp, "outside", "secret.md")
+        put(self.tmp, "outside/secret.md", "## Secret\n\nsecret line\n")
+
+    def test_a_linked_md_file_is_skipped(self):
+        os.symlink(self.secret, os.path.join(self.new, "skills", "one", "link.md"))
+        put(self.new, "skills/one/real.md", "## Real\n\nreal line\n")  # control: a real file beside it is read
+        paths = [r.path for r in skilldiff.compare(self.old, self.new)]
+        self.assertIn("skills/one/real.md", paths)
+        self.assertNotIn("skills/one/link.md", paths)
+        proc = self.run_cli("--skill", "one", self.old, self.new)  # prints the text of an added file
+        self.assertNotIn("secret line", proc.stdout + proc.stderr)
+        self.assertIn("real line", proc.stdout)
+
+    def test_a_linked_folder_and_a_linked_skills_folder_are_not_walked(self):
+        os.symlink(os.path.dirname(self.secret), os.path.join(self.new, "skills", "linked"))
+        self.assertNotIn("skills/linked/secret.md", [r.path for r in skilldiff.compare(self.old, self.new)])
+        shutil.rmtree(os.path.join(self.new, "skills"))
+        os.makedirs(os.path.join(self.tmp, "elsewhere", "two"))
+        shutil.copy(self.secret, os.path.join(self.tmp, "elsewhere", "two", "SKILL.md"))
+        os.symlink(os.path.join(self.tmp, "elsewhere"), os.path.join(self.new, "skills"))
+        self.assertEqual(skilldiff._md_files(self.new), {})
+
+    def test_a_fifo_is_skipped_without_waiting(self):
+        os.mkfifo(os.path.join(self.new, "skills", "one", "pipe.md"))
+        proc = self.run_cli(self.old, self.new)  # run_cli's timeout fails the test if the read waits for a writer
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("pipe.md", proc.stdout)
+
+    def test_outside_counts_compare_a_link_by_its_target_text(self):
+        for root in (self.old, self.new):
+            os.makedirs(os.path.join(root, "lib"))
+            os.symlink(self.secret, os.path.join(root, "lib", "x"))
+        self.assertEqual(skilldiff.outside_counts(self.old, self.new)["lib"], 0)
+        os.remove(os.path.join(self.new, "lib", "x"))
+        os.symlink(self.secret + ".other", os.path.join(self.new, "lib", "x"))  # same name, another target
+        self.assertEqual(skilldiff.outside_counts(self.old, self.new)["lib"], 1)
+        os.mkfifo(os.path.join(self.new, "lib", "pipe"))
+        self.assertEqual(skilldiff.outside_counts(self.old, self.new)["lib"], 1)  # a FIFO is neither read nor counted
+
+
 class ExitCodeTests(Case):
     def test_unmatched_selector_exits_1(self):
         put(self.new, "skills/one/SKILL.md", BASE.replace("beta line one", "beta NEW"))

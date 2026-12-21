@@ -714,12 +714,22 @@ def decide(env, payload, data_dir, now, pointer_record=None):
 
 # ---- the SessionStart flow -------------------------------------------------------------------------------------
 
-def pointer_text(record):
+POINTER_REFUSED = ("A resume pointer for this project names a file outside the records root and the plugin data "
+                   "dir, so it was not followed. Ask your human for the current continuation path.")
+
+
+def pointer_text(record, env, data_dir):
+    """The SessionStart text for a consumed pointer. Its path is tested by `pointer.target_allowed` first, so a pointer
+    written by hand or by an older version that names a file elsewhere, or whose path carries text of its own, puts
+    only fixed text into the session; a path that passes is named resolved."""
     target = record["path"]
-    if os.path.isfile(target):
-        return "Read %s and continue from it. If this session is an orchestrator's seat, run orch-mark first." % target
+    if not pointer.target_allowed(target, env, data_dir):
+        return POINTER_REFUSED
+    real = os.path.realpath(target)
+    if os.path.isfile(real):
+        return "Read %s and continue from it. If this session is an orchestrator's seat, run orch-mark first." % real
     return ("The continuation recorded for this project (%s) no longer exists. Ask your human for the current "
-            "continuation path." % target)
+            "continuation path." % real)
 
 
 def is_seat(payload, env, decider):
@@ -776,7 +786,7 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
             if path:
                 pointer.remove(path)  # an unreadable leftover is dropped too
             if record is not None:
-                text = pointer_text(record)
+                text = pointer_text(record, env, data_dir)
         except Exception:
             record = None
     decided = []
