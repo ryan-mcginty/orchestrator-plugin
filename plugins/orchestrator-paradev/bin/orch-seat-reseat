@@ -50,12 +50,13 @@ running turn, a queued message or a screen with no done line. --dry-run runs the
 check, prints the commands a run makes and writes nothing.
 
 --accept-stopped-agents "<why>" is the orchestrator's assertion, from the seat's own agents list on a focused read (the
-gate cannot see the list), that no subagent of the seat is running, so the footer's `← <n> agent · ↓ to manage` segment
-may be dropped. In real reads (Claude Code 2.1.354) the `↓ to manage` tail drew while a subagent of the session ran, so a
-showing tail contradicts the flag unless the list says otherwise; the `←` part counts the agent view's background
-sessions, machine-wide (inferred from `← 1 done`), and a bare `← <n> agent` passes a read with rules without the flag. It
-drops that one segment, and only when it is the line's one counted segment; a shell, task, monitor, other counted noun,
-a `↓` left from a cut tail or `esc to interrupt` still refuses. Waiting for the subagent to finish is the alternative. The reason and the dropped segment are printed on the `gate:` line, saved with the prompt row, and must
+gate cannot see the list), that no subagent of the seat is running, so a bare `← <n> agent` footer segment may be dropped.
+It never drops the `· ↓ to manage` tail: in real reads (Claude Code 2.1.354) the tail drew while a subagent of the session
+ran, so a showing tail, whole or cut, contradicts the flag and refuses: wait for the subagent to finish. The `←` part
+counts the agent view's background sessions, machine-wide (inferred from `← 1 done`), and a bare `← <n> agent` passes a
+read with rules without the flag, so the flag changes the verdict only beside --accept-rules-missing (below). It drops
+that one segment, and only when it is the line's one counted segment; a shell, task, monitor or `esc to interrupt` still
+refuses. The reason and the dropped segment are printed on the `gate:` line, saved with the prompt row, and must
 match on every read. The model check is `orch-reseat`'s (`lib/launcher.py`).
 
 --accept-rules-missing "<why>" is the orchestrator's assertion, from its own read of the seat's pane after focusing it,
@@ -118,7 +119,8 @@ def parser():
     p.add_argument("--accept-turn", metavar="WHY",
                    help="pass a last turn that did not end on the continuation path, for this reason")
     p.add_argument("--accept-stopped-agents", metavar="WHY",
-                   help="pass a footer whose only busy sign is `<- N agent . down to manage`, for this reason")
+                   help="with --accept-rules-missing, pass a footer holding a bare `<- N agent` (never its `down to manage` "
+                        "tail), for this reason")
     p.add_argument("--accept-rules-missing", metavar="WHY",
                    help="pass a read that lost the input box's rules, when a focused re-read shows the seat idle, for this reason")
     p.add_argument("--ignore-terminal", action="append", default=[], metavar="ID",

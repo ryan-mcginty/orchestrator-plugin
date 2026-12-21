@@ -46,13 +46,14 @@ not the banner's.
 - **`--accept-stopped-agents "<why>"`** is your assertion that no subagent of the seat is running, read from the
   seat's own agents list on a focused read; the gate cannot see the list (it is not on the screen it reads). What the
   footer segment shows, per form: the `↓ to manage` tail drew in real reads (Claude Code 2.1.354) while a subagent of
-  the session ran, so a showing tail contradicts the flag unless the list shows otherwise (the tail can also give way to
-  `/tasks to see subagents` before the subagent ends, so a missing tail proves nothing); the `←` part drew as
+  the session ran, so a showing tail contradicts the flag and refuses with it too, whole or cut to its `↓`: wait for the
+  subagent to finish (the tail can also give way to `/tasks to see subagents` before the subagent ends, so a missing tail
+  proves nothing); the `←` part drew as
   `← 1 done · ↓ to manage` beside one finished `claude --bg` session and as `← for agents` in a fresh session, so its count
   is the agent view's background sessions, machine-wide (inferred, not proven); `← <n> agent` with a count is a peer's
   report, not captured here. On a read with rules a bare `← <n> agent` names nothing busy and passes without the flag,
-  while the tail refuses, whole or cut to its `↓`. Waiting for the subagent to finish is the alternative. The flag drops
-  the whole segment only when no other counted segment shares its line; a shell, task, monitor, `esc to interrupt` or
+  so the flag changes the verdict only beside `--accept-rules-missing` (below). It drops the bare `← <n> agent` alone, and
+  only when no other counted segment shares its line; a shell, task, monitor, `esc to interrupt` or
   any other `to manage` source still refuses. The reason and the dropped segment are printed on the `gate:` line, saved
   beside the prompt row, and must match on every read. Another spelling is simply refused.
 - **`--accept-rules-missing "<why>"`** is your assertion, from your own read of the seat's pane after focusing it, that

@@ -1146,7 +1146,8 @@ HINT_PCT = " " * 55 + "6% until auto-compact"      # REAL layout (2.1.340, 80 co
 HINT_NEXT = " " * 61 + "auto-compact next"        # REAL layout: 61 spaces
 IDLE_DASH = "∷ A process claiming the address uds:/x… asked to be told when this session is next idle —"
 IDLE_WRAP = "  it will get one automated status notice; it replies on its own"  # REPORTED (2.1.346), never captured
-AGENTS_FOOTER = "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent · ↓ to manage"
+AGENTS_BARE = "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent"
+AGENTS_FOOTER = AGENTS_BARE + " · ↓ to manage"
 
 
 class EffortTests(SeatReseatCase):
@@ -1366,12 +1367,21 @@ class HintGateTests(SeatReseatCase):
                       (IDLE_DASH, IDLE_WRAP, "  a", "  b", "  too many wrapped lines")):
             self.assert_refused(self.gate(self.after_done(*lines)), EXIT_REFUSED)
 
-    def test_agents_footer_refuses_without_the_flag_and_passes_with_it(self):
-        text = self.footer(self.screen("finished.txt"))
-        self.assert_refused(self.dry(text), EXIT_REFUSED, "shell, task or monitor")
+    def test_a_showing_agents_tail_refuses_with_and_without_the_flag(self):
+        """Planted: the flag given and the tail showing. `↓ to manage` draws while a subagent runs, so it contradicts
+        the flag's reason, whole, cut or wrapped."""
+        for row in (AGENTS_FOOTER, AGENTS_FOOTER.replace("1 agent", "2 agents"), "  ← 1 agent · ↓ to manage",
+                    "  ← 1\u00a0agent\u00a0·\u00a0↓\u00a0to\u00a0manage", "  ← 1 agent · ↓ to man…", "  ← 1 agent · ↓"):
+            text = self.footer(self.screen("finished.txt"), row)
+            for args in ((), ("--accept-stopped-agents", "list shows one stopped row")):
+                with self.subTest(row=row, args=args):
+                    self.assert_refused(self.gate(text, *args), EXIT_REFUSED)
+
+    def test_a_bare_agents_footer_with_the_flag_passes_and_saves_the_reason(self):
+        text = self.footer(self.screen("finished.txt"), AGENTS_BARE)
         proc = self.gate(text, "--accept-stopped-agents", "list shows one stopped row")
         self.assert_passes(proc)
-        self.assertIn("--accept-stopped-agents: list shows one stopped row; ← 1 agent · ↓ to manage", proc.stdout)
+        self.assertIn("--accept-stopped-agents: list shows one stopped row; ← 1 agent)", proc.stdout)
         saved = [f for f in os.listdir(os.path.join(self.records, "seat-reseat"))]
         self.assertEqual(len(saved), 1, saved)
         with open(os.path.join(self.records, "seat-reseat", saved[0])) as fh:
@@ -1395,8 +1405,8 @@ class HintGateTests(SeatReseatCase):
                             EXIT_BAD, "takes a reason")
 
     def test_agents_segment_changing_between_reads_refuses(self):
-        first = self.footer(self.screen("finished.txt"))
-        second = self.footer(self.screen("finished.txt"), AGENTS_FOOTER.replace("1 agent", "2 agents"))
+        first = self.footer(self.screen("finished.txt"), AGENTS_BARE)
+        second = self.footer(self.screen("finished.txt"), AGENTS_BARE.replace("1 agent", "2 agents"))
         self.world(pred=[first, second])
         self.assert_refused(self.run_cmd("--accept-stopped-agents", "why"), EXIT_REFUSED, "changed between two reads")
 
@@ -1561,11 +1571,12 @@ class ScreensParseGateTests(SeatReseatCase):
 class ScreensHintTests(unittest.TestCase):
     def test_agents_segments_and_footer_reason(self):
         self.assertIsNotNone(screens.footer_reason([AGENTS_FOOTER]))
-        self.assertIsNone(screens.footer_reason([AGENTS_FOOTER], agents_ok=True))
-        self.assertEqual(screens.agents_segments([AGENTS_FOOTER]), ["← 1 agent · ↓ to manage"])
+        self.assertIsNotNone(screens.footer_reason([AGENTS_FOOTER], agents_ok=True))
+        self.assertIsNone(screens.footer_reason([AGENTS_BARE], agents_ok=True))
+        self.assertEqual(screens.agents_segments([AGENTS_BARE]), ["← 1 agent"])
         self.assertEqual(screens.agents_segments(["  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"]), [])
         self.assertIsNone(screens.footer_reason(["  ← for agents"], agents_ok=True))
-        self.assertEqual(screens.agents_segments(["  ← 1\u00a0agent · ↓ to manage"]), ["← 1\u00a0agent · ↓ to manage"])
+        self.assertEqual(screens.agents_segments(["  ← 1\u00a0agent"]), ["← 1\u00a0agent"])
 
     def test_hint_is_a_whole_line_after_a_wide_margin(self):
         for line in (HINT_PCT, HINT_NEXT, " " * 20 + "0% until auto-compact"):
@@ -2670,11 +2681,13 @@ class AcceptRulesMissingAndStoppedAgentsTests(AcceptRulesMissingTests):
                 self.assert_refused(self.run_cmd("--dry-run", *args), EXIT_BAD)
 
     def test_an_agents_row_refuses_bare_or_with_its_tail(self):
-        """Here both forms pass: the bare segment and the whole one are each dropped as the strict path drops them."""
-        for text in (self.degraded(), self.degraded().replace("\u2190 1 agent", "\u2190 1 agent \u00b7 \u2193 to manage")):
-            with self.subTest(text[-40:]):
-                proc = self.flagged([text], "--dry-run")
-                self.assertEqual(proc.returncode, 0, proc.stderr)
+        """Here only the bare form passes. Planted: both flags given and the tail showing, whole or cut, refuses."""
+        proc = self.flagged([self.degraded()], "--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for tail in ("\u2193 to manage", "\u2193 to man", "\u2193", "to manage"):
+            with self.subTest(tail):
+                text = self.degraded().replace("\u2190 1 agent", "\u2190 1 agent \u00b7 " + tail)
+                self.assert_refused(self.flagged([text], "--dry-run"), EXIT_REFUSED, "--accept-rules-missing")
 
     def test_a_bare_agents_row_refuses_by_the_agents_check(self):
         """Planted: a trace that is not a whole agents segment (its noun cut, or beside another counted segment) is

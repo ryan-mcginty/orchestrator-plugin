@@ -196,8 +196,8 @@ def is_harness_line(line):
 # check holding, may drop it before FOOTER_BUSY reads the footer (`footer_reason`). Any other text on the line (a
 # count, a shell) keeps the footer busy everywhere.
 TASKS_HINT = re.compile(r"^\s*/tasks to see subagents\s*$")
-# `to manage` takes a normal or a non-breaking space, one or more, as the agents segment's own pattern does
-# (`AGENTS_SEGMENT`): the harness draws non-breaking spaces elsewhere in the same footer.
+# `to manage` takes a normal or a non-breaking space, one or more: the harness draws non-breaking spaces elsewhere in
+# the same footer.
 FOOTER_BUSY = re.compile(r"\bshells?\b|\btasks?\b|\bmonitors?\b|to[ \u00a0]+manage", re.IGNORECASE)
 # The head of the agents tail `↓ to manage`. A pane that cuts or wraps the row can leave `↓` alone (`↓ to man…`, or `↓ to`
 # with `manage` on the next row), which FOOTER_BUSY cannot read, so the glyph refuses by itself (`footer_reason`).
@@ -358,16 +358,18 @@ def hint_in_footer(lines):
 # `← 1 done · ↓ to manage` beside one finished `claude --bg` session and as `← for agents` in a fresh session, so its count
 # is inferred to be the agent view's background sessions, machine-wide, not this session's subagents (`← <n> agent` with
 # a count is the form a peer reported, not captured here). A bare `← <n> agent` holds no busy word, so `footer_reason`
-# passes it on a read with rules, while the tail refuses there (FOOTER_BUSY, FOOTER_ARROW). Only
+# passes it on a read with rules, while the tail refuses on every read (FOOTER_BUSY, FOOTER_ARROW).
 # `orch-seat-reseat --accept-stopped-agents` (the orchestrator's vouch, from the seat's own agents list, that no subagent
-# of the seat runs) drops the whole segment, tail included, and only when it is the one counted segment on its line.
-AGENTS_SEGMENT = re.compile(r"(?:^|(?<=\s))←[ \u00a0]\d+[ \u00a0]agents?(?:[ \u00a0]·[ \u00a0]↓[ \u00a0]to[ \u00a0]manage)?(?=\s*$|\s+·)")
+# of the seat runs) drops the `← <n> agent` part alone, and only when it is the one counted segment on its line. A showing
+# tail contradicts that vouch, so it is never dropped and the footer refuses.
+AGENTS_SEGMENT = re.compile(r"(?:^|(?<=\s))←[ \u00a0]\d+[ \u00a0]agents?(?=\s*$|\s+·)")
 COUNTED_SEGMENT = re.compile(r"\b\d+[ \u00a0][A-Za-z]")
 
 
 def strip_agents(line):
-    """(the line without its agents segments, the segments dropped). A counted segment of any other noun on the line
-    (`2 workflows · ← 1 agent · ↓ to manage`) keeps the line whole, so its `to manage` still refuses it."""
+    """(the line without its agents segments, the segments dropped). A `· ↓ to manage` tail stays on the line and refuses
+    it. A counted segment of any other noun on the line (`2 workflows · ← 1 agent`) keeps the line whole, so a caller that
+    refuses any trace of the segment (`agents_trace`) still sees it."""
     rest = AGENTS_SEGMENT.sub("", line)
     if COUNTED_SEGMENT.search(rest):
         return line, []

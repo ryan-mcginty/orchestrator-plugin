@@ -207,7 +207,8 @@ How a seat's workspace is created, re-seated and closed depends on the backend.
   process (a read-only gate on the seat's screen, the launch, the read-back, the close and the roster row, which sets
   a hand-kept `pane=` to `-` as it moves `terminal=`, then to the successor's pane once it is shown; it prints only verdict lines; a read that lost the input box's rules is
   refused unless the orchestrator vouches for it with `--accept-rules-missing` with the seat's pane focused when the run
-  starts, every other check still running; on a launcher that takes any model, Paradev CLI 2.0.20 and later, it runs
+  starts, every other check still running; `--accept-stopped-agents` beside it also passes a bare `← <n> agent` in the
+  footer, never one showing its `↓ to manage` tail, which draws while a subagent runs; on a launcher that takes any model, Paradev CLI 2.0.20 and later, it runs
   no probe and reads the successor's banner instead: a model Claude Code does not recognise, or a model row still
   unread when the prompt lands, closes the launch with exit 4 and the seat untouched, failing closed where
   `orch-reseat` goes on; `--effort <level>` (with the `claude` agent one of `low`, `medium`, `high`, `xhigh`, `max`;

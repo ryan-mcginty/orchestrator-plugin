@@ -375,8 +375,8 @@ class PinnedSettingsTests(Repo):
         self.assertEqual(worktreework.held_work(self.repo), "")  # clean, so held_work reaches every one of its reads
         for name, read in sorted(self.READS.items()):
             with self.subTest(name):
-                self.assertTrue(self.fired(lambda: read(self.repo), pinned=False), "%s: control did not fire" % name)
-                self.assertFalse(self.fired(lambda: read(self.repo)), "%s ran the planted fsmonitor command" % name)
+                self.assertTrue(self.fired(lambda read=read: read(self.repo), pinned=False), "%s: control did not fire" % name)
+                self.assertFalse(self.fired(lambda read=read: read(self.repo)), "%s ran the planted fsmonitor command" % name)
 
     def test_the_branch_switch_runs_no_hook_a_seat_plants(self):
         """`branchdelete` switches the seat's worktree off the branch it deletes and back: `switch` runs a
