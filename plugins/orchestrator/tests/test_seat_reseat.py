@@ -1578,6 +1578,17 @@ class ScreensHintTests(unittest.TestCase):
         self.assertIsNone(screens.footer_reason(["  ← for agents"], agents_ok=True))
         self.assertEqual(screens.agents_segments(["  ← 1\u00a0agent"]), ["← 1\u00a0agent"])
 
+    def test_a_down_arrow_with_a_count_is_not_the_agents_tail(self):
+        """A status line's commits-behind count (`↓2`) is idle; an arrow with anything else after it is read as the
+        tail, a subagent row's token count (a real read) included."""
+        for row in ("  ⎇ main · ↑1 ↓2 · 191k/1M (19%)", "  ⎇ main ↓12", "  ↓1"):
+            with self.subTest(row):
+                self.assertIsNone(screens.footer_reason([row]))
+        for row in ("  ↓", "  x · ↓", "  x · ↓ to", "  x · ↓\u00a0to man…", "  x · ↓…", "  ↑1 ↓2 · ↓ to",
+                    "  ◯ general-purpose  Count files 19s · ↓ 37.8k tokens"):
+            with self.subTest(row):
+                self.assertIn("agents tail", screens.footer_reason([row]) or "")
+
     def test_hint_is_a_whole_line_after_a_wide_margin(self):
         for line in (HINT_PCT, HINT_NEXT, " " * 20 + "0% until auto-compact"):
             self.assertTrue(screens.AUTO_COMPACT_HINT.match(line), line)

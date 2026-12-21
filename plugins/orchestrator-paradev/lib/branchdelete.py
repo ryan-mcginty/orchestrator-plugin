@@ -79,18 +79,46 @@ def decoded(data):
 # `core.fsmonitor` names one that every call which reads or refreshes the index runs (ls-files, status, update-index,
 # switch, diff, fetch), whether or not the index carries the fsmonitor extension; `hooks/` holds scripts git runs on its
 # own, `switch` its post-checkout one among them. No call here needs either. A `-c` on the command line outranks the
-# config files and the GIT_CONFIG_* variables. Not covered: a content filter a `.gitattributes` names, which status runs
-# on purpose to compare a file with the index (`worktreework`), and the transport settings a fetch reads.
+# config files and the GIT_CONFIG_* variables. The hooks a config names have no such single switch: `config_hooks_off`.
+# Not covered: a content filter an attributes file names, which status runs on purpose to compare a file with the index
+# (`worktreework`), and the transport settings a fetch reads (`core.sshCommand`, `remote.<name>.uploadpack`, a
+# credential helper).
 PINNED = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null")
+
+
+def config_hooks_off(keys, env):
+    """The variables that turn off every hook in `keys`, the NUL-separated `hook.*` names a config holds. Git 2.54 also
+    runs `hook.<name>.command` on each `hook.<name>.event`, which `core.hooksPath` does not reach (observed on `switch`,
+    `update-ref` and `fetch`). Variables and not `-c`, whose key ends at the first `=`, which a hook's name may hold.
+    They follow the ones `env` already carries, and outrank the config files."""
+    names = sorted(set(key[len("hook."):key.rindex(".")] for key in keys.split("\0") if key.count(".") >= 2))
+    if not names:
+        return {}
+    start = int(env.get("GIT_CONFIG_COUNT") or 0)
+    off = {"GIT_CONFIG_COUNT": str(start + len(names))}
+    for i, name in enumerate(names, start):
+        off["GIT_CONFIG_KEY_%d" % i] = "hook.%s.enabled" % name
+        off["GIT_CONFIG_VALUE_%d" % i] = "false"
+    return off
 
 
 def git(repo, *args, stdin=None, env=None):
     """`git -C <repo> <PINNED> <args>` as a CompletedProcess with text output (`decoded`, line ends as git wrote them); a
     git that cannot start or times out is exit 127 / 124. `stdin`: text fed to git, else none. `env`: variables set for
-    this call on top of the caller's environment, from which `local_env_vars` are dropped first."""
+    this call on top of the caller's environment, from which `local_env_vars` are dropped first. A `git config` read
+    comes before each call, for the hooks `config_hooks_off` turns off; when it fails (a config git cannot parse), its
+    result is returned and the call does not run."""
     child = dict((k, v) for k, v in os.environ.items() if k not in local_env_vars())
     child["GIT_TERMINAL_PROMPT"] = "0"  # no tty prompt: a remote that asks for credentials is "could not fetch"
     child.update(env or {})
+    hooks = _run(repo, ("config", "-z", "--name-only", "--get-regexp", r"^hook\."), None, child)
+    if hooks.returncode not in (0, 1):  # 1: the config names none
+        return hooks
+    child.update(config_hooks_off(hooks.stdout, child))
+    return _run(repo, args, stdin, child)
+
+
+def _run(repo, args, stdin, child):
     feed = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin.encode("utf-8", "surrogateescape")}
     try:
         proc = subprocess.run(["git", "-C", repo] + list(PINNED) + list(args), capture_output=True, timeout=GIT_TIMEOUT,

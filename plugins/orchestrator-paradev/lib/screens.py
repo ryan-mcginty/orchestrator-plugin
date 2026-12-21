@@ -196,17 +196,18 @@ def is_harness_line(line):
 # check holding, may drop it before FOOTER_BUSY reads the footer (`footer_reason`). Any other text on the line (a
 # count, a shell) keeps the footer busy everywhere.
 TASKS_HINT = re.compile(r"^\s*/tasks to see subagents\s*$")
-# `to manage` takes a normal or a non-breaking space, one or more: the harness draws non-breaking spaces elsewhere in
-# the same footer.
-FOOTER_BUSY = re.compile(r"\bshells?\b|\btasks?\b|\bmonitors?\b|to[ \u00a0]+manage", re.IGNORECASE)
+# A normal or a non-breaking space: the harness draws non-breaking spaces in places in the footer.
+_SP = "[ \u00a0]"
+FOOTER_BUSY = re.compile(r"\bshells?\b|\btasks?\b|\bmonitors?\b|to" + _SP + "+manage", re.IGNORECASE)
 # The head of the agents tail `↓ to manage`. A pane that cuts or wraps the row can leave `↓` alone (`↓ to man…`, or `↓ to`
-# with `manage` on the next row), which FOOTER_BUSY cannot read, so the glyph refuses by itself (`footer_reason`).
-FOOTER_ARROW = "↓"
+# with `manage` on the next row), which FOOTER_BUSY cannot read, so the glyph refuses by itself (`footer_reason`). Only a
+# digit directly after it is let through: a status line's commits-behind count (`↓2`), a shape no cut of the tail leaves.
+FOOTER_ARROW = re.compile("↓(?![0-9])")
 # The status line's branch segment, `⎇ <branch>`: a branch name holds no space, and its words (`fix/shell-prompts`) are the
 # branch's, not a shell's. It and FOOTER_STALLED below are the only text dropped before FOOTER_BUSY reads a line, so
 # every other word, in any segment or order, still keeps the footer busy; a repo or PR-title segment is not dropped and
 # refuses.
-FOOTER_BRANCH = re.compile(r"⎇[ \u00a0]+\S+")
+FOOTER_BRANCH = re.compile("⎇" + _SP + r"+\S+")
 # The core's questions footer segment for other efforts' stalled hand-overs, in its own grammar
 # (`orchlib.questioncount.stalled_text`): `hand-over stalled: ` or `hand-overs stalled: `, then one to three items
 # `<name> <age> (bound <N>m)` joined by `, `, then an optional `, +<N> more`. A name is a folder name the core caps at 40
@@ -215,7 +216,6 @@ FOOTER_BRANCH = re.compile(r"⎇[ \u00a0]+\S+")
 # hold an item's own `<age> (bound` tail, so a busy word cannot ride inside it between two such tails. Only a whole
 # segment is dropped: a row the pane cut, or any text the grammar does not cover after the segment, leaves the line to
 # FOOTER_BUSY, which refuses a shell, task or monitor word in it (an effort named for one included).
-_SP = "[ \u00a0]"
 _AGE_BOUND = _SP + r"\d+[smhd]" + _SP + r"\(bound" + _SP
 _STALLED_ITEM = "(?:(?!" + _AGE_BOUND + ")[^·]){1,40}" + _AGE_BOUND + r"\d+m\)"
 FOOTER_STALLED = re.compile(
@@ -362,8 +362,8 @@ def hint_in_footer(lines):
 # `orch-seat-reseat --accept-stopped-agents` (the orchestrator's vouch, from the seat's own agents list, that no subagent
 # of the seat runs) drops the `← <n> agent` part alone, and only when it is the one counted segment on its line. A showing
 # tail contradicts that vouch, so it is never dropped and the footer refuses.
-AGENTS_SEGMENT = re.compile(r"(?:^|(?<=\s))←[ \u00a0]\d+[ \u00a0]agents?(?=\s*$|\s+·)")
-COUNTED_SEGMENT = re.compile(r"\b\d+[ \u00a0][A-Za-z]")
+AGENTS_SEGMENT = re.compile(r"(?:^|(?<=\s))←" + _SP + r"\d+" + _SP + r"agents?(?=\s*$|\s+·)")
+COUNTED_SEGMENT = re.compile(r"\b\d+" + _SP + "[A-Za-z]")
 
 
 def strip_agents(line):
@@ -402,7 +402,7 @@ def footer_reason(lines, hint_ok=False, agents_ok=False):
         return "the footer names a shell, task or monitor"
     if any(FOOTER_SELECTION.search(line) for line in footer):
         return "the footer is a selection's, not the input box's"
-    if any(FOOTER_ARROW in FOOTER_BRANCH.sub("", line) for line in footer):
+    if any(FOOTER_ARROW.search(FOOTER_BRANCH.sub("", line)) for line in footer):
         return ("the footer holds a `↓`, the head of the agents tail `↓ to manage` (whole, cut or wrapped): a subagent "
                 "may be running")
     return None
@@ -564,7 +564,7 @@ def skip_harness(lines, i, end):
 # line. Matched by the fixed prefixes only, never the wording after them. The bullet is `⎿` then two characters, each a
 # normal or a non-breaking space (the harness draws the latter). The strings come from a peer's report of an idle
 # seat's screen, not a capture held here.
-COMPACT_BULLET = re.compile(r"^ {2}⎿[ \u00a0]{2}(?P<what>Referenced file\b|Skills restored\b)")
+COMPACT_BULLET = re.compile(r"^ {2}⎿" + _SP + r"{2}(?P<what>Referenced file\b|Skills restored\b)")
 COMPACT_NOTICE = re.compile(r"^\s*∷ Compacted while idle\b")
 # Where a bullet's text starts (`  ⎿`, then the two-character separator) and where its wrap lines do.
 COMPACT_TEXT_COLUMN = 5

@@ -365,7 +365,8 @@ def reclaim_online(args, epoch, call_timeout, nonce_env):
 
 def launch_and_read_back(args, steps, epoch, interval, call_timeout, readback, reclaim):
     """Steps 3 and 4, after `reseating` is written: the launch, then the read-back. Returns 0 handed over, or 7 handed
-    over with the model unconfirmed (`EXIT_UNCONFIRMED`); raises Stop 4, 5 or 6. An online successor is never closed."""
+    over with the model unconfirmed (`EXIT_UNCONFIRMED`); raises Stop 4, 5 or 6. A successor the address
+    shows online is not closed; one that goes online between that read and the close can be (Stop 4 names it)."""
     # 3. Launch.
     proc = run(steps[3], timeout=args.launch_timeout, failed=EXIT_LAUNCH, stands=True)
     try:
@@ -411,9 +412,8 @@ def launch_and_read_back(args, steps, epoch, interval, call_timeout, readback, r
             struck = (" The banner said: %s; the launch was left open." % model.detail) if (
                 model is not None and model.unconfirmed()) else ""
             raise Stop(EXIT_READBACK, "read-back failed: the banner showed on terminal %s, but the address did not "
-                                      "move past epoch %s to online within %ss.%s `reseating` stands; do not set "
-                                      "online yourself. Tell your partner." % (successor, epoch, args.online_timeout,
-                                                                               struck))
+                                      "move past epoch %s to online within %ss.%s %s"
+                       % (successor, epoch, args.online_timeout, struck, STANDS))
         time.sleep(min(interval, max(deadline - time.time(), 0.01)))
 
 
@@ -453,7 +453,7 @@ class ModelReadback(object):
 
     def step(self, address, epoch):
         """One read and judgement. Returns EXIT_UNCONFIRMED when the successor went online after two `unrecognised`
-        reads (handed over, printed here, never closed); raises Stop 4 or 6 after closing a successor on an
+        reads (handed over, printed here, not closed); raises Stop 4 or 6 after closing a successor on an
         unrecognised model; else None. Never any other value: the loop returns whatever is not None."""
         if self.done:
             return None
@@ -513,8 +513,7 @@ class ModelReadback(object):
                                            "Then carry on as the orchestrator, and tell your partner the model was not "
                                            "recognised." % (detail, outcome, result, self.args.dir))
             refused = " Going back online was refused (%s)." % result
-        raise Stop(EXIT_READBACK, "read-back failed: %s. %s.%s `reseating` stands; do not set online yourself. Tell "
-                                  "your partner." % (detail, outcome, refused))
+        raise Stop(EXIT_READBACK, "read-back failed: %s. %s.%s %s" % (detail, outcome, refused, STANDS))
 
 
 def validate(args):

@@ -116,8 +116,8 @@ A launcher that takes any model (Paradev CLI 2.0.20 and later, read from `supers
 and would start a session for the probe, so none runs. The check moves after the launch: the successor's banner shows
 a model Claude Code recognises by its display name and one it does not as given, with an `isn't recognized` notice.
 That notice, or the name as given, on two reads in a row closes the successor and exits 4 (`reseating` stands), unless
-the successor is online by then: a successor that went online while one or two such reads stood is never closed, and
-the run exits 7 (the exit table below). A
+the address shows the successor online by then: it is not closed, and the run exits 7 (§ After `reseating`: you only read back). One that goes
+online between that read and the close can still be closed; the exit 4 line then says so. A
 recognised name that shares no word with `--model` (`default` reads `Opus 5.5`) is printed for you to judge, and the
 hand-over goes on; so does a banner whose model row cannot be read within 20 s, said in a `model read-back: not read`
 line. This read-back proves only that Claude Code knows the name, never which version runs.

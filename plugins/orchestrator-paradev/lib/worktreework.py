@@ -17,9 +17,10 @@ A plain `git status --porcelain` reads clean in cases that still hold work, and 
   A commit pushed by URL with no remote-tracking ref counts too: nothing local says it is pushed, and a branch on it
   is the way out. Commits on a branch stay with the branch, which the archive keeps (`branchdelete` judges its delete;
   the launch route of `closeguard` refuses a branch holding one).
-The git runner is `branchdelete.git`, which drops the variables that would point git at another repo and pins, on every
-call, the settings that would run a command the seat's config names (`branchdelete.PINNED`): the fsmonitor (also not an
-answer for the disk) and the hooks folder.
+The git runner is `branchdelete.git`, which drops the variables that would point git at another repo and turns off, on
+every call, the fsmonitor command (also not an answer for the disk) and the hooks the seat's config or hooks folder names
+(`branchdelete.PINNED`, `branchdelete.config_hooks_off`). A content filter still runs, because the status needs it to
+compare a file with the index.
 
 Not read: ignored files (the archive keeps the folder for the host's 15 days, and copying out ignored only-copies is a
 close-out condition the orchestrator checks, `paradev-adapter` `references/archive.md`), except that
