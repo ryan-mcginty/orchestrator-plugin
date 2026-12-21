@@ -96,7 +96,8 @@ refused (`references/archive.md` § A probe workspace).
 
 `orch-close` enforces this rule: close only terminals on your records (the roster file's `seat` rows, a `retired` row's
 terminal, a `retired-terminal` row with `seat=`, or one `orch-roster launched` row's terminal within 30 minutes of the
-row, or, by the archive of a probe workspace, the launch terminals it lists); the one other case is your own predecessor's, once positively identified (`references/reconcile.md` § *Your own
+row, or, by the archive of a probe workspace, the launch terminals it lists, or, by the archive of a seat's workspace,
+the idle setup terminal the row records as `setup_terminal=`, `references/archive.md` condition 5); the one other case is your own predecessor's, once positively identified (`references/reconcile.md` § *Your own
 workspace*). A session you don't own is hands off, even when it looks idle.
 
 A Bash hook of this plugin watches for the raw destructive verbs (closing a pane, a terminal or a chat session,

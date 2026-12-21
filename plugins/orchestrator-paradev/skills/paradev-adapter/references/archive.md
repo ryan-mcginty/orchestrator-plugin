@@ -30,6 +30,29 @@ archive itself on an older CLI:
    running where no checked close reaches it. `orch-close` has no chat close of its own: a chat on a terminal the
    refusal names ends with that terminal's close; for any other chat whose id it can print, the refusal offers a
    `partner:` line, your partner's to type or to close in the app.
+   **The setup terminal** a create recorded on the seat's row (`setup_terminal=`, `references/create.md` step 5) is
+   the one exception, on an `online` address only: once the seat's terminal is closed and it is the only live
+   terminal, the archive closes it first (through the pane that shows it, else `terminals close`), lists the
+   workspace again and archives. It does so only when all of these hold, and otherwise refuses with the reason and
+   leaves the terminal to your partner, as before:
+   - exactly one roster row names it as `setup_terminal=`, with this `workspace=`, and no other row of this folder
+     names it; no other records folder names it, and the search finds this folder's own row (an orchestrator plugin
+     too old to read the field refuses here);
+   - the host lists it live, started within 5 s of the workspace's own `createdAt` (one create made both), with `attached` exactly
+     `false` (a terminal a `terminals attach` or the app has on screen is `true`; a missing value refuses) and no live
+     chat session in the workspace. A pane showing it is not by itself a sign of use: the app opens a tab on the setup
+     terminal when your partner opens the workspace;
+   - two process samples at least a second apart each find exactly one shell, started with the terminal, in the
+     worktree, holding its tty's foreground, with no child and nothing else on its tty, and the same shell with
+     unchanged CPU time in both: a setup script, or anything started from that shell, still running refuses;
+   - its screen ends at the prompt the setup command was typed after: text typed at that prompt and not sent refuses.
+
+   What it cannot see: a key typed in the last second before the close, a command that already finished in that
+   shell (its output and the shell's own state go with the terminal; files it wrote stay in the worktree, which the
+   work check reads), and a process that left the shell's session and tty. A row with no `setup_terminal=` (written
+   before this field, or by a create that listed no setup terminal) keeps the refusal. On a `closed` address the
+   terminal is not closed: it is one more `terminal: live` line (§ Closing out the effort). `orch-close --terminal`
+   on it refuses and names the archive.
 
 A seat with no PR (a review seat, a brainstorm seat): conditions 1 and the PR-head half of 4 do not apply;
 the worktree holds no work (the `--dry-run` of condition 4) and every local commit is on a remote ref; a brainstorm seat's `git -C

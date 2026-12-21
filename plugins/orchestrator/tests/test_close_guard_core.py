@@ -513,6 +513,17 @@ class FindTerminal(Root):
             self.assertEqual(out.returncode, 0, (terminal, out.stderr))
             self.assertEqual(out.stdout.splitlines(), ["match %s" % r], terminal)
 
+    def test_the_planted_violation_a_setup_terminal_on_a_seat_or_retired_row_matches(self):
+        # a finder that reads no `setup_terminal=` fails this: another folder's archive would then take a setup
+        # terminal this folder still names for one nobody else names
+        r = self.folder("e1")
+        self.put_roster(r, "seat name=a from=a terminal=T1 setup_terminal=TS1\n"
+                           "retired name=old terminal=T3 setup_terminal=TS3\n")
+        for terminal in ("TS1", "TS3"):
+            out = self.find(terminal)
+            self.assertEqual(out.returncode, 0, (terminal, out.stderr))
+            self.assertEqual(out.stdout.splitlines(), ["match %s" % r], terminal)
+
     def test_an_addresss_prev_terminal_matches(self):
         r = self.folder("e1")
         self.online(r, "t1", 0)
