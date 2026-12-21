@@ -491,24 +491,39 @@ def act_archive(call, target, owned, live, rows, verdict):
 
 # ---------------------------------------------------------------- the launch route of an archive
 
+def strict_find(call, flag, value, root, except_records=None):
+    """(the answer's lines, "") of one `orch-roster find`, or (None, why it is no answer). An exit 1 is a none only with
+    `none` as its first line: a finder that crashed exits 1 too, with nothing to read."""
+    failed = "the %srecords folders could not be searched for %s" % ("other " if except_records else "", value)
+    cmd = (["orch-roster", "find", flag, value] + (["--except", except_records] if except_records else [])
+           + (["--root", root] if root else []))
+    try:
+        proc = call(cmd)
+    except Stop as stop:
+        return None, "%s (%s)" % (failed, flat(stop))
+    if proc.returncode == 2 and flag == "--workspace":
+        return None, "orch-roster find has no --workspace: update the orchestrator plugin"
+    lines = (proc.stdout or "").splitlines()
+    if proc.returncode not in (0, 1) or (proc.returncode == 1 and lines[:1] != ["none"]):
+        return None, "%s (orch-roster find exited %s%s)" % (
+            failed, proc.returncode, "" if proc.returncode != 1 else " without a none line")
+    return lines, ""
+
+
+def search_roots(records):
+    """The two roots a strict search runs under: the policy's records root (None) and the folder that holds `records`."""
+    return None, os.path.dirname(records)
+
+
 def others_naming(call, records, wid, terminals):
-    """"" when no records folder but `records` names `wid` or one of `terminals`, else why. Searched under the policy's
-    records root and under the folder that holds `records`. Strict, unlike `elsewhere`: a skipped folder, a failed
-    search or a core with no `find --workspace` is a reason, since this answer alone lets a workspace go. An exit 1 is
-    a none only with `none` as its first line: a finder that crashed exits 1 too, with nothing to read."""
-    for root in (None, os.path.dirname(records)):
+    """"" when no records folder but `records` names `wid` or one of `terminals`, else why. Strict, unlike `elsewhere`:
+    a skipped folder, a failed search or a core with no `find --workspace` is a reason, since this answer alone lets a
+    workspace go."""
+    for root in search_roots(records):
         for flag, value in [("--workspace", wid)] + [("--terminal", tid) for tid in sorted(terminals)]:
-            cmd = ["orch-roster", "find", flag, value, "--except", records] + (["--root", root] if root else [])
-            try:
-                proc = call(cmd)
-            except Stop as stop:
-                return "the other records folders could not be searched for %s (%s)" % (value, flat(stop))
-            if proc.returncode == 2 and flag == "--workspace":
-                return "orch-roster find has no --workspace: update the orchestrator plugin"
-            lines = (proc.stdout or "").splitlines()
-            if proc.returncode not in (0, 1) or (proc.returncode == 1 and lines[:1] != ["none"]):
-                return "the other records folders could not be searched for %s (orch-roster find exited %s%s)" % (
-                    value, proc.returncode, "" if proc.returncode != 1 else " without a none line")
+            lines, why = strict_find(call, flag, value, root, records)
+            if why:
+                return why
             for line in lines:
                 if line.startswith("match ") or line.startswith("skipped "):
                     return "another records folder may name %s: %s" % (value, line)
@@ -615,19 +630,12 @@ def close_route_terminals(call, wid, tids, path, route):
 def setup_others(call, records, tid):
     """"" when the strict search finds `tid` named by this records folder and by no other, else why. Run without
     `--except`, so this folder's own match is the positive control that the installed core reads `setup_terminal=`: a
-    core that does not would find nothing anywhere and read as clear. Searched under the policy's records root and
-    under the folder that holds `records`; a skip, a failed search or an exit 1 without its `none` line is a reason."""
+    core that does not would find nothing anywhere and read as clear."""
     own, seen = os.path.realpath(records), False
-    for root in (None, os.path.dirname(records)):
-        cmd = ["orch-roster", "find", "--terminal", tid] + (["--root", root] if root else [])
-        try:
-            proc = call(cmd)
-        except Stop as stop:
-            return "the records folders could not be searched for %s (%s)" % (tid, flat(stop))
-        lines = (proc.stdout or "").splitlines()
-        if proc.returncode not in (0, 1) or (proc.returncode == 1 and lines[:1] != ["none"]):
-            return "the records folders could not be searched for %s (orch-roster find exited %s%s)" % (
-                tid, proc.returncode, "" if proc.returncode != 1 else " without a none line")
+    for root in search_roots(records):
+        lines, why = strict_find(call, "--terminal", tid, root)
+        if why:
+            return why
         for line in lines:
             if line.startswith("skipped "):
                 return "a records folder could not be read in the search for %s: %s" % (tid, line)
@@ -664,14 +672,11 @@ def take_sample(call, created):
 
 
 def screen_text(wid, tid):
-    """The text of one `superset terminals read` of `tid`, or None when it fails or carries none."""
+    """The text of the screen of `tid`, or None when it cannot be read."""
     try:
-        data = paradevws.json_of(["superset", "terminals", "read", "--workspace", wid, "--local", "--terminal", tid,
-                                  "--json"], "superset terminals read")
+        return paradevws.read_text(wid, tid)
     except Stop:
         return None
-    text = data.get("text") if isinstance(data, dict) else None
-    return text if isinstance(text, str) else None
 
 
 def setup_samples(call, facts, tid, wid, sleep=time.sleep):

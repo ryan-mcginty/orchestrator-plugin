@@ -911,7 +911,14 @@ class SetupArchiveTests(unittest.TestCase):
 
     def test_rule_4_a_live_chat_keeps_todays_refusal(self):
         v = self.refused("chat session c-1", live_chats={"c-1": {"title": "a chat", "terminal": T_SETUP}})
-        self.assertIn("no chat session is live", v.reason)
+        # the archive waits for the chat to end and --terminal refuses the setup terminal, so the partner's close is
+        # the one way on: a refusal without it would leave none
+        self.assertIn("with a chat session on it: your partner's to close", v.reason)
+        self.assertEqual(v.partner, [closeguard.terminal_cmd(WS_SEAT, T_SETUP)])
+
+    def test_rule_4_a_chat_elsewhere_leaves_the_setup_terminal_to_the_archive(self):
+        v = self.refused("no chat session is live", live_chats={"c-1": {"title": "a chat", "terminal": None}})
+        self.assertEqual(v.partner, [closeguard.chat_close_cmd(WS_SEAT, "c-1")])
 
     def test_rule_5_the_other_folders_search_refuses_when_unread_or_matched(self):
         self.refused("not searched", facts=self.facts(others=None))

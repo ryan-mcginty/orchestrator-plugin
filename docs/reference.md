@@ -204,7 +204,8 @@ How a seat's workspace is created, re-seated and closed depends on the backend.
   sidebar row while it has open questions: `$SUPERSET_WORKSPACE_ID`, else the roster `orchestrator` row's workspace from
   a records folder this session holds online, never the current directory; any other `--workspace`, or a check that
   cannot run, is refused (exit 3) with no retrier, `orch-seat-reseat`, which re-seats a roster seat on a fresh session in one
-  process (a read-only gate on the seat's screen, the launch, the read-back, the close and the roster row, which sets
+  process (a read-only gate on the workspace's live terminals, where only the row's `terminal=` and `setup_terminal=` pass
+  without `--ignore-terminal`, and on the seat's screen, the launch, the read-back, the close and the roster row, which sets
   a hand-kept `pane=` to `-` as it moves `terminal=`, then to the successor's pane once it is shown; it prints only verdict lines; a read that lost the input box's rules is
   refused unless the orchestrator vouches for it with `--accept-rules-missing` with the seat's pane focused when the run
   starts, every other check still running; `--accept-stopped-agents` beside it also passes a bare `← <n> agent` in the

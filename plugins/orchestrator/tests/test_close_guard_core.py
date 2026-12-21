@@ -427,7 +427,8 @@ class LaunchedVerb(Root):
     def test_a_terminal_any_roster_row_names_is_refused(self):
         # the planted violation: a launch row for a live seat's terminal would mislabel it
         for text in ("seat name=a from=a terminal=TL\n", "seat name=a from=a successor=TL\n",
-                     "orchestrator name=o terminal=TL\n", "retired name=old terminal=TL\n"):
+                     "orchestrator name=o terminal=TL\n", "retired name=old terminal=TL\n",
+                     "seat name=a from=a setup_terminal=TL\n", "retired name=old setup_terminal=TL\n"):
             self.put_roster(self.r, text)
             out = self.roster(self.r, "launched", "TL", "of=o")
             self.assertEqual(out.returncode, EXIT_REFUSED, text)

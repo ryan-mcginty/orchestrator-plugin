@@ -683,7 +683,7 @@ def _setup_rule(tid, wid, owned_, live):
 def _archive_setup(wid, tid, tag, owned_, live):
     """The setup route of an online archive of a roster workspace: its one live terminal is the setup terminal a create
     recorded on the seat's row. Allowed only when `_setup_rule` allows; the allow names the terminal the archive closes
-    first. A refusal offers your partner its close, as today."""
+    first. A refusal offers your partner the terminal's raw close."""
     why = _setup_rule(tid, wid, owned_, live)
     title = terminal_title(live.live_terminals.get(tid))
     if why is PENDING:
@@ -753,22 +753,28 @@ def _live_sessions(wid, owned_, terminals, chats, setup=None):
     not refused: `--terminal` needs an online address, so a refusal there would leave no checked way on. `orch-close`
     has no chat close: a chat on a terminal named here ends with that terminal's close (`chats_on`), so it gets no line
     of its own to close; any other chat is the partner's, and one whose id cannot be printed gets no `partner:` line.
-    `setup`: the workspace's recorded setup terminal, named as the archive's to close later, with no `partner:` line."""
+    `setup`: the workspace's recorded setup terminal, named as the archive's to close later, with no `partner:` line,
+    unless a chat runs on it: the archive waits for that chat and `--terminal` refuses the setup terminal, so its raw
+    close is the partner's."""
     order = sorted(terminals, key=lambda t: (t in owned_.seat_terminals, t))  # the partner's terminals first
+    waits = setup is not None and not chats_on(chats, setup)  # the archive can close it later, once nothing else is live
     named = []
     for tid in order:
         title = terminal_title(terminals[tid])
-        if tid == setup:
+        if tid == setup and waits:
             named.append("terminal %s (%s) is live in workspace %s and is the setup terminal a create recorded: the "
                          "archive closes it once it is the only live terminal there, no chat session is live and it "
                          "is idle" % (tid, title, wid))
+        elif tid == setup:
+            named.append("terminal %s (%s) is live in workspace %s and is the setup terminal a create recorded, with a "
+                         "chat session on it: your partner's to close" % (tid, title, wid))
         elif tid in owned_.seat_terminals:
             named.append("terminal %s (%s) is live in workspace %s: close it first with orch-close --workspace %s "
                          "--terminal %s" % (tid, title, wid, wid, tid))
         else:
             named.append("terminal %s (%s) is live in workspace %s and on no seat-side row: your partner's to close"
                          % (tid, title, wid))
-    partner = [terminal_cmd(wid, tid) for tid in order if tid != setup]
+    partner = [terminal_cmd(wid, tid) for tid in order if tid != setup or not waits]
     ending = dict((sid, tid) for tid in order for sid in chats_on(chats, tid))
     for sid in sorted(chats):
         if sid in ending:

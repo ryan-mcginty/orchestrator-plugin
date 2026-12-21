@@ -86,7 +86,7 @@ command>`: that line is for your partner to type at your prompt, never yours to 
 --dir <records> [--token <yours>] --archive <workspace id>` (a clean worktree on a roster row, or any tagged workspace
 once the address is `closed`; no token needed then; a session workspace's folder also holds nothing beyond the
 host's empty first commit, `references/archive.md` § A session workspace; while `online`, no live terminal or chat session in the workspace:
-close the seat's first, and its refusal's `partner:` lines close any other) and `--archive <your workspace id> --own` (closed address
+close the seat's first, the archive closes the seat's idle setup terminal itself (`references/archive.md` condition 5), and its refusal's `partner:` lines close any other) and `--archive <your workspace id> --own` (closed address
 only; it clears your tags first, since an older CLI's archive ends your session). An archive prints a `worktree:` line
 and a `branch:` line saying what it left (`references/archive.md`). **A probe workspace** (a throwaway one a seat or
 you made, on no roster row): create it with `--agent` in one call, record its terminal with `orch-roster launched
@@ -120,7 +120,7 @@ command line the hook reads.
 | Read a screen | `superset terminals read --workspace <id> --local --terminal <tid>` (the `text` field) | `references/reseat.md` (step 1 says what a screen is evidence for) |
 | Wait for the banner | `superset terminals wait --workspace <id> --local --terminal <tid> --match 'Claude Code v[0-9]' --timeout 120` | `references/reseat.md` |
 | Show a terminal | `superset panes new-tab --workspace <id> --terminal <tid> --json`, then `superset panes focus --workspace <id> --pane <paneId> --json` | `references/create.md` (§ Make a session visible) |
-| Reconcile after a restart | `panes list` + `terminals list` per `seat` row of the roster file and your own; close by pane only a recorded retired terminal (a `retired` / `retired-terminal` row) (or your predecessor's, once positively identified); report the rest | `references/reconcile.md`, `references/reseat.md` |
+| Reconcile after a restart | `panes list` + `terminals list` per `seat` row of the roster file and your own; close by pane only a recorded retired terminal (a `retired` / `retired-terminal` row) (or your predecessor's, once positively identified); leave a row's `setup_terminal=` to the archive; report the rest | `references/reconcile.md`, `references/reseat.md` |
 | Close | `orch-close --dir <records> --token <yours> --workspace <id> --terminal <tid>` (or `--pane <pid>`) | this file, § Close through the pane |
 | Archive | `orch-close --dir <records> --token <yours> --archive <id>` after the close-out gate and the seat's terminal closed | `references/archive.md` |
 

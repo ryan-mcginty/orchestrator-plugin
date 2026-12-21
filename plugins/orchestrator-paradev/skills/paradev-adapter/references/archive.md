@@ -40,8 +40,8 @@ archive itself on an older CLI:
      too old to read the field refuses here);
    - the host lists it live, started within 5 s of the workspace's own `createdAt` (one create made both), with `attached` exactly
      `false` (a terminal a `terminals attach` or the app has on screen is `true`; a missing value refuses) and no live
-     chat session in the workspace. A pane showing it is not by itself a sign of use: the app opens a tab on the setup
-     terminal when your partner opens the workspace;
+     chat session in the workspace (with a chat on the setup terminal itself, the refusal's `partner:` line closes it). `false` does not rule out a pane in a background tab, and such a pane is not
+     by itself a sign of use: the app opens a tab on the setup terminal when your partner opens the workspace;
    - two process samples at least a second apart each find exactly one shell, started with the terminal, in the
      worktree, holding its tty's foreground, with no child and nothing else on its tty, and the same shell with
      unchanged CPU time in both: a setup script, or anything started from that shell, still running refuses;
@@ -67,7 +67,7 @@ Then `orch-close --dir <records> --token <yours> --archive <workspace id>`, as a
 holds large dependency trees: an older CLI's archive deletes the folder, and a large delete blocks your session for its
 whole run. It judges the workspace first (the effort's tag, a roster row, a closed address or a probe's launch rows (§ A probe
 workspace), a worktree holding no work
-(condition 4), no live terminal or chat session while `online`), runs `superset workspaces archive <id> --local --json`, checks that the id is in `deleted` and
+(condition 4), no live terminal or chat session while `online` but the setup terminal of condition 5), runs `superset workspaces archive <id> --local --json`, checks that the id is in `deleted` and
 that `failed` is empty (exit 6 otherwise), and clears the tags only when the address is `closed`. It prints one
 `worktree:` line: `gone <path>`, or `kept <path>: the host archive leaves the folder on disk until the host deletes the
 workspace` (CLI 2.0.19). A kept folder is not an error: removing it sooner deletes what the host would keep for 15
