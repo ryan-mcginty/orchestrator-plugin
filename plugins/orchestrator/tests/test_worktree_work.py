@@ -400,16 +400,22 @@ class PinnedSettingsTests(Repo):
 
     def test_no_call_runs_a_hook_the_config_names(self):
         """Git 2.54 also runs hooks a config names (`hook.<name>.command` on `hook.<name>.event`), which
-        `core.hooksPath` does not reach. A name may hold a dot or a `=`."""
+        `core.hooksPath` does not reach. A name may hold a dot or a `=`. An older git runs none, so there the controls
+        expect none, and what git itself reads as each hook's `enabled` is the check that holds on every version."""
         seat = os.path.join(self.tmp, "seat")
         git(self.repo, "worktree", "add", "-q", "-b", "seat", seat)
-        for name in ("x", "a.b", "c=d"):  # the command first: git aborts on an event with none
+        names = ("x", "a.b", "c=d")
+        for name in names:  # the command first: git aborts on an event with none
             git(self.repo, "config", "hook.%s.command" % name, self.script)
             for event in ("post-checkout", "reference-transaction"):
                 git(self.repo, "config", "--add", "hook.%s.event" % name, event)
         git(self.repo, "update-ref", "refs/probe/0", "HEAD")
-        if not os.path.exists(self.marker):
-            self.skipTest("this git runs no hook a config names")
+        runs = os.path.exists(self.marker)  # whether this git runs a hook a config names
+        for name in names:
+            read = ("config", "--get", "hook.%s.enabled" % name)
+            self.assertEqual(branchdelete.git(self.repo, *read).stdout.strip(), "false", name)
+            with mock.patch.object(branchdelete, "config_hooks_off", lambda *_a: {}):
+                self.assertEqual(branchdelete.git(self.repo, *read).stdout, "", "control: %s" % name)
         calls = (("update-ref", "refs/probe/1", "HEAD"), ("update-ref", "-d", "refs/probe/1"),
                  ("fetch", "--quiet", ".", "HEAD:refs/probe/2"), ("switch", "--detach"),
                  ("switch", "--ignore-other-worktrees", "seat"))
@@ -419,7 +425,7 @@ class PinnedSettingsTests(Repo):
                 with self.subTest(args=args, control=control):
                     if control:
                         with mock.patch.object(branchdelete, "config_hooks_off", lambda *_a: {}):
-                            self.assertTrue(self.fired(lambda args=args: branchdelete.git(seat, *args)), "control did not fire")
+                            self.assertEqual(self.fired(lambda args=args: branchdelete.git(seat, *args)), runs, "control")
                     else:
                         self.assertFalse(self.fired(lambda args=args: branchdelete.git(seat, *args)), "a config hook ran")
         self.assertEqual(git(seat, "branch", "--show-current"), "seat")
