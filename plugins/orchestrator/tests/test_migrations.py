@@ -160,7 +160,7 @@ class KeepTests(MigrationCase):
 
     def test_keep_never_writes_through_a_link_at_a_temp_name(self):
         """The record is staged under an unpredictable name and never opened through a link: a link planted at the
-        name the old writer used (`<record>.tmp.<pid>`) is left alone, and so is the file it points at."""
+        predictable name (`<record>.tmp.<pid>`) is left alone, and so is the file it points at."""
         path = migrations.keep_path(self.data, IDENT)
         os.makedirs(os.path.dirname(path), mode=0o700)
         target = os.path.join(self.tmp, "elsewhere")

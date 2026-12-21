@@ -11,6 +11,8 @@ whose skills you read.
 
 By default it prints names only: per file `changed: <path>` with one line per changed, added, removed or renamed
 section (and its changed-line count or size), `(N unchanged sections)`, then a line counting changes outside skills/.
+Nothing is read through a symlink: a linked file or folder under skills/, and a `*.md` that is not a regular file, is one
+`skipped (a link or not a regular file, not compared): <path>` line, whatever the options.
 To read text:
   --section "<skill>:<heading>"   one section (repeatable); <skill> is the skill's folder name, or
                                   <skill>/<path> for another .md under it (references/)
@@ -116,7 +118,9 @@ def main(argv):
         return hit
 
     for result in results:
-        if result.status == "unchanged":
+        if result.status == "skipped":
+            print("skipped (a link or not a regular file, not compared): %s" % result.path)
+        elif result.status == "unchanged":
             if not texts:
                 print("unchanged: %s" % result.path)
         elif result.status == "added":

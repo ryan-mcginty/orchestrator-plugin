@@ -7,8 +7,9 @@ position, with equal bodies, are not reported. Every `*.md` under `skills/` is c
 `skills/` (`<skill>/SKILL.md`, `<skill>/references/x.md`).
 
 `orch-skill-diff` runs with no prompt and prints what it reads, so nothing is read through a symlink: a `skills` folder
-that is a link has no files, a linked folder below it is not walked, and a linked or non-regular `*.md` is skipped.
-The `bin`, `lib` and `hooks` counts compare a link by its target text, never by what it points at.
+that is a link, a linked folder below it and a linked or non-regular `*.md` are each one `skipped` result, so a skill
+that is a link never reads as removed or unchanged. The `bin`, `lib` and `hooks` counts compare a link, to a file or a
+folder, by its target text, never by what it points at.
 """
 from __future__ import annotations
 
@@ -42,7 +43,7 @@ class Section(object):
 class FileResult(object):
     def __init__(self, path, status, size=0, sections=(), unchanged=0, text=""):
         self.path = path  # relative to the version folder, e.g. skills/orchestrator/SKILL.md
-        self.status = status  # unchanged, changed, added, removed
+        self.status = status  # unchanged, changed, added, removed, skipped (not read, on either side)
         self.size = size
         self.sections = list(sections)
         self.unchanged = unchanged
@@ -126,22 +127,27 @@ def compare_text(old, new):
 
 
 def _md_files(root):
+    """{path under `root`: text} for every `*.md` under `skills/`; None in place of the text for one that is not read (a
+    link or not a regular file), and for `skills` itself or a folder below it that is a link."""
     base = os.path.join(root, "skills")
     found = {}
     if os.path.islink(base):
-        return found
+        return {"skills": None}
     for dirpath, dirnames, filenames in os.walk(base):  # never follows a linked folder
         dirnames.sort()
+        for name in dirnames:
+            if os.path.islink(os.path.join(dirpath, name)):
+                found[os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/")] = None
         for name in sorted(filenames):
             if name.endswith(".md"):
                 full = os.path.join(dirpath, name)
+                key = "skills/" + os.path.relpath(full, base).replace(os.sep, "/")
                 try:
-                    data = private.read_regular(full)
+                    found[key] = private.read_regular(full).decode("utf-8", "replace")
                 except OSError as exc:
-                    if exc.errno in SKIPPED:
-                        continue
-                    raise
-                found["skills/" + os.path.relpath(full, base).replace(os.sep, "/")] = data.decode("utf-8", "replace")
+                    if exc.errno not in SKIPPED:
+                        raise
+                    found[key] = None
     return found
 
 
@@ -159,11 +165,13 @@ def _bytes_of(full):
 
 
 def compare(old_root, new_root):
-    """A FileResult per `*.md` under `skills/` on either side, sorted by path."""
+    """A FileResult per `*.md` under `skills/` on either side, and per link there, sorted by path."""
     old, new = _md_files(old_root), _md_files(new_root)
     results = []
     for path in sorted(set(old) | set(new)):
-        if path not in old:
+        if old.get(path, "") is None or new.get(path, "") is None:
+            results.append(FileResult(path, "skipped"))
+        elif path not in old:
             results.append(FileResult(path, "added", size=len(new[path].encode("utf-8")), text=new[path]))
         elif path not in new:
             results.append(FileResult(path, "removed"))
@@ -181,9 +189,13 @@ def outside_counts(old_root, new_root):
     for name in OUTSIDE:
         def tree(root):
             files = {}
-            for dirpath, dirnames, filenames in os.walk(os.path.join(root, name)):  # noqa: B023  tree() runs in the iteration that defines it
+            top = os.path.join(root, name)  # noqa: B023  tree() runs in the iteration that defines it
+            if os.path.islink(top):  # `os.walk` follows a link it is given
+                return {name: _bytes_of(top)}  # noqa: B023  tree() runs in the iteration that defines it
+            for dirpath, dirnames, filenames in os.walk(top):
                 dirnames[:] = [d for d in dirnames if d != "__pycache__"]
-                for f in filenames:
+                linked = [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]
+                for f in filenames + linked:
                     if not f.endswith(".pyc"):
                         full = os.path.join(dirpath, f)
                         files[os.path.relpath(full, root)] = _bytes_of(full)

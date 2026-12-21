@@ -719,13 +719,12 @@ POINTER_REFUSED = ("A resume pointer for this project names a file outside the r
 
 
 def pointer_text(record, env, data_dir):
-    """The SessionStart text for a consumed pointer. Its path is tested by `pointer.target_allowed` first, so a pointer
+    """The SessionStart text for a consumed pointer. Its path is tested by `pointer.allowed_target` first, so a pointer
     written by hand or by an older version that names a file elsewhere, or whose path carries text of its own, puts
     only fixed text into the session; a path that passes is named resolved."""
-    target = record["path"]
-    if not pointer.target_allowed(target, env, data_dir):
+    real = pointer.allowed_target(record["path"], env, data_dir)
+    if real is None:
         return POINTER_REFUSED
-    real = os.path.realpath(target)
     if os.path.isfile(real):
         return "Read %s and continue from it. If this session is an orchestrator's seat, run orch-mark first." % real
     return ("The continuation recorded for this project (%s) no longer exists. Ask your human for the current "

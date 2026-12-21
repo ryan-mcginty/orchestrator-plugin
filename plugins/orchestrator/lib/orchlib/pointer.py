@@ -101,25 +101,34 @@ def check_cwd(cwd):
 
 def target_roots(env, data_dir):
     """The resolved folders a continuation a pointer names may lie under: the records root and the plugin data dir,
-    without any that is `/`, `$HOME`, the config dir or a folder above one."""
+    neither of them too broad (`config.allow_roots`)."""
     from orchlib import questioncount
-    protected = [config.home_dir(env), config.config_dir(env)]
-    roots = []
-    for folder in (questioncount.records_root(env), os.path.realpath(data_dir) if data_dir else None):
-        if folder and folder not in roots and not config.too_broad(folder, protected):
-            roots.append(folder)
-    return roots
+    return config.allow_roots((questioncount.records_root(env), data_dir), env)
 
 
-def target_allowed(target, env, data_dir):
-    """Whether a pointer may send a session to `target`: an absolute path holding no control, line-separator or
-    invisible formatting character (the path goes into a session's context as text) that resolves below one of
-    `target_roots`. It keeps a pointer from naming a file outside the folders the plugin and its records use, such as
+def _control_path(target):
+    """`target` as given or resolved, whichever first holds a control, line-separator or invisible formatting
+    character, else None. The resolved path is what a session is shown, and a link with a clean name can resolve to a
+    name that holds a line of its own."""
+    if sessionstate._CONTROL.search(target):
+        return target
+    real = os.path.realpath(target)
+    return real if sessionstate._CONTROL.search(real) else None
+
+
+def allowed_target(target, env, data_dir):
+    """The resolved path a pointer naming `target` may send a session to, else None: `target` is absolute, neither it nor
+    its resolved path holds a control, line-separator or invisible formatting character (the resolved path goes into a
+    session's context as text), and it resolves below one of `target_roots`. A caller names the path returned, never
+    one it resolves again. It keeps a pointer from naming a file outside the folders the plugin and its records use, such as
     another project's file or a secret; it says nothing of what a file inside them holds."""
     if not isinstance(target, str) or not os.path.isabs(target) or sessionstate._CONTROL.search(target):
-        return False
+        return None
     real = os.path.realpath(target)
-    return any(real != root and config.resolved_inside(real, root) for root in target_roots(env, data_dir))
+    if sessionstate._CONTROL.search(real):
+        return None
+    return real if any(real != root and config.resolved_inside(real, root)
+                       for root in target_roots(env, data_dir)) else None
 
 
 def check_set(cwd, target, env, data_dir, here):
@@ -130,7 +139,7 @@ def check_set(cwd, target, env, data_dir, here):
     - `cwd` is neither `here` (the folder the command runs in) nor the repo root above it, compared resolved: the
       pointer reaches only the project the command runs in, the same two folders the hook reads (`find`). A `cd` in
       the same command moves `here`; `set` is not pre-allowed, so that form asks outside bypass;
-    - `target` is not an absolute path, is not an existing regular file, or is not `target_allowed`."""
+    - `target` is not an absolute path, is not an existing regular file, or is not `allowed_target`."""
     check_cwd(cwd)
     if config.too_broad(cwd, [config.home_dir(env)]):
         raise ValueError("--cwd covers every project below it (/, $HOME or a folder above $HOME): pass the project "
@@ -141,15 +150,17 @@ def check_set(cwd, target, env, data_dir, here):
                          "project folder (cd <project root> first)" % (real_cwd, os.path.realpath(here)))
     if not isinstance(target, str) or not os.path.isabs(target):
         raise ValueError("the continuation path must be absolute: %s" % target)
-    if sessionstate._CONTROL.search(target):
-        raise ValueError("the continuation path holds a control or line-separator character: %r" % target)
+    held = _control_path(target)
+    if held is not None:
+        raise ValueError("the continuation path holds a control or line-separator character: %r" % held)
     if not os.path.isfile(target):
         raise ValueError("no such file: %s" % target)
-    if not target_allowed(target, env, data_dir):
+    real = allowed_target(target, env, data_dir)
+    if real is None:
         raise ValueError("the continuation must lie under the records root or the plugin data dir (%s): %s; record "
                          "no pointer and give your human the path" % (", ".join(target_roots(env, data_dir)) or "none",
                                                                        target))
-    return os.path.realpath(target)
+    return real
 
 
 def write(data_dir, cwd, target, now=None, marked=False):

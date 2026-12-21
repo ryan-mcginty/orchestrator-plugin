@@ -159,17 +159,12 @@ def check_seat(seat):
 
 
 def report_roots(records, env):
-    """The resolved folders a report file may be read from: the records folder `records` and the records root,
-    without any that is `/`, `$HOME`, the config dir or a folder above one (`config.too_broad`), so a `--dir ~` or a
-    `records-root: ~` widens nothing. Both are folders sessions already read without asking; a temp folder is not
-    one (it holds other sessions' and other programs' files)."""
+    """The resolved folders a report file may be read from: the records folder `records` and the records root, none of
+    them too broad (`config.allow_roots`). `records` is the caller's `--dir`, wherever it points: the copy goes to that
+    same folder's `inbox/`, so a file never leaves the folder it was in. A temp folder is not a root (it holds other
+    sessions' and other programs' files)."""
     from orchlib import config, questioncount
-    protected = [config.home_dir(env), config.config_dir(env)]
-    roots = []
-    for folder in (os.path.realpath(records), questioncount.records_root(env)):
-        if folder and folder not in roots and not config.too_broad(folder, protected):
-            roots.append(folder)
-    return roots
+    return config.allow_roots((records, questioncount.records_root(env)), env)
 
 
 def read_report(path, records, env):

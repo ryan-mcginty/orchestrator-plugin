@@ -204,30 +204,42 @@ class LinkTests(Case):
         self.secret = os.path.join(self.tmp, "outside", "secret.md")
         put(self.tmp, "outside/secret.md", "## Secret\n\nsecret line\n")
 
+    def statuses(self):
+        return {r.path: r.status for r in skilldiff.compare(self.old, self.new)}
+
     def test_a_linked_md_file_is_skipped(self):
         os.symlink(self.secret, os.path.join(self.new, "skills", "one", "link.md"))
         put(self.new, "skills/one/real.md", "## Real\n\nreal line\n")  # control: a real file beside it is read
-        paths = [r.path for r in skilldiff.compare(self.old, self.new)]
-        self.assertIn("skills/one/real.md", paths)
-        self.assertNotIn("skills/one/link.md", paths)
+        self.assertEqual(self.statuses()["skills/one/real.md"], "added")
+        self.assertEqual(self.statuses()["skills/one/link.md"], "skipped")
         proc = self.run_cli("--skill", "one", self.old, self.new)  # prints the text of an added file
         self.assertNotIn("secret line", proc.stdout + proc.stderr)
         self.assertIn("real line", proc.stdout)
+        self.assertIn("not compared): skills/one/link.md", proc.stdout)  # said whatever the options
+
+    def test_a_skill_that_became_a_link_is_not_called_removed(self):
+        path = os.path.join(self.new, "skills", "one", "SKILL.md")
+        os.remove(path)
+        os.symlink(self.secret, path)
+        self.assertEqual(self.statuses()["skills/one/SKILL.md"], "skipped")
+        self.assertNotIn("removed file", self.run_cli(self.old, self.new).stdout)
 
     def test_a_linked_folder_and_a_linked_skills_folder_are_not_walked(self):
         os.symlink(os.path.dirname(self.secret), os.path.join(self.new, "skills", "linked"))
-        self.assertNotIn("skills/linked/secret.md", [r.path for r in skilldiff.compare(self.old, self.new)])
+        self.assertNotIn("skills/linked/secret.md", self.statuses())
+        self.assertEqual(self.statuses()["skills/linked"], "skipped")
         shutil.rmtree(os.path.join(self.new, "skills"))
         os.makedirs(os.path.join(self.tmp, "elsewhere", "two"))
         shutil.copy(self.secret, os.path.join(self.tmp, "elsewhere", "two", "SKILL.md"))
         os.symlink(os.path.join(self.tmp, "elsewhere"), os.path.join(self.new, "skills"))
-        self.assertEqual(skilldiff._md_files(self.new), {})
+        self.assertEqual(skilldiff._md_files(self.new), {"skills": None})
+        self.assertIn("not compared): skills\n", self.run_cli(self.old, self.new).stdout)
 
     def test_a_fifo_is_skipped_without_waiting(self):
         os.mkfifo(os.path.join(self.new, "skills", "one", "pipe.md"))
         proc = self.run_cli(self.old, self.new)  # run_cli's timeout fails the test if the read waits for a writer
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertNotIn("pipe.md", proc.stdout)
+        self.assertIn("not compared): skills/one/pipe.md", proc.stdout)
 
     def test_outside_counts_compare_a_link_by_its_target_text(self):
         for root in (self.old, self.new):
@@ -239,6 +251,19 @@ class LinkTests(Case):
         self.assertEqual(skilldiff.outside_counts(self.old, self.new)["lib"], 1)
         os.mkfifo(os.path.join(self.new, "lib", "pipe"))
         self.assertEqual(skilldiff.outside_counts(self.old, self.new)["lib"], 1)  # a FIFO is neither read nor counted
+
+    def test_outside_counts_compare_a_linked_folder_by_its_target_text(self):
+        """`os.walk` lists a linked folder among the folders and walks a linked top folder: neither is read here."""
+        folder = os.path.dirname(self.secret)
+        for root in (self.old, self.new):
+            os.makedirs(os.path.join(root, "lib"))
+            os.symlink(folder, os.path.join(root, "lib", "vendor"))
+            os.symlink(folder, os.path.join(root, "bin"))
+        self.assertEqual(skilldiff.outside_counts(self.old, self.new), {"bin": 0, "lib": 0, "hooks": 0})
+        for path in (os.path.join(self.new, "lib", "vendor"), os.path.join(self.new, "bin")):
+            os.remove(path)
+            os.symlink(folder + "/", path)  # the same files under another target text
+        self.assertEqual(skilldiff.outside_counts(self.old, self.new), {"bin": 1, "lib": 1, "hooks": 0})
 
 
 class ExitCodeTests(Case):

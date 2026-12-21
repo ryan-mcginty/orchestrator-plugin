@@ -256,9 +256,9 @@ class ConfigCase(unittest.TestCase):
 
 class LinearCase(unittest.TestCase):
     """The conditional-clause test and the any-question pattern run in linear time and match what their regexes
-    matched. The old regexes are compiled here, so the equivalence is against the patterns the code replaced."""
-    OLD_COND = re.compile(r"\b(?:if|when|after|once)\b.*\bI(?:'ll| will)\b", re.I)
-    OLD_ANYQ = re.compile(r"\?\W*$", re.I | re.M)
+    match. The regexes are compiled here, so the equivalence is against the patterns themselves."""
+    COND_RX = re.compile(r"\b(?:if|when|after|once)\b.*\bI(?:'ll| will)\b", re.I)
+    ANYQ_RX = re.compile(r"\?\W*$", re.I | re.M)
     TOKENS = ("if", "If", "IF", "when", "after", "once", "I'll", "I will", "i'll", "I", "ifI'll", "notif", "xif",
               " ", " ", "\n", "\r", "\u2028", "\t", "?", "?", "!", "x", "-", "'", ".", "_", "9", "\u00e9")
 
@@ -270,18 +270,18 @@ class LinearCase(unittest.TestCase):
             out.append("".join(rng.choice(self.TOKENS) for _ in range(rng.randint(1, 14))))
         return out
 
-    def test_conditional_matches_the_old_regex(self):
+    def test_conditional_matches_its_regex(self):
         for text in self.corpus():
-            self.assertEqual(proseask.conditional(text), bool(self.OLD_COND.search(text)), repr(text))
+            self.assertEqual(proseask.conditional(text), bool(self.COND_RX.search(text)), repr(text))
 
-    def test_any_question_matches_the_old_regex(self):
+    def test_any_question_matches_its_regex(self):
         rx = proseask.RX[("anyq", "any_question")]
         for text in self.corpus():
-            old, new = self.OLD_ANYQ.search(text), rx.search(text)
-            self.assertEqual(new and new.start(), old and old.start(), repr(text))
+            want, got = self.ANYQ_RX.search(text), rx.search(text)
+            self.assertEqual(got and got.start(), want and want.start(), repr(text))
 
     def test_long_runs_finish_quickly(self):
-        """The old patterns took 4 to 10 s on each of these (quadratic); the Stop hook has a timeout. The conditional test
+        """The regexes are quadratic and take 4 to 10 s on each of these; the Stop hook has a timeout. The conditional test
         runs only on a clause that holds an ask, so its runs carry one; a run of `?` is slow only when a word after it
         makes every try fail."""
         for text in ("Let me know " + "if " * 6600, "when " * 3900 + "let me know which",

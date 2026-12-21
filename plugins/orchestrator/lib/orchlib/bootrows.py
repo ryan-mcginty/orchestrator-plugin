@@ -80,19 +80,17 @@ def previous_lines(before, name, ref=None, session=None):
 def tighten_lines(records, env):
     """Make the records folder owner-only, and the records root when the folder sits directly in it; one line per
     folder whose mode changed, or that could not be checked. Only a folder under the records root is touched: one
-    elsewhere may be shared or synced on purpose. `/`, `$HOME`, the config dir and the folders above them are never
-    touched (`config.too_broad`), whatever the policy names as the root. Files a session writes with its own tools
+    elsewhere may be shared or synced on purpose. A root that is `/`, `$HOME`, the config dir or a folder above one is no
+    root here (`config.allow_roots`): any project may lie below it, so nothing is touched. Files a session writes with its own tools
     take the umask's mode (0644); a 0700 folder keeps them from other users without rewriting each one."""
-    root = questioncount.records_root(env)
+    roots = config.allow_roots((questioncount.records_root(env),), env)
     real = os.path.realpath(records)
-    if root is None or real == root or not config.resolved_inside(real, root):
+    if not roots or real == roots[0] or not config.resolved_inside(real, roots[0]):
         return []
+    root = roots[0]
     folders = [real] + ([root] if os.path.dirname(real) == root else [])
-    protected = [config.home_dir(env), config.config_dir(env)]
     out = []
     for folder in folders:
-        if config.too_broad(folder, protected):
-            continue
         try:
             if private.tighten_own_dir(folder):
                 out.append("records: %s made owner-only (0700)" % folder)

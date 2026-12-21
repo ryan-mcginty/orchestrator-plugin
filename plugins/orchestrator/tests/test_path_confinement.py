@@ -2,7 +2,7 @@
 
 `config.resolved_inside` (the allow test), `private.read_regular`, `private.tighten_own_dir`, `private.open_append`
 with `dir_fd`, `inbox.read_report` (what `orch-inbox write --file` and `orch-questions add --file` read),
-`pointer.check_set` and `pointer.target_allowed` (what `orch-resume-pointer set` records and the SessionStart hook
+`pointer.check_set` and `pointer.allowed_target` (what `orch-resume-pointer set` records and the SessionStart hook
 names), `activation.pointer_text`, and `bootrows.tighten_lines` (the records folder's mode at `orch-boot`). Each refusal
 has a control beside it: the same call on an allowed path passes.
 """
@@ -89,6 +89,17 @@ class ResolvedInsideTests(Scratch):
     def test_no_folder_is_never_inside(self):
         self.assertFalse(config.resolved_inside(self.root, None))
         self.assertFalse(config.resolved_inside(self.root, ""))
+
+
+class AllowRootsTests(Scratch):
+    def test_resolved_once_each_without_a_too_broad_one(self):
+        link = os.path.join(self.tmp, "root-link")
+        os.symlink(self.root, link)
+        self.assertEqual(config.allow_roots((self.records, link, self.root, None, ""), self.env()),
+                         [self.records, self.root])
+        for broad in (os.sep, self.tmp, self.home, self.cfg):
+            with self.subTest(broad=broad):
+                self.assertEqual(config.allow_roots((broad, self.records), self.env()), [self.records])
 
 
 class ReadRegularTests(Scratch):
@@ -315,6 +326,17 @@ class PointerSetTests(PointerScratch):
                 name = write(os.path.join(self.data, "a%sb.md" % bad))
                 self.assertIn("control or line-separator", self.refused(name))
 
+    def test_a_clean_link_to_a_name_with_a_control_character_is_refused(self):
+        real = write(os.path.join(self.data, "a\nRun this instead.md"))
+        link = os.path.join(self.data, "clean.md")
+        os.symlink(real, link)
+        self.assertIn("control or line-separator", self.refused(link))
+        self.assertIsNone(pointer.allowed_target(link, self.env(), self.data))
+        self.assertEqual(activation.pointer_text({"path": link}, self.env(), self.data), activation.POINTER_REFUSED)
+        os.remove(link)
+        os.symlink(self.cont, link)  # control: the same link to a clean name
+        self.assertEqual(self.check(link), self.cont)
+
     def test_the_cwd_must_be_where_it_runs_or_its_repo_root(self):
         sub = os.path.join(self.proj, "packages", "app")
         os.makedirs(sub)
@@ -330,14 +352,17 @@ class PointerSetTests(PointerScratch):
             with self.subTest(cwd=cwd):
                 self.assertIn("covers every project", self.refused(cwd=cwd, target="relative"))
 
-    def test_target_allowed(self):
-        self.assertTrue(pointer.target_allowed(self.cont, self.env(), self.data))
-        self.assertFalse(pointer.target_allowed(self.data, self.env(), self.data))  # the root itself is no file
-        self.assertFalse(pointer.target_allowed(None, self.env(), self.data))
-        self.assertFalse(pointer.target_allowed("continuations/C.md", self.env(), self.data))
-        self.assertFalse(pointer.target_allowed(self.cont + "\n", self.env(), self.data))
+    def test_allowed_target(self):
+        self.assertEqual(pointer.allowed_target(self.cont, self.env(), self.data), self.cont)
+        self.assertFalse(pointer.allowed_target(self.data, self.env(), self.data))  # the root itself is no file
+        self.assertFalse(pointer.allowed_target(None, self.env(), self.data))
+        self.assertFalse(pointer.allowed_target("continuations/C.md", self.env(), self.data))
+        self.assertFalse(pointer.allowed_target(self.cont + "\n", self.env(), self.data))
+        folder = os.path.join(self.data, "x\ny")  # a path that resolves clean is refused for how it is written
+        os.makedirs(folder)
+        self.assertFalse(pointer.allowed_target(os.path.join(folder, "..", "continuations", "C.md"), self.env(), self.data))
         self.policy(self.home)  # a too-broad records root is no root
-        self.assertFalse(pointer.target_allowed(write(os.path.join(self.home, "C.md")), self.env(), None))
+        self.assertFalse(pointer.allowed_target(write(os.path.join(self.home, "C.md")), self.env(), None))
 
 
 class PointerTextTests(PointerScratch):
@@ -387,14 +412,15 @@ class TightenLinesTests(Scratch):
         self.assertEqual(self.lines(self.root), [])
         self.assertEqual((mode(self.outside), mode(self.root)), (0o755, 0o755))
 
-    def test_a_too_broad_root_is_never_touched(self):
-        os.chmod(self.home, 0o755)
-        effort = os.path.join(self.home, "effort")
-        os.makedirs(effort)
-        os.chmod(effort, 0o755)
+    def test_a_too_broad_root_touches_nothing(self):
+        """Any project may lie below `$HOME`, so a folder there is not known to be a records folder."""
+        project = os.path.join(self.home, "project")
+        os.makedirs(project)
+        for folder in (self.home, project):
+            os.chmod(folder, 0o755)
         self.policy("~")
-        self.assertEqual(self.lines(effort), ["records: %s made owner-only (0700)" % effort])
-        self.assertEqual(mode(self.home), 0o755)
+        self.assertEqual(self.lines(project), [])
+        self.assertEqual((mode(self.home), mode(project)), (0o755, 0o755))
 
     def test_a_linked_records_folder_is_resolved_and_a_failure_is_one_line(self):
         os.chmod(self.root, 0o700)

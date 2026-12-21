@@ -140,9 +140,10 @@ Tell the person why it is shaped this way:
   every session read without asking. They read only a regular file of the account's own, with one link, in the `--dir`
   folder or under the records root once symlinks are resolved (never `/`, `$HOME` or the config dir), so a file a
   session would be asked about before reading cannot reach a folder it is not asked about; a report written elsewhere
-  is refused, and `--file -` pipes it in.
+  is refused, and `--file -` pipes it in. `--dir` is taken as given: naming another folder reads a file there, and the
+  copy stays in that same folder.
 - `skill-diff` prints the skills of two plugin folders it is given, and reads nothing through a symlink, so a link
-  planted in a version folder prints nothing from outside it.
+  planted in a version folder prints nothing from outside it, only a `skipped` line.
 - `prereqs --profile` runs `claude mcp list`, which starts the MCP servers already approved for that folder to check
   them; a repo's `.mcp.json` server that was never approved is not started (`docs/platform-notes.md` § MCP list).
 - A rule names the command as typed, so the `orc-` short name needs its own rule; both are written.
