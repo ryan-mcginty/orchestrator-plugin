@@ -335,10 +335,9 @@ class UnreadLineTests(Base):
     def test_an_unreadable_policy_file_is_not_a_deleted_line_either(self):
         self.policy()
         self.set()
-        os.chmod(config.policy_path(os.environ), 0)
-        self.addCleanup(os.chmod, config.policy_path(os.environ), 0o644)
-        if os.access(config.policy_path(os.environ), os.R_OK):
-            self.skipTest("the file is readable whatever its mode here")
+        path = config.policy_path(os.environ)
+        os.unlink(path)
+        os.mkdir(path)  # exists and cannot be read as a file, as a root-run suite also sees it
         self.set()
         self.assertEqual(denied(self.wt), ["playwright", "railway-mcp-server"])
 
