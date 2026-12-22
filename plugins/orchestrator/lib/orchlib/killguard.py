@@ -23,11 +23,13 @@ names them as text (`grep pkill f`, a commit message, a heredoc into a file) is 
 
 Two more plain routes to the same broad kill are covered, because they stay small: `kill` with the pid `0` or `-1` (every
 process of the group or of the user), and a `kill` whose pids come from `pgrep`, `pidof`, `lsof` or `ps` (`kill $(pgrep x)`,
-`pgrep x | xargs kill`, `for p in $(pgrep x); do kill $p; done`, `P=$(pgrep x); kill $P`). A pid source counts only where its
-output is read as pids: inside a substitution that is an argument of `kill`, `xargs`, a `for` list or an assignment, or on a
-pipeline that ends in `xargs` or a `while read` loop. A plain `pgrep -f x || echo gone` after `kill "$PID"` reads nothing
-into a kill, so it stays allowed, as do `kill` of a literal pid, `$!` or a job (`kill %1`), and `kill $PID` in a call that runs
-no pid source: that is what the refusal asks for. A `ps` or `lsof` read through a variable into a `kill $VAR` is not seen.
+`pgrep x | xargs kill`, `for p in $(pgrep x); do kill $p; done`, `P=$(pgrep x); kill $P`). A `pgrep` or `pidof` beside a
+`kill` of a variable counts as a feed unless it is plainly only a check: a plain command (an `if`/`while` condition too) whose
+output goes to the terminal, to `/dev/null` or to a program that is not a reader, or a substitution that is an argument of
+`[`, `[[`, `test`, `echo` or `printf`. Any other shape (a process substitution, an array assignment, a redirect to a file) is
+a feed: an unknown shape is refused. A literal pid, `$!` or a job (`kill %1`), and `kill $PID` in a call that runs no pid
+source, stay allowed: that is what the refusal asks for. A `ps` or `lsof` read through a variable into a `kill $VAR` is not
+seen (`xargs kill` after any pid source is).
 
 Not seen (the human is the only way round, and nothing here claims more): a script file, `make` or a binary that runs the
 kill and whose own text is not in the call; an alias or shell function defined earlier; a variable holding the program name
@@ -53,13 +55,15 @@ FAST = re.compile(r"kill|pgrep")
 # `--pkill` are not them), nor followed by a word character, `-` or `.` and a word character (`pkill-guard`, `pkill.sh`).
 RAW_WORD = re.compile(r"(?<![.\w-])(pkill|killall5|killall)(?![\w-]|\.\w)")
 # The kill routes by text, for a call the scanner gave up on: `kill` with the pid 0 or -1, or `kill` beside a pid source.
-KILL_TEXT = re.compile(r"(?<![.\w-])kill\s+(?:-\S+\s+)*(?:-1|0)(?![\w.-])|(?<![.\w-])kill\b[^\n;|&]*(?:\$\(|`)\s*(?:pgrep|pidof|lsof|ps)\b")
+KILL_TEXT = re.compile(r"(?<![.\w-])kill\s+(?:-\S+\s+)*(?:-1|0)(?![\w.-])|(?<![.\w-])kill\b[^\n;|&]*(?:\$\(|`)\s*(?:pgrep|pidof|lsof|ps)\b|(?<![.\w-])(?:pgrep|pidof)\b[^\n]*(?<![.\w-])kill\s+(?:-\S+\s+)*\"?\$")
 BROAD = frozenset(("pkill", "killall", "killall5"))
 PID_SOURCES = frozenset(("pgrep", "pidof", "lsof", "ps"))
 # What reads a pid source's output a piece on: a later piece of the same pipeline that starts with one of these.
 READERS = frozenset(("xargs", "while", "read", "mapfile", "readarray"))
-# A piece whose substitutions hand their output on to a kill: an assignment, a `for` list, a `kill` or `xargs` argument.
-COLLECTORS = frozenset(("for", "export", "local", "declare", "readonly", "typeset", "kill", "xargs"))
+# A substitution that is an argument of one of these only tests or prints what the pid source says: a check, not a feed.
+CHECK_HOSTS = frozenset(("[", "[[", "test", "echo", "printf"))
+# A redirect of standard output to a file other than `/dev/null` (or to a descriptor): the pids are kept for a later read.
+FILE_REDIRECT = re.compile(r"(?<![<>&\d])\d?>>?\s*(?!/dev/null\b|&)[^\s>&|;]")
 LITERAL_PID = re.compile(r"^(-?\d+|%\d*|\$!)$")
 MAX_DEPTH = 6
 
@@ -277,8 +281,10 @@ class Walk(object):
         self.kill_dynamic = False  # a `kill` whose pid words are not all literal
         self.stdin_kill = False  # a `kill` that takes its pids from `xargs`
         self.whole = ""  # the whole call's text
-        self.captured = False  # the text being read sits in a substitution whose output a kill or a loop takes
+        self.in_sub = False  # the text being read sits in a substitution
+        self.host_check = False  # that substitution is an argument of a check host (`[`, `test`, `echo`)
         self.fed = False  # the piece being read feeds a reader later in its pipeline
+        self.to_file = False  # the piece being read writes its output to a file
 
     def raw(self, reason, text):
         if (reason, text) not in self.reasons:
@@ -339,12 +345,14 @@ class Walk(object):
     def piece(self, piece, toks, depth, fed=False):
         words = shellsplit.command_of(toks) if toks is not None else []
         head = strip_head(drop_redirects(words))[0] if words else words
-        collects = toks is not None and (not words or shellsplit.ASSIGN.match(toks[0]) or (head and os.path.basename(head[0]) in COLLECTORS))
+        check_host = bool(head) and os.path.basename(head[0]) in CHECK_HOSTS
         for inner in substitutions(piece):
-            before, self.captured = self.captured, collects
+            before = (self.in_sub, self.host_check)
+            self.host_check = self.host_check if self.in_sub else check_host
+            self.in_sub = True
             self.text(inner, depth + 1)
-            self.captured = before
-        self.fed = fed
+            self.in_sub, self.host_check = before
+        self.fed, self.to_file = fed, bool(FILE_REDIRECT.search(piece))
         if toks is None:
             self.raw("a piece the tokeniser cannot read", piece)
             return
@@ -368,7 +376,9 @@ class Walk(object):
         if base in BROAD:
             self.add(base)
         elif base in PID_SOURCES:
-            if self.captured or self.fed:  # a plain `pgrep -f x || echo gone` after a kill reads nothing into one
+            # Only a check is let through (`pgrep -f x || echo gone`, `[ "$(pgrep x | wc -l)" = 0 ]`); any other shape, a process
+            # substitution, an array assignment or a file included, may feed a kill, and an unknown shape is refused.
+            if (not self.host_check) if self.in_sub else (self.fed or self.to_file):
                 self.sources.add(base)
         elif base == "kill":
             words = pid_words(cmd[1:])

@@ -132,6 +132,13 @@ POSITIVE = [
     "export P=$(pgrep x); kill $P",
     "PIDS=$(pgrep -f node | head -1); kill -9 $PIDS",
     "pgrep x | head -1 | xargs kill",
+    "P=`pgrep x`; kill -9 $P",
+    "P=\"$(pgrep x | head -1)\" && kill \"$P\"",
+    "read P < <(pgrep x); kill $P",
+    "pgrep x > /tmp/p; kill $(cat /tmp/p)",
+    "PIDS=($(pgrep x)); kill ${PIDS[@]}",
+    "mapfile -t A < <(pgrep x); kill \"${A[@]}\"",
+    "while read p; do kill $p; done < <(pgrep x)",
     # the same text reaches a shell or interpreter another way: a second piece with the same reason, a pipe, a file the call
     # writes and runs, an expansion the scanner gives up on, a flag cluster, a second find -exec
     "python3 -c 'print(1)'; python3 -c 'import os; os.system(\"pkill -f node\")'",
@@ -227,6 +234,9 @@ NEGATIVE = [
     "kill $PID; pgrep x | wc -l",
     "kill $PID; ps -p $PID > /dev/null || echo gone",
     "kill $PID; lsof -ti:3000",
+    "kill \"$PID\"; if pgrep -f x >/dev/null; then echo up; fi",
+    "kill $P; while pgrep -f x >/dev/null; do sleep 1; done",
+    "kill $PID; echo \"$(pgrep -f x | wc -l) left\"",
     "ps -p $PID; kill $PID",
     "pidof node",
     "lsof -ti:3000",
