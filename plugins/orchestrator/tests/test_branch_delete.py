@@ -726,7 +726,8 @@ class SubmoduleTests(RepoCase):
         real = subprocess.run
 
         def spy(cmd, **kwargs):
-            seen.append(kwargs.get("env") or {})
+            if cmd[:3] == ["git", "-C", self.work]:  # not `local_env_vars`'s own call, made once with the caller's environment
+                seen.append(kwargs.get("env") or {})
             return real(cmd, **kwargs)
         with mock.patch.object(branchdelete.subprocess, "run", spy), \
                 mock.patch.dict(os.environ, {"GIT_OPTIONAL_LOCKS": "1"}):
