@@ -72,19 +72,29 @@ class SeatReferencesTests(unittest.TestCase):
         self.assertIn(sentence, planted)
         self.assertNotIn(sentence, section(planted, "Reviewing someone else's PR"))
 
-    def test_the_review_stub_keeps_the_no_run_without_opt_in_rule(self):
-        """The head is never installed, built or run without the partner's opt-in, whatever the reference says: a seat
-        that cannot read the reference must still hold it."""
+    def test_the_review_stub_keeps_the_no_run_rule(self):
+        """The head is never installed, built or run except as the reference's opt-in allows: a seat that cannot read
+        the reference must still hold it."""
         sentence = "nothing in such a head is installed, built, tested, sourced or started"
-        text = " ".join(read(SEAT).split())
-        self.assertIn(sentence, " ".join(section(read(SEAT), "Reviewing someone else's PR").split()))
-        planted = text.replace(sentence, "nothing")
-        self.assertNotIn(sentence, planted)
+        text = read(SEAT)
+        self.assertIn(sentence, section(text, "Reviewing someone else's PR"))
+        # Moved to the next section, the sentence is still in the file but no longer in the stub.
+        planted = text.replace(sentence, "nothing").replace("## Escalate\n", "## Escalate\n\n%s.\n" % sentence)
+        self.assertIn(sentence, planted.replace("\n", " "))
+        self.assertNotIn(sentence, section(planted, "Reviewing someone else's PR"))
 
     def test_an_unreadable_read_first_reference_is_a_step_not_taken(self):
+        """The rule has its own section in the seat skill and one line in the adapter skill, whose operations rest on
+        the same reads."""
         sentence = "is a step not taken"
-        self.assertIn(sentence, " ".join(read(SEAT).split()))
-        self.assertNotIn(sentence, " ".join(read(SEAT).split()).replace(sentence, "is fine"))
+        text = read(SEAT)
+        self.assertIn(sentence, section(text, "A reference that cannot be read"))
+        planted = text.replace("## A reference that cannot be read\n", "## A reference that can be read\n")
+        self.assertNotIn(sentence, section(planted, "A reference that cannot be read"))
+        plugins = os.path.dirname(os.path.dirname(HERE))
+        adapter = read(os.path.join(plugins, "orchestrator-paradev", "skills", "paradev-adapter", "SKILL.md"))
+        self.assertIn(sentence, section(adapter, "Operations"))
+        self.assertNotIn(sentence, section(adapter.replace(sentence, "is fine"), "Operations"))
 
 
 if __name__ == "__main__":

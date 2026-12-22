@@ -13,9 +13,9 @@ owner's.**
 
 **A restored session keeps its old context** (it may be well past its seam): never dispatch into a RETIRED seat's
 restored session, or one past its soft seam, or one whose context you cannot read. Re-seat it as a fresh session
-(`references/reseat.md` § *Re-seat a seat*, under the same authorisation as any re-seat). **The one exception is a live
+(`references/reseat.md` § *Re-seat a seat*, under the same authorisation as any re-seat; a retired seat's session is handled by step 2, never re-seated). **The one exception is a live
 seat's own latest session** that step 3 positively identifies and that is under its seam (the context figure on its
-screen, read now and stamped, with no soft seam notice shown): it is adopted and woken by one message (below).
+screen, read now and stamped, with no soft seam notice shown): it is adopted and woken by one message (step 3), whether it resumed in a new terminal or in the seat's own roster terminal. Where the context cannot be read, or the soft seam notice shows, adopt the row and re-seat; send nothing.
 
 For each `seat` row of the roster file, re-run it until a pass changes nothing:
 
@@ -41,8 +41,8 @@ For each `seat` row of the roster file, re-run it until a pass changes nothing:
    adopted session registers) instead of creating a second session; if you can't tell, hold and ask your partner
    before any create or send. A row whose `session` is `pending`, or a resumed session under a new name, has nothing
    to match: that is the "can't tell" case, so ask your partner once for all such seats; a screen that looks right is
-   not identification. Before adopting, check that no other process holds that session or the worktree (the check-in's
-   `proc=` read). **Wake an adopted seat with one message** that says its terminal was restarted and tells it to find
+   not identification. Before adopting, check that no other process holds that session or the worktree: an `ambiguous(<n>)` activity on
+   the seat's check-in row, or your partner saying they resumed it, blocks the adoption and goes to them as a question. **Wake an adopted seat with one message, only after the seam read above shows it under its seam,** that says its terminal was restarted and tells it to find
    what was cut off (its screen and task list), to check for an in-place change before re-running anything, and to take
    any machine-wide lane as on any run; it is not told what was killed, which you do not know. An interactive seat
    (`role=interactive` or `role=brainstorm`) is adopted and not messaged: tell your partner. When none shows the seat's session, create a fresh

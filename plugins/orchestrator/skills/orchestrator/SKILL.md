@@ -244,7 +244,7 @@ for that way, and what each note on the `footer:` or `mode:` line asks you to te
 - **One case goes to disk in every mode, `form` included: a to-do that is your partner's to do** (an action in an app,
   a sheet run on another machine) **that your work or the record waits on, and that carries no decision.** File it with
   `add` as a question with options such as Done / Won't do / Later: your partner does it later, away from the form,
-  and answers with `/orch-questions` once it is done (a walkthrough whose steps need a conversation is the one case that goes to an interactive seat instead: `references/interactive-seat.md` § The offer). This is the stated exception to "you never choose a way to ask
+  and answers with `/orch-questions` once it is done (with a `seat` row live, a walkthrough whose steps need a conversation is offered an interactive seat instead: `references/interactive-seat.md` § The offer; with none live you hold it yourself). This is the stated exception to "you never choose a way to ask
   yourself" and to `form` always putting up the form. The merge hand-off, a mode switch, the footer snippet and the
   commands that close out an effort are not this case (a `! <command>` the partner types is, below): they follow `how` or stay prose. On "Later", re-file it as a
   new question in the same turn you read the answer (an answered question stays in `list` but the footer counts only

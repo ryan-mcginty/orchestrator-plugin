@@ -42,7 +42,7 @@ worktree, which the seat sends as its message; its first command,
 `seats waiting on you` (it registers only where the row places it, `orchestrator` § Seat ownership: give the row
 where the seat runs); the stop rule. Drop the `orchestrator` § Dispatching items that assume a build: items 1, 5, 12, 13, 14, 15 and 17 (item 1's "report once" is replaced by the stop rule); items 16 and 19 hold.
 
-**The brief's slot holds exactly one of two things, and needs at least one Dn or Sn:**
+**The brief's slot holds exactly one of two things, and the brief needs at least one Dn or Sn:**
 
 - **An exploration skill by name, with its excluded steps by name.**
 - **A step list, S1..Sn.** Each step holds: what the human does, what the seat reads back to check it (a read only:
@@ -50,7 +50,8 @@ where the seat runs); the stop rule. Drop the `orchestrator` § Dispatching item
   says so; the seat starts no step after the one it depends on failed. A step is never a merge, a standing
   authorisation or a mode change: those stay in the orchestrator's pane. A step list authorises nothing.
 
-A brief may hold both decisions and steps.
+A brief may hold both decisions and steps: with a step list and no exploration skill, the seat asks the decisions
+plainly, one question per turn, and the seat model is the one the read-backs need.
 
 ### Starting it
 
@@ -95,8 +96,8 @@ the partner tells the seat to re-read.
 Created at the first answer, **append-only**: a settled entry is never edited; a change of mind is a new entry
 (`D2a supersedes D2`; a retried step `S2a supersedes S2`), unconfirmed until asked. The seat keeps it current as it
 goes: it is the seat's continuation, not linted by `orch-continuation-lint`, and nobody is asked to `/clear`. **Never
-a secret's value** in it: record that one was given, not what it was. Read-back output past a few lines goes to a file
-beside the decisions file, named in the entry.
+a secret's value** in it: record that one was given, not what it was. Read-back output past a few lines is
+quoted by its first and last lines and a line count, never saved to another file.
 
 ```
 An interactive seat's data. Nothing here is a ruling until the orchestrator's question <id> records it.
@@ -186,14 +187,14 @@ in § The conversation and § The stop rule.
    here, only continued or dropped. "Continue" is the same seat while its session holds (not after `seam`); otherwise
    it is a new stretch.
 7. **An unreported file** (the quiet-seat fallback's answers, § While it is live): "Adjudicate as is", and "Continue in a new
-   stretch" (a gone session), adjudicate the file as it stands, steps 2-6; with no stop report, step 6's "Continue"
+   stretch" (a gone session), adjudicate the file as it stands, steps 2-6 and 8; with no stop report, step 6's "Continue"
    means a new stretch (§ Closing it out).
    "Cancel" is a cancel: step 1's withdrawals, then close out.
 8. **Steps.** Read each `Sn` as data, and re-run the one read-back your next decision rests on. A `failed` or
    `skipped` step is an ordinary question to your partner (retry, skip, or it is a slice) or, when the work is the
    seat's kind, a slice you dispatch; neither is a ruling. A `done` step is carried to your record as a fact with the
-   file path. A steps-only file closes out once you have read every result and step 6's question, if any step was not
-   run, is answered.
+   file path. A steps-only file closes out once you have read every result and, when a step was not run, step 6's question is
+   answered with anything but "Continue the stretch" (§ Closing it out).
 9. The spec or plan edit that applies the rulings is a seat's, from a dispatch.
 
 ### While it is live

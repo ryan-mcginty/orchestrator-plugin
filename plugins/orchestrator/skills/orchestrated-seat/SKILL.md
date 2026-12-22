@@ -73,6 +73,12 @@ unmentioned standards get skipped. The default reading list also includes `CONTR
   and extraction, the local review and how you rule on its findings, commit and PR text, the branch check before a
   push, which practices to run, and pushing heavy checks into subagents.
 
+## A reference that cannot be read
+
+**A file a step says to Read first that cannot be read** (denied, missing) **is a step not taken:** do not take that
+step or any step that depends on it, do not get the text another way (another tool, a subagent, a copy elsewhere in a
+tree), do the steps that do not depend on it, and report which file and why as a block (§ One turn, one report).
+
 ## Subagent selection
 
 **This holds on every dispatch, whether or not the dispatch mentions it.** A seat usually runs on the top tier, so its
@@ -100,10 +106,6 @@ omitted model inherits yours: everything ends up at the top tier.
   compaction, Read first:** `references/subagents.md` (§ Subagent selection): the tier for each kind of work, checking
   what a subagent returns, one batched run of the build tool, what may run alongside what in one tree, staging by
   explicit path, and reporting the spend.
-
-**A reference a step says to Read first that cannot be read** (denied, missing) **is a step not taken:** do not take
-that step or any step that depends on it, do not get the text another way (another tool, a subagent, a copy elsewhere
-in a tree), do the steps that do not depend on it, and report which file and why as a block (§ One turn, one report).
 
 ## One turn, one report
 
@@ -343,7 +345,7 @@ that is not on this effort's roster (item 1 there says which of those the rules 
 `references/reviewing-a-pr.md` (§ Reviewing someone else's PR, § Posting a review on someone else's PR): when a head
 counts as someone else's, the fetch and the checkout, the isolated child that reviews it, and the gated post. Whatever
 that file says, nothing in such a head is installed, built, tested, sourced or started, and no session starts in it,
-without your partner's opt-in.
+except as that file's own opt-in rule allows.
 
 ## Escalate
 
