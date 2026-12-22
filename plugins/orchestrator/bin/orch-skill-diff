@@ -11,9 +11,9 @@ whose skills you read.
 
 By default it prints names only: per file `changed: <path>` with one line per changed, added, removed or renamed
 section (and its changed-line count or size), `(N unchanged sections)`, then a line counting changes outside skills/.
-Nothing is read through a symlink: a linked folder or `*.md` under skills/, and a `*.md` that is not a regular file, is
-one `skipped (a link or not a regular file, not compared): <path>` line, whatever the options. A selector that names
-something skipped counts as matched.
+Nothing is read through a symlink: a link under skills/, and a `*.md` that is not a regular file, is one `skipped (a link
+or not a regular file; neither it, nor anything below it, was compared): <path>` line, whatever the options. What the
+other version holds below it is not listed, and a selector that names something skipped counts as matched.
 To read text:
   --section "<skill>:<heading>"   one section (repeatable); <skill> is the skill's folder name, or
                                   <skill>/<path> for another .md under it (references/)
@@ -110,7 +110,7 @@ def main(argv):
 
     for result in results:
         if result.status == "skipped":
-            print("skipped (a link or not a regular file, not compared): %s" % result.path)
+            print("skipped (a link or not a regular file; neither it, nor anything below it, was compared): %s" % result.path)
             matched.update(sel for sel in args.skill if skilldiff.names_skipped(result.path, sel, True))
             matched.update(sel for sel in args.section
                            if skilldiff.names_skipped(result.path, sel.partition(":")[0], False))

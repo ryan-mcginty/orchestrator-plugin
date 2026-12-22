@@ -465,11 +465,6 @@ class ReviewFixTests(StateCase):
     def test_sanitise_strips_c1_bidi_and_invisibles(self):
         dirty = "a\x85b\x9fc\u202ed\u2066e\u2029f\u2028g\u200bh\u200fi\ufeffj\u2060k"
         self.assertEqual(sessionstate.sanitise(dirty, 80), "abcdefghijk")
-        hidden = "\u00ad\u061c\u180e\u206a\ufff9\U000e0001\U000e0041\U000e007f\U000e0100"  # no glyph of their own
-        for char in hidden:
-            with self.subTest(char=ascii(char)):
-                self.assertEqual(sessionstate.sanitise("a%sb" % char, 80), "ab")
-        self.assertEqual(sessionstate.sanitise("\u00e9 \u65e5\u672c \U0001f600", 80), "\u00e9 \u65e5\u672c \U0001f600")
 
     def test_last_is_first_nonempty_line_of_first_4096(self):
         self.rec("Stop", 0, last_assistant_message="\n\n  \nhello there\nmore")

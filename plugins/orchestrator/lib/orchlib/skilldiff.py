@@ -7,7 +7,7 @@ position, with equal bodies, are not reported. Every `*.md` under `skills/` is c
 `skills/` (`<skill>/SKILL.md`, `<skill>/references/x.md`).
 
 `orch-skill-diff` runs with no prompt and prints what it reads, so nothing is read through a symlink: a `skills` folder
-that is a link, a linked folder below it and a linked or non-regular `*.md` are each one `skipped` result, so a skill
+that is a link, any link below it and a `*.md` that is not a regular file are each one `skipped` result, so a skill
 that is a link never reads as removed or unchanged. The `bin`, `lib` and `hooks` counts compare a link, to a file or a
 folder, by its target text, never by what it points at.
 """
@@ -127,8 +127,9 @@ def compare_text(old, new):
 
 
 def _md_files(root):
-    """{path under `root`: text} for every `*.md` under `skills/`; None in place of the text for one that is not read (a
-    link or not a regular file), and for `skills` itself or a folder below it that is a link."""
+    """{path under `root`: text} for every `*.md` under `skills/`; None in place of the text for one that is not a regular
+    file, and for `skills` itself or anything below it that is a link, whatever its name: a link that leads to no
+    folder is listed among the files, and may stand where the other side has a skill."""
     base = os.path.join(root, "skills")
     found = {}
     if os.path.islink(base):
@@ -139,8 +140,8 @@ def _md_files(root):
             if os.path.islink(os.path.join(dirpath, name)):
                 found[os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/")] = None
         for name in sorted(filenames):
-            if name.endswith(".md"):
-                full = os.path.join(dirpath, name)
+            full = os.path.join(dirpath, name)
+            if name.endswith(".md") or os.path.islink(full):
                 key = "skills/" + os.path.relpath(full, base).replace(os.sep, "/")
                 try:
                     found[key] = private.read_regular(full).decode("utf-8", "replace")

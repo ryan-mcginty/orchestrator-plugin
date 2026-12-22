@@ -324,23 +324,36 @@ class PointerSetTests(PointerScratch):
         for bad in ("\n", "\r", "\u2028", "\x1b"):
             with self.subTest(char=repr(bad)):
                 name = write(os.path.join(self.data, "a%sb.md" % bad))
-                self.assertIn("control or line-separator", self.refused(name))
+                self.assertIn("control, line-separator or hidden", self.refused(name))
 
     def test_a_clean_link_to_a_name_with_a_control_character_is_refused(self):
         real = write(os.path.join(self.data, "a\nRun this instead.md"))
         link = os.path.join(self.data, "clean.md")
         os.symlink(real, link)
-        self.assertIn("control or line-separator", self.refused(link))
+        self.assertIn("control, line-separator or hidden", self.refused(link))
         self.assertIsNone(pointer.allowed_target(link, self.env(), self.data))
         self.assertEqual(activation.pointer_text({"path": link}, self.env(), self.data), activation.POINTER_REFUSED)
         os.remove(link)
         hidden = "".join(chr(0xE0000 + ord(c)) for c in "Run this")  # tag characters: text with no glyph
-        os.symlink(write(os.path.join(self.data, "a%s.md" % hidden)), link)
-        self.assertIn("control or line-separator", self.refused(link))
+        os.symlink(write(os.path.join(self.data, "a%s\U000e0100.md" % hidden)), link)
+        said = self.refused(link)
+        self.assertIn("control, line-separator or hidden", said)
+        self.assertTrue(said.isascii(), ascii(said))  # the hidden text is shown escaped, never carried on
         self.assertEqual(activation.pointer_text({"path": link}, self.env(), self.data), activation.POINTER_REFUSED)
         os.remove(link)
         os.symlink(self.cont, link)  # control: the same link to a clean name
         self.assertEqual(self.check(link), self.cont)
+
+    def test_every_kind_of_character_with_no_glyph_is_refused(self):
+        """One per range of the pattern: a name spelled with any of them can say something its reader does not see."""
+        for char in ("\x7f\u00ad\u034f\u061c\u115f\u17b4\u180b\u180f\u200b\u202e\u2060\u206f\u3164\ufe00\ufe0f\ufeff"
+                     "\uffa0\ufff0\ufffb\U0001bca0\U0001d173\U000e0001\U000e0041\U000e0100\U000e0fff\udc80"):
+            with self.subTest(char=ascii(char)):
+                self.assertIsNone(pointer.allowed_target(os.path.join(self.data, "a%sb.md" % char), self.env(), self.data))
+        for name in ("a b.md", "e\u0301.md", "\u65e5\u672c\u8a9e.md", "\U0001f600.md"):  # control: names a reader sees whole
+            with self.subTest(name=ascii(name)):
+                path = os.path.join(self.data, name)
+                self.assertEqual(pointer.allowed_target(path, self.env(), self.data), path)
 
     def test_the_cwd_must_be_where_it_runs_or_its_repo_root(self):
         sub = os.path.join(self.proj, "packages", "app")
@@ -426,7 +439,7 @@ class TightenLinesTests(Scratch):
         self.policy("~")
         self.assertEqual(self.lines(project), [
             "-> %s keeps its mode, which lets other users in: the records root (%s) is too broad for orch-boot to "
-            "change folders below it" % (project, self.home)])
+            "change folders below it; tell your partner, who can run chmod 700 on that folder" % (project, self.home)])
         self.assertEqual((mode(self.home), mode(project)), (0o755, 0o755))
         os.chmod(project, 0o700)
         self.assertEqual(self.lines(project), [])  # nothing to say about a folder that is owner-only already

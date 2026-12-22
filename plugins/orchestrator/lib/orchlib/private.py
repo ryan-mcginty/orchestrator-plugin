@@ -148,13 +148,18 @@ def open_own_dir(path, root=None, create=False):
     return fd
 
 
+def open_to_others(info):
+    """Whether the mode in the `os.stat_result` `info` lets anyone but the owner in."""
+    return bool(info.st_mode & 0o077)
+
+
 def tighten_own_dir(path):
     """Make the folder `path` owner-only (0700) when its mode lets anyone else in; True when it changed the mode. The
     mode is set on an fd from `open_own_dir`, never by path, so a symlink or another user's folder is refused (the
     `OSError` `open_own_dir` raises) and a name swapped for a link after the check is not followed."""
     fd = open_own_dir(path)
     try:
-        if not os.fstat(fd).st_mode & 0o077:
+        if not open_to_others(os.fstat(fd)):
             return False
         os.fchmod(fd, 0o700)
         return True

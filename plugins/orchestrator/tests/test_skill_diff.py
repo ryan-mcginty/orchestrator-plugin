@@ -215,7 +215,7 @@ class LinkTests(Case):
         proc = self.run_cli("--skill", "one", self.old, self.new)  # prints the text of an added file
         self.assertNotIn("secret line", proc.stdout + proc.stderr)
         self.assertIn("real line", proc.stdout)
-        self.assertIn("not compared): skills/one/link.md", proc.stdout)  # said whatever the options
+        self.assertIn("or anything below it, was compared): skills/one/link.md", proc.stdout)  # said whatever the options
 
     def test_a_skill_that_became_a_link_is_not_called_removed(self):
         path = os.path.join(self.new, "skills", "one", "SKILL.md")
@@ -233,7 +233,7 @@ class LinkTests(Case):
         shutil.copy(self.secret, os.path.join(self.tmp, "elsewhere", "two", "SKILL.md"))
         os.symlink(os.path.join(self.tmp, "elsewhere"), os.path.join(self.new, "skills"))
         self.assertEqual(skilldiff._md_files(self.new), {"skills": None})
-        self.assertIn("not compared): skills\n", self.run_cli(self.old, self.new).stdout)
+        self.assertIn("or anything below it, was compared): skills\n", self.run_cli(self.old, self.new).stdout)
 
     def test_a_folder_that_is_a_link_on_one_side_is_one_skipped_line(self):
         """The files below it on the other side were compared with nothing, so none reads as removed or added."""
@@ -248,6 +248,16 @@ class LinkTests(Case):
         os.symlink(os.path.dirname(self.secret), os.path.join(self.new, "skills"))
         self.assertEqual(self.statuses(), {"skills": "skipped"})
 
+    def test_a_skill_folder_that_became_a_link_to_no_folder_is_skipped(self):
+        """`os.walk` lists a link that leads to no folder among the files: it is reported all the same."""
+        folder = os.path.join(self.new, "skills", "one")
+        shutil.rmtree(folder)
+        for target in (os.path.join(self.tmp, "nowhere"), self.secret):
+            with self.subTest(target=target):
+                os.symlink(target, folder)
+                self.assertEqual(self.statuses(), {"skills/one": "skipped"})
+                os.remove(folder)
+
     def test_a_selector_naming_something_skipped_is_not_called_unmatched(self):
         path = os.path.join(self.new, "skills", "one", "SKILL.md")
         os.remove(path)
@@ -256,7 +266,7 @@ class LinkTests(Case):
             with self.subTest(args=args):
                 proc = self.run_cli(self.old, self.new, *args)
                 self.assertEqual(proc.returncode, 0, proc.stdout)
-                self.assertIn("not compared): skills/one/SKILL.md", proc.stdout)
+                self.assertIn("or anything below it, was compared): skills/one/SKILL.md", proc.stdout)
                 self.assertNotIn("no changed section matches", proc.stdout)
         for args in (("--section", "two:Alpha"), ("--skill", "on")):  # control: names nothing on either side
             with self.subTest(args=args):
@@ -278,7 +288,7 @@ class LinkTests(Case):
         os.mkfifo(os.path.join(self.new, "skills", "one", "pipe.md"))
         proc = self.run_cli(self.old, self.new)  # run_cli's timeout fails the test if the read waits for a writer
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("not compared): skills/one/pipe.md", proc.stdout)
+        self.assertIn("or anything below it, was compared): skills/one/pipe.md", proc.stdout)
 
     def test_outside_counts_compare_a_link_by_its_target_text(self):
         for root in (self.old, self.new):

@@ -90,12 +90,12 @@ def tighten_lines(records, env):
         return []
     if not config.allow_roots((root,), env):
         try:
-            if not os.stat(real).st_mode & 0o077:
+            if not private.open_to_others(os.stat(real)):
                 return []
         except OSError as exc:
             return ["-> could not read the mode of %s: %s" % (real, exc.strerror or exc.__class__.__name__)]
         return ["-> %s keeps its mode, which lets other users in: the records root (%s) is too broad for orch-boot to "
-                "change folders below it" % (real, root)]
+                "change folders below it; tell your partner, who can run chmod 700 on that folder" % (real, root)]
     folders = [real] + ([root] if os.path.dirname(real) == root else [])
     out = []
     for folder in folders:
