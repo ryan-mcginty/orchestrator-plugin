@@ -253,7 +253,8 @@ in an editor or viewer for your partner unless they ask.
   failure. **Stop only a process you started, by its pid or task id; never `pkill -f` or `killall` on a command line
   other sessions share** (a unit suite's): it kills their runs too. If nothing in the command line is unique to your run, do not
   `pkill -f` at all; stop a background task by its harness task id. Otherwise match on something only the target
-  carries, and read the lane's probe afterwards.
+  carries, and read the lane's probe afterwards. The plugin's kill guard refuses a plain `pkill` or `killall` call in a
+  marked session; the rule holds where the guard does not see the call.
 - **When a name doesn't resolve, report that it didn't resolve.** Don't supply a mechanism for it: an invented
   explanation gets copied into durable documents as measured fact.
 - **Before blaming a flaky test on your change, establish what else is loading the machine.** Sibling worktrees share
