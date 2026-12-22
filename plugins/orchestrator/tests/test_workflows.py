@@ -106,7 +106,44 @@ def dependabot_problems(lines):
         for key, want in (("interval", "monthly"), ("prefix", "ci")):
             if e.get(key) != want:
                 problems.append("%s %s: want %r, found %r" % (e.get("package-ecosystem"), key, want, e.get(key)))
-    return problems
+    # the parser's own messages say what is wrong; the exact-text check backstops every line it skipped
+    return problems or dependabot_shape_problems(lines)
+
+
+DEPENDABOT_TEXT = """version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope
+  - package-ecosystem: pip
+    directory: /tools
+    schedule:
+      interval: monthly
+    groups:
+      lint-tools:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope""".splitlines()
+
+
+def dependabot_shape_problems(lines):
+    """The parser above skips a line it cannot read, so a config it misreads can pass it. This check reads nothing: the
+    non-blank, non-comment lines must equal DEPENDABOT_TEXT, so any other key, quoting, flow style or duplicate is a
+    problem. A deliberate edit of the config edits DEPENDABOT_TEXT in the same change."""
+    kept = [l.rstrip() for l in lines if l.strip() and not l.lstrip().startswith("#")]
+    if kept == DEPENDABOT_TEXT:
+        return []
+    return ["dependabot.yml differs from the shape this test pins (edit DEPENDABOT_TEXT with the config): "
+            "first difference at line %d" % next((i for i, (a, b) in enumerate(zip(kept, DEPENDABOT_TEXT), 1) if a != b),
+                                               min(len(kept), len(DEPENDABOT_TEXT)) + 1)]
 
 
 def container_pin_problems(lines, name):
@@ -212,6 +249,27 @@ class WorkflowRuleTests(unittest.TestCase):
         self.assertEqual(len(dependabot_problems([l for l in good[:cut] if not l.lstrip().startswith("#")])), 1)
         moved = [l.replace("directory: /tools", "directory: /") for l in good]
         self.assertEqual(len(dependabot_problems(moved)), 1)
+
+    def test_a_dependabot_config_the_line_parser_misreads_is_reported(self):
+        good = read(DEPENDABOT)
+        tail = ["    schedule:", "      interval: monthly", "    commit-message:", "      prefix: ci"]
+        i = good.index("    directory: /tools")
+        planted = {
+            "quoted key with directories": ['  - "package-ecosystem": npm', '    directories: ["/"]'] + tail,
+            "item starting with another key": ['  - directories: ["/"]', "    package-ecosystem: npm"] + tail,
+            "flow item": ["  - {package-ecosystem: npm, directory: /, schedule: {interval: monthly}, "
+                          "commit-message: {prefix: ci}}"],
+            "directories in place of directory": ["  - package-ecosystem: npm", '    directories: ["/"]'] + tail,
+            "a key given twice": ["  - package-ecosystem: npm", "    directory: /", "    directory: /x"] + tail,
+        }
+        self.assertEqual(dependabot_problems(good), [])
+        for name, extra in planted.items():
+            self.assertTrue(dependabot_problems(good + extra), name)
+        # a key given twice inside a wanted entry, the first value the parser's last-wins read overwrites
+        twice = good[:i] + ["    directory: /other"] + good[i:]
+        self.assertTrue(dependabot_problems(twice), "duplicate before the real directory")
+        twice = good[:i + 1] + ["    directory: /other"] + good[i + 1:]
+        self.assertTrue(dependabot_problems(twice), "duplicate after the real directory")
 
     def test_every_container_is_pinned_to_a_digest(self):
         seen = 0
