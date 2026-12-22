@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import activation, address, bootrows, config, inbox, pointer, private
+from orchlib import activation, address, bootrows, config, inbox, pointer, private, sessionstate
 
 
 def write(path, text="x"):
@@ -346,7 +346,7 @@ class PointerSetTests(PointerScratch):
 
     def test_every_kind_of_character_with_no_glyph_is_refused(self):
         """One per range of the pattern: a name spelled with any of them can say something its reader does not see."""
-        for char in ("\x7f\u00ad\u034f\u061c\u115f\u17b4\u180b\u180f\u200b\u202e\u2060\u206f\u3164\ufe00\ufe0f\ufeff"
+        for char in ("\x7f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b\u180f\u200b\u202e\u2060\u206f\u3164\ufe00\ufe0f\ufeff"
                      "\uffa0\ufff0\ufffb\U0001bca0\U0001d173\U000e0001\U000e0041\U000e0100\U000e0fff\udc80"):
             with self.subTest(char=ascii(char)):
                 self.assertIsNone(pointer.allowed_target(os.path.join(self.data, "a%sb.md" % char), self.env(), self.data))
@@ -354,6 +354,12 @@ class PointerSetTests(PointerScratch):
             with self.subTest(name=ascii(name)):
                 path = os.path.join(self.data, name)
                 self.assertEqual(pointer.allowed_target(path, self.env(), self.data), path)
+
+    def test_the_hidden_set_holds_everything_the_stored_name_pattern_removes(self):
+        """The two patterns differ on purpose; a character added to the narrow one belongs in the wide one too."""
+        narrow = [c for c in map(chr, range(0x110000)) if sessionstate._CONTROL.search(c)]
+        self.assertIn("\u200b", narrow)  # control: the narrow pattern matches something
+        self.assertEqual([ascii(c) for c in narrow if not pointer._HIDDEN.search(c)], [])
 
     def test_the_cwd_must_be_where_it_runs_or_its_repo_root(self):
         sub = os.path.join(self.proj, "packages", "app")

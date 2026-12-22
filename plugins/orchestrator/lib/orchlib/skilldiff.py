@@ -56,6 +56,13 @@ class FileResult(object):
         return rel[:-len("/SKILL.md")] if rel.endswith("/SKILL.md") else rel
 
 
+def shown(path):
+    """`path` for one printed line: as it is, or escaped (`ascii`) when it holds a character that does not print. A file
+    name may hold a newline, which would read as a line of its own, or a byte that is not UTF-8, which `print` cannot
+    encode."""
+    return path if path.isprintable() else ascii(path)
+
+
 def split_sections(text):
     """[(heading, body)] in order: `(preamble)` first, then each `## ` heading outside a fence. A repeated heading gets
     ` (2)`, ` (3)`, so every key is unique."""

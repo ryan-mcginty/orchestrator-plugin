@@ -258,6 +258,28 @@ class LinkTests(Case):
                 self.assertEqual(self.statuses(), {"skills/one": "skipped"})
                 os.remove(folder)
 
+    def test_a_name_that_does_not_print_is_escaped(self):
+        """A newline in a name would otherwise print a line of its own, such as a forged `unchanged:` one."""
+        for root, name in ((self.new, "x\nunchanged: link"), (self.new, "one/y\nunchanged: added.md"),
+                           (self.old, "one/z\nunchanged: removed.md")):
+            path = os.path.join(root, "skills", name)
+            if name.endswith(".md"):
+                put(root, "skills/" + name, "text\n")
+            else:
+                os.symlink(self.secret, path)
+        for root, text in ((self.old, "old\n"), (self.new, "new\n")):
+            put(root, "skills/one/same\nunchanged: a.md", "text\n")
+            put(root, "skills/one/edited\nunchanged: b.md", text)
+        out = self.run_cli(self.old, self.new).stdout
+        self.assertEqual(sorted(l for l in out.split("\n") if l.startswith("unchanged:")),
+                         ["unchanged: 'skills/one/same\\nunchanged: a.md'", "unchanged: skills/one/SKILL.md"])
+        for kind, name in (("was compared)", "x\\nunchanged: link"), ("added file", "one/y\\nunchanged: added.md"),
+                           ("removed file", "one/z\\nunchanged: removed.md"), ("\nchanged", "one/edited\\nunchanged: b.md")):
+            self.assertIn("%s: 'skills/%s'" % (kind, name), out)
+        self.assertEqual(skilldiff.shown("skills/a\udc80.md"), "'skills/a\\udc80.md'")  # a byte that is not UTF-8
+        for name in ("skills/one/a b.md", "skills/\u65e5\u672c.md"):  # control: a name that prints is left alone
+            self.assertEqual(skilldiff.shown(name), name)
+
     def test_a_selector_naming_something_skipped_is_not_called_unmatched(self):
         path = os.path.join(self.new, "skills", "one", "SKILL.md")
         os.remove(path)

@@ -31,7 +31,7 @@ a pointer set on a folder above a nested repo or a submodule is not found from i
 `.git` prints a `note:` line saying so. `set` also refuses (exit 2, one line) a project directory that is neither the
 folder it runs in nor that folder's repo root, so run it from the project, and a continuation that is not an existing
 file under the records root or the plugin data directory once symlinks are resolved, or whose path, as given or
-resolved, holds a control, line-separator or hidden character (one with no glyph, such as a zero-width space, a tag or a variation selector); it records the resolved path. The hook applies the same test before it names a pointer's
+resolved, holds a control, line-separator or hidden character (one with no glyph, such as a zero-width space, a tag or a variation selector, which many emoji carry); it records the resolved path. The hook applies the same test before it names a pointer's
 path: one that fails it (a pointer written by hand or by an older version) puts only a fixed sentence into the session,
 asking for the current path. `orch-resume-pointer` is not among the commands `orc-settings` pre-allows, nor are `orch-migrate keep`
 and `unkeep` (`orch-migrate list` is). Continuation files are written where the session is told to put them,
@@ -58,7 +58,7 @@ say) lets the command read a file there, and the copy is written to that folder'
 the records root can be copied there too, so a `--dir` that others can read shows them what is copied.
 `orch-skill-diff` reads nothing through a symlink: a linked `skills` folder, any link below it, and a `*.md` that
 is not a regular file, is one `skipped` line. What the other version holds below that link is not listed as added or
-removed, a selector that names something skipped counts as matched (exit 0), and the `bin`, `lib` and `hooks` counts compare a link by its target text.
+removed, a selector that names something skipped counts as matched (exit 0), and the `bin`, `lib` and `hooks` counts compare a link by its target text. A file name that holds a character that does not print (a newline, say) is shown escaped, in quotes.
 
 ### Which sessions the hooks run in
 
