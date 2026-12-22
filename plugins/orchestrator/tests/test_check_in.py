@@ -907,8 +907,21 @@ class PermissionModeTests(World):
         self.assertNotIn("mode", line)
         self.assertEqual(code, 0, line)
 
-    def test_a_record_before_the_tail_is_unknown(self):
+    def test_a_record_before_the_first_tail_is_found_in_the_wider_one(self):
         self.pair([self.record("auto"), json.dumps({"pad": "x" * contextseam.TAIL_BYTES})], [self.record("plan")])
+        line, code = self.read()
+        self.assertIn(" mode=auto orchestrator=plan ", line)
+        self.assertEqual(flags_of(line), {"mode-differs"})
+
+    def test_a_record_before_the_wider_tail_is_unknown(self):
+        self.pair([self.record("auto"), json.dumps({"pad": "x" * checkin.WIDE_TAIL_BYTES})], [self.record("plan")])
+        self.assert_unknown_seat()
+
+    def test_a_transcript_that_is_not_a_regular_file_is_unknown_and_never_opened(self):
+        self.pair([], [self.record("plan")])
+        path = os.path.join(self.tmp, "tr", "S-a.jsonl")
+        os.unlink(path)
+        os.mkfifo(path)  # an open of a FIFO with no writer blocks: the read must not reach it
         self.assert_unknown_seat()
 
     def test_a_value_that_is_not_one_short_word_is_unknown_and_never_printed(self):

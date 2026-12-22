@@ -1048,7 +1048,7 @@ class RedrawTests(SeatReseatCase):
         ended = []
 
         def redrawn(ctx, read):
-            time.sleep(0.05)
+            time.sleep(0.05)  # a real, short redraw: the gap under test is measured on the monotonic clock
             ended.append(time.monotonic())
             return "whole"
         with mock.patch.object(seatreseat, "full_read", redrawn), \

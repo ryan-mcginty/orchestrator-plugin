@@ -59,7 +59,7 @@ What to do on each flag:
 - **`quiet` / `quiet-unknown`:** an open turn, or `working?`, with no transcript movement for longer than
   `--quiet-minutes` (default 20). The process may be alive and stuck on a prompt, or killed. Read its screen.
 - **`agent-idle`:** the backend shows the agent idle while the turn reads open.
-- **`mode-differs`:** the seat and you are in different permission modes, so messages between you, both ways, are held
+- **`mode-differs`:** the seat and you are in different permission modes, so messages between you, both ways, may be held
   for a human's approval and can expire unread. The plugin never sets a mode: tell your partner which pane shows which
   mode, and that Shift+Tab in the pane that changed, until its footer shows the other's mode, ends the holds. Read the
   inbox for that seat meanwhile: an item on disk is never held. `mode=unknown` is not a flag and not a difference.

@@ -58,7 +58,7 @@ class PtySession(object):
         while not os.path.exists(os.path.join(self.folder, name)):
             if time.monotonic() > deadline:
                 raise AssertionError("the pty session wrote no %s" % name)
-            time.sleep(0.02)
+            time.sleep(0.02)  # a file written by another process: no event to wait on short of a pipe the child would need
 
     def size(self):
         """(rows, cols, xpixel, ypixel) of the pty now."""
@@ -78,7 +78,7 @@ class PtySession(object):
                 lines = []
             if count is None or len(lines) >= count or time.monotonic() > deadline:
                 return lines
-            time.sleep(0.02)
+            time.sleep(0.02)  # the child writes the pty asynchronously: a poll of its output, no event to wait on
 
     def typed(self):
         """What reached the session's input. A byte typed here first shows that the session reads it."""

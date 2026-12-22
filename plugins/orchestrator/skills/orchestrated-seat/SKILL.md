@@ -129,9 +129,9 @@ completed around it**.
    that wrote the address, and a stale one errors instead of reaching someone else. The name changes when the
    orchestrator is replaced, so an address read earlier can point at a closed session.
    **Read your own footer's permission mode before the send** (your screen, where the backend can read one). A message
-   between sessions in different modes is held for a human's approval and can expire. When the footer shows another mode
-   than the one you were launched in, send anyway, and say so in your closing reply: which mode it shows, and that
-   Shift+Tab at your pane switches it back. Never change it yourself.
+   between sessions in different modes may be held for a human's approval and can expire. Where the backend can read
+   your own screen, read the footer's mode and name it in your report and your closing reply; `orch-check-in` does the
+   comparing with the orchestrator's. Never change the mode yourself.
 3. **If the send fails, re-read the address and retry once.** If it fails again, leave the item where it is and stop:
    the orchestrator lists the inbox at every boundary and boot, so the item is processed when it comes back. Never
    move, rename or delete an inbox item yourself; only the orchestrator's `claim` and `done` move items.

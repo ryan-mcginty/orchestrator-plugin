@@ -208,15 +208,24 @@ def _holders_of(call, tty):
     return pids
 
 
+def read_table(call, cmd):
+    """(procs, unparsed, None, at) for the `ps` run `cmd`, else (None, 0, why it could not be read, at). The one read
+    `take` and `agent_tty` share, so a refusal added here judges both."""
+    at = time.monotonic()
+    proc = call(cmd)
+    if proc.returncode != 0:
+        return None, 0, clean((proc.stderr or "").strip()) or "ps exited %s" % proc.returncode, at
+    procs, bad = parse_ps(proc.stdout)
+    return procs, bad, None, at
+
+
 def take(call, created_ms, gap_ms, own_pid=None, proc_dir="/proc", skip_agents=False):
     """One Sample: the `ps` run, and for exactly one pool member its cwd and its tty's holders. `call(cmd)` runs a
     command and returns a CompletedProcess; `proc_dir` is where Linux keeps `/proc`; `skip_agents` as in `pool`."""
     own_pid = os.getpid() if own_pid is None else own_pid
-    at = time.monotonic()
-    proc = call(PS_CMD)
-    if proc.returncode != 0:
-        return Sample(error=clean((proc.stderr or "").strip()) or "ps exited %s" % proc.returncode, at=at)
-    procs, bad = parse_ps(proc.stdout)
+    procs, bad, error, at = read_table(call, PS_CMD)
+    if error:
+        return Sample(error=error, at=at)
     sample = Sample(procs=procs, unparsed=bad, own_seen=any(p.pid == own_pid for p in procs), at=at,
                     skip_agents=skip_agents)
     found = pool(procs, created_ms, gap_ms, skip_agents)
@@ -234,10 +243,9 @@ def agent_tty(call, worktree, own_pid=None, proc_dir="/proc"):
     own_pid = os.getpid() if own_pid is None else own_pid
     if not worktree:
         return None, "the host lists no worktree for the workspace"
-    proc = call(["env", "LC_ALL=C", "TZ=UTC", "ps", "-U", str(os.getuid()), "-o", PS_COLUMNS])
-    if proc.returncode != 0:
-        return None, "the process table could not be read (%s)" % (clean((proc.stderr or "").strip()) or proc.returncode)
-    procs, bad = parse_ps(proc.stdout)
+    procs, bad, error, _ = read_table(call, ["env", "LC_ALL=C", "TZ=UTC", "ps", "-U", str(os.getuid()), "-o", PS_COLUMNS])
+    if error:
+        return None, "the process table could not be read (%s)" % error
     own = [p for p in procs if p.pid == own_pid]
     if bad or not own:
         return None, "the process table could not be read whole"

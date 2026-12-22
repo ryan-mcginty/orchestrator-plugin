@@ -153,7 +153,7 @@ fallback question's id. Its `seat` row counts as a live seat, so your own questi
 other pane. **Never message a brainstorm seat while its brainstorm is open:** a brief correction is made in the file and
 told to them as a to-do, for them to tell the seat. `idle-no-report` is expected, and `quiet` on an open turn is the
 partner reading; read its screen if anything. `mode-differs` is likely here, since the partner types at that pane and one
-Shift+Tab changes its mode: tell them, because the stop report's doorbell would be held. Between turns it counts in your footer's `seats waiting on you`. The
+Shift+Tab changes its mode: tell them, because the stop report's doorbell may be held. Between turns it counts in your footer's `seats waiting on you`. The
 decisions file's modification time is the progress read.
 
 **The quiet-seat fallback.** No question is open while a brainstorm runs. A seat that never reports (its session gone,

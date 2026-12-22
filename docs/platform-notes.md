@@ -160,9 +160,10 @@ effort's address names decide its `check:` line. That read is best effort: a `Se
 
 The permission mode is not in that file: the transcript holds it, as top-level records `{"type": "permission-mode",
 "permissionMode": "<mode>", ...}` (Claude Code 2.1.354; every one of 80 recent transcripts had some, the last at most 34 KB
-from the end in a sample of 60). `orch-check-in` reads the last one in the final 1 MiB of the seat's transcript and of the
-orchestrator's. Messages between two sessions in different modes were held for approval, and some expired (read from
-transcripts of one such pair).
+from the end in a sample of 60; over the 80 newest, the longest stretch with no record passed 1 MiB once, at 1080 KB).
+`orch-check-in` reads the last one in the final 1 MiB of the seat's transcript and of the orchestrator's, and, when that
+holds none, in the final 8 MiB; it reads a regular file only. Messages between two sessions in different modes may be
+held for approval, and some expired (read from transcripts of one such pair).
 
 `Notification`: unvalidated, not hooked. `StopFailure` for a real usage limit: unvalidated (it never fired in the probe
 sessions).

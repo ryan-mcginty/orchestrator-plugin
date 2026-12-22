@@ -244,7 +244,7 @@ BOX_ROWS_MAX = 10
 # focuses the seat's current pane after it.
 RULES_GONE = "input box rules missing from the read"
 RULES_LOST = RULES_GONE + ": the buffer may be stale"
-RULES_MISSING = RULES_LOST + "; focus the pane and run again"
+RULES_MISSING = RULES_LOST + "; show the workspace in the app with the pane in view and run again"
 NO_BOX = "no input box (two rules around a `❯` row) at the end of the screen"
 PROMPT_NUMBERED = re.compile(r"^❯\s*\d+\.")
 SURVEY_QUESTION = re.compile(r"^\s*⏺ How is Claude doing this session\?(?: \(optional\))?\s*$")

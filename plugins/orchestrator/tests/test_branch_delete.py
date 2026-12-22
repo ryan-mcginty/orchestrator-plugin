@@ -720,6 +720,20 @@ class SubmoduleTests(RepoCase):
         git(self.work, "fetch", "-q", "origin")  # the control: the same fetch without the flag
         self.assertNotEqual(self.sub_ref(), old)
 
+    def test_every_git_call_gets_optional_locks_off(self):
+        """On any git: the real hook test below skips where git runs no config-named hook, so this one holds the pin."""
+        seen = []
+        real = subprocess.run
+
+        def spy(cmd, **kwargs):
+            seen.append(kwargs.get("env") or {})
+            return real(cmd, **kwargs)
+        with mock.patch.object(branchdelete.subprocess, "run", spy), \
+                mock.patch.dict(os.environ, {"GIT_OPTIONAL_LOCKS": "1"}):
+            branchdelete.git(self.work, "status", "--porcelain")
+        self.assertGreaterEqual(len(seen), 2)  # the config read and the call
+        self.assertEqual([env.get("GIT_OPTIONAL_LOCKS") for env in seen], ["0"] * len(seen))
+
     def test_the_switch_back_after_a_refused_delete_runs_no_hook_of_a_submodule(self):
         ran = os.path.join(self.tmp, "hook-ran")
         git(self.sub, "config", "hook.planted.event", "post-index-change")

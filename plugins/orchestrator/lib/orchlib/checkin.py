@@ -194,15 +194,28 @@ def activity_of(st, now):
 
 # ---- the permission mode -----------------------------------------------------------------------------------------
 
+WIDE_TAIL_BYTES = 8 << 20  # a long turn can add over 1 MiB of tool output after the last record (1 of 80 measured)
+
+
 def mode_of(transcript):
     """The last permission mode the transcript's tail records, or None (unknown). Only a parsed top-level record
-    counts, so text that quotes one does not; the session can write its own transcript, so only one short word does."""
-    if not isinstance(transcript, str) or not transcript:
+    counts, so text that quotes one does not; the session can write its own transcript, so only one short word does.
+    Only a regular file is read (an open of a FIFO would block); a tail with no record is followed by one wider tail."""
+    if not isinstance(transcript, str) or not transcript or not os.path.isfile(transcript):
         return None
-    try:
-        lines = contextseam.tail_lines(transcript, contextseam.TAIL_BYTES)
-    except (OSError, ValueError):
-        return None
+    for nbytes in (contextseam.TAIL_BYTES, WIDE_TAIL_BYTES):
+        try:
+            lines = contextseam.tail_lines(transcript, nbytes)
+        except (OSError, ValueError):
+            return None
+        found, mode = _last_mode(lines)
+        if found:
+            return mode
+    return None
+
+
+def _last_mode(lines):
+    """(True, mode or None) for the last permission-mode record in `lines`, else (False, None)."""
     for line in reversed(lines):
         if "permission-mode" not in line:
             continue
@@ -212,8 +225,8 @@ def mode_of(transcript):
             continue
         if isinstance(entry, dict) and entry.get("type") == "permission-mode":
             mode = entry.get("permissionMode")
-            return mode if isinstance(mode, str) and _MODE.fullmatch(mode) else None
-    return None
+            return True, (mode if isinstance(mode, str) and _MODE.fullmatch(mode) else None)
+    return False, None
 
 
 def orchestrator_mode(records, states):
@@ -514,7 +527,7 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
         flags.append("local-unknown")
     elif local_kind == "detached":
         flags.append("local-detached")
-    # messages between two sessions in different modes are held for approval; an unread side is unknown, never a flag
+    # messages between two sessions in different modes may be held for approval; an unread side is unknown, never a flag
     mode_text = None
     if modes is not None and (None in modes or modes[0] != modes[1]):
         mode_text = "mode=%s orchestrator=%s" % tuple(mode or "unknown" for mode in modes)
