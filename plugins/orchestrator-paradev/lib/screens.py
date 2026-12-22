@@ -435,6 +435,14 @@ def rules_missing(lines):
     return last_rule(lines) is None and bool(rows) and is_blank(rows[-1][1:])
 
 
+def box_lost(lines):
+    """True for a screen with no rule line at all, unless its last `❯` row is a numbered choice (a dialog draws no box):
+    wider than `rules_missing`, since the `❯` row may hold text or be gone too. It says only that a full redraw is worth
+    asking for. Nothing may pass on it, and `above_box` must not cut on it: a row with text may have a turn under it."""
+    rows = [line for line in lines if line.startswith("❯")]
+    return last_rule(lines) is None and not (rows and PROMPT_NUMBERED.match(rows[-1]))
+
+
 def row_seen(line, edge):
     """One row of a read, named by its shape and never by its text (a titled rule's title and a draft are the partner's
     words): `blank`, a titled rule and its width, the count of `─` with its width and the classes of the other
