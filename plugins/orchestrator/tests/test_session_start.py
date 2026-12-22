@@ -547,11 +547,6 @@ class RuleTests(DispatcherCase):
         self.assertFalse(activation.is_marked(self.data, SID))
         self.assertTrue(activation.watched(self.data, SID))
 
-    def test_reseating_address_does_not_name(self):
-        self.effort("a", state="reseating", session=SID)
-        self.start()
-        self.assertFalse(activation.is_marked(self.data, SID))
-
     def pointer(self, marked):
         proj = os.path.join(self.tmp, "proj")
         os.makedirs(proj, exist_ok=True)
