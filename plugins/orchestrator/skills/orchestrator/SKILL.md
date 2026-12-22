@@ -446,7 +446,8 @@ moment it starts. It contains:
    seat must wait for CI on GitHub, name `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch --until green
    --max-minutes <n>`: the plain `--watch` never ends on green.
 6. **The seat model**, its effort when the policy has an `effort-tiers` line, its prompt-cache TTL, and the models
-   for its subagents (§ The seat's model, § A seat's prompt-cache TTL), and **where the slice ends**. A stop
+   for its subagents (§ The seat's model, § A seat's prompt-cache TTL), **which MCP servers it needs** when the
+   policy has a `seat-mcp-off` line (`references/seat-mcp.md`), and **where the slice ends**. A stop
    clause triggered by a severity ("a finding rated High") counts a finding the seat declines or re-rates too
    (the seat's rule is `orchestrated-seat` § Escalate): a clause that means only a finding still standing after the
    seat's own ruling says so, since the seat's adjudication is otherwise its own (`orchestrated-seat`'s
