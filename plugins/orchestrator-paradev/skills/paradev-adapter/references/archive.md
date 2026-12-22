@@ -38,17 +38,26 @@ archive itself on an older CLI:
    - exactly one roster row names it as `setup_terminal=`, with this `workspace=`, and no other row of this folder
      names it; no other records folder names it, and the search finds this folder's own row (an orchestrator plugin
      too old to read the field refuses here);
-   - the host lists it live, started within 5 s of the workspace's own `createdAt` (one create made both), with `attached` exactly
+   - the host lists it live, its `createdAt` not over 5 s before the workspace's (a later one is judged by the shell, in
+     the next item: a restarted host stamps a running terminal again when something reads or shows it), with `attached` exactly
      `false` (a terminal a `terminals attach` or the app has on screen is `true`; a missing value refuses) and no live
      chat session in the workspace (with a chat on the setup terminal itself, the refusal's `partner:` line closes it). `false` does not rule out a pane in a background tab, and such a pane is not
      by itself a sign of use: the app opens a tab on the setup terminal when your partner opens the workspace;
-   - two process samples at least a second apart each find exactly one shell, started with the terminal, in the
+   - two process samples at least a second apart each find exactly one shell, started within 5 s of the workspace's own
+     `createdAt` (so the create started it), in the
      worktree, holding its tty's foreground, with no child and nothing else on its tty, and the same shell with
-     unchanged CPU time in both: a setup script, or anything started from that shell, still running refuses;
+     unchanged CPU time in both: a setup script, or anything started from that shell, still running refuses. When the
+     terminal's `createdAt` is over 5 s after the workspace's, the shell must also be a child of the one pty daemon on the
+     machine, the same daemon in both: the host starts a new shell under the same id when it lost the first, so the start
+     alone no longer proves the shell is this terminal's. No daemon, several, or another parent (expected after an app
+     update hands the terminals to a new daemon) refuses;
    - its screen ends at the prompt the setup command was typed after: text typed at that prompt and not sent refuses;
    - all but the rows, the other folders and the screen is read a second time right before the close: no live chat, the
-     same idle shell with unchanged CPU time, then, last, the terminal still the only live one and `attached` still
+     same idle shell with unchanged CPU time (and the same one daemon, where it was asked for), then, last, the terminal still the only live one and `attached` still
      `false`. A change, or a read that fails, refuses with nothing closed.
+
+   A refusal here archives nothing: leave the roster row as it is, and never chain `orch-roster retire` to the archive
+   with `;`, which would mark the workspace archived. Retire it after an `archived:` line.
 
    What it cannot see: a key typed, or the terminal opened in the app, between that last listing and the close, a command that already finished in that
    shell (its output and the shell's own state go with the terminal; files it wrote stay in the worktree, which the
