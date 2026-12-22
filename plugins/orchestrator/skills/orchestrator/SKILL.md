@@ -326,7 +326,8 @@ them either stalls work or hands back what is yours.
   loads the file into the session), or you find the file by listing names and ask for nothing
   (`orchestrated-seat` § Project standards).
 - **Give the options real trade-offs, including cost; put a recommendation first and label it** (an interactive seat's
-  confirmation recommends nothing: `references/interactive-seat.md` § Adjudicating a decisions file). Options without
+  confirmation recommends nothing: `references/interactive-seat.md` § Adjudicating a decisions file; nor does a seat's
+  MCP-server question, `references/seat-mcp.md`). Options without
   costs make your partner re-derive them.
 - **Batch non-blocking decisions.** One form with several choices is one interruption; five forms is five.
 - **Never use the form to ask whether to proceed, whether the plan is good, or for anything already yours:** it

@@ -321,6 +321,28 @@ class SetTests(Base):
         self.assertFalse(os.path.exists(os.path.join(self.wt, REL)))
 
 
+class UnreadLineTests(Base):
+    def test_a_line_that_could_not_be_read_is_not_a_deleted_line(self):
+        self.personal("- seat-mcp-off: playwright, railway-mcp-server (ask first)\n")
+        self.set()
+        self.assertEqual(self.row()["mcp-off"], "playwright,railway-mcp-server!")
+        gitfix.git(self.main, "remote", "add", "upstream", "https://github.com/o/up.git")  # the remote turns ambiguous
+        lines = self.set()
+        self.assertEqual(denied(self.wt), ["playwright", "railway-mcp-server"])
+        self.assertEqual(self.row()["mcp-off"], "playwright,railway-mcp-server!")
+        self.assertTrue([l for l in lines if "could not be read in full" in l])
+
+    def test_an_unreadable_policy_file_is_not_a_deleted_line_either(self):
+        self.policy()
+        self.set()
+        os.chmod(config.policy_path(os.environ), 0)
+        self.addCleanup(os.chmod, config.policy_path(os.environ), 0o644)
+        if os.access(config.policy_path(os.environ), os.R_OK):
+            self.skipTest("the file is readable whatever its mode here")
+        self.set()
+        self.assertEqual(denied(self.wt), ["playwright", "railway-mcp-server"])
+
+
 class TtlTests(Base):
     def ttl(self, ttl):
         env = os.environ
@@ -394,6 +416,14 @@ class GuardTests(Base):
             self.set("nowt", self.worktree("wt3", "feat/three"))
         self.set("nowt", other)
         self.assertEqual(denied(other), ["playwright", "railway-mcp-server"])
+
+    def test_a_row_with_neither_worktree_nor_branch_is_refused_for_any_path(self):
+        other = self.worktree("wt2", "feat/two")
+        self.add_seat("bare", None, None)
+        with self.assertRaises(sm.Refused) as ctx:
+            self.set("bare", other)
+        self.assertIn("neither worktree= nor branch=", str(ctx.exception))
+        self.assertFalse(os.path.exists(os.path.join(other, REL)))
 
     def test_a_path_that_is_not_the_rows_worktree_is_bad_input(self):
         other = self.worktree("wt2", "feat/two")

@@ -30,9 +30,10 @@ told.
 1. Run `set`. It reads the line as the seat's folder sees it, writes the entries, and prints what it did.
 2. For each **plain** server the dispatch names as needed, run `on <server>` before the launch.
 3. For an **ask-first** server the dispatch names, ask after `set` and before the launch: `orch-seat-mcp question
-   <server> --dir <records> --seat <name> | orch-questions add --file - ...`, then put the form up with the same
-   object. The question goes up exactly as printed, with no recommendation label: this is a stated exception to
-   `orchestrator` § Surfacing a decision, since a label would make a yes the default. Wait for the answer before the
+   <server> --dir <records> --seat <name> | orch-questions add --file - ...`, then ask the way `orch-questions how`
+   says, with the same object (a form, or on disk with the turn ended). The question goes up exactly as printed, with no
+   recommendation label: the stated exception in `orchestrator` § Surfacing a decision, since a label would make a yes
+   the default. Wait for the answer before the
    launch only when the dispatch's first step needs the server; otherwise the seat starts without it and you run
    `on <server> --approved <the answered id>` when the yes comes, then tell the seat.
 4. Give the seat, in its dispatch, its records folder and its roster row name: it needs both for `on` and `show`.
@@ -47,8 +48,8 @@ Run `orch-seat-mcp show --dir <records> --seat <name>` first: it reads the file 
 - **Plain:** `orch-seat-mcp on <server> --dir <records> --seat <name>`, then wait about 12 seconds and find the tools
   with ToolSearch. Say so in the report.
 - **Ask-first:** report the need to the orchestrator and keep going on what does not need it. The orchestrator asks as
-  above and, after a yes, runs `on` itself and tells the seat. A seat never runs `on` for an ask-first server with an id
-  it was not given.
+  above and, after a yes, runs `on` itself and tells the seat. A seat runs `on` for an ask-first server only with an id
+  the orchestrator gave it; the command checks the id, not who runs it.
 - A seat whose `on` is refused, or held at a permission prompt, reports the need and the orchestrator runs it.
 - Tools still missing after 30 seconds: report it. A server switched off for the project in `/mcp` cannot be turned on
   from here.

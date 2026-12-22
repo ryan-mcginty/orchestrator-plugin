@@ -918,6 +918,33 @@ def plan_local_settings_ignore(folder):
     return exclude, line
 
 
+def local_settings_target(folder):
+    """(target, expect_real): `<folder>/.claude/settings.local.json` and the real path it must resolve to. `Refused` when
+    the file resolves anywhere else (a link out of the folder), so nothing is written through it."""
+    target = os.path.join(folder, LOCAL_SETTINGS_REL)
+    expect_real = os.path.join(os.path.realpath(folder), LOCAL_SETTINGS_REL)
+    if os.path.realpath(target) != expect_real:
+        raise Refused("%s resolves to %s, outside this folder's own %s; nothing was changed" % (
+            target, os.path.realpath(target), LOCAL_SETTINGS_REL))
+    return target, expect_real
+
+
+def plan_exclude_line(folder):
+    """(exclude file, line, text before) the caller must add so git ignores the folder's settings file, or None when git
+    already does. Everything known to fail is refused here, before any write: a tracked or un-ignored file, an exclude
+    file that cannot be written, a line already there that git still does not honour."""
+    planned = plan_local_settings_ignore(folder)
+    if planned is None:
+        return None
+    exclude, line = planned
+    check_exclude_writable(exclude)
+    before = read_text(exclude)
+    if line in (before or "").splitlines():
+        raise Refused("%s already holds %s and git still does not ignore %s; nothing was changed" % (
+            exclude, line, LOCAL_SETTINGS_REL))
+    return exclude, line, before
+
+
 def check_exclude_writable(exclude):
     """Raise Refused when `add_exclude_line` would fail on `exclude` for a reason known before any write: a symlink
     (`private.open_append` refuses it), a file that is not UTF-8, a path that is a directory, or a file or folder

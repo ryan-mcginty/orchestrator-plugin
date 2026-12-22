@@ -72,11 +72,35 @@ def parse_line(value):
 
 
 def _read(path):
+    """(text or None, ok): a missing file is ok (no line there); one that exists and cannot be read is not."""
     try:
         with open(path, encoding="utf-8") as fh:
-            return fh.read()
+            return fh.read(), True
+    except FileNotFoundError:
+        return None, True
     except (OSError, UnicodeDecodeError):
-        return None
+        return None, False
+
+
+def _read_line(env, folder):
+    """([(name, ask_first)], [notes], complete): `complete` is False when a file that may hold the line could not be
+    read (the personal file of an ambiguous remote, or one that exists but cannot be opened), so an empty list is then
+    no evidence the line was deleted."""
+    notes = []
+    complete = True
+    personal_path = repoid.personal_profile_path(env, folder)
+    personal = None
+    if personal_path is None:
+        complete = False
+        notes.append("note: the repo has more than one remote, so the personal file was not read; only the global "
+                     "policy's %s line applies" % KEY)
+    else:
+        personal, ok = _read(personal_path)
+        complete = complete and ok
+    policy, ok = _read(config.policy_path(env))
+    complete = complete and ok
+    choice = profilelines.policy_choice(policy, personal)
+    return parse_line(choice.get(KEY, (None, None))[1]), notes, complete
 
 
 def read_line(env, folder):
@@ -84,16 +108,8 @@ def read_line(env, folder):
     personal file keyed by that folder's remote (`profilelines.policy_choice` decides which wins). No `gh` call and no
     shared profile: a shared line cannot set this key. An ambiguous remote, where the personal file cannot be found, is
     a `note:`. Takes no lock."""
-    notes = []
-    personal_path = repoid.personal_profile_path(env, folder)
-    personal = None
-    if personal_path is None:
-        notes.append("note: the repo has more than one remote, so the personal file was not read; only the global "
-                     "policy's %s line applies" % KEY)
-    else:
-        personal = _read(personal_path)
-    choice = profilelines.policy_choice(_read(config.policy_path(env)), personal)
-    return parse_line(choice.get(KEY, (None, None))[1]), notes
+    names, notes, _ = _read_line(env, folder)
+    return names, notes
 
 
 # ------------------------------------------------------------------------------------------------- the row
@@ -198,12 +214,15 @@ def _guard(env, r, row, seat, path, caller_cwd=None):
         if os.path.realpath(named) != real:
             raise address.BadInput("--path %s is not seat %s's worktree %s" % (folder, seat, named))
     else:
+        if not row.get("branch"):
+            raise settingsmerge.Refused("seat %s's row names neither worktree= nor branch=, so nothing shows %s is its "
+                                        "folder; nothing was changed" % (seat, real))
         for other in r.seats:
             if other is not row and other.get("worktree") and os.path.realpath(other["worktree"]) == real:
                 raise settingsmerge.Refused("%s is seat %s's worktree, not seat %s's; nothing was changed" % (
                     real, other["name"], seat))
-        branch = row.get("branch")
-        if branch and repoid.git_out(real, ["symbolic-ref", "--short", "-q", "HEAD"]) != branch:
+        branch = row["branch"]
+        if repoid.git_out(real, ["symbolic-ref", "--short", "-q", "HEAD"]) != branch:
             raise settingsmerge.Refused("%s does not have seat %s's branch %s checked out; nothing was changed" % (
                 real, seat, branch))
     if not _is_linked(real) and not (named and _is_session_workspace(real)):
@@ -221,11 +240,7 @@ class _File(object):
 
     def __init__(self, env, folder):
         self.folder = folder
-        self.target = os.path.join(folder, settingsmerge.LOCAL_SETTINGS_REL)
-        self.expect_real = os.path.join(os.path.realpath(folder), settingsmerge.LOCAL_SETTINGS_REL)
-        if os.path.realpath(self.target) != self.expect_real:
-            raise settingsmerge.Refused("%s resolves to %s, outside this folder's own %s; nothing was changed" % (
-                self.target, os.path.realpath(self.target), settingsmerge.LOCAL_SETTINGS_REL))
+        self.target, self.expect_real = settingsmerge.local_settings_target(folder)
         self.managed = settingsmerge.managed_paths(None)
         self.old = settingsmerge.read_text(self.target)
         self.denied = settingsmerge.denied_names(settingsmerge.parse_settings(self.target, self.old), self.target)
@@ -244,19 +259,8 @@ class _File(object):
 
 
 def _exclude(folder, needed):
-    """(exclude file, line, text before) the run must add so git ignores the settings file, or None. Checked before any
-    write, so a refusal changes nothing."""
-    if not needed:
-        return None
-    planned = settingsmerge.plan_local_settings_ignore(folder)
-    if planned is None:
-        return None
-    exclude, line = planned
-    settingsmerge.check_exclude_writable(exclude)
-    if line in (settingsmerge.read_text(exclude) or "").splitlines():
-        raise settingsmerge.Refused("%s already holds %s and git still does not ignore %s; nothing was changed" % (
-            exclude, line, settingsmerge.LOCAL_SETTINGS_REL))
-    return planned
+    """`settingsmerge.plan_exclude_line` when this run needs the settings file ignored, else None."""
+    return settingsmerge.plan_exclude_line(folder) if needed else None
 
 
 def _add_exclude(folder, planned, lines, failed):
@@ -293,12 +297,16 @@ def set_off(env, records, seat, path=None):
     written."""
     r0 = roster.read(records) or roster.Roster()
     first = start_folder(_seat_row(r0, seat), path)
-    policy, notes = read_line(env, first)
+    policy, notes, complete = _read_line(env, first)
     with address.locked(records):
         r = roster.read(records) or roster.Roster()
         row = _seat_row(r, seat)
         off, on = _row_list(row, "mcp-off"), _on_names(row)
         lines = list(notes)
+        if not complete and off:
+            # an unread line is not a deleted one: the recorded names stay as they are, at the stricter level
+            lines.append("note: the policy line could not be read in full, so no recorded name is taken out")
+            policy = policy + [(n, a) for n, a in off if n not in dict(policy)]
         if not policy and not off:
             return lines + ["nothing to do: no %s line" % KEY]
         folder = _guard(env, r, row, seat, path, caller_cwd=os.getcwd())
@@ -396,10 +404,6 @@ def show(env, records, seat, path=None):
 
 # ------------------------------------------------------------------------------------------------- clear
 
-def _gone(path):
-    return not os.path.lexists(path)
-
-
 def clear(env, records, seat, path=None, gone=False):
     """Take out of the folder's file what `set` put there and empty `mcp-off=` and `mcp-on=` on the row. When the row's
     own `worktree=` no longer exists it only empties the row; with no `worktree=` on the row, a `--path` where nothing
@@ -414,9 +418,9 @@ def clear(env, records, seat, path=None, gone=False):
             return ["nothing to clear: the row of %s records no MCP server" % seat]
         folder = start_folder(row, path)
         if named:
-            vanished = _gone(named)  # tested on the row's own worktree= before the guard, never on a typed path
+            vanished = cachettl.path_gone(named)  # tested on the row's own worktree= before the guard, never on a typed path
         else:
-            vanished = _gone(folder)
+            vanished = cachettl.path_gone(folder)
             if vanished and not gone:
                 raise address.BadInput("--path does not exist: %s (pass --gone when the folder really is gone)" % folder)
         if vanished:
