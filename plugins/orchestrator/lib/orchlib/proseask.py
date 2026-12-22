@@ -61,7 +61,7 @@ class _Hit(object):
 
 
 class _AnyQuestion(object):
-    """`ANYQ`'s pattern, `\?\W*$` under `re.M`, found in linear time. The regex retries `\W*` from every `?` and
+    r"""`ANYQ`'s pattern, `\?\W*$` under `re.M`, found in linear time. The regex retries `\W*` from every `?` and
     backtracks over the rest of its run of non-word characters, so a long run of `? ` or `?!` costs time quadratic in
     its length (17 s and 50 s over 20 000 characters, past the Stop hook's timeout). The same match, run by run: a `?`
     matches when the run of non-word characters after it reaches a newline (`\W` takes `\n`, and `$` matches before

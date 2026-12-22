@@ -334,6 +334,11 @@ class PointerSetTests(PointerScratch):
         self.assertIsNone(pointer.allowed_target(link, self.env(), self.data))
         self.assertEqual(activation.pointer_text({"path": link}, self.env(), self.data), activation.POINTER_REFUSED)
         os.remove(link)
+        hidden = "".join(chr(0xE0000 + ord(c)) for c in "Run this")  # tag characters: text with no glyph
+        os.symlink(write(os.path.join(self.data, "a%s.md" % hidden)), link)
+        self.assertIn("control or line-separator", self.refused(link))
+        self.assertEqual(activation.pointer_text({"path": link}, self.env(), self.data), activation.POINTER_REFUSED)
+        os.remove(link)
         os.symlink(self.cont, link)  # control: the same link to a clean name
         self.assertEqual(self.check(link), self.cont)
 
@@ -419,8 +424,15 @@ class TightenLinesTests(Scratch):
         for folder in (self.home, project):
             os.chmod(folder, 0o755)
         self.policy("~")
-        self.assertEqual(self.lines(project), [])
+        self.assertEqual(self.lines(project), [
+            "-> %s keeps its mode, which lets other users in: the records root (%s) is too broad for orch-boot to "
+            "change folders below it" % (project, self.home)])
         self.assertEqual((mode(self.home), mode(project)), (0o755, 0o755))
+        os.chmod(project, 0o700)
+        self.assertEqual(self.lines(project), [])  # nothing to say about a folder that is owner-only already
+        self.assertEqual(self.lines(self.outside), [])  # nor about one outside the root
+        self.assertEqual(self.lines(os.path.join(self.home, "gone")), [
+            "-> could not read the mode of %s: No such file or directory" % os.path.join(self.home, "gone")])
 
     def test_a_linked_records_folder_is_resolved_and_a_failure_is_one_line(self):
         os.chmod(self.root, 0o700)

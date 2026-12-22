@@ -235,6 +235,45 @@ class LinkTests(Case):
         self.assertEqual(skilldiff._md_files(self.new), {"skills": None})
         self.assertIn("not compared): skills\n", self.run_cli(self.old, self.new).stdout)
 
+    def test_a_folder_that_is_a_link_on_one_side_is_one_skipped_line(self):
+        """The files below it on the other side were compared with nothing, so none reads as removed or added."""
+        put(self.old, "skills/two/SKILL.md", BASE)  # control: a skill that is really gone is still called removed
+        folder = os.path.join(self.new, "skills", "one")
+        shutil.rmtree(folder)
+        os.symlink(os.path.dirname(self.secret), folder)
+        self.assertEqual(self.statuses(), {"skills/one": "skipped", "skills/two/SKILL.md": "removed"})
+        self.assertEqual({r.path: r.status for r in skilldiff.compare(self.new, self.old)},
+                         {"skills/one": "skipped", "skills/two/SKILL.md": "added"})
+        shutil.rmtree(os.path.join(self.new, "skills"))
+        os.symlink(os.path.dirname(self.secret), os.path.join(self.new, "skills"))
+        self.assertEqual(self.statuses(), {"skills": "skipped"})
+
+    def test_a_selector_naming_something_skipped_is_not_called_unmatched(self):
+        path = os.path.join(self.new, "skills", "one", "SKILL.md")
+        os.remove(path)
+        os.symlink(self.secret, path)
+        for args in (("--section", "one:Alpha"), ("--skill", "one")):
+            with self.subTest(args=args):
+                proc = self.run_cli(self.old, self.new, *args)
+                self.assertEqual(proc.returncode, 0, proc.stdout)
+                self.assertIn("not compared): skills/one/SKILL.md", proc.stdout)
+                self.assertNotIn("no changed section matches", proc.stdout)
+        for args in (("--section", "two:Alpha"), ("--skill", "on")):  # control: names nothing on either side
+            with self.subTest(args=args):
+                proc = self.run_cli(self.old, self.new, *args)
+                self.assertEqual(proc.returncode, 1)
+                self.assertIn("no changed section matches: %s" % args[1], proc.stdout)
+
+    def test_names_skipped(self):
+        for path, name, whole_skill, want in (
+                ("skills/one/SKILL.md", "one", False, True), ("skills/one", "one", False, True),
+                ("skills", "one", False, True), ("skills/one/references", "one/references/x.md", False, True),
+                ("skills/one/link.md", "one", False, False), ("skills/one/link.md", "one", True, True),
+                ("skills/one", "one", True, True), ("skills", "one", True, True),
+                ("skills/one", "one2", False, False), ("skills/one2", "one", True, False)):
+            with self.subTest(path=path, name=name, whole_skill=whole_skill):
+                self.assertIs(skilldiff.names_skipped(path, name, whole_skill), want)
+
     def test_a_fifo_is_skipped_without_waiting(self):
         os.mkfifo(os.path.join(self.new, "skills", "one", "pipe.md"))
         proc = self.run_cli(self.old, self.new)  # run_cli's timeout fails the test if the read waits for a writer

@@ -10,7 +10,7 @@ $HOME or a folder above $HOME, however spelled (`config.too_broad`): the pointer
 below it, and the SessionStart hook never reads one there. `clear` accepts them, so such a pointer can still be removed.
 `set` also refuses a --cwd that is neither the folder it runs in nor that folder's repo root (run it from the
 project), and a continuation that is not a regular file under the records root or the plugin data dir once symlinks
-are resolved, or whose path holds a control or line-separator character; it records the resolved path. The
+are resolved, or whose path holds a control, line-separator or hidden character; it records the resolved path. The
 SessionStart hook applies the same test to the path before it names it (`pointer.check_set`, `allowed_target`).
 The hook reads the pointer of the session's own folder, else of the repo root above it, and no other, so a
 --cwd that holds no .git prints a `note:` line saying only a session started in that folder reads it.

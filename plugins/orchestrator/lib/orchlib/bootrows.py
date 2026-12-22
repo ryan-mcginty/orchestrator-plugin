@@ -81,13 +81,21 @@ def tighten_lines(records, env):
     """Make the records folder owner-only, and the records root when the folder sits directly in it; one line per
     folder whose mode changed, or that could not be checked. Only a folder under the records root is touched: one
     elsewhere may be shared or synced on purpose. A root that is `/`, `$HOME`, the config dir or a folder above one is no
-    root here (`config.allow_roots`): any project may lie below it, so nothing is touched. Files a session writes with its own tools
-    take the umask's mode (0644); a 0700 folder keeps them from other users without rewriting each one."""
-    roots = config.allow_roots((questioncount.records_root(env),), env)
+    root here (`config.allow_roots`): any project may lie below it, so nothing is touched, and one line says so when
+    other users can enter the folder. Files a session writes with its own tools take the umask's mode (0644); a 0700
+    folder keeps them from other users without rewriting each one."""
+    root = questioncount.records_root(env)
     real = os.path.realpath(records)
-    if not roots or real == roots[0] or not config.resolved_inside(real, roots[0]):
+    if root is None or real == root or not config.resolved_inside(real, root):
         return []
-    root = roots[0]
+    if not config.allow_roots((root,), env):
+        try:
+            if not os.stat(real).st_mode & 0o077:
+                return []
+        except OSError as exc:
+            return ["-> could not read the mode of %s: %s" % (real, exc.strerror or exc.__class__.__name__)]
+        return ["-> %s keeps its mode, which lets other users in: the records root (%s) is too broad for orch-boot to "
+                "change folders below it" % (real, root)]
     folders = [real] + ([root] if os.path.dirname(real) == root else [])
     out = []
     for folder in folders:

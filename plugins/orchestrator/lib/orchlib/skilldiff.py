@@ -165,12 +165,17 @@ def _bytes_of(full):
 
 
 def compare(old_root, new_root):
-    """A FileResult per `*.md` under `skills/` on either side, and per link there, sorted by path."""
+    """A FileResult per `*.md` under `skills/` on either side, and per link there, sorted by path. A folder that is a link
+    on one side is one `skipped` result: what the other side holds below it was compared with nothing, so it is left
+    out rather than called removed or added."""
     old, new = _md_files(old_root), _md_files(new_root)
+    skipped = {path for side in (old, new) for path, text in side.items() if text is None}
     results = []
     for path in sorted(set(old) | set(new)):
-        if old.get(path, "") is None or new.get(path, "") is None:
+        if path in skipped:
             results.append(FileResult(path, "skipped"))
+        elif any(path.startswith(folder + "/") for folder in skipped):
+            continue
         elif path not in old:
             results.append(FileResult(path, "added", size=len(new[path].encode("utf-8")), text=new[path]))
         elif path not in new:
@@ -181,6 +186,27 @@ def compare(old_root, new_root):
             sections, unchanged = compare_text(old[path], new[path])
             results.append(FileResult(path, "changed", sections=sections, unchanged=unchanged))
     return results
+
+
+def skill_hit(result, name):
+    """Whether `--skill <name>` picks `result`: the skill's SKILL.md or another `*.md` in its folder."""
+    return result.key == name or result.key.startswith(name + "/")
+
+
+def section_hit(result, section, selector):
+    """Whether `--section "<skill>:<heading>"` picks `section` of `result`."""
+    key, _, heading = selector.partition(":")
+    names = {section.heading.lower(), (section.new_heading or "").lower()}
+    return result.key == key and heading.strip().lower() in names
+
+
+def names_skipped(path, name, whole_skill):
+    """Whether the skipped `path` hides what a selector names: the file of `name` (a skill, or `<skill>/<path>.md`), or
+    with `whole_skill` anything in that skill's folder. A folder hides every file below it."""
+    folder = "skills/" + name
+    wanted = folder if whole_skill or name.endswith(".md") else folder + "/SKILL.md"
+    return (wanted == path or wanted.startswith(path + "/") or
+            (whole_skill and path.startswith(folder + "/")))
 
 
 def outside_counts(old_root, new_root):

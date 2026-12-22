@@ -151,7 +151,7 @@ finish it. Then:
    `set` refuses a project root of `/`, `$HOME` or a folder above `$HOME` (exit 2): a pointer there would reach a
    `/clear` in every project below it. It also refuses a `--cwd` that is not the folder it runs in or that folder's
    repo root, so run it from the project, and a continuation outside the records root and the
-   plugin data dir. When running it from the project does not clear the refusal, record no pointer; step 4's path is
+   plugin data dir or whose path holds a control or hidden character. When running it from the project does not clear the refusal, record no pointer; step 4's path is
    what your human pastes.
    A session started below the project root finds the pointer only when that root is the repo's root (it holds
    `.git`), and a session inside a nested repo or a submodule does not find a pointer set on the outer root: there,

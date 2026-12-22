@@ -40,8 +40,11 @@ HOOK_EVENTS = {
     "SessionEnd": "end",
 }
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-Z\\-_]")
-# C0 and C1 controls, bidi overrides and isolates, line and paragraph separators, zero-width and BOM characters
-_CONTROL = re.compile("[\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\ufeff]")
+# C0 and C1 controls, bidi marks, overrides and isolates, line and paragraph separators, and characters with no glyph
+# of their own: soft hyphen, zero-width, BOM, annotation marks, and the tag and variation-selector block (E0000-E0FFF),
+# which can carry a whole hidden sentence
+_CONTROL = re.compile("[\\x00-\\x1f\\x7f-\\x9f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f"
+                      "\\ufeff\\ufff9-\\ufffb\\U000e0000-\\U000e0fff]")
 _PS_ROW = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\w{3} \w{3} +\d{1,2} \d\d:\d\d:\d\d \d{4})\s+(.*)$")
 
 

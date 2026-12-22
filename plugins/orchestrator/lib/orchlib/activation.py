@@ -714,8 +714,9 @@ def decide(env, payload, data_dir, now, pointer_record=None):
 
 # ---- the SessionStart flow -------------------------------------------------------------------------------------
 
-POINTER_REFUSED = ("A resume pointer for this project names a file outside the records root and the plugin data "
-                   "dir, so it was not followed. Ask your human for the current continuation path.")
+POINTER_REFUSED = ("A resume pointer for this project was not followed: its file is outside the records root and the "
+                   "plugin data dir, or its path holds a control or hidden character. Ask your human for the current "
+                   "continuation path.")
 
 
 def pointer_text(record, env, data_dir):
