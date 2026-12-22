@@ -15,7 +15,8 @@ from unittest import mock
 # process writes under .git (maintenance.lock, objects/) while a test removes the folder, so a strict rmtree can fail
 # on a file that vanished mid-walk. The setting lives in a config file that GIT_CONFIG_GLOBAL names, not in GIT_CONFIG_COUNT:
 # git drops the count variables for the receiving side of a local push, and keeps GIT_CONFIG_GLOBAL.
-MAINTENANCE_OFF = "[maintenance]\n\tauto = false\n"
+# gc.auto=0 covers a git older than 2.45, whose receive-pack runs `gc --auto` instead of `maintenance run --auto`.
+MAINTENANCE_OFF = "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n"
 _config_path = []
 
 
