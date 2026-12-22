@@ -92,7 +92,7 @@ POSITIVE = [
     "kill -9 $(pgrep -f x | head -1)",
     "pgrep x | xargs kill",
     "pgrep -f x | xargs -r kill -9",
-    # review findings: a statement form, a wrapper the lists do not know, a glued redirect, a body a shell reads
+    # a statement form, a wrapper the lists do not know, a glued redirect, a body a shell reads
     "case $(uname) in Darwin) pkill -f node ;; esac",
     "case x in\n  x) pkill -f node ;;\nesac",
     "function k { pkill -f node; }; k",
@@ -129,6 +129,24 @@ POSITIVE = [
     "lsof -ti:3000 | xargs kill -9",
     "ps aux | grep node | awk '{print $2}' | xargs kill -9",
     "kill $(sudo pgrep x)",
+    # the same text reaches a shell or interpreter another way: a second piece with the same reason, a pipe, a file the call
+    # writes and runs, an expansion the scanner gives up on, a flag cluster, a second find -exec
+    "python3 -c 'print(1)'; python3 -c 'import os; os.system(\"pkill -f node\")'",
+    "bash setup.sh && bash -c 'pkill -f node' _",
+    "echo 'pkill -f node' | sh",
+    "cat <<'EOF' | bash\npkill -f node\nEOF",
+    "echo 'import os; os.system(\"pkill x\")' | python3",
+    "cat > /tmp/stop.sh <<'EOF'\npkill -f node\nEOF\nbash /tmp/stop.sh",
+    "echo 'pkill -f node' > k.sh; sh k.sh",
+    "printf 'killall x\\n' > k.sh && chmod +x k.sh && ./k.sh",
+    "PORT=${PORT:-3000}; kill -9 $(lsof -ti:$PORT)",
+    "kill -9 $(pgrep -f ${APP:-node})",
+    "echo ${X:-1}; kill -9 -1",
+    "bash -c $'cd /x\\npkill -f node'",
+    "php -r 'exec(\"pkill -f node\");'",
+    "python3 -uc 'import os; os.system(\"pkill x\")'",
+    "perl -le 'system(\"killall x\")'",
+    "find . -name '*.pid' -exec cat {} \\; -exec pkill -f node \\;",
 ]
 
 # Commands that only name the words, or stop one process by the id it recorded.
@@ -178,7 +196,7 @@ NEGATIVE = [
     "xargs echo < list",
     "find . -name pkill -print",
     "echo 'x' | xargs -n1 echo killall",
-    # review findings: the commit and PR text idiom, calls with a raw reason whose raw text does not name the word
+    # the commit and PR text idiom, calls with a raw reason whose raw text does not name the word
     "git commit -m \"$(cat <<'EOF'\nfeat: refuse pkill and killall\nEOF\n)\"",
     "gh pr create --title t --body \"$(cat <<'EOF'\nrefuses pkill\nEOF\n)\"",
     "gh pr create --body-file - <<'EOF'\nrefuses pkill\nEOF",
@@ -203,6 +221,10 @@ NEGATIVE = [
     "pidof node",
     "lsof -ti:3000",
     "killall-notes.md",
+    "git commit -m \"$(cat <<'EOF'\nfeat: refuse pkill\nEOF\n)\" && gh pr create --title t --body \"$(cat <<'EOF'\nrefuses pkill\nEOF\n)\"",
+    "python3 tests.py && grep pkill f",
+    "python3 -m unittest x; grep pkill f",
+    "./run.sh && grep pkill f",
     "",
 ]
 

@@ -596,6 +596,21 @@ class KillModeTests(GateCase):
             self.assertEqual(proc.returncode, 0)
         self.each(go)
 
+    def test_an_unreadable_script_never_blocks(self):
+        # python's status for a script it cannot read is 2 too
+        self.mark()
+        locked = os.path.join(self.tmp, "locked.py")
+        with open(locked, "w") as fh:
+            fh.write(PLANTED)
+        os.chmod(locked, 0)
+        if os.access(locked, os.R_OK):
+            self.skipTest("the file is readable despite mode 0 (running as root)")
+
+        def go(shell):
+            proc = self.run_gate(shell, CORE_GATE, "kill", locked, env=self.env(), stdin=self.HIT)
+            self.assertEqual(proc.returncode, 0)
+        self.each(go)
+
     def test_a_script_that_fails_with_another_status_never_blocks(self):
         self.mark()
         for code in (1, 3, 126):

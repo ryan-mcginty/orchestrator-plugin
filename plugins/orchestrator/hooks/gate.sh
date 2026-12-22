@@ -71,7 +71,7 @@ if [ "$mode" = kill ]; then
     input=$(cat)
     case $input in *kill* | *pgrep*) ;; *) exit 0 ;; esac
     # Python's own failures (a missing script is its exit 2, the refusal's status) never block: only the script's own 2 does.
-    [ -f "$script" ] || exit 0
+    [ -f "$script" ] && [ -r "$script" ] || exit 0
     printf '%s' "$input" | python3 "$script"
     [ $? -eq 2 ] && exit 2
     exit 0

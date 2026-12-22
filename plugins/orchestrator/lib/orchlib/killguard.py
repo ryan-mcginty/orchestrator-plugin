@@ -47,8 +47,10 @@ from orchlib import shellsplit
 # The word test of pass 1.
 FAST = re.compile(r"kill|pgrep")
 # The raw read: the broad-kill programs as plain words. Not preceded by `.`, a word character or `-` (so `.pkill`, `mypkill`,
-# `--pkill` are not them), nor followed by a word character or `-` (`pkill-guard`, a file name).
-RAW_WORD = re.compile(r"(?<![.\w-])(pkill|killall)(?![\w-])")
+# `--pkill` are not them), nor followed by a word character, `-` or `.` and a word character (`pkill-guard`, `pkill.sh`).
+RAW_WORD = re.compile(r"(?<![.\w-])(pkill|killall5|killall)(?![\w-]|\.\w)")
+# The kill routes by text, for a call the scanner gave up on: `kill` with the pid 0 or -1, or `kill` beside a pid source.
+KILL_TEXT = re.compile(r"(?<![.\w-])kill\s+(?:-\S+\s+)*(?:-1|0)(?![\w.-])|(?<![.\w-])kill\b[^\n;|&]*(?:\$\(|`)\s*(?:pgrep|pidof|lsof|ps)\b")
 BROAD = frozenset(("pkill", "killall", "killall5"))
 PID_SOURCES = frozenset(("pgrep", "pidof", "lsof", "ps"))
 LITERAL_PID = re.compile(r"^(-?\d+|%\d*|\$!)$")
@@ -65,7 +67,8 @@ ALWAYS_RAW = frozenset(("eval", "parallel", "script", "source", ".", "dash", "ks
 SAFE = frozenset(("cat tee echo printf grep rg head tail wc sort uniq diff jq ls git gh man which type whereis pgrep find "
                   "test [ cd rm mv cp mkdir touch chmod open less more file stat basename dirname realpath readlink").split())
 INTERPRETERS = frozenset(("node", "ruby", "perl", "php"))
-INLINE_FLAGS = frozenset(("-c", "-e", "-E", "-", "-p", "-pe", "-ne", "--eval"))
+INLINE_FLAGS = frozenset(("-", "--eval"))
+INLINE_CLUSTER = re.compile(r"^-[A-Za-z]*[ceErp][A-Za-z]*$|^--eval=")  # `-c`, `-uc`, `-le`, `-r` (php), `-pe`, `--eval=...`
 FIND_EXEC = frozenset(("-exec", "-execdir", "-ok", "-okdir"))
 # Programs whose arguments and heredoc bodies are data: they print, list, copy or search and never run what they are given.
 DATA = frozenset("cat tee echo printf grep rg head tail wc sort uniq diff jq ls".split())
@@ -269,7 +272,7 @@ class Walk(object):
         self.whole = ""  # the whole call's text
 
     def raw(self, reason, text):
-        if all(reason != r for r, _t in self.reasons):
+        if (reason, text) not in self.reasons:
             self.reasons.append((reason, text))
 
     def add(self, name):
@@ -286,14 +289,19 @@ class Walk(object):
             clean, _count = shellsplit.scan(command, bodies)
         except shellsplit.Raw as why:
             self.raw(str(why), command)
+            if KILL_TEXT.search(command):
+                self.add("kill (pid 0 or -1, or pids from a pid source)")
             return
         pieces = [p for p, _sep in shellsplit.split_marked(clean) if p.strip()]
         toks = [shellsplit.tokens(p) for p in pieces]
+        holders = [t for p, t in zip(pieces, toks) for _ in range(p.count(shellsplit.PLACEHOLDER))]
+        idiom = 0
         for k, body in bodies:  # a heredoc body is data only when a data program owns it
             tag = re.compile(r"<<HD%d(?!\d)" % k)
             owner = [t for p, t in zip(pieces, toks) if tag.search(p)]
-            if not owner:  # `$(cat <<'W' ... W)` left a placeholder word: the piece holding it owns the body
-                owner = [t for p, t in zip(pieces, toks) if shellsplit.PLACEHOLDER in p]
+            if not owner and idiom < len(holders):  # `$(cat <<'W' ... W)` left a placeholder word: its holder owns the body
+                owner = [holders[idiom]]
+                idiom += 1
             head = strip_head(shellsplit.command_of(owner[0]))[0] if len(owner) == 1 and owner[0] else []
             base = os.path.basename(head[0]) if head else ""
             if base in HEREDOC_DATA:
@@ -318,6 +326,11 @@ class Walk(object):
             self.raw(why, piece)
         if cmd:
             self.command(piece, cmd, depth)
+
+    def feeds(self, piece):
+        """The text a raw read of `piece` searches: the whole call when the call pipes into it or writes text (a file it then
+        runs), else the piece's own."""
+        return self.whole if re.search(r"[|>]|<<", self.whole) else piece
 
     def command(self, piece, cmd, depth):
         first = re.split(r"[<>]", cmd[0])[0] or cmd[0]  # `pkill>/dev/null` is `pkill`
@@ -350,7 +363,7 @@ class Walk(object):
         elif base in shellsplit.SHELLS:
             got = shellsplit.shell_payload(cmd)
             if got is None:
-                self.raw("a shell the splitter cannot unwrap: %s" % base, piece)
+                self.raw("a shell the splitter cannot unwrap: %s" % base, self.feeds(piece))
             else:
                 self.text(got[1], depth + 1)
         elif base in ALWAYS_RAW:
@@ -359,15 +372,19 @@ class Walk(object):
                 self.text(" ".join(cmd[1:]), depth + 1)
         elif base == "find" and any(w in FIND_EXEC for w in cmd[1:]):
             args = cmd[1:]
-            at = min(i for i, w in enumerate(args) if w in FIND_EXEC)
-            end = next((i for i in range(at + 1, len(args)) if args[i] in (";", "+")), len(args))
-            inner, why = strip_head(args[at + 1:end])
-            if why:
-                self.raw(why, piece)
-            if inner:
-                self.command(piece, inner, depth)
-        elif (base.startswith("python") or base in INTERPRETERS) and ("<<" in piece or any(w in INLINE_FLAGS for w in cmd[1:])):
+            for at in [i for i, w in enumerate(args) if w in FIND_EXEC]:
+                end = next((i for i in range(at + 1, len(args)) if args[i] in (";", "+")), len(args))
+                inner, why = strip_head(args[at + 1:end])
+                if why:
+                    self.raw(why, piece)
+                if inner:
+                    self.command(piece, inner, depth)
+        elif (base.startswith("python") or base in INTERPRETERS) and ("<<" in piece or any(w in INLINE_FLAGS or INLINE_CLUSTER.match(w) for w in cmd[1:])):
             self.raw("an inline interpreter: %s" % ("python" if base.startswith("python") else base), piece)
+        elif base.startswith("python") or base in INTERPRETERS:
+            self.raw("an interpreter that reads a script or its input: %s" % base, self.feeds(piece))
+        elif "/" in cmd[0] and base not in SAFE:
+            self.raw("a program run by path", self.feeds(piece))
         elif base == "git" and any("=!" in w for w in cmd[1:]):
             self.raw("a git alias that runs a shell command", piece)
         elif base not in SAFE and any(os.path.basename(w.split(None, 1)[0]) in BROAD for w in cmd[1:] if w.strip()):
@@ -387,17 +404,23 @@ def refused(command):
         names.append("kill (pids from pgrep)")
     if walk.reasons and not names:
         for why, text in walk.reasons:
-            found = sorted({m.group(1) for m in RAW_WORD.finditer(text)})
+            found = words_of(text)
             if found:  # the text names a broad kill the parse did not run: the call is refused on the raw read
                 reason, names = why, found
                 break
     return names, reason
 
 
+def words_of(text):
+    """The broad-kill programs `text` names as plain words. A JSON-escaped or `$'...'` line break (`\\n`) before the word is a
+    blank here, not a word character."""
+    return sorted({m.group(1) for m in RAW_WORD.finditer(re.sub(r"\\[ntr]", " ", text))})
+
+
 def oversize(prefix):
     """The outcome for a hook input over the size cap: refused when its first MiB holds `pkill` or `killall` as a word (a miss
     costs more than a retry), else allowed with a note."""
-    found = sorted({m.group(1) for m in RAW_WORD.finditer(prefix)})
+    found = words_of(prefix)
     if found:
         return Outcome(2, refusal(found, "the call is over 1 MiB"))
     return Outcome(message="kill guard: the hook input is over 1 MiB, so the call was allowed")
