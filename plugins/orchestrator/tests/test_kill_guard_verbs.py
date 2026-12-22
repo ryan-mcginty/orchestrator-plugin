@@ -129,6 +129,9 @@ POSITIVE = [
     "lsof -ti:3000 | xargs kill -9",
     "ps aux | grep node | awk '{print $2}' | xargs kill -9",
     "kill $(sudo pgrep x)",
+    "export P=$(pgrep x); kill $P",
+    "PIDS=$(pgrep -f node | head -1); kill -9 $PIDS",
+    "pgrep x | head -1 | xargs kill",
     # the same text reaches a shell or interpreter another way: a second piece with the same reason, a pipe, a file the call
     # writes and runs, an expansion the scanner gives up on, a flag cluster, a second find -exec
     "python3 -c 'print(1)'; python3 -c 'import os; os.system(\"pkill -f node\")'",
@@ -217,6 +220,13 @@ NEGATIVE = [
     "kill %2",
     "kill -9 12345",
     "pgrep -f x; kill 4242",
+    # a recorded pid stopped, then checked: the check is a plain command, or a count nothing takes as pids
+    "kill \"$PID\"; sleep 1; pgrep -f myserver || echo gone",
+    "kill $PID; pgrep -f x",
+    "kill \"$PID\"; sleep 1; [ \"$(pgrep -f x | wc -l)\" = 0 ] && echo gone",
+    "kill $PID; pgrep x | wc -l",
+    "kill $PID; ps -p $PID > /dev/null || echo gone",
+    "kill $PID; lsof -ti:3000",
     "ps -p $PID; kill $PID",
     "pidof node",
     "lsof -ti:3000",
@@ -298,6 +308,20 @@ class PlantedViolationTests(unittest.TestCase):
     def test_a_detector_that_misses_only_substitutions_fails(self):
         def detect(command):
             return ([], None) if "$(" in command else killguard.refused(command)
+        self.assertTrue(table_misses(detect, POSITIVE, []))
+
+    def test_a_detector_that_counts_every_pid_source_fails_the_negative_table(self):
+        def detect(command):
+            names, reason = killguard.refused(command)
+            if not names and "kill" in command and any(w in command for w in ("pgrep", "lsof", "ps ")):
+                return (["kill (pids from pgrep)"], None)
+            return names, reason
+        self.assertTrue(table_misses(detect, [], NEGATIVE))
+
+    def test_a_detector_that_ignores_pid_sources_fails_the_positive_table(self):
+        def detect(command):
+            names, reason = killguard.refused(command)
+            return ([n for n in names if "pid" not in n], reason) if not reason else (names, reason)
         self.assertTrue(table_misses(detect, POSITIVE, []))
 
     def test_a_detector_with_no_raw_read_fails(self):

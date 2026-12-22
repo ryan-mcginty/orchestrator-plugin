@@ -23,12 +23,15 @@ names them as text (`grep pkill f`, a commit message, a heredoc into a file) is 
 
 Two more plain routes to the same broad kill are covered, because they stay small: `kill` with the pid `0` or `-1` (every
 process of the group or of the user), and a `kill` whose pids come from `pgrep`, `pidof`, `lsof` or `ps` (`kill $(pgrep x)`,
-`pgrep x | xargs kill`, `for p in $(pgrep x); do kill $p; done`). A `kill` of a literal pid, `$!` or a job (`kill %1`) stays
-allowed, and so does `kill $PID` in a call that runs no `pgrep`: it is what the refusal asks for.
+`pgrep x | xargs kill`, `for p in $(pgrep x); do kill $p; done`, `P=$(pgrep x); kill $P`). A pid source counts only where its
+output is read as pids: inside a substitution that is an argument of `kill`, `xargs`, a `for` list or an assignment, or on a
+pipeline that ends in `xargs` or a `while read` loop. A plain `pgrep -f x || echo gone` after `kill "$PID"` reads nothing
+into a kill, so it stays allowed, as do `kill` of a literal pid, `$!` or a job (`kill %1`), and `kill $PID` in a call that runs
+no pid source: that is what the refusal asks for. A `ps` or `lsof` read through a variable into a `kill $VAR` is not seen.
 
 Not seen (the human is the only way round, and nothing here claims more): a script file, `make` or a binary that runs the
 kill and whose own text is not in the call; an alias or shell function defined earlier; a variable holding the program name
-set in an earlier call; text piped to `at` or `crontab`; a kill fed by `ps | grep | awk` through a variable; a pid spelled by a variable (`x=-1; kill -9 $x`); a
+set in an earlier call; text piped to `at` or `crontab`; a `kill $VAR` fed by `ps` or `lsof` through a variable (a `pgrep`, `pidof`, or `xargs kill` one is); a pid spelled by a variable (`x=-1; kill -9 $x`); a
 program word split by quotes, a glob or an escape (`pk''ill`, `pkil?`); `launchctl`, `systemctl` and the host's own task
 manager; a program that runs a quoted command text whose first word is not the program (`uv run sh -c 'pkill x'`);
 tools other than Bash and Monitor that run a shell command (a `Bash`-matcher hook runs for Monitor too); a `!` command the
@@ -53,6 +56,10 @@ RAW_WORD = re.compile(r"(?<![.\w-])(pkill|killall5|killall)(?![\w-]|\.\w)")
 KILL_TEXT = re.compile(r"(?<![.\w-])kill\s+(?:-\S+\s+)*(?:-1|0)(?![\w.-])|(?<![.\w-])kill\b[^\n;|&]*(?:\$\(|`)\s*(?:pgrep|pidof|lsof|ps)\b")
 BROAD = frozenset(("pkill", "killall", "killall5"))
 PID_SOURCES = frozenset(("pgrep", "pidof", "lsof", "ps"))
+# What reads a pid source's output a piece on: a later piece of the same pipeline that starts with one of these.
+READERS = frozenset(("xargs", "while", "read", "mapfile", "readarray"))
+# A piece whose substitutions hand their output on to a kill: an assignment, a `for` list, a `kill` or `xargs` argument.
+COLLECTORS = frozenset(("for", "export", "local", "declare", "readonly", "typeset", "kill", "xargs"))
 LITERAL_PID = re.compile(r"^(-?\d+|%\d*|\$!)$")
 MAX_DEPTH = 6
 
@@ -270,6 +277,8 @@ class Walk(object):
         self.kill_dynamic = False  # a `kill` whose pid words are not all literal
         self.stdin_kill = False  # a `kill` that takes its pids from `xargs`
         self.whole = ""  # the whole call's text
+        self.captured = False  # the text being read sits in a substitution whose output a kill or a loop takes
+        self.fed = False  # the piece being read feeds a reader later in its pipeline
 
     def raw(self, reason, text):
         if (reason, text) not in self.reasons:
@@ -292,7 +301,8 @@ class Walk(object):
             if KILL_TEXT.search(command):
                 self.add("kill (pid 0 or -1, or pids from a pid source)")
             return
-        pieces = [p for p, _sep in shellsplit.split_marked(clean) if p.strip()]
+        marked = [(p, sep) for p, sep in shellsplit.split_marked(clean) if p.strip()]
+        pieces, seps = [p for p, _sep in marked], [sep for _p, sep in marked]
         toks = [shellsplit.tokens(p) for p in pieces]
         holders = [t for p, t in zip(pieces, toks) for _ in range(p.count(shellsplit.PLACEHOLDER))]
         idiom = 0
@@ -312,12 +322,29 @@ class Walk(object):
                 self.text(body, depth + 1)  # `bash -c "$(cat <<EOF ...)"` or a body no piece owns
             else:
                 self.raw("a heredoc fed to a program that is not on the data list", command)
-        for piece, tok in zip(pieces, toks):
-            self.piece(piece, tok, depth)
+        for i, (piece, tok) in enumerate(zip(pieces, toks)):
+            self.piece(piece, tok, depth, self.reads_on(pieces, seps, i))
 
-    def piece(self, piece, toks, depth):
+    @staticmethod
+    def reads_on(pieces, seps, i):
+        """A later piece of piece i's pipeline starts with a reader (`xargs`, `while read`): its output is taken as pids."""
+        for j in range(i + 1, len(pieces)):
+            if seps[j] != "|":
+                return False
+            first = pieces[j].lstrip("({ \t").split(None, 1)
+            if first and first[0] in READERS:
+                return True
+        return False
+
+    def piece(self, piece, toks, depth, fed=False):
+        words = shellsplit.command_of(toks) if toks is not None else []
+        head = strip_head(drop_redirects(words))[0] if words else words
+        collects = toks is not None and (not words or shellsplit.ASSIGN.match(toks[0]) or (head and os.path.basename(head[0]) in COLLECTORS))
         for inner in substitutions(piece):
+            before, self.captured = self.captured, collects
             self.text(inner, depth + 1)
+            self.captured = before
+        self.fed = fed
         if toks is None:
             self.raw("a piece the tokeniser cannot read", piece)
             return
@@ -341,7 +368,8 @@ class Walk(object):
         if base in BROAD:
             self.add(base)
         elif base in PID_SOURCES:
-            self.sources.add(base)
+            if self.captured or self.fed:  # a plain `pgrep -f x || echo gone` after a kill reads nothing into one
+                self.sources.add(base)
         elif base == "kill":
             words = pid_words(cmd[1:])
             if words and any(is_broad_pid(w) for w in words):
