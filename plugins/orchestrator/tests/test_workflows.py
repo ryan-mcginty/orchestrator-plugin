@@ -138,12 +138,13 @@ def dependabot_shape_problems(lines):
     """The parser above skips a line it cannot read, so a config it misreads can pass it. This check reads nothing: the
     non-blank, non-comment lines must equal DEPENDABOT_TEXT, so any other key, quoting, flow style or duplicate is a
     problem. A deliberate edit of the config edits DEPENDABOT_TEXT in the same change."""
-    kept = [l.rstrip() for l in lines if l.strip() and not l.lstrip().startswith("#")]
-    if kept == DEPENDABOT_TEXT:
+    kept = [(n, l.rstrip(" ")) for n, l in enumerate(lines, 1) if l.strip() and not l.lstrip().startswith("#")]
+    if [l for _, l in kept] == DEPENDABOT_TEXT:
         return []
+    differs = [n for (n, l), want in zip(kept, DEPENDABOT_TEXT) if l != want]
+    at = differs[0] if differs else (kept[len(DEPENDABOT_TEXT)][0] if len(kept) > len(DEPENDABOT_TEXT) else len(lines))
     return ["dependabot.yml differs from the shape this test pins (edit DEPENDABOT_TEXT with the config): "
-            "first difference at line %d" % next((i for i, (a, b) in enumerate(zip(kept, DEPENDABOT_TEXT), 1) if a != b),
-                                               min(len(kept), len(DEPENDABOT_TEXT)) + 1)]
+            "first difference at line %d" % at]
 
 
 def container_pin_problems(lines, name):
@@ -265,11 +266,21 @@ class WorkflowRuleTests(unittest.TestCase):
         self.assertEqual(dependabot_problems(good), [])
         for name, extra in planted.items():
             self.assertTrue(dependabot_problems(good + extra), name)
+            self.assertTrue(dependabot_shape_problems(good + extra), name)
         # a key given twice inside a wanted entry, the first value the parser's last-wins read overwrites
         twice = good[:i] + ["    directory: /other"] + good[i:]
         self.assertTrue(dependabot_problems(twice), "duplicate before the real directory")
+        self.assertTrue(dependabot_shape_problems(twice))
         twice = good[:i + 1] + ["    directory: /other"] + good[i + 1:]
         self.assertTrue(dependabot_problems(twice), "duplicate after the real directory")
+        self.assertTrue(dependabot_shape_problems(twice))
+        # a trailing no-break space is part of a YAML value, so it is not ignored like an ASCII space
+        nbsp = [l + "\u00a0" if l == "      prefix: ci" else l for l in good]
+        self.assertTrue(dependabot_problems(nbsp))
+        self.assertEqual(dependabot_shape_problems([l + "  " for l in good]), [])
+        # the message names the line of the file, comments and blank lines counted
+        edited = [l.replace('patterns: ["*"]', 'patterns: ["x"]') if i == 19 else l for i, l in enumerate(good)]
+        self.assertIn("at line 20", dependabot_shape_problems(edited)[0])
 
     def test_every_container_is_pinned_to_a_digest(self):
         seen = 0
