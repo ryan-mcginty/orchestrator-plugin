@@ -198,7 +198,8 @@ class TightenOwnDirTests(Scratch):
                 set_mode(self.records, bits)
                 self.assertEqual(private.tighten_own_dir(self.records, keep_shared=True), private.KEPT)
                 self.assertEqual(mode(self.records), bits)
-        for bits in (0o755, 0o705):  # control: open to others with no sign that it is shared
+        # control: no sign that it is shared, writable by every user, or setgid for a group that has no access
+        for bits in (0o755, 0o705, 0o777, 0o2777, 0o1777, 0o2705):
             with self.subTest(mode=oct(bits)):
                 set_mode(self.records, bits)
                 self.assertIs(private.tighten_own_dir(self.records, keep_shared=True), True)
@@ -530,6 +531,11 @@ class TightenLinesTests(Scratch):
                 self.assertEqual(self.lines(self.records), [kept])
         set_mode(self.root, 0o2700)
         self.assertEqual(self.lines(self.records), [])  # nobody else can enter it: nothing to say
+
+    def test_a_root_every_user_can_write_to_is_tightened(self):
+        set_mode(self.root, 0o2777)
+        self.assertIn("records: %s made owner-only (0700)" % self.root, self.lines(self.records))
+        self.assertEqual(mode(self.root), 0o700)
 
     def test_the_command_for_a_shared_root_quotes_its_path(self):
         root = os.path.join(self.home, "team records")

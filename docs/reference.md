@@ -47,8 +47,8 @@ already exist keep the mode they have, with one exception: `orch-boot` makes a r
 `0700` when anyone else could enter it, and the records root too when the folder sits directly in it (a records root
 that is `/`, `$HOME`, the config dir or a folder above one counts as none: nothing is changed, and one line says so when other users can enter the folder), printing one `records: <folder> made owner-only (0700)` line per folder
 it changed, since a session's own tools write files there at the umask's mode. A records root that looks shared on
-purpose (others can enter it, and it is setgid or group-writable) keeps its mode: a `->` line at each boot says so and
-names the `chmod 700` you can run if it is not shared. A umask of `002`, or a setgid folder above it on Linux, gives an
+purpose (its group has access, it is setgid or group-writable, and other users cannot write to it) keeps its mode: a
+`->` line at each boot says so and names the `chmod 700` you can run if it is not shared. A umask of `002`, or a setgid folder above it on Linux, gives an
 unshared root the same look. The records folder itself is tightened either way. A folder outside the records root keeps
 its mode: to tighten one, or the files already in a records folder, run `chmod -R go-rwx <records folder>` once. A link or another user's folder at a fixed path under the temp directory is never written through: the seam
 warning, the close-guard log and the workspace mark's retry lock are skipped there. A lock or log file that is itself a link is refused: the command prints one line naming the path (`a symlink is refused`) and exits with its failure code, and a hook carries on. `orch-check-in` writes its `check-in/` state through the folder it opened, so a `check-in` folder or a `log` that is a link is one line back, never written through.

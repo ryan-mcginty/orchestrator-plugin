@@ -157,10 +157,12 @@ KEPT = "kept"  # `tighten_own_dir` left a folder that looks shared
 
 
 def looks_shared(info):
-    """Whether the mode in the `os.stat_result` `info` lets others in the way a folder shared on purpose does: setgid (new
-    files take the folder's group) or group-writable. A umask of 002, or a setgid folder above on Linux, gives an
-    unshared folder the same bits, so this is a reason to leave it and say so, not a proof."""
-    return open_to_others(info) and bool(info.st_mode & (stat.S_ISGID | stat.S_IWGRP))
+    """Whether the mode in the `os.stat_result` `info` lets a group in the way a folder shared on purpose does: the group
+    has some access, and the folder is setgid (new files take its group) or group-writable. One every user can write to
+    is never such a folder: anyone could rename a folder in it or plant one. A umask of 002, or a setgid folder above on
+    Linux, gives an unshared folder the same bits, so this is a reason to leave it and say so, not a proof."""
+    mode = info.st_mode
+    return bool(mode & stat.S_IRWXG) and not mode & stat.S_IWOTH and bool(mode & (stat.S_ISGID | stat.S_IWGRP))
 
 
 def tighten_own_dir(path, keep_shared=False):
