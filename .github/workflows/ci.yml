@@ -255,11 +255,13 @@ jobs:
           set -eu
           sh tools/acceptance.sh --config-dir "$(mktemp -d)" --skip-session
 
-  # Decides, read-only and with no secret or environment, whether the tested commit releases anything: tools/release.py
-  # `bump` prints major|minor|patch (or nothing) from the commit subjects since the last tag. `release` runs only when it
-  # prints a level, so a merge that releases nothing never asks for approval. The checkout reads `origin` without
-  # credentials, which works because this repository is public. A failed `plan` (a rule failed, or remote `stable` is
-  # not an ancestor of the commit) skips `release`.
+  # Decides, with no secret or environment, whether the tested commit releases anything, and does every part of a release
+  # that runs this repo's code at large: tools/release.py `prepare` reads the commit subjects since the last tag, renders
+  # the notes and runs the leak check over the edited tree and the commit message. It hands `release` three outputs: the
+  # bump (major|minor|patch, or nothing), the version and the notes (base64). `release` runs only for a bump, so a merge
+  # that releases nothing never asks for approval; the job summary shows the notes the approval would publish. The
+  # checkout reads `origin` without credentials, which works because this repository is public. A failed `plan` (a rule
+  # failed, a leak-check hit, or remote `stable` is not an ancestor of the commit) skips `release`.
   plan:
     needs: [changes, unit-linux, unit-macos, lane-linux, lane-macos, leak, acceptance]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork
@@ -268,26 +270,33 @@ jobs:
     permissions:
       contents: read
     outputs:
-      bump: ${{ steps.bump.outputs.bump }}
+      bump: ${{ steps.prepare.outputs.bump }}
+      version: ${{ steps.prepare.outputs.version }}
+      notes: ${{ steps.prepare.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - id: bump
+      - id: prepare
         run: |
           set -eu
-          python3 tools/release.py bump --remote origin --sha "$GITHUB_SHA" \
+          python3 tools/release.py prepare --remote origin --sha "$GITHUB_SHA" --date "$(date -u +%F)" \
             --repo-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
 
-  # Releases the tested commit once the repository owner approves the `release` environment's deployment: reads the
-  # commit subjects since the last tag and, when a `fix`, `feat`, `revert` or breaking change is among them, commits the
-  # new version and CHANGELOG, tags it and pushes main, the tag and the `stable` branch together, atomically, as the
-  # release App (tools/release.py; every decision is code there, with tests). The App is the only bypass actor of the
-  # ruleset holding the pull-request rule and of the one on `stable`, so it can push where nobody else can. It must hold
-  # the Workflows permission: the token is minted with it, and a release whose range changes a workflow file cannot
-  # push without it. The mint fails for every release until the App has been granted and has accepted it.
+  # Releases the tested commit once the repository owner approves the `release` environment's deployment: commits the
+  # version and CHANGELOG that `plan` decided, tags the commit and pushes main, the tag and the `stable` branch together,
+  # atomically, as the release App. The App is the only bypass actor of the ruleset holding the pull-request rule and of
+  # the one on `stable`, so it can push where nobody else can. It must hold the Workflows permission: the token is minted
+  # with it. The mint fails for every release until the App has been granted and has accepted it.
+  #
+  # This job holds the App's private key, and its steps share one machine: code that runs in any of them, before the mint
+  # or after it, can reach what the others hold. So it is a job of its own, and tools/release_push.py is the only file of
+  # this repo it runs, with -I so that no other file is imported. `plan` ran the merged code at large, so what it hands
+  # over is untrusted here: it enters only as an environment variable of the step that reads it, never inside a script,
+  # and release_push.py checks each value before using it. The App token is in the environment of the two steps that need
+  # it, the push and the GitHub Release, and never in the git config.
   #
   # `if:` admits only a push to main of a repository that is not itself a fork, and only when `plan` found a level to
   # release. A fork's own push to its main would otherwise reach this job, find no App secret and fail; the guard skips
@@ -298,8 +307,9 @@ jobs:
   # `concurrency` keeps releases one at a time without cancelling a running one. A release waiting for approval may
   # hold the group, so an older waiting release is rejected before a newer one can ask.
   #
-  # RELEASE_DRY_RUN (an environment variable, set to `true` before the first landing): release.py logs the plan and
-  # pushes nothing, creates no tag. It reaches release.py as the `env:` entry of the step below.
+  # RELEASE_DRY_RUN (a variable of the environment; `true` turns it on): the job does everything a release does, but the
+  # push only asks the remote (`git push --dry-run`) and no GitHub Release is made, so nothing moves. It proves the sign-in
+  # and the fast-forward, not that the rulesets admit the App: a dry-run push never reaches them.
   release:
     needs: [changes, unit-linux, unit-macos, lane-linux, lane-macos, leak, acceptance, plan]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork && needs.plan.outputs.bump != ''
@@ -312,6 +322,20 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # Before the mint: a plan that does not fit this commit stops here. `stale` (main has moved) skips the commit and push.
+      - id: check
+        env:
+          RELEASE_BUMP: ${{ needs.plan.outputs.bump }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          RELEASE_NOTES: ${{ needs.plan.outputs.notes }}
+        run: |
+          set -eu
+          python3 -I tools/release_push.py check --remote origin --sha "$GITHUB_SHA"
       - id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -319,56 +343,63 @@ jobs:
           private-key: ${{ secrets.RELEASE_APP_KEY }}
           permission-contents: write
           permission-workflows: write
-      # The App token is kept in the checkout's git config for the push; it is minted for this run and expires.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: true
-          token: ${{ steps.app-token.outputs.token }}
-      # The bot's noreply address uses the bot USER id, which is not the App id.
+      # The bot's noreply address uses the bot USER id, which is not the App id. A public lookup: the job token will do.
       - name: Bot identity
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           set -eu
           id=$(gh api "/users/${SLUG}[bot]" --jq .id)
           echo "BOT_NAME=${SLUG}[bot]" >> "$GITHUB_ENV"
           echo "BOT_EMAIL=${id}+${SLUG}[bot]@users.noreply.github.com" >> "$GITHUB_ENV"
-      - name: Release
+      - name: Commit and tag
+        if: steps.check.outputs.state == 'ready'
         env:
+          RELEASE_BUMP: ${{ needs.plan.outputs.bump }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          RELEASE_NOTES: ${{ needs.plan.outputs.notes }}
+        run: |
+          set -eu
+          python3 -I tools/release_push.py commit --sha "$GITHUB_SHA" --date "$(date -u +%F)" \
+            --bot-name "$BOT_NAME" --bot-email "$BOT_EMAIL"
+      - name: Push
+        if: steps.check.outputs.state == 'ready'
+        env:
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
           RELEASE_DRY_RUN: ${{ vars.RELEASE_DRY_RUN }}
         run: |
           set -eu
-          python3 tools/release.py run --remote origin --sha "$GITHUB_SHA" --date "$(date -u +%F)" \
-            --repo-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md" \
-            --bot-name "$BOT_NAME" --bot-email "$BOT_EMAIL"
-      # Idempotent, and run on every release job (the stale path too): when the newest v* tag has no GitHub Release,
-      # create it from that version's CHANGELOG section as the tag holds it (the first tag has none: its notes are fixed
-      # text). Re-running a failed release job therefore creates a Release the first attempt left missing.
+          python3 -I tools/release_push.py push --remote origin --sha "$GITHUB_SHA" --server-url "$GITHUB_SERVER_URL"
+      # This step and the next are idempotent, and run on every release job (the stale path too): when the newest v* tag
+      # has no GitHub Release, one is created from that version's CHANGELOG section as the tag holds it (the first tag has
+      # none: its notes are fixed text). Re-running a failed release job therefore creates a Release the first attempt
+      # left missing.
+      - name: Notes of the newest tag
+        id: notes
+        run: |
+          set -eu
+          python3 -I tools/release_push.py notes --remote origin --out "$RUNNER_TEMP/release-notes.md"
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.notes.outputs.tag }}
           RELEASE_DRY_RUN: ${{ vars.RELEASE_DRY_RUN }}
         run: |
           set -eu
           if [ "${RELEASE_DRY_RUN:-}" = true ]; then echo "dry run: no GitHub Release"; exit 0; fi
-          tag=$(python3 tools/release.py latest-tag --remote origin)
-          if [ -z "$tag" ]; then echo "no release tag yet"; exit 0; fi
+          if [ -z "$TAG" ]; then echo "no tag to publish"; exit 0; fi
           # Only "release not found" means there is none; any other failure (auth, network, API) fails the step.
-          if view=$(gh release view "$tag" 2>&1); then echo "$tag already has a Release"; exit 0; fi
+          if view=$(gh release view "$TAG" 2>&1); then echo "$TAG already has a Release"; exit 0; fi
           case "$view" in
             *"release not found"*) ;;
-            *) echo "gh release view $tag failed: $view" >&2; exit 1;;
+            *) echo "gh release view $TAG failed: $view" >&2; exit 1;;
           esac
-          python3 tools/release.py release-notes --root . --tag "$tag" --out "$RUNNER_TEMP/release-notes.md" || {
-            echo "no notes for $tag in this checkout: the newer run that made it creates the Release"; exit 0; }
           # A parallel run may create it between the view and here: "already exists" is the state we wanted.
-          if ! created=$(gh release create "$tag" --verify-tag --title "$tag" --notes-file "$RUNNER_TEMP/release-notes.md" 2>&1); then
+          if ! created=$(gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md" 2>&1); then
             case "$created" in
-              *"already exists"*|*already_exists*) echo "$tag already has a Release (created meanwhile)";;
-              *) echo "gh release create $tag failed: $created" >&2; exit 1;;
+              *"already exists"*|*already_exists*) echo "$TAG already has a Release (created meanwhile)";;
+              *) echo "gh release create $TAG failed: $created" >&2; exit 1;;
             esac
           fi
