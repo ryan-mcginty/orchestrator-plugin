@@ -15,6 +15,9 @@
 #           regular file counts, aged by its own mtime through find; a find that is missing or fails prints nothing,
 #           so it never holds. No other mode reads held/. It never starts python: it runs before every model call
 #           once past the compaction threshold.
+#   title   run when the prompt on stdin carries the session-title marker (`orch-session-title=`), in any session: the
+#           session it titles is not marked yet. It runs on every prompt, so it never starts python without the marker, and
+#           it exits 0 when the script is unreadable or python3 is not on the PATH.
 #   kill    the kill guard (PreToolUse, Bash): run only when this session is marked AND the call's text holds `kill` or
 #           `pgrep` (stdin is read here and handed to the script, so a call without those words starts no python). Never
 #           on a guess: with the data dir or the id unreadable, or the session unmarked, it exits 0, so the owner's own
@@ -57,12 +60,24 @@ named() {
 }
 
 case $mode in
-    marked | seam | state | block | banner | kill) ;;
+    marked | seam | state | block | banner | kill | title) ;;
     *) exit 0 ;;
 esac
 
 if [ "$mode" = banner ]; then
     named && [ -e "$d/banner/$s" ] && run
+    exit 0
+fi
+
+if [ "$mode" = title ]; then
+    # A missing script or no python3 would make `exec` exit 2 or 127: exit 0 instead, before the prompt is read.
+    [ -r "$script" ] || exit 0
+    command -v python3 >/dev/null 2>&1 || exit 0
+    input=$(cat)
+    case $input in *orch-session-title=*) exec python3 "$script" <<EOF
+$input
+EOF
+    ;; esac
     exit 0
 fi
 

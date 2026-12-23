@@ -296,6 +296,44 @@ place has no such layout, so without a flag the command exits 2 and says so. Not
 interactive `/clear` (acceptance covers it); the hook's behaviour is unit-tested against the documented `SessionStart`
 payload (`source`, `cwd`).
 
+## Session titles (probed)
+
+Probed on Claude Code 2.1.350 (the hook) and 2.1.354 (the launcher), with scratch sessions; a session's `name` and
+`nameSource` are in `~/.claude/sessions/<pid>.json`, and `ListAgents` shows that name.
+
+- A hook's `hookSpecificOutput.sessionTitle` on `UserPromptSubmit` renames the session (`nameSource: hook`), and a
+  `SendMessage` to the new name resolves to that session (the probe session held the message for approval, so delivery
+  to its model was not observed). The same output on `SessionStart` with source `startup` was not applied. The plugin
+  therefore titles from a prompt (`orchlib.sessiontitle`, `hooks/session_title.py`): the launch prompt, which ends with
+  the marker.
+- The launcher keeps the marker: `superset agents create --local --agent claude --prompt "... (orch-session-title=[orc]
+  probe)"` started `claude` with the prompt intact, and `ListAgents` then showed `[orc] probe [<ref>]`. The session's input box
+  then carried the title in its top rule (`... [orc] probe ─`, 120 columns), which `orch-own-workspace` reads as an idle box.
+- A `SendMessage` to `<title> [<ref>]` also resolves to the session (same hold) when the title has brackets and a space
+  (`[orc] <domain> [<ref>]`).
+- A session given a title by `-n` or `/rename` has it in the hook input as `session_title`; a session with none has no
+  such key. The plugin never overrides one.
+- `claude --resume <id>` keeps the session id and the title and gives a new `ListAgents` ref; a resumed holder
+  re-stamps its address (`orchestrator` skill; `orch-notify send` prints a `check:` line).
+- The hook sees the session's transcript path. At a session's first prompt the transcript file does not exist yet; at the
+  second prompt it exists and holds the first user turn (probed on 2.1.354). The hook uses that to title only a first prompt.
+- The same read, probed on 2.1.356 with a logging hook of our own on `UserPromptSubmit`: an ordinary session (control) has
+  no file at its first prompt and a file holding a user row at its second. A session that writes no transcript
+  (`claude -p --no-session-persistence`, three prompts) has no file at any prompt, so each reads as a first prompt. After
+  `/clear` the next prompt has a new session id and a file that already holds a user row, so it is not titled. A fork
+  (`--resume <id> --fork-session`) has a new id and no file at its first prompt, so that counts as its first prompt.
+- The marker is not authenticated, and the owner accepted that (no secret, no new command). Its reach is three limits:
+  only a session's first prompt counts (a cron fire, a paste or a peer message on a later turn does not; the known
+  exception is a session that writes no transcript, where every prompt reads as the first: with a plugin data directory
+  it is titled at most once, without one each such prompt can title it), the title is a
+  plain name (`orchlib.sessiontitle.clean`: an optional `[label] ` then letters, digits, `.`, `-`, `_` and inner spaces,
+  at most 48 characters: a superset of what `orch-reseat --domain` produces, since the hook also takes a name with no
+  label and any label of 1 to 16 letters, digits or `-`), and the hook records the session before it names
+  it, so a title whose record cannot be written is not printed. With no plugin data directory there is no record to
+  write, so the title is printed, and the first-prompt and plain-name limits remain. Whoever can launch a session can still
+  pick its name, so a session can share a name with a real orchestrator; senders send as `orch-notify` prints the
+  address, never to a name picked from `ListAgents`.
+
 ## Sessions and the Superset CLI (probed)
 
 Probed with scratch workspaces and sessions (Claude Code 2.1.327, superset CLI 2.0.5):
