@@ -40,8 +40,9 @@ PUSH_GROUP = "ci-${{ github.event_name == 'push' && github.run_id || github.ref 
 
 
 def read(path):
-    with open(path) as fh:
-        return fh.read().splitlines()
+    # not splitlines(): it also ends a line at a form feed or U+2028, which syntax_problems must see
+    with open(path, encoding="utf-8") as fh:
+        return fh.read().split("\n")
 
 
 def workflow_files():
@@ -65,7 +66,7 @@ def job_blocks(lines):
         if re.match(r"^jobs:\s*$", line):
             in_jobs, current = True, None
             continue
-        if in_jobs and re.match(r"^\S", line):
+        if in_jobs and re.match(r"^[^\s#]", line):
             in_jobs, current = False, None
         if in_jobs:
             m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
@@ -180,15 +181,20 @@ def container_pin_problems(lines, name):
 
 # what one named file may do beyond the rules every workflow keeps; a file or job not named here gets nothing extra
 EXTRA_TRIGGERS = {"codeql.yml": {"schedule"}}
-MINT_WRITES = ("permission-contents: write", "permission-workflows: write")
-WRITES = {"codeql.yml": ("security-events: write",)}
+# Accepted under REVIEW.md, Security lens, "Guards and workflows": this guard refused `schedule` and
+# `security-events: write` in every workflow before codeql.yml. Code scanning cannot upload from main without that
+# permission. It reaches code scanning results only, a pull request from a fork never gets it, and no step of that
+# workflow runs code from a pull request.
+WRITES = {"ci.yml": ("permission-contents: write", "permission-workflows: write"),
+          "codeql.yml": ("security-events: write",)}
 JOB_PERMISSIONS = {("codeql.yml", "analyze"): ["contents: read", "security-events: write"]}
 
 
 def syntax_problems(lines, name):
     """The rules here read a workflow line by line, so a form they cannot read would pass them all. Outside a block scalar
     (`run: |`) every line must be a comment, a plain `key: value` or a `- value`: a quoted or spaced key, a flow mapping,
-    an anchor, alias or tag, an escape, a value continued on the next line and any whitespace but a space are refused."""
+    an anchor, alias or tag, an escape, a value continued on the next line, a comment after a key with no value and any
+    whitespace but a space are refused."""
     problems, scalar = [], None
     for n, l in enumerate(lines, 1):
         if re.search(r"[^\S ]", l):
@@ -205,10 +211,10 @@ def syntax_problems(lines, name):
         if not m:
             problems.append("%s:%d: not a plain `key: value`: %s" % (name, n, l.strip()))
             continue
-        value = strip_comment(re.sub(r"^#.*$", "", m.group(3) or ""))
+        value = strip_comment(m.group(3) or "")
         if re.match(r"^[|>][+-]?$", value):
             scalar = len(m.group(1))
-        elif not re.match(r"""^([^\s"'\[{&*!|>%@`].*|"[^"\\]*"|'[^']*'|\[[\w./, *"-]*\])?$""", value):
+        elif not re.match(r"""^([^\s"'\[{&*!|>%@`#].*|"[^"\\]*"|'[^']*'|\[[\w./, *"-]*\])?$""", value):
             problems.append("%s:%d: a value this test cannot read: %s" % (name, n, value))
     return problems
 
@@ -234,7 +240,7 @@ def trigger_problems(lines, name):
         return ["%s needs one block-form `on:`" % name]
     keys = set()
     for l in lines[idx[0] + 1:]:
-        if re.match(r"^\S", l):
+        if re.match(r"^[^\s#]", l):
             break
         m = re.match(r"^  ([a-z_]+):", l)
         if m:
@@ -245,10 +251,24 @@ def trigger_problems(lines, name):
 
 
 def write_problems(lines, name):
-    """Every line that says `write` is one the file may hold: the App token's two, or for a file in WRITES its own."""
+    """Every line that says `write` is one that WRITES gives this file."""
     return ["%s:%d grants write" % (name, n) for n, l in enumerate(lines, 1)
             if not l.lstrip().startswith("#") and re.search(r"\bwrite(-all)?\b", strip_comment(l))
-            and strip_comment(l) not in WRITES.get(name, MINT_WRITES)]
+            and strip_comment(l) not in WRITES.get(name, ())]
+
+
+def top_permission_problems(lines, name):
+    """The one top-level `permissions:` block is `contents: read`."""
+    idx = [i for i, l in enumerate(lines) if re.match(r"^permissions:\s*$", l)]
+    if len(idx) != 1:
+        return ["%s needs one top-level `permissions:` block" % name]
+    block = []
+    for l in lines[idx[0] + 1:]:
+        if re.match(r"^[^\s#]", l):
+            break
+        if l.strip() and not l.startswith("#"):
+            block.append(l.strip())
+    return [] if block == ["contents: read"] else ["%s: top-level permissions %s" % (name, block)]
 
 
 def job_permission_problems(lines, name):
@@ -259,7 +279,7 @@ def job_permission_problems(lines, name):
             if re.match(r"^    permissions:\s*$", l):
                 block = []
                 for m in body[i + 1:]:
-                    if re.match(r"^\s{0,4}\S", m):
+                    if re.match(r"^\s{0,4}[^\s#]", m):
                         break
                     block.append(m.strip())
                 if block != JOB_PERMISSIONS.get((name, job), ["contents: read"]):
@@ -268,8 +288,8 @@ def job_permission_problems(lines, name):
 
 
 # read from the scanned checkout with no input naming them: model packs (which can mark a function as safe), and the
-# extractor's settings
-STEERING = (os.path.join(".github", "codeql"), "lgtm.yml")
+# extractor's settings under either of the names LGTM gave them
+STEERING = (os.path.join(".github", "codeql"), "lgtm.yml", ".lgtm.yml")
 
 
 def steering_files(root):
@@ -314,6 +334,14 @@ jobs:
           category: /language:${{ matrix.language }}""".splitlines()
 
 
+def codeql_version_problems(lines):
+    """The shape reads every pin as `@PIN`, so it cannot see init and analyze at two versions, which the action refuses."""
+    pins = [m.groups() for m in (re.search(r"uses: github/codeql-action/(\w+)@([0-9a-f]{40})", l) for l in lines) if m]
+    if [p[0] for p in pins] == ["init", "analyze"] and pins[0][1] == pins[1][1]:
+        return []
+    return ["codeql.yml needs init and analyze at one version, found %s" % pins]
+
+
 def codeql_shape_problems(lines):
     """The other rules read a workflow line by line and miss what they cannot parse. codeql.yml holds a write permission
     and runs on a fork's pull request, so its non-blank, non-comment lines must also equal CODEQL_TEXT, which has no
@@ -352,6 +380,8 @@ class WorkflowRuleTests(unittest.TestCase):
                     ("jobs:\n", 'jobs:\n  "evil":\n'),
                     ("jobs:\n", "jobs:\n  evil: {permissions: {contents: write}, steps: [{uses: evil/x@main}]}\n"),
                     ("jobs:\n", "jobs:\n  evil: &a\n"),
+                    ("jobs:\n", "jobs:\n  evil: # x\n"),
+                    ("jobs:\n", "jobs: # x\n"),
                     ("jobs:\n", "jobs:\n  evil: *a\n"),
                     ("jobs:\n", "jobs:\n  <<: *a\n"),
                     ("permissions:\n", 'permissions:\n  packages: "wr\\x69te"\n'),
@@ -360,7 +390,8 @@ class WorkflowRuleTests(unittest.TestCase):
                     ("    steps:\n", '    steps:\n      - "uses": evil/x@main\n'),
                     ("    steps:\n", "    steps:\n      - uses:\n          evil/x@main\n"),
                     ("    steps:\n", "    steps:\n\u00a0\n"),
-                    ("    steps:\n", "    steps:\n\t# x\n")):
+                    ("    steps:\n", "    steps:\n\t# x\n"),
+                    ("    steps:\n", "    steps:\n      # x\u2028      - run: x\n")):
                 self.assertIn(old, text)
                 self.assertEqual(len(syntax_problems(text.replace(old, new, 1).split("\n"), "x.yml")), 1, (path, new))
 
@@ -377,16 +408,23 @@ class WorkflowRuleTests(unittest.TestCase):
 
     def test_top_level_permissions_read_only(self):
         for path in workflow_files():
-            lines = read(path)
-            idx = [i for i, l in enumerate(lines) if re.match(r"^permissions:\s*$", l)]
-            self.assertEqual(len(idx), 1, "%s needs one top-level `permissions:` block" % path)
-            block = []
-            for l in lines[idx[0] + 1:]:
-                if re.match(r"^\S", l):
-                    break
-                if l.strip():
-                    block.append(l.strip())
-            self.assertEqual(block, ["contents: read"], path)
+            self.assertEqual(top_permission_problems(read(path), os.path.basename(path)), [])
+
+    def test_a_comment_at_the_margin_ends_no_block(self):
+        text = "\n".join(read(CI))
+        planted = text.replace("on:\n", "on:\n# x\n  issue_comment:\n", 1).split("\n")
+        self.assertEqual(trigger_problems(planted, "ci.yml"), ["ci.yml: trigger issue_comment"])
+        planted = text.replace("  contents: read\n", "  contents: read\n# x\n  packages: read\n", 1).split("\n")
+        self.assertEqual(len(top_permission_problems(planted, "ci.yml")), 1)
+        planted = text + "\n# x\n  evil:\n    permissions:\n# x\n      actions: read\n"
+        self.assertEqual(len(job_permission_problems(planted.split("\n"), "ci.yml")), 1)
+
+    def test_a_line_ends_only_at_a_newline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "x.yml")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("a: b\u2028\nc: d\x0c\n")
+            self.assertEqual(len(syntax_problems(read(path), "x.yml")), 2)
 
     def test_only_yml_or_yaml_files_exist(self):
         for name in os.listdir(WORKFLOWS):
@@ -672,6 +710,8 @@ class CodeqlWorkflowTests(unittest.TestCase):
         lines = read(CODEQL)
         self.assertEqual(write_problems(lines, "codeql.yml"), [])
         self.assertEqual(len(write_problems(lines, "ci.yml")), 1)
+        self.assertEqual(write_problems(read(CI), "ci.yml"), [])
+        self.assertEqual(len(write_problems(read(CI), "pr-meta.yml")), 2)
         upload = "      security-events: write\n"
         for new in ("      contents: write\n", "      security-events: write-all\n",
                     "          permission-contents: write\n"):
@@ -708,9 +748,11 @@ class CodeqlWorkflowTests(unittest.TestCase):
         self.assertEqual(len(checkout_problems(keeps, "codeql.yml")[0]), 1)
 
     def test_init_and_analyze_are_the_same_version(self):
-        pins = re.findall(r"uses: github/codeql-action/(\w+)@([0-9a-f]{40})", self.text)
-        self.assertEqual([p[0] for p in pins], ["init", "analyze"])
-        self.assertEqual(pins[0][1], pins[1][1])
+        self.assertEqual(codeql_version_problems(read(CODEQL)), [])
+        for step in ("init", "analyze"):
+            planted = re.sub(r"(codeql-action/%s@)[0-9a-f]{40}" % step, r"\g<1>" + "0" * 40, self.text)
+            self.assertEqual(len(codeql_version_problems(planted.split("\n"))), 1, step)
+        self.assertEqual(len(codeql_version_problems([])), 1)
 
     def test_no_file_in_the_repo_steers_the_scan(self):
         self.assertEqual(steering_files(REPO), [])
@@ -743,7 +785,7 @@ def step_blocks(job_lines):
             steps.append(current)
         elif current is not None and (line.startswith("        ") or not line.strip()):
             current.append(line)
-        elif re.match(r"^\s{0,4}\S", line):
+        elif re.match(r"^\s{0,4}[^\s#]", line):
             current = None
     return steps
 
