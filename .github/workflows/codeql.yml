@@ -1,0 +1,57 @@
+# CodeQL code scanning of this repo's Python and workflows: every pull request, one from a fork included, every push to
+# main, and main once a week. It replaces GitHub's default setup, which skips pull requests from forks. The two exclude
+# each other: while the default setup is on, GitHub refuses this workflow's uploads and both jobs fail.
+#
+# Rules this file keeps (plugins/orchestrator/tests/test_workflows.py reads them back, and holds a copy of the file):
+# - triggers are pull_request, push and schedule; never pull_request_target or workflow_run; no secret, no environment;
+# - `security-events: write` (the upload) is the only write permission. A pull request from a fork gets a read-only
+#   token all the same, and code scanning accepts that pull request's upload with it;
+# - nothing from the pull request is run, built or installed: no `run:` step, `build-mode: none`, and no config file,
+#   query or pack of the repo's is named;
+# - every `uses:` is pinned to a full commit SHA, and the checkout drops its token.
+#
+# A pull request can edit this file in its own run, so its green check proves nothing when it touches .github/ (REVIEW.md,
+# Tooling lens). Not a required check. The job names are the default setup's, and the `CodeQL` check beside them is made
+# by GitHub from the upload.
+name: CodeQL
+
+on:
+  # No branch filter: with one, a pull request stacked on another branch gets no scan, and none when its base becomes main.
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 5 * * 1"
+
+permissions:
+  contents: read
+
+# A pull request keeps one group and cancels its older run; every other run has its own group, so no scan of main is lost.
+concurrency:
+  group: codeql-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, python]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No `queries`, `config` or `threat-models`: the default query suite and the default threat model (remote sources).
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}

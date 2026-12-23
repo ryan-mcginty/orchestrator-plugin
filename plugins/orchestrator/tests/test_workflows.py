@@ -2,7 +2,7 @@
 
 The rules these hold are the repo's CI rules: every `uses:` pinned to a full commit SHA, every `container:` image
 pinned by digest, no `pull_request_target`, no `workflow_run`, read-only top-level permissions, no secret or environment
-outside the `release` job, `set -eu` in every `run:` step, and a PR's title or body never interpolated into a script. `tools/ci-suites.sh` must fail on a suite whose
+outside the `release` job, a schedule and the code-scanning upload permission in codeql.yml alone, `set -eu` in every `run:` step, and a PR's title or body never interpolated into a script. `tools/ci-suites.sh` must fail on a suite whose
 exit is 0 but whose own pass line is missing or says a failure (a suite once shipped `1 failed` beside `EXIT=0`).
 """
 import glob
@@ -22,6 +22,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 WORKFLOWS = os.path.join(REPO, ".github", "workflows")
 CI = os.path.join(WORKFLOWS, "ci.yml")
 PR_META = os.path.join(WORKFLOWS, "pr-meta.yml")
+CODEQL = os.path.join(WORKFLOWS, "codeql.yml")
 SUITES = os.path.join(REPO, "tools", "ci-suites.sh")
 CLASSIFY = os.path.join(REPO, "tools", "ci-classify.py")
 DEPENDABOT = os.path.join(REPO, ".github", "dependabot.yml")
@@ -39,8 +40,9 @@ PUSH_GROUP = "ci-${{ github.event_name == 'push' && github.run_id || github.ref 
 
 
 def read(path):
-    with open(path) as fh:
-        return fh.read().splitlines()
+    # not splitlines(): it also ends a line at a form feed or U+2028, which syntax_problems must see
+    with open(path, encoding="utf-8") as fh:
+        return fh.read().split("\n")
 
 
 def workflow_files():
@@ -64,7 +66,7 @@ def job_blocks(lines):
         if re.match(r"^jobs:\s*$", line):
             in_jobs, current = True, None
             continue
-        if in_jobs and re.match(r"^\S", line):
+        if in_jobs and re.match(r"^[^\s#]", line):
             in_jobs, current = False, None
         if in_jobs:
             m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
@@ -153,6 +155,8 @@ def container_pin_problems(lines, name):
     pin = re.compile(r"^[\w./-]+(:[\w.-]+)?@sha256:[0-9a-f]{64}$")
     problems, in_mapping, count = [], False, 0
     for i, line in enumerate(lines, 1):
+        if line.lstrip().startswith("#"):
+            continue
         m = re.match(r"^(\s*)container:\s*(.*)$", line)
         if m:
             value = strip_comment(re.sub(r"^#.*$", "", m.group(2)))
@@ -177,36 +181,228 @@ def container_pin_problems(lines, name):
     return problems, count
 
 
+# what one named file may do beyond the rules every workflow keeps; a file or job not named here gets nothing extra
+EXTRA_TRIGGERS = {"codeql.yml": {"schedule"}}
+# Accepted under REVIEW.md, Security lens, "Guards and workflows": codeql.yml alone has `schedule`, because a new CodeQL
+# query finds something in unchanged code only when a scan runs without a push, and `security-events: write`, because
+# code scanning takes no upload from main without it. The permission reaches code scanning results only, a pull request
+# from a fork never gets it, and no step of that workflow runs code from a pull request.
+WRITES = {"ci.yml": ("permission-contents: write", "permission-workflows: write"),
+          "codeql.yml": ("security-events: write",)}
+JOB_PERMISSIONS = {("codeql.yml", "analyze"): ["contents: read", "security-events: write"]}
+
+
+def syntax_problems(lines, name):
+    """The rules here read a workflow line by line, so a form they cannot read would pass them all. Outside a block scalar
+    (`run: |`) every line must be a comment, a plain `key: value` or a `- value`: a quoted or spaced key, a flow mapping,
+    an anchor, alias or tag, an escape, a value continued on the next line, a comment after a key with no value and any
+    whitespace but a space are refused. A `- value` line is taken as a list item, whatever stands above it."""
+    problems, scalar = [], None
+    for n, l in enumerate(lines, 1):
+        if re.search(r"[^\S ]", l):
+            problems.append("%s:%d: whitespace other than a space" % (name, n))
+            continue
+        if not l.strip():
+            continue
+        if scalar is not None and len(l) - len(l.lstrip()) > scalar:
+            continue
+        scalar = None
+        if l.lstrip().startswith("#"):
+            continue
+        m = re.match(r"^( *(?:- )*)(?:([A-Za-z_][\w-]*):(?: +(.*))?|(?<=- )([\w./-]+))$", l)
+        if not m:
+            problems.append("%s:%d: not a plain `key: value`: %s" % (name, n, l.strip()))
+            continue
+        value = strip_comment(m.group(3) or "")
+        if re.match(r"^[|>][+-]?$", value):
+            scalar = len(m.group(1))
+        elif not re.match(r"""^([^\s"'\[{&*!|>%@`#].*|"[^"\\]*"|'[^']*'|\[[\w./, *"-]*\])?$""", value):
+            problems.append("%s:%d: a value this test cannot read: %s" % (name, n, value))
+    return problems
+
+
+def pin_problems(lines, name):
+    """(problems, `uses:` seen): every action is pinned to a full commit SHA."""
+    found = [(n, m.group(1)) for n, m in ((n, re.match(r"^\s*-?\s*uses:\s*(.+)$", l)) for n, l in enumerate(lines, 1)) if m]
+    return ["%s:%d is not pinned to a 40-hex SHA" % (name, n) for n, v in found
+            if not re.match(r"^[\w./-]+@[0-9a-f]{40}$", strip_comment(v))], len(found)
+
+
+def secret_problems(lines, name):
+    """A secret or an environment is named only in ci.yml's release job. The word `secrets` counts anywhere in a line, a
+    trailing `#` included: an expression inside a shell comment is still filled in."""
+    release = set(id(l) for l in job_blocks(lines).get("release", [])) if name == "ci.yml" else set()
+    return ["%s: secret/environment outside the release job: %s" % (name, l.strip()) for l in lines
+            if not l.lstrip().startswith("#") and re.search(r"\bsecrets\b|^\s*environment:", l) and id(l) not in release]
+
+
+def trigger_problems(lines, name):
+    """The workflow's `on:` is one block naming pull_request and push only, plus the file's own EXTRA_TRIGGERS."""
+    idx = [i for i, l in enumerate(lines) if re.match(r"^on:\s*$", l)]
+    if len(idx) != 1:
+        return ["%s needs one block-form `on:`" % name]
+    keys = set()
+    for l in lines[idx[0] + 1:]:
+        if re.match(r"^[^\s#]", l):
+            break
+        m = re.match(r"^  ([a-z_]+):", l)
+        if m:
+            keys.add(m.group(1))
+    if not keys:
+        return ["%s: no trigger found" % name]
+    return ["%s: trigger %s" % (name, k) for k in sorted(keys - {"pull_request", "push"} - EXTRA_TRIGGERS.get(name, set()))]
+
+
+def write_problems(lines, name):
+    """Every line that says `write` is one that WRITES gives this file."""
+    return ["%s:%d grants write" % (name, n) for n, l in enumerate(lines, 1)
+            if not l.lstrip().startswith("#") and re.search(r"\bwrite(-all)?\b", strip_comment(l))
+            and strip_comment(l) not in WRITES.get(name, ())]
+
+
+def top_permission_problems(lines, name):
+    """The one top-level `permissions:` block is `contents: read`."""
+    idx = [i for i, l in enumerate(lines) if re.match(r"^permissions:\s*$", l)]
+    if len(idx) != 1:
+        return ["%s needs one top-level `permissions:` block" % name]
+    block = []
+    for l in lines[idx[0] + 1:]:
+        if re.match(r"^[^\s#]", l):
+            break
+        if l.strip() and not l.lstrip().startswith("#"):
+            block.append(l.strip())
+    return [] if block == ["contents: read"] else ["%s: top-level permissions %s" % (name, block)]
+
+
+def job_permission_problems(lines, name):
+    """A job's own `permissions:` block is `contents: read`, or what JOB_PERMISSIONS gives that job of that file."""
+    problems = []
+    for job, body in job_blocks(lines).items():
+        for i, l in enumerate(body):
+            if re.match(r"^    permissions:\s*$", l):
+                block = []
+                for m in body[i + 1:]:
+                    if re.match(r"^\s{0,4}[^\s#]", m):
+                        break
+                    if m.strip() and not m.lstrip().startswith("#"):
+                        block.append(m.strip())
+                if block != JOB_PERMISSIONS.get((name, job), ["contents: read"]):
+                    problems.append("%s job %s: permissions %s" % (name, job, block))
+    return problems
+
+
+# read from the scanned checkout with no input naming them: model packs (which can mark a function as safe), and the
+# extractor's settings under either of the names LGTM gave them
+STEERING = (os.path.join(".github", "codeql"), "lgtm.yml", ".lgtm.yml")
+
+
+def steering_files(root):
+    return [rel for rel in STEERING if os.path.lexists(os.path.join(root, rel))]
+
+
+CODEQL_TEXT = """\
+name: CodeQL
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 5 * * 1"
+permissions:
+  contents: read
+concurrency:
+  group: codeql-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, python]
+    steps:
+      - uses: actions/checkout@PIN
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@PIN
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@PIN
+        with:
+          category: /language:${{ matrix.language }}""".splitlines()
+
+
+def codeql_version_problems(lines):
+    """The shape reads every pin as `@PIN`, so it cannot see init and analyze at two versions, which the action refuses."""
+    pins = [m.groups() for m in (re.search(r"uses: github/codeql-action/(\w+)@([0-9a-f]{40})", l) for l in lines) if m]
+    if [p[0] for p in pins] == ["init", "analyze"] and pins[0][1] == pins[1][1]:
+        return []
+    return ["codeql.yml needs init and analyze at one version, found %s" % pins]
+
+
+def codeql_shape_problems(lines):
+    """The other rules read a workflow line by line and miss what they cannot parse. codeql.yml holds a write permission
+    and runs on a fork's pull request, so its non-blank, non-comment lines must also equal CODEQL_TEXT, which has no
+    secret, environment, `run:` step or config file. An action's `@<full SHA> # v<x.y.z>` reads as `@PIN`, so a version
+    bump needs no edit here; any other deliberate edit changes CODEQL_TEXT with it."""
+    kept = [(n, re.sub(r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$", "@PIN", l.rstrip(" "))) for n, l in enumerate(lines, 1)
+            if l.strip() and not l.lstrip().startswith("#")]
+    for i, (n, l) in enumerate(kept):
+        if i >= len(CODEQL_TEXT) or l != CODEQL_TEXT[i]:
+            return ["codeql.yml differs from the shape this test pins at line %d: %s" % (n, l.strip())]
+    return [] if len(kept) == len(CODEQL_TEXT) else ["codeql.yml ends before the shape this test pins does"]
+
+
 class WorkflowRuleTests(unittest.TestCase):
     def test_there_are_workflows(self):
         self.assertTrue(os.path.isfile(CI), "no .github/workflows/ci.yml")
 
     def test_every_uses_is_pinned_to_a_full_sha(self):
-        seen = 0
         for path in workflow_files():
-            for n, line in enumerate(read(path), 1):
-                m = re.match(r"^\s*-?\s*uses:\s*(.+)$", line)
-                if not m:
-                    continue
-                seen += 1
-                self.assertRegex(strip_comment(m.group(1)), r"^[\w./-]+@[0-9a-f]{40}$",
-                                 "%s:%d is not pinned to a 40-hex SHA" % (os.path.basename(path), n))
-        self.assertGreater(seen, 0, "no `uses:` line found: the pin check ran over nothing")
+            problems, seen = pin_problems(read(path), os.path.basename(path))
+            self.assertEqual(problems, [])
+            self.assertGreater(seen, 0, "%s: no `uses:` line found: the pin check ran over nothing" % path)
+
+    def test_every_line_is_a_form_these_rules_read(self):
+        for path in workflow_files():
+            self.assertEqual(syntax_problems(read(path), os.path.basename(path)), [])
+
+    def test_a_form_these_rules_cannot_read_is_refused_in_every_workflow(self):
+        for path in workflow_files():
+            text = "\n".join(read(path))
+            for old, new in (
+                    ("on:\n", 'on:\n  "schedule":\n'),
+                    ("on:\n", "on:\n  schedule :\n"),
+                    ("on:\n", 'on:\n  "pull_request\\x5ftarget":\n'),
+                    ("on:\n", "on:\n  ? schedule\n"),
+                    ("jobs:\n", 'jobs:\n  "evil":\n'),
+                    ("jobs:\n", "jobs:\n  evil: {permissions: {contents: write}, steps: [{uses: evil/x@main}]}\n"),
+                    ("jobs:\n", "jobs:\n  evil: &a\n"),
+                    ("jobs:\n", "jobs:\n  evil: # x\n"),
+                    ("jobs:\n", "jobs: # x\n"),
+                    ("jobs:\n", "jobs:\n  evil: *a\n"),
+                    ("jobs:\n", "jobs:\n  <<: *a\n"),
+                    ("permissions:\n", 'permissions:\n  packages: "wr\\x69te"\n'),
+                    ("permissions:\n", "permissions:\n  packages: !!str read\n"),
+                    ("    steps:\n", "    steps:\n      - {uses: evil/x@main}\n"),
+                    ("    steps:\n", '    steps:\n      - "uses": evil/x@main\n'),
+                    ("    steps:\n", "    steps:\n      - uses:\n          evil/x@main\n"),
+                    ("    steps:\n", "    steps:\n\u00a0\n"),
+                    ("    steps:\n", "    steps:\n\t# x\n"),
+                    ("    steps:\n", "    steps:\n      # x\u2028      - run: x\n")):
+                self.assertIn(old, text)
+                self.assertEqual(len(syntax_problems(text.replace(old, new, 1).split("\n"), "x.yml")), 1, (path, new))
 
     def test_triggers_are_pull_request_and_push_only(self):
+        # and `schedule` in codeql.yml alone
         for path in workflow_files():
-            lines = read(path)
-            idx = [i for i, l in enumerate(lines) if re.match(r"^on:\s*$", l)]
-            self.assertEqual(len(idx), 1, "%s needs one block-form `on:`" % path)
-            keys = set()
-            for l in lines[idx[0] + 1:]:
-                if re.match(r"^\S", l):
-                    break
-                m = re.match(r"^  ([a-z_]+):", l)
-                if m:
-                    keys.add(m.group(1))
-            self.assertTrue(keys, path)
-            self.assertLessEqual(keys, {"pull_request", "push"}, path)
+            self.assertEqual(trigger_problems(read(path), os.path.basename(path)), [])
 
     def test_no_pull_request_target_and_no_workflow_run(self):
         for path in workflow_files():
@@ -216,16 +412,28 @@ class WorkflowRuleTests(unittest.TestCase):
 
     def test_top_level_permissions_read_only(self):
         for path in workflow_files():
-            lines = read(path)
-            idx = [i for i, l in enumerate(lines) if re.match(r"^permissions:\s*$", l)]
-            self.assertEqual(len(idx), 1, "%s needs one top-level `permissions:` block" % path)
-            block = []
-            for l in lines[idx[0] + 1:]:
-                if re.match(r"^\S", l):
-                    break
-                if l.strip():
-                    block.append(l.strip())
-            self.assertEqual(block, ["contents: read"], path)
+            self.assertEqual(top_permission_problems(read(path), os.path.basename(path)), [])
+
+    def test_a_comment_at_the_margin_ends_no_block(self):
+        text = "\n".join(read(CI))
+        planted = text.replace("on:\n", "on:\n# x\n  issue_comment:\n", 1).split("\n")
+        self.assertEqual(trigger_problems(planted, "ci.yml"), ["ci.yml: trigger issue_comment"])
+        planted = text.replace("  contents: read\n", "  contents: read\n# x\n  packages: read\n", 1).split("\n")
+        self.assertEqual(len(top_permission_problems(planted, "ci.yml")), 1)
+        planted = text + "\n# x\n  evil:\n    permissions:\n# x\n      actions: read\n"
+        self.assertEqual(len(job_permission_problems(planted.split("\n"), "ci.yml")), 1)
+        # and a comment under a right block is no permission
+        for old in ("permissions:\n  contents: read\n", "    permissions:\n      contents: read\n"):
+            self.assertIn(old, text)
+            planted = text.replace(old, old + "    # x\n").split("\n")
+            self.assertEqual(top_permission_problems(planted, "ci.yml") + job_permission_problems(planted, "ci.yml"), [])
+
+    def test_a_line_ends_only_at_a_newline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "x.yml")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("a: b\u2028\nc: d\x0c\n")
+            self.assertEqual(len(syntax_problems(read(path), "x.yml")), 2)
 
     def test_only_yml_or_yaml_files_exist(self):
         for name in os.listdir(WORKFLOWS):
@@ -306,34 +514,24 @@ class WorkflowRuleTests(unittest.TestCase):
         self.assertEqual(container_pin_problems(scalar, "x.yml"), ([], 1))
         self.assertEqual(container_pin_problems(mapping, "x.yml"), ([], 1))
         self.assertEqual(len(container_pin_problems(["    container: python@sha256:abc"], "x.yml")[0]), 1)
+        # a comment at the margin does not end the mapping
+        self.assertEqual(len(container_pin_problems(["    container:", "# x", "      image: python:3.9-slim"], "x.yml")[0]), 1)
         # a comment after the key is not a value: the image: line under it is the one checked
         commented = ["    container: # needs git", "      image: python:3.9-slim"]
         self.assertEqual(container_pin_problems(commented, "x.yml")[1], 1)
         self.assertEqual(len(container_pin_problems(commented, "x.yml")[0]), 1)
 
     def test_write_appears_only_as_the_app_token_permission_in_the_release_job(self):
+        # and as the upload permission in codeql.yml
         for path in workflow_files():
-            for n, l in enumerate(read(path), 1):
-                if l.lstrip().startswith("#"):
-                    continue
-                code = strip_comment(l)
-                if re.search(r"\bwrite(-all)?\b", code):
-                    self.assertIn(code.strip(), ("permission-contents: write", "permission-workflows: write"),
-                                  "%s:%d grants write" % (path, n))
+            self.assertEqual(write_problems(read(path), os.path.basename(path)), [])
         ci = job_blocks(read(CI))
         self.assertEqual(mint_problems(ci["release"]), [])
 
     def test_job_level_permissions_are_read_only(self):
+        # except the upload permission of codeql.yml's analyze job
         for path in workflow_files():
-            for job, body in job_blocks(read(path)).items():
-                for i, l in enumerate(body):
-                    if re.match(r"^    permissions:\s*$", l):
-                        block = []
-                        for m in body[i + 1:]:
-                            if re.match(r"^\s{0,4}\S", m):
-                                break
-                            block.append(m.strip())
-                        self.assertEqual(block, ["contents: read"], "%s job %s" % (path, job))
+            self.assertEqual(job_permission_problems(read(path), os.path.basename(path)), [])
 
     def test_every_checkout_drops_its_token(self):
         for path in workflow_files():
@@ -430,20 +628,8 @@ class WorkflowRuleTests(unittest.TestCase):
 
     def test_secrets_and_environment_only_under_release(self):
         for path in workflow_files():
-            lines = read(path)
-            jobs = job_blocks(lines)
-            release = set(id(l) for l in jobs.get("release", []))
-            hits = 0
-            for l in lines:
-                if l.lstrip().startswith("#"):
-                    continue
-                if re.search(r"\bsecrets\.|^\s*environment:", l):
-                    hits += 1
-                    self.assertIn(id(l), release, "%s: secret/environment outside the release job: %s" % (path, l))
-            if "release" in jobs:
-                body = [l for l in jobs["release"] if re.match(r"^    if:", l)]
-                self.assertEqual([strip_comment(l.split("if:", 1)[1]) for l in body],
-                                 [RELEASE_JOB_IF], path)
+            self.assertEqual(secret_problems(read(path), os.path.basename(path)), [])
+        self.assertEqual(job_if(job_blocks(read(CI))["release"]), [RELEASE_JOB_IF])
 
     def test_run_steps_start_with_set_eu(self):
         runs = 0
@@ -481,6 +667,112 @@ class WorkflowRuleTests(unittest.TestCase):
                         self.fail("%s:%d interpolates PR text in run" % (path, n))
 
 
+class CodeqlWorkflowTests(unittest.TestCase):
+    """codeql.yml is the one workflow with a write permission on a pull request's run. What it may do beyond the other
+    workflows is allowed for its file name and its job, and each thing it must not do is planted here."""
+
+    def setUp(self):
+        self.text = "\n".join(read(CODEQL))
+
+    def planted(self, old, new):
+        self.assertIn(old, self.text)
+        return self.text.replace(old, new, 1).split("\n")
+
+    def test_the_file_has_the_pinned_shape(self):
+        self.assertEqual(codeql_shape_problems(read(CODEQL)), [])
+
+    def test_a_version_bump_and_a_comment_keep_the_shape(self):
+        bumped = re.sub(r"@[0-9a-f]{40} # v[\d.]+", "@" + "0" * 40 + " # v9.10.11", self.text)
+        self.assertNotEqual(bumped, self.text)
+        self.assertEqual(codeql_shape_problems(["# a comment", ""] + bumped.split("\n")), [])
+
+    def test_planted_violations_of_the_shape_are_caught(self):
+        steps, job = "    steps:\n", "    timeout-minutes: 20\n"
+        for old, new in (
+                ("  pull_request:\n", "  pull_request_target:\n"),
+                ("  schedule:\n", '  workflow_run:\n    workflows: ["CI"]\n  schedule:\n'),
+                ("  schedule:\n", '  "pull_request_target":\n  schedule:\n'),
+                (job, job + "    environment: release\n"),
+                (job, job + "    env:\n      T: ${{ secrets.RELEASE_APP_KEY }}\n"),
+                (steps, steps + "      - run: sh tools/ci-suites.sh\n"),
+                (steps, steps + "      - uses: ./tools\n"),
+                ("persist-credentials: false", "persist-credentials: true"),
+                ("        with:\n          persist-credentials: false\n", ""),
+                ("          build-mode: none", "          build-mode: autobuild"),
+                ("          build-mode: none", "          build-mode: none\n          config-file: ./.github/codeql.yml"),
+                ("language: [actions, python]", "language: [actions]"),
+                ("name: Analyze (", "name: Scan ("),
+                ("# v4.39.7", "# v4"),
+                ("init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c", "init@v4"),
+                ("      security-events: write\n", "      security-events: write\n      actions: write\n"),
+                ("          category: /language:${{ matrix.language }}", "")):
+            self.assertEqual(len(codeql_shape_problems(self.planted(old, new))), 1, new)
+
+    def test_a_trigger_of_codeql_yml_is_refused_elsewhere_and_no_other_is_allowed_in_it(self):
+        lines = read(CODEQL)
+        self.assertEqual(trigger_problems(lines, "codeql.yml"), [])
+        self.assertEqual(trigger_problems(lines, "ci.yml"), ["ci.yml: trigger schedule"])
+        for key in ("pull_request_target", "workflow_run", "workflow_dispatch", "issue_comment"):
+            planted = self.planted("  schedule:\n", "  %s:\n  schedule:\n" % key)
+            self.assertEqual(trigger_problems(planted, "codeql.yml"), ["codeql.yml: trigger " + key])
+        self.assertEqual(len(trigger_problems(self.planted("on:\n", "on: [push]\n"), "codeql.yml")), 1)
+
+    def test_a_write_is_the_upload_permission_in_codeql_yml_and_refused_elsewhere(self):
+        lines = read(CODEQL)
+        self.assertEqual(write_problems(lines, "codeql.yml"), [])
+        self.assertEqual(len(write_problems(lines, "ci.yml")), 1)
+        self.assertEqual(write_problems(read(CI), "ci.yml"), [])
+        self.assertEqual(len(write_problems(read(CI), "pr-meta.yml")), 2)
+        upload = "      security-events: write\n"
+        for new in ("      contents: write\n", "      security-events: write-all\n",
+                    "          permission-contents: write\n"):
+            self.assertEqual(len(write_problems(self.planted(upload, upload + new), "codeql.yml")), 1, new)
+        for new in ("    permissions: write-all\n", "    permissions: {security-events: write}\n"):
+            self.assertEqual(len(write_problems(self.planted("    permissions:\n", new), "codeql.yml")), 1, new)
+
+    def test_the_upload_permission_belongs_to_the_analyze_job_alone(self):
+        lines = read(CODEQL)
+        self.assertEqual(job_permission_problems(lines, "codeql.yml"), [])
+        self.assertEqual(len(job_permission_problems(lines, "ci.yml")), 1)
+        other = self.planted("  analyze:\n", "  upload:\n")
+        self.assertEqual(len(job_permission_problems(other, "codeql.yml")), 1)
+        for old, new in (("      security-events: write\n", ""), ("      contents: read\n      sec", "      sec"),
+                         ("      security-events: write\n", "      security-events: write\n      packages: read\n")):
+            self.assertEqual(len(job_permission_problems(self.planted(old, new), "codeql.yml")), 1, (old, new))
+
+    def test_a_secret_or_an_environment_is_caught(self):
+        job = "    timeout-minutes: 20\n"
+        for new in ("    environment: release\n", "    env:\n      T: ${{ secrets.X }}\n",
+                    "    env:\n      T: ${{ toJSON(secrets) }}\n"):
+            self.assertEqual(len(secret_problems(self.planted(job, job + new), "codeql.yml")), 1, new)
+        # a job called `release` is the release job in ci.yml only
+        named = self.planted("  analyze:\n", "  release:\n    environment: release\n")
+        self.assertEqual(len(secret_problems(named, "codeql.yml")), 1)
+
+    def test_an_action_by_tag_and_a_checkout_that_keeps_its_token_are_caught(self):
+        lines = read(CODEQL)
+        self.assertEqual(pin_problems(lines, "codeql.yml"), ([], 3))
+        self.assertEqual(checkout_problems(lines, "codeql.yml"), ([], 1))
+        for sha in set(re.findall(r"@([0-9a-f]{40})", self.text)):
+            self.assertEqual(len(pin_problems(self.planted("@" + sha, "@v4"), "codeql.yml")[0]), 1)
+        keeps = self.planted("persist-credentials: false", "persist-credentials: true")
+        self.assertEqual(len(checkout_problems(keeps, "codeql.yml")[0]), 1)
+
+    def test_init_and_analyze_are_the_same_version(self):
+        self.assertEqual(codeql_version_problems(read(CODEQL)), [])
+        for step in ("init", "analyze"):
+            planted = re.sub(r"(codeql-action/%s@)[0-9a-f]{40}" % step, r"\g<1>" + "0" * 40, self.text)
+            self.assertEqual(len(codeql_version_problems(planted.split("\n"))), 1, step)
+        self.assertEqual(len(codeql_version_problems([])), 1)
+
+    def test_no_file_in_the_repo_steers_the_scan(self):
+        self.assertEqual(steering_files(REPO), [])
+        for rel in STEERING:
+            with tempfile.TemporaryDirectory() as tmp:
+                os.makedirs(os.path.join(tmp, rel))
+                self.assertEqual(steering_files(tmp), [rel])
+
+
 def block_after(lines, header, indent):
     """{key: value} of the mapping whose header line matches `header`: the `key: value` lines indented `indent` + 2."""
     for i, line in enumerate(lines):
@@ -504,7 +796,7 @@ def step_blocks(job_lines):
             steps.append(current)
         elif current is not None and (line.startswith("        ") or not line.strip()):
             current.append(line)
-        elif re.match(r"^\s{0,4}\S", line):
+        elif re.match(r"^\s{0,4}[^\s#]", line):
             current = None
     return steps
 
