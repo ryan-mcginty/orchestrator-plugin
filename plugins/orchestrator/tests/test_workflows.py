@@ -155,6 +155,8 @@ def container_pin_problems(lines, name):
     pin = re.compile(r"^[\w./-]+(:[\w.-]+)?@sha256:[0-9a-f]{64}$")
     problems, in_mapping, count = [], False, 0
     for i, line in enumerate(lines, 1):
+        if line.lstrip().startswith("#"):
+            continue
         m = re.match(r"^(\s*)container:\s*(.*)$", line)
         if m:
             value = strip_comment(re.sub(r"^#.*$", "", m.group(2)))
@@ -181,10 +183,10 @@ def container_pin_problems(lines, name):
 
 # what one named file may do beyond the rules every workflow keeps; a file or job not named here gets nothing extra
 EXTRA_TRIGGERS = {"codeql.yml": {"schedule"}}
-# Accepted under REVIEW.md, Security lens, "Guards and workflows": this guard refused `schedule` and
-# `security-events: write` in every workflow before codeql.yml. Code scanning cannot upload from main without that
-# permission. It reaches code scanning results only, a pull request from a fork never gets it, and no step of that
-# workflow runs code from a pull request.
+# Accepted under REVIEW.md, Security lens, "Guards and workflows": codeql.yml alone has `schedule`, because a new CodeQL
+# query finds something in unchanged code only when a scan runs without a push, and `security-events: write`, because
+# code scanning takes no upload from main without it. The permission reaches code scanning results only, a pull request
+# from a fork never gets it, and no step of that workflow runs code from a pull request.
 WRITES = {"ci.yml": ("permission-contents: write", "permission-workflows: write"),
           "codeql.yml": ("security-events: write",)}
 JOB_PERMISSIONS = {("codeql.yml", "analyze"): ["contents: read", "security-events: write"]}
@@ -194,7 +196,7 @@ def syntax_problems(lines, name):
     """The rules here read a workflow line by line, so a form they cannot read would pass them all. Outside a block scalar
     (`run: |`) every line must be a comment, a plain `key: value` or a `- value`: a quoted or spaced key, a flow mapping,
     an anchor, alias or tag, an escape, a value continued on the next line, a comment after a key with no value and any
-    whitespace but a space are refused."""
+    whitespace but a space are refused. A `- value` line is taken as a list item, whatever stands above it."""
     problems, scalar = [], None
     for n, l in enumerate(lines, 1):
         if re.search(r"[^\S ]", l):
@@ -227,7 +229,8 @@ def pin_problems(lines, name):
 
 
 def secret_problems(lines, name):
-    """A secret or an environment is named only in ci.yml's release job."""
+    """A secret or an environment is named only in ci.yml's release job. The word `secrets` counts anywhere in a line, a
+    trailing `#` included: an expression inside a shell comment is still filled in."""
     release = set(id(l) for l in job_blocks(lines).get("release", [])) if name == "ci.yml" else set()
     return ["%s: secret/environment outside the release job: %s" % (name, l.strip()) for l in lines
             if not l.lstrip().startswith("#") and re.search(r"\bsecrets\b|^\s*environment:", l) and id(l) not in release]
@@ -266,7 +269,7 @@ def top_permission_problems(lines, name):
     for l in lines[idx[0] + 1:]:
         if re.match(r"^[^\s#]", l):
             break
-        if l.strip() and not l.startswith("#"):
+        if l.strip() and not l.lstrip().startswith("#"):
             block.append(l.strip())
     return [] if block == ["contents: read"] else ["%s: top-level permissions %s" % (name, block)]
 
@@ -281,7 +284,8 @@ def job_permission_problems(lines, name):
                 for m in body[i + 1:]:
                     if re.match(r"^\s{0,4}[^\s#]", m):
                         break
-                    block.append(m.strip())
+                    if m.strip() and not m.lstrip().startswith("#"):
+                        block.append(m.strip())
                 if block != JOB_PERMISSIONS.get((name, job), ["contents: read"]):
                     problems.append("%s job %s: permissions %s" % (name, job, block))
     return problems
@@ -418,6 +422,11 @@ class WorkflowRuleTests(unittest.TestCase):
         self.assertEqual(len(top_permission_problems(planted, "ci.yml")), 1)
         planted = text + "\n# x\n  evil:\n    permissions:\n# x\n      actions: read\n"
         self.assertEqual(len(job_permission_problems(planted.split("\n"), "ci.yml")), 1)
+        # and a comment under a right block is no permission
+        for old in ("permissions:\n  contents: read\n", "    permissions:\n      contents: read\n"):
+            self.assertIn(old, text)
+            planted = text.replace(old, old + "    # x\n").split("\n")
+            self.assertEqual(top_permission_problems(planted, "ci.yml") + job_permission_problems(planted, "ci.yml"), [])
 
     def test_a_line_ends_only_at_a_newline(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -505,6 +514,8 @@ class WorkflowRuleTests(unittest.TestCase):
         self.assertEqual(container_pin_problems(scalar, "x.yml"), ([], 1))
         self.assertEqual(container_pin_problems(mapping, "x.yml"), ([], 1))
         self.assertEqual(len(container_pin_problems(["    container: python@sha256:abc"], "x.yml")[0]), 1)
+        # a comment at the margin does not end the mapping
+        self.assertEqual(len(container_pin_problems(["    container:", "# x", "      image: python:3.9-slim"], "x.yml")[0]), 1)
         # a comment after the key is not a value: the image: line under it is the one checked
         commented = ["    container: # needs git", "      image: python:3.9-slim"]
         self.assertEqual(container_pin_problems(commented, "x.yml")[1], 1)
