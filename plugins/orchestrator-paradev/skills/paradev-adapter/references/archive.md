@@ -51,7 +51,7 @@ archive itself on an older CLI:
      machine, the same daemon in both: the host starts a new shell under the same id when it lost the first, so the start
      alone no longer proves the shell is this terminal's. No daemon, several, or another parent (expected after an app
      update hands the terminals to a new daemon) refuses;
-   - its screen ends at the prompt the setup command was typed after: text typed at that prompt and not sent refuses;
+   - its screen ends at the prompt the setup command was typed after: text typed at that prompt and not sent refuses. A host that typed the command before the shell drew its prompt leaves it echoed bare as the first line and again behind the prompt; that passes only when a later line is the last line followed by exactly the first line. A long command the terminal wraps at a different column behind a prompt refuses (safe direction, not unwrapped);
    - all but the rows, the other folders and the screen is read a second time right before the close: no live chat, the
      same idle shell with unchanged CPU time (and the same one daemon, where it was asked for), then, last, the terminal still the only live one and `attached` still
      `false`. A change, or a read that fails, refuses with nothing closed.

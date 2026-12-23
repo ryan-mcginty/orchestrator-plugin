@@ -617,16 +617,25 @@ def setup_terminal_of(owned_, wid, terminals):
 
 def setup_screen_reason(text):
     """None when the screen ends at the prompt the setup command was typed after: its last non-blank line,
-    right-stripped, is a non-empty proper prefix of its first (the host typed the command after that prompt). Text
-    typed at the prompt and not sent, output still being written, or a screen the command line scrolled off: why not.
-    A partial line that happens to be a prefix of the setup command passes; it is all that is lost."""
+    right-stripped, is a non-empty proper prefix of its first (the host typed the command after that prompt). Or, when a
+    host typed the command before the shell drew its prompt, so the tty echoed it bare as the first line and the shell
+    drew it again behind the prompt: some line after the first and before the last is the last line followed by exactly
+    the first line (the prompt, then the command, nothing else). Text typed at the prompt and not sent, output still
+    being written, or a screen the command line scrolled off: why not. A partial line that happens to be a prefix of the
+    setup command passes; it is all that is lost. The host wraps long lines at the terminal's width (`rows` and `cols`
+    come with the read; `seat-reseat.md`'s capture shows a hard wrap), so a long command wraps at a different column
+    behind a prompt and the second form refuses it: the safe direction, and no unwrapping is done."""
     if not isinstance(text, str):
         return "its screen could not be read"
     lines = [line.rstrip() for line in text.split("\n") if line.strip()]
-    if len(lines) < 2 or not (lines[-1] and lines[0].startswith(lines[-1]) and len(lines[-1]) < len(lines[0])):
-        return "its screen does not end at the prompt its setup command was typed after (last line: %s)" % (
-            terminal_title(lines[-1] if lines else ""))
-    return None
+    if len(lines) >= 2 and lines[-1]:
+        first, last = lines[0], lines[-1]
+        if first.startswith(last) and len(last) < len(first):
+            return None
+        if any(line.startswith(last) and line[len(last):].strip() == first for line in lines[1:-1]):
+            return None
+    return "its screen does not end at the prompt its setup command was typed after (last line: %s)" % (
+        terminal_title(lines[-1] if lines else ""))
 
 
 def attached_of(data):

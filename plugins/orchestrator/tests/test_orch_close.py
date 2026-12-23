@@ -1286,6 +1286,17 @@ class SetupArchiveTests(CloseCase):
         self.save_state()
         self.assertRefused(self.close("--archive", WS_SEAT), "does not end at the prompt")
 
+    def test_the_setup_command_echoed_before_the_first_prompt_is_archived(self):
+        self.state["screens"] = {T_SETUP: "sh ./setup.sh\n" + SETUP_SCREEN}
+        self.save_state()
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_a_bare_echo_with_no_redrawn_prompt_is_refused(self):
+        self.state["screens"] = {T_SETUP: "sh ./setup.sh\nsetup-done\n[u@h probe]$ "}
+        self.save_state()
+        self.assertRefused(self.close("--archive", WS_SEAT), "does not end at the prompt")
+
     def test_another_records_folder_naming_it_is_refused(self):
         other = os.path.join(self.tmp, "other-records")
         os.mkdir(other)
