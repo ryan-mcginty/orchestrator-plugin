@@ -54,6 +54,7 @@ finding unless the line says why waiting on the event is not possible.
 
 `CLAUDE.md` § Code standards (the lint and suppressions rules) and § Leak check apply. A guard is widened, not
 deleted.
+A pull request that touches `.github/` or adds `lgtm.yml` can change its own checks: its green CodeQL proves nothing.
 
 ## Doc lens
 
