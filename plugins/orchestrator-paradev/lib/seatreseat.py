@@ -902,7 +902,7 @@ def show(ctx, listing):
             try:
                 out = paradevws.json_of(new_tab, "superset panes new-tab")
             except Stop as stop:
-                if NO_LAYOUT not in str(stop):
+                if not stop.says(NO_LAYOUT):
                     raise
                 # A workspace the app never opened has no layout; opening it is a deep link that pulls the app
                 # forward, so it runs only on this error. Only its exit code is read: its output is not probed. The
@@ -936,7 +936,7 @@ def show(ctx, listing):
                         out = paradevws.json_of(new_tab, "superset panes new-tab", timeout=paradevws.OPEN_CALL_TIMEOUT)
                         break
                     except Stop as again:
-                        if NO_LAYOUT in str(again) and not last:
+                        if again.says(NO_LAYOUT) and not last:
                             time.sleep(paradevws.OPEN_WAIT)
                             continue
                         # Any other failure (a timeout included) may have made the pane anyway, and a second new-tab

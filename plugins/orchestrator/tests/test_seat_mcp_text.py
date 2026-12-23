@@ -57,7 +57,6 @@ RULES = (
     (CREATE, "set goes before the TTL plan", "BEFORE the TTL plan"),
     (CREATE, "a refused set stops the launch when an ask-first server is listed",
      "refused `set` stops the launch when the line lists an ask-first server"),
-    (CREATE, "a refused set with plain servers only launches", "With plain servers only it launches, every server on"),
     (CREATE, "a stop with no seat runs clear", "A stop with no seat runs `orch-seat-mcp clear"),
     (SETUP, "setup asks for the line", "| `seat-mcp-off` |"),
     (SETUP, "setup says a connector name is untested", "a connector or plugin server's name is untested"),

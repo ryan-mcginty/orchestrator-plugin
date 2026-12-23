@@ -22,7 +22,7 @@
 #   kill    the kill guard (PreToolUse, Bash): run only when this session is marked AND the call's text holds `kill` or
 #           `pgrep` (stdin is read here and handed to the script, so a call without those words starts no python). Never
 #           on a guess: with the data dir or the id unreadable, or the session unmarked, it exits 0, so the owner's own
-#           sessions are untouched. The refusal (status 2 with "kill guard:" first on the script's stderr) is this script's
+#           sessions are untouched. The refusal (status 2 with "kill guard:" at the start of a line of its stderr) is this script's
 #           exit 2; any other status or stderr of it, a status 2 of python itself included, and a missing script, is 0. It
 #           pipes the text into python instead of `exec`, so python's parent is this `sh`.
 #   banner  run when `orch-boot` has armed this session's startup banner (<data dir>/banner/<session id> exists). It
@@ -86,7 +86,8 @@ if [ "$mode" = kill ]; then
     input=$(cat)
     case $input in *kill* | *pgrep*) ;; *) exit 0 ;; esac
     # Python's own failures (a missing script is its exit 2, the refusal's status) never block: only the refusal does, which
-    # is status 2 with the refusal's text ("kill guard:") first on stderr. Stdout goes through as it is; stderr is read here.
+    # is status 2 with the refusal's text ("kill guard:") at the start of a line of stderr (a warning line may come first).
+    # Stdout goes through as it is; stderr is read here.
     [ -f "$script" ] && [ -r "$script" ] || exit 0
     exec 3>&1
     err=$({ printf '%s' "$input" | python3 "$script" 2>&1 1>&3 3>&-; echo "rc=$?"; })
@@ -94,7 +95,8 @@ if [ "$mode" = kill ]; then
     rc=${err##*rc=}
     err=${err%rc=*}
     [ -n "$err" ] && printf '%s' "$err" >&2
-    case $err in "kill guard:"*) [ "$rc" = 2 ] && exit 2 ;; esac
+    case $err in "kill guard:"* | *"
+kill guard:"*) [ "$rc" = 2 ] && exit 2 ;; esac
     exit 0
 fi
 

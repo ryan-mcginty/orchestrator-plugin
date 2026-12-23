@@ -29,7 +29,8 @@ on, so ask your partner before launching. With plain servers only, the launch go
 without the line, and your partner is told.
 
 1. Run `set`. It reads the line as the seat's folder sees it, writes the entries, and prints what it did.
-2. For each **plain** server the dispatch names as needed, run `on <server>` before the launch.
+2. For each **plain** server the dispatch names as needed, run `on <server>` before the launch. An `on` that exits 1
+   with `not on:` found another entry (one the person added) still denying the server: it is not on, so tell the seat.
 3. For an **ask-first** server the dispatch names, ask after `set` and before the launch: `orch-seat-mcp question
    <server> --dir <records> --seat <name> | orch-questions add --file - ...`, then ask the way `orch-questions how`
    says, with the same object (a form, or on disk with the turn ended). The question goes up exactly as printed, with no

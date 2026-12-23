@@ -758,7 +758,7 @@ TITLE_LIMIT = 60
 def terminal_title(raw):
     """A terminal's title as one printable line of at most TITLE_LIMIT characters, or `untitled`. Whatever runs in the
     terminal sets its title, so a raw one could carry a newline that forges a `partner:` line in this command's output."""
-    return paradevws.one_line(raw, TITLE_LIMIT) or "untitled"
+    return paradevws.printable_line(raw, TITLE_LIMIT) or "untitled"
 
 
 def shown_id(value):

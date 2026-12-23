@@ -637,6 +637,17 @@ class KillModeTests(GateCase):
             self.assertEqual(proc.returncode, 0)
         self.each(go)
 
+    def test_a_warning_line_before_the_refusal_still_blocks(self):
+        self.mark()
+        refuse = os.path.join(self.tmp, "refuse3.py")
+        with open(refuse, "w") as fh:
+            fh.write("import sys\nsys.stderr.write('a warning from a shim\\nkill guard: no\\n')\nsys.exit(2)\n")
+
+        def go(shell):
+            proc = self.run_gate(shell, CORE_GATE, "kill", refuse, env=self.env(), stdin=self.HIT)
+            self.assertEqual((proc.returncode, proc.stderr), (2, "a warning from a shim\nkill guard: no\n"))
+        self.each(go)
+
     def test_the_refusal_still_blocks_with_stdout_passed_through(self):
         self.mark()
         refuse = os.path.join(self.tmp, "refuse2.py")

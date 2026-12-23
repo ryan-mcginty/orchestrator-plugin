@@ -517,7 +517,7 @@ def turn_on(env, records, seat, server, approved=None, path=None):
         rest = [(n, a) for n, a in off if n != server]
         if server in f.after:  # another entry still denies it: this command's entry is out, the server is not on
             _write_row(records, r, seat, {"mcp-off": _row_value(rest), "mcp-on": _row_value([(n, False) for n in on])})
-            return notes + f.kept([server]) + ["not on: %s in seat %s" % (server, seat)]
+            raise cachettl.Partial(notes + f.kept([server]), "not on: %s in seat %s" % (server, seat))
         _write_row(records, r, seat, {"mcp-off": _row_value(rest), "mcp-on": _row_value(
             [(n, False) for n in on + [server]])})
         return notes + ["on: %s in seat %s only" % (server, seat),

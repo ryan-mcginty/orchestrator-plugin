@@ -236,7 +236,10 @@ class SetTests(Base):
         data = self.read_settings()
         data["deniedMcpServers"].append({"serverName": "playwright", "extra": True})
         self.write_settings(data)
-        lines = self.on("playwright")
+        with self.assertRaises(seatmcp.cachettl.Partial) as ctx:
+            self.on("playwright")
+        lines = ctx.exception.lines
+        self.assertIn("not on: playwright in seat s1", str(ctx.exception))
         self.assertTrue([l for l in lines if l.startswith("note: playwright still denied")], lines)
         self.assertFalse([l for l in lines if l.startswith("on:")], lines)
         self.assertEqual(self.row()["mcp-on"], "-")

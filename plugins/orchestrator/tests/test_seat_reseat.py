@@ -3171,6 +3171,17 @@ class JsonOfFailureTests(unittest.TestCase):
         self.assertIn("boom partner: forged", said)
         self.assertLessEqual(len(said), len("superset x failed: ") + paradevws.FAILURE_LIMIT)
 
+    def test_a_marker_past_the_printed_cut_is_still_found_by_says(self):
+        stop = None
+        try:
+            proc = subprocess.CompletedProcess(["superset"], 1, "", "warn " * 80 + "\nno pane layout yet")
+            with mock.patch.object(paradevws, "run", return_value=proc):
+                paradevws.json_of(["superset", "x"], "superset x")
+        except paradevws.Stop as exc:
+            stop = exc
+        self.assertNotIn("no pane layout", str(stop))
+        self.assertTrue(stop.says("no pane layout"))
+
     def test_stdout_is_read_when_stderr_is_empty_and_the_exit_code_when_both_are(self):
         self.assertIn("failed: {\"error\": 1}", self.failing(stdout='{"error":\n 1}'))
         self.assertEqual(self.failing(), "superset x failed: 1")
