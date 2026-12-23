@@ -1,5 +1,8 @@
 """tools/release.py: the pure release logic (subject parsing, bump rules, notes, manifest and CHANGELOG edits) and the
-`check-title` command. The `run` command, against a local bare repo, is tested in the second half of this file."""
+`check-title` command. The second half runs a release as CI does, against a local bare repo: `release.py prepare` (the
+`plan` job), then tools/release_push.py `check`, `commit` and `push` (the `release` job)."""
+import base64
+import http.server
 import importlib.util
 import io
 import json
@@ -9,6 +12,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import types
 import unittest
 from unittest import mock
 
@@ -18,6 +23,7 @@ from gitfix import GitCase, git
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 RELEASE = os.path.join(REPO, "tools", "release.py")
+PUSH = os.path.join(REPO, "tools", "release_push.py")
 LEAK = os.path.join(REPO, "tools", "leak-check.sh")
 PLUGINS = ["orchestrator", "orchestrator-nx", "orchestrator-paradev", "orchestrator-superpowers"]
 URL = "https://github.com/example/repo"
@@ -35,6 +41,7 @@ def load_release():
 
 
 release = load_release()
+push = sys.modules["release_push"]  # release.py imports it; one module object, so a patch here reaches both
 
 
 def slurp(path):
@@ -45,6 +52,23 @@ def slurp(path):
 def cli(*args, cwd=None, env=None):
     return subprocess.run([sys.executable, RELEASE] + list(args), capture_output=True, text=True, cwd=cwd, env=env,
                           stdin=subprocess.DEVNULL)
+
+
+def push_cli(*args, cwd=None, env=None):
+    """tools/release_push.py as the `release` job starts it."""
+    return subprocess.run([sys.executable, "-I", PUSH] + list(args), capture_output=True, text=True, cwd=cwd, env=env,
+                          stdin=subprocess.DEVNULL)
+
+
+def outputs(path):
+    """{key: value} of a step-output file; {} when the step wrote none."""
+    if not os.path.exists(path):
+        return {}
+    return dict(line.split("=", 1) for line in slurp(path).splitlines())
+
+
+def b64(text):
+    return base64.b64encode(text.encode("utf-8")).decode("ascii")
 
 
 class ParseSubjectTests(unittest.TestCase):
@@ -278,7 +302,7 @@ class ManifestEditTests(unittest.TestCase):
         for name in PLUGINS:
             path = self.plugin_json(self.tmp, name)
             before = slurp(path)
-            release.write_version(self.tmp, "1.2.3")
+            push.write_version(self.tmp, "1.2.3")
             after = slurp(path)
             self.assertEqual(json.loads(after)["version"], "1.2.3", name)
             a = json.loads(before)
@@ -289,11 +313,11 @@ class ManifestEditTests(unittest.TestCase):
             drop = lambda t: [l for l in t.splitlines() if not l.startswith('  "version"')]
             self.assertEqual(drop(before), drop(after), name)
             self.assertTrue(after.endswith("\n"))
-            release.write_version(self.tmp, "1.0.0")
+            push.write_version(self.tmp, "1.0.0")
 
     def test_read_versions(self):
         self.copy_manifests("1.0.0")
-        got = release.read_versions(self.tmp)
+        got = push.read_versions(self.tmp)
         self.assertEqual(sorted(got.values()), ["1.0.0"] * 4)
         self.assertEqual(len(got), 4)
 
@@ -304,7 +328,7 @@ class ManifestEditTests(unittest.TestCase):
                 '      "name": "orchestrator",\n      "marketplace": "m",\n      "version": "~1.0.0"\n    }\n  ]\n}\n')
         with open(path, "w") as fh:
             fh.write(text)
-        release.write_version(self.tmp, "1.0.1")
+        push.write_version(self.tmp, "1.0.1")
         got = slurp(path)
         self.assertEqual(got, text.replace('"version": "1.0.0"', '"version": "1.0.1"'))
         self.assertIn('"version": "~1.0.0"', got)
@@ -314,19 +338,19 @@ class ManifestEditTests(unittest.TestCase):
         os.makedirs(os.path.dirname(path))
         with open(path, "w") as fh:
             fh.write('{\n  "name": "x",\n  "version": "1.0.0",\n  "version": "1.0.0"\n}\n')
-        with self.assertRaises(release.ReleaseError):
-            release.write_version(self.tmp, "1.0.1")
+        with self.assertRaises(push.ReleaseError):
+            push.write_version(self.tmp, "1.0.1")
 
     def test_no_version_is_an_error_for_write(self):
         path = self.plugin_json(self.tmp, "orchestrator-nx")
         os.makedirs(os.path.dirname(path))
         with open(path, "w") as fh:
             fh.write('{\n  "name": "x"\n}\n')
-        with self.assertRaises(release.ReleaseError):
-            release.write_version(self.tmp, "1.0.1")
+        with self.assertRaises(push.ReleaseError):
+            push.write_version(self.tmp, "1.0.1")
 
     def test_prepend_changelog_creates_the_file(self):
-        release.prepend_changelog(self.tmp, "## 1.0.1 (2026-01-02)\n\n### Fixes\n\n- a\n")
+        push.prepend_changelog(self.tmp, "## 1.0.1 (2026-01-02)\n\n### Fixes\n\n- a\n")
         text = slurp(os.path.join(self.tmp, "CHANGELOG.md"))
         self.assertTrue(text.startswith("# Changelog\n"))
         self.assertIn("## 1.0.1 (2026-01-02)", text)
@@ -336,7 +360,7 @@ class ManifestEditTests(unittest.TestCase):
         path = os.path.join(self.tmp, "CHANGELOG.md")
         with open(path, "w") as fh:
             fh.write("# Changelog\n\nVersions start at 1.0.0.\n\n## 1.0.1 (2026-01-02)\n\n- old\n")
-        release.prepend_changelog(self.tmp, "## 1.1.0 (2026-02-03)\n\n- new\n")
+        push.prepend_changelog(self.tmp, "## 1.1.0 (2026-02-03)\n\n- new\n")
         text = slurp(path)
         self.assertTrue(text.startswith("# Changelog\n\nVersions start at 1.0.0.\n\n## 1.1.0"))
         self.assertLess(text.index("## 1.1.0"), text.index("## 1.0.1"))
@@ -347,7 +371,7 @@ class ManifestEditTests(unittest.TestCase):
         path = os.path.join(self.tmp, "CHANGELOG.md")
         with open(path, "w") as fh:
             fh.write("# Changelog\n\nVersions start at 1.0.0.\n")
-        release.prepend_changelog(self.tmp, "## 1.0.1 (2026-01-02)\n\n- a\n")
+        push.prepend_changelog(self.tmp, "## 1.0.1 (2026-01-02)\n\n- a\n")
         text = slurp(path)
         self.assertTrue(text.startswith("# Changelog\n\nVersions start at 1.0.0.\n\n## 1.0.1"))
 
@@ -458,10 +482,11 @@ class CheckTitleTests(unittest.TestCase):
 
 BOT_NAME = "release-test[bot]"
 BOT_EMAIL = "7+release-test[bot]@users.noreply." + "github.com"
+TOKEN = "app-token-for-tests"
 
 
 class RunCase(GitCase):
-    """`release.py run` against a local bare repo standing in for the remote, from a clone of it."""
+    """A release against a local bare repo standing in for the remote, from a clone of it."""
 
     def setUp(self):
         GitCase.setUp(self)
@@ -508,17 +533,73 @@ class RunCase(GitCase):
     def remote_tags(self):
         return sorted(git(self.remote, "tag", "--list").stdout.split())
 
-    def run_release(self, sha=None, dry=False, env=None, notes=None):
-        notes = notes or os.path.join(self.tmp, "notes.md")
-        args = ["run", "--remote", self.remote, "--sha", sha or self.head(), "--date", "2026-01-02", "--repo-url", URL,
-                "--notes-file", notes, "--bot-name", BOT_NAME, "--bot-email", BOT_EMAIL]
-        if dry:
-            args.append("--dry-run")
-        e = dict(self.env)
-        e.update(env or {})
-        r = cli(*args, cwd=self.work, env=e)
-        self.notes_path = notes
-        return r
+    def prepare(self, sha=None, env=None):
+        """`release.py prepare`, the `plan` job. Returns (result, its step outputs)."""
+        self.runs = getattr(self, "runs", 0) + 1
+        out = os.path.join(self.tmp, "plan-output-%d" % self.runs)
+        r = cli("prepare", "--remote", self.remote, "--sha", sha or self.head(), "--date", "2026-01-02", "--repo-url", URL,
+                cwd=self.work, env=dict(self.env, GITHUB_OUTPUT=out, **(env or {})))
+        return r, outputs(out)
+
+    def job_env(self, planned, **over):
+        """The environment the workflow gives the steps that read the `plan` job's outputs."""
+        env = dict(self.env, RELEASE_BUMP=planned.get("bump", ""), RELEASE_VERSION=planned.get("version", ""),
+                   RELEASE_NOTES=planned.get("notes", ""))
+        env.update(over)
+        return env
+
+    def check(self, planned, sha=None, **over):
+        """`release_push.py check`. Returns (result, its `state` output or None)."""
+        self.runs = getattr(self, "runs", 0) + 1
+        out = os.path.join(self.tmp, "check-output-%d" % self.runs)
+        r = push_cli("check", "--remote", self.remote, "--sha", sha or self.head(), cwd=self.work,
+                     env=self.job_env(planned, GITHUB_OUTPUT=out, **over))
+        return r, outputs(out).get("state")
+
+    def commit_release(self, planned, sha=None, **over):
+        return push_cli("commit", "--sha", sha or self.head(), "--date", "2026-01-02", "--bot-name", BOT_NAME,
+                        "--bot-email", BOT_EMAIL, cwd=self.work, env=self.job_env(planned, **over))
+
+    def push_args(self, sha, remote=None):
+        return ["push", "--remote", remote or self.remote, "--sha", sha, "--server-url", "https://github.com"]
+
+    def push_release(self, sha, **over):
+        return push_cli(*self.push_args(sha), cwd=self.work, env=dict(self.env, APP_TOKEN=TOKEN, **over))
+
+    def release_job(self, planned, sha=None, env=None):
+        """The `release` job's steps, each under the condition the workflow gives it. One result for the job: the first
+        non-zero exit ends it."""
+        sha = sha or self.head()
+        r, state = self.check(planned, sha)
+        done = [r]
+        if r.returncode == 0 and state == "ready":
+            done.append(self.commit_release(planned, sha))
+            if done[-1].returncode == 0:
+                done.append(self.push_release(sha, **(env or {})))
+        return types.SimpleNamespace(returncode=done[-1].returncode, stdout="".join(d.stdout for d in done),
+                                     stderr="".join(d.stderr for d in done), state=state)
+
+    def run_release(self, sha=None, env=None):
+        """Both jobs. `release` runs only when `plan` succeeded and found a bump."""
+        sha = sha or self.head()
+        r, self.planned = self.prepare(sha)
+        if r.returncode != 0 or not self.planned.get("bump"):
+            return r
+        job = self.release_job(self.planned, sha, env)
+        job.stdout, job.stderr = r.stdout + job.stdout, r.stderr + job.stderr
+        return job
+
+    def push_with(self, remote_main, sha, planned=None):
+        """`release_push.py push` in this process with `remote_main` replaced: (exit code, stdout, stderr)."""
+        self.assertEqual(self.commit_release(planned or self.prepare(sha)[1], sha).returncode, 0)
+        with mock.patch.object(push, "remote_main", remote_main), mock.patch("sys.stdout", io.StringIO()) as so, \
+                mock.patch("sys.stderr", io.StringIO()) as se, mock.patch.dict(os.environ, {"APP_TOKEN": TOKEN}):
+            os.environ.pop("GITHUB_ACTIONS", None)
+            code = push.main(self.push_args(sha) + ["--root", self.work])
+        return code, so.getvalue(), se.getvalue()
+
+    def notes(self):
+        return base64.b64decode(self.planned["notes"]).decode("utf-8")
 
     def manifest_versions(self, ref="HEAD"):
         out = set()
@@ -528,34 +609,15 @@ class RunCase(GitCase):
         return out
 
 
-class BootstrapTests(RunCase):
-    def test_bootstrap_tags_the_tested_sha_as_is(self):
-        sha = self.head()
-        r = self.run_release()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.remote_tags(), ["v1.0.0"])
-        self.assertEqual(git(self.remote, "rev-parse", "v1.0.0^{commit}").stdout.strip(), sha)
-        self.assertEqual(git(self.remote, "cat-file", "-t", "v1.0.0").stdout.strip(), "tag", "annotated")
-        self.assertEqual(self.remote_main(), sha, "no release commit at bootstrap")
-        self.assertIn("First versioned release", slurp(self.notes_path))
+class NoTagTests(RunCase):
+    def test_a_remote_with_no_tag_is_a_named_error(self):
+        # the first tag was made long ago; a remote without one is a broken remote, never a first release
+        r, planned = self.prepare()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("no v<x.y.z> tag", r.stderr)
+        self.assertEqual(planned, {})
 
-    def test_bootstrap_needs_every_manifest_at_1_0_0(self):
-        for name in PLUGINS:
-            self.write(self.work, "plugins/%s/.claude-plugin/plugin.json" % name,
-                       '{\n  "name": "%s",\n  "version": "0.9.0"\n}\n' % name)
-        self.commit("chore: drift")
-        r = self.run_release()
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("0.9.0", r.stderr)
-        self.assertEqual(self.remote_tags(), [])
-
-    def test_dry_run_at_bootstrap_creates_no_tag(self):
-        r = self.run_release(dry=True)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.remote_tags(), [])
-        self.assertEqual(git(self.work, "tag", "--list").stdout, "")
-
-    def test_a_tag_that_is_not_semver_is_an_error_not_a_bootstrap(self):
+    def test_a_tag_that_is_not_semver_is_an_error(self):
         git(self.work, "tag", "-a", "vnext", "-m", "x")
         git(self.work, "push", "-q", "origin", "refs/tags/vnext")
         r = self.run_release()
@@ -579,6 +641,21 @@ class BumpRunTests(RunCase):
         git(self.work, "pull", "-q", "origin", "main")
         self.assertEqual(self.manifest_versions(), {version})
         self.assertEqual(release.newest_changelog_version(self.work), version)
+
+    def test_the_release_commit_tag_and_changelog_text(self):
+        """The exact text a release writes; a reader's tooling and the re-run repair both parse it."""
+        sha = self.commit("fix(core): repair it")
+        self.assertEqual(self.run_release().returncode, 0)
+        notes = "### Fixes\n\n- repair it ([%s](%s/commit/%s))\n\nFull changelog: %s/compare/v1.0.0...v1.0.1\n" % (
+            sha[:7], URL, sha, URL)
+        show = lambda *a: git(self.remote, *a).stdout
+        self.assertEqual(show("log", "-1", "--format=%B", "main").strip("\n"), "chore(release): v1.0.1\n\n" + notes.strip("\n"))
+        self.assertEqual(show("for-each-ref", "--format=%(contents)", "refs/tags/v1.0.1").strip("\n"), "v1.0.1")
+        self.assertEqual(show("cat-file", "-t", "v1.0.1").strip(), "tag", "annotated")
+        self.assertEqual(show("show", "main:CHANGELOG.md"),
+                         "# Changelog\n\n%s\n\n## 1.0.1 (2026-01-02)\n\n%s" % (push.SEED, notes))
+        self.assertEqual(sorted(show("diff", "--name-only", "main^", "main").split()),
+                         sorted(["CHANGELOG.md"] + ["plugins/%s/.claude-plugin/plugin.json" % n for n in PLUGINS]))
 
     def test_patch(self):
         sha = self.commit("fix(core): repair it (" + HASH + "5)")
@@ -639,6 +716,10 @@ class BumpRunTests(RunCase):
         self.assertIn("nothing to release here", r.stdout, "the stale guard, not the refused push, stopped it")
         self.assertEqual(self.remote_main(), newer)
         self.assertEqual(self.remote_tags(), ["v1.0.0"], "an untested sha is never tagged")
+        # the same holds when main moves between the plan and the approval: `check` is what sees it
+        r, state = self.check({"bump": "patch", "version": "1.0.1", "notes": b64("### Fixes\n\n- a\n")}, sha=stale)
+        self.assertEqual((r.returncode, state), (0, "stale"), r.stdout + r.stderr)
+        self.assertIn("nothing to release here", r.stdout)
         # the later run releases both
         git(self.work, "pull", "-q", "origin", "main")
         self.assertEqual(self.run_release().returncode, 0)
@@ -648,7 +729,7 @@ class BumpRunTests(RunCase):
         self.commit("fix: thanks @some-user")
         r = self.run_release()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("- thanks `@some-user` (", slurp(self.notes_path))
+        self.assertIn("- thanks `@some-user` (", self.notes())
         git(self.work, "pull", "-q", "origin", "main")
         self.assertIn("- thanks `@some-user` (", slurp(os.path.join(self.work, "CHANGELOG.md")))
 
@@ -670,6 +751,38 @@ class BumpRunTests(RunCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.remote_main(), tip)
         self.assertEqual(self.remote_tags(), ["v1.0.0", "v1.0.1"])
+
+    def test_a_re_run_of_the_release_job_after_its_push_is_stale_and_changes_nothing(self):
+        # GitHub gives a re-run job the outputs `plan` wrote the first time
+        sha = self.commit("fix: repair it")
+        self.assertEqual(self.run_release().returncode, 0)
+        after = (self.remote_main(), self.remote_tags())
+        git(self.work, "reset", "-q", "--hard", sha)
+        r = self.release_job(self.planned, sha)
+        self.assertEqual((r.returncode, r.state), (0, "stale"), r.stdout + r.stderr)
+        self.assertEqual((self.remote_main(), self.remote_tags()), after)
+
+    def test_a_re_run_after_a_refused_push_releases(self):
+        sha = self.commit("fix: repair it")
+        hook = os.path.join(self.remote, "hooks", "update")
+        with open(hook, "w") as fh:
+            fh.write("#!/bin/sh\nexit 1\n")
+        os.chmod(hook, 0o755)
+        self.assertEqual(self.run_release().returncode, 1)
+        os.unlink(hook)
+        r = self.release_job(self.planned, sha)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assert_released("1.0.1", sha)
+
+    def test_a_remote_that_cannot_be_read_is_an_error_not_a_stale_main(self):
+        planned = {"bump": "patch", "version": "1.0.1", "notes": b64("- a\n")}
+        sha = self.commit("fix: repair it")
+        self.remote = os.path.join(self.tmp, "gone.git")
+        r, state = self.check(planned, sha=sha)
+        self.assertEqual((r.returncode, state), (1, None), r.stdout + r.stderr)
+        r = self.push_release(sha)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.prepare(sha)[0].returncode, 1)
 
     def test_a_rejected_push_leaves_no_tag_behind(self):
         sha = self.commit("fix: repair it")
@@ -700,14 +813,10 @@ class BumpRunTests(RunCase):
             calls.append(1)
             return sha if len(calls) == 1 else moved
 
-        notes = os.path.join(self.tmp, "notes.md")
-        argv = ["run", "--root", self.work, "--remote", self.remote, "--sha", sha, "--date", "2026-01-02",
-                "--repo-url", URL, "--notes-file", notes, "--bot-name", BOT_NAME, "--bot-email", BOT_EMAIL]
-        with mock.patch.object(release, "remote_main", remote_main), mock.patch("sys.stdout", io.StringIO()) as so:
-            code = release.main(argv)
+        code, out, _err = self.push_with(remote_main, sha)
         self.assertEqual(len(calls), 2, "one tip check, then one look after the refused push")
         self.assertEqual(code, 0, "a push refused because main moved is the newer run's to release")
-        self.assertIn("main has moved to " + moved[:7], so.getvalue())
+        self.assertIn("main has moved to " + moved[:7], out)
         self.assertEqual(self.remote_tags(), ["v1.0.0"])
         self.assertEqual(git(self.work, "tag", "--list").stdout.split(), ["v1.0.0"], "no local tag left to be pushed later")
         self.assertEqual(self.head(), sha, "the local release commit is rolled back")
@@ -762,32 +871,230 @@ class BumpRunTests(RunCase):
         self.assertEqual(self.remote_main(), sha)
         self.assertEqual(self.remote_tags(), ["v1.0.0"])
 
-    def test_dry_run_flag_pushes_nothing_and_creates_no_tag(self):
+    def test_dry_run_from_the_environment_pushes_nothing_and_leaves_no_tag(self):
         sha = self.commit("fix: repair it")
-        r = self.run_release(dry=True)
+        r = self.run_release(env={"RELEASE_DRY_RUN": "true"})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("dry run", r.stdout)
         self.assertIn("1.0.1", r.stdout)
         self.assertEqual(self.remote_main(), sha)
         self.assertEqual(self.remote_tags(), ["v1.0.0"])
         self.assertEqual(git(self.work, "tag", "--list").stdout.split(), ["v1.0.0"], "no local tag either")
         self.assertEqual(self.head(), sha)
         self.assertEqual(git(self.work, "status", "--porcelain").stdout, "")
-        self.assertIn("repair it", slurp(self.notes_path))
-
-    def test_dry_run_from_the_environment_pushes_nothing_and_creates_no_tag(self):
-        sha = self.commit("fix: repair it")
-        r = self.run_release(env={"RELEASE_DRY_RUN": "true"})
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.remote_main(), sha)
-        self.assertEqual(self.remote_tags(), ["v1.0.0"])
         # control: any other value is a real run
         r = self.run_release(env={"RELEASE_DRY_RUN": "false"})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.remote_tags(), ["v1.0.0", "v1.0.1"])
 
-    def test_dry_run_still_applies_the_planning_exits(self):
-        self.commit('Revert "feat: x"')
-        self.assertEqual(self.run_release(dry=True).returncode, 1)
+    def test_a_dry_run_talks_to_the_remote_so_a_refusal_shows(self):
+        # planted: a stable off to the side, which the remote's own answer to a dry-run push refuses
+        self.commit("fix: repair it")
+        r, planned = self.prepare()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        sha = self.head()
+        side = git(self.work, "commit-tree", "-m", "side", "HEAD^{tree}").stdout.strip()
+        git(self.work, "push", "-q", "origin", side + ":refs/heads/stable")
+        r = self.release_job(planned, sha, env={"RELEASE_DRY_RUN": "true"})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("stable", r.stderr)
+
+
+class CheckInputTests(RunCase):
+    """`release_push.py check` trusts nothing the `plan` job hands over: that job ran the merged code."""
+
+    def setUp(self):
+        RunCase.setUp(self)
+        self.tag_released("1.0.0")
+        self.sha = self.commit("fix: repair it")
+        self.good = {"bump": "patch", "version": "1.0.1", "notes": b64("### Fixes\n\n- a\tb\n")}
+
+    def refused(self, fragment, **over):
+        planned = dict(self.good, **over)
+        r, state = self.check(planned)
+        self.assertEqual((r.returncode, state), (1, None), "%r: %s%s" % (over, r.stdout, r.stderr))
+        self.assertIn(fragment, r.stderr)
+        self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr)
+        # `commit` refuses the same input by itself, before it writes anything
+        c = self.commit_release(planned, self.sha)
+        self.assertEqual(c.returncode, 1, c.stdout + c.stderr)
+        self.assertEqual((self.head(), git(self.work, "status", "--porcelain").stdout), (self.sha, ""))
+        return r
+
+    def test_good_inputs_are_ready(self):
+        r, state = self.check(self.good)
+        self.assertEqual((r.returncode, state), (0, "ready"), r.stdout + r.stderr)
+
+    def test_a_version_that_is_not_the_next_one(self):
+        for version in ("1.0.2", "2.0.0", "1.0.0", "1.1.0"):
+            self.refused("not the patch release", version=version)
+
+    def test_a_version_that_is_not_x_y_z(self):
+        for version in ("", "1.0.1\n", "1.0.1\n::stop-commands::x", "v1.0.1", "1.0", "1.0.1 ", "\u0661.0.1"):
+            r = self.refused("not a x.y.z version", version=version)
+            self.assertNotIn("stop-commands", r.stdout + r.stderr, "an unvalidated version is never printed")
+
+    def test_a_bump_that_is_no_level(self):
+        for bump in ("", "initial", "huge", "::error::x"):
+            r = self.refused("bump", bump=bump)
+            self.assertNotIn("::", r.stdout + r.stderr)
+
+    def test_notes_that_are_empty_or_missing(self):
+        for text in ("", " \n\n"):
+            self.refused("notes are empty", notes=b64(text))
+
+    def test_notes_that_are_not_base64_of_utf_8(self):
+        self.refused("not base64", notes="%%%")
+        self.refused("not base64", notes=base64.b64encode(b"\xff\xfe").decode("ascii"))
+
+    def test_notes_that_hold_a_version_heading(self):
+        self.refused("heading", notes=b64("- a\n## 9.9.9 (2026-01-01)\n\n- b\n"))
+
+    def test_notes_past_the_size_cap(self):
+        limit = push.NOTES_LIMIT
+        self.assertEqual(self.check(dict(self.good, notes=b64("a" * limit)))[1], "ready")
+        self.refused("limit", notes=b64("a" * (limit + 1)))
+
+    def test_notes_with_a_control_character(self):
+        for char in ("\r", "\x00", "\x1b", "\x7f", "\x85", "\x0b"):
+            self.refused("control character", notes=b64("- a%sb\n" % char))
+
+    def test_the_notes_are_never_printed(self):
+        planned = dict(self.good, notes=b64("- a\n::add-path::/tmp/evil\n##[error]x\n"))
+        r, state = self.check(planned)
+        self.assertEqual(state, "ready", r.stderr)
+        c = self.commit_release(planned, self.sha)
+        p = self.push_release(self.sha)
+        self.assertEqual((c.returncode, p.returncode), (0, 0), c.stderr + p.stderr)
+        for text in (r.stdout, r.stderr, c.stdout, c.stderr, p.stdout, p.stderr):
+            self.assertNotIn("add-path", text)
+            self.assertNotIn("##[", text)
+
+    def test_an_error_never_starts_a_workflow_command(self):
+        # planted: a manifest version is text from the merged range, and the disagreement error quotes it
+        self.write(self.work, "plugins/orchestrator-nx/.claude-plugin/plugin.json",
+                   '{\n  "name": "x",\n  "version": "1\\n::add-path::/tmp/evil\\n##[error]x"\n}\n')
+        sha = self.commit("fix: plant")
+        r, state = self.check(self.good, sha=sha)
+        self.assertEqual((r.returncode, state), (2, None), r.stdout + r.stderr)
+        self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr)
+        self.assertTrue(r.stderr.startswith("release_push.py: "))
+        self.assertNotIn("##[", r.stderr)
+
+    def test_a_checkout_at_another_commit(self):
+        git(self.work, "checkout", "-q", "HEAD^")
+        r, state = self.check(self.good, sha=self.sha)
+        self.assertEqual((r.returncode, state), (1, None), r.stdout + r.stderr)
+        self.assertIn("the checkout is at", r.stderr)
+
+    def test_push_refuses_a_head_that_is_not_one_release_commit_on_the_tested_sha(self):
+        self.assertEqual(self.commit_release(self.good, self.sha).returncode, 0)
+        self.commit("chore: one more", push=False)
+        r = self.push_release(self.sha)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("not the release commit", r.stderr)
+        self.assertEqual((self.remote_main(), self.remote_tags()), (self.sha, ["v1.0.0"]))
+
+
+class TokenTests(RunCase):
+    """The App token reaches one process: the `git push` that `release_push.py push` starts."""
+
+    def setUp(self):
+        RunCase.setUp(self)
+        self.tag_released("1.0.0")
+
+    def test_only_the_push_child_gets_the_token_and_only_in_its_environment(self):
+        sha = self.commit("fix: repair it")
+        bindir = os.path.join(self.tmp, "bin")
+        log = os.path.join(self.tmp, "git.log")
+        os.makedirs(bindir)
+        real = shutil.which("git")
+        fake = os.path.join(bindir, "git")
+        with open(fake, "w") as fh:
+            fh.write('#!/bin/sh\n{ echo "ARGV $*"; env; echo END; } >> "%s"\nexec "%s" "$@"\n' % (log, real))
+        os.chmod(fake, 0o755)
+        self.env["PATH"] = bindir + os.pathsep + self.env["PATH"]
+        r = self.run_release()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.remote_tags(), ["v1.0.0", "v1.0.1"])
+        header = b64("x-access-token:" + TOKEN)
+        calls = [c for c in slurp(log).split("END\n") if c.strip()]
+        # git's own children (a hook, receive-pack) run through the same PATH; the calls the scripts make carry -C
+        own = [c for c in calls if re.match(r"ARGV (-c \S+ )*-C ", c)]
+        pushes = [c for c in own if " push " in c.splitlines()[0]]
+        self.assertEqual(len(pushes), 1, "one push in the whole release")
+        self.assertIn(header, pushes[0])
+        self.assertGreater(len(own), 10, "the log caught the other calls too")
+        for c in own:
+            self.assertNotIn(TOKEN, c, "the raw token is in no child")
+            self.assertNotIn(header, c.splitlines()[0], "no argument list holds the header")
+            if c is not pushes[0]:
+                self.assertNotIn(header, c)
+        for folder, _dirs, files in os.walk(self.work):
+            for name in files:
+                with open(os.path.join(folder, name), "rb") as fh:
+                    data = fh.read()
+                self.assertFalse(TOKEN.encode() in data or header.encode() in data, os.path.join(folder, name))
+        self.assertNotIn(TOKEN, r.stdout + r.stderr)
+        self.assertEqual(sha, git(self.remote, "rev-parse", "main^").stdout.strip())
+
+    def test_a_push_without_the_token_is_a_named_error(self):
+        sha = self.commit("fix: repair it")
+        _r, planned = self.prepare()
+        self.assertEqual(self.commit_release(planned, sha).returncode, 0)
+        r = push_cli(*self.push_args(sha), cwd=self.work, env=self.env)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("APP_TOKEN", r.stderr)
+        self.assertEqual(self.remote_tags(), ["v1.0.0"])
+
+    def test_the_header_is_masked_in_a_workflow_log(self):
+        sha = self.commit("fix: repair it")
+        _r, planned = self.prepare()
+        self.assertEqual(self.commit_release(planned, sha).returncode, 0)
+        r = self.push_release(sha, GITHUB_ACTIONS="true")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.splitlines()[0], "::add-mask::" + b64("x-access-token:" + TOKEN))
+
+    def test_a_push_over_http_sends_the_header_to_the_named_server_only(self):
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("Authorization")))
+                self.send_response(403)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        base = "http://127.0.0.1:%d" % server.server_port
+        env = push.auth_env(TOKEN, base, dict(self.env, GIT_TERMINAL_PROMPT="0"))
+        r = push.git(self.work, "push", base + "/o/r", "HEAD:refs/heads/main", check=False, env=env)
+        self.assertNotEqual(r.returncode, 0, "the server refuses everything")
+        self.assertIn(("/o/r/info/refs?service=git-receive-pack", "basic " + b64("x-access-token:" + TOKEN)), seen)
+        # control: a header for another server is not sent to this one
+        del seen[:]
+        env = push.auth_env(TOKEN, "https://github.com", dict(self.env, GIT_TERMINAL_PROMPT="0"))
+        push.git(self.work, "push", base + "/o/r", "HEAD:refs/heads/main", check=False, env=env)
+        self.assertEqual([auth for _path, auth in seen], [None] * len(seen))
+        self.assertTrue(seen, "the control reached the server")
+
+
+class IsolatedStartTests(unittest.TestCase):
+    def test_a_module_planted_beside_the_script_is_not_imported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copy(PUSH, tmp)
+            with open(os.path.join(tmp, "json.py"), "w") as fh:
+                fh.write("raise SystemExit('planted module ran')\n")
+            script = os.path.join(tmp, "release_push.py")
+            run = lambda *flags: subprocess.run([sys.executable, *flags, script, "--help"], capture_output=True, text=True)
+            self.assertEqual(run("-I").returncode, 0)
+            self.assertIn("planted module ran", run().stderr, "control: without -I the planted module runs")
 
 
 class HandReleaseEditTests(RunCase):
@@ -956,38 +1263,61 @@ class PlanCliTests(RunCase):
                 "--version", "1.0.1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.manifest_versions("HEAD"), {"1.0.0"}, "committed copy unchanged")
-        self.assertEqual(release.read_versions(self.work).popitem()[1], "1.0.1")
+        self.assertEqual(push.read_versions(self.work).popitem()[1], "1.0.1")
         self.assertEqual(release.newest_changelog_version(self.work), "1.0.1")
 
 
 class ReleaseNotesCliTests(RunCase):
-    def test_latest_tag(self):
-        self.assertEqual(cli("latest-tag", "--remote", self.remote).stdout.strip(), "")
+    def notes_step(self, remote=None):
+        """`release_push.py notes`: (result, its `tag` output, the notes file's text or None)."""
+        self.runs = getattr(self, "runs", 0) + 1
+        out = os.path.join(self.tmp, "notes-output-%d" % self.runs)
+        path = os.path.join(self.tmp, "notes-%d.md" % self.runs)
+        r = push_cli("notes", "--remote", remote or self.remote, "--out", path, cwd=self.work,
+                     env=dict(self.env, GITHUB_OUTPUT=out))
+        return r, outputs(out).get("tag"), slurp(path) if os.path.exists(path) else None
+
+    def test_the_newest_tag_by_version_not_by_name_or_age(self):
+        r, tag, _text = self.notes_step()
+        self.assertEqual((r.returncode, tag), (0, ""), r.stderr)
+        for version in ("1.0.0", "1.0.10", "1.0.9"):
+            self.tag_released(version)
+        push.prepend_changelog(self.work, "## 1.0.10 (2026-01-02)\n\n### Fixes\n\n- a thing\n")
+        r, tag, text = self.notes_step()
+        self.assertEqual((r.returncode, tag, text), (0, "v1.0.10", "### Fixes\n\n- a thing\n"), r.stderr)
+
+    def test_the_first_tag_has_no_section_and_gets_the_fixed_text(self):
         self.tag_released("1.0.0")
-        self.tag_released("1.0.10")
-        self.tag_released("1.0.9")
-        self.assertEqual(cli("latest-tag", "--remote", self.remote).stdout.strip(), "v1.0.10")
+        r, tag, text = self.notes_step()
+        self.assertEqual((r.returncode, tag, text.strip()), (0, "v1.0.0", "First versioned release"), r.stderr)
 
-    def test_release_notes_from_the_changelog_section(self):
-        release.prepend_changelog(self.work, "## 1.0.1 (2026-01-02)\n\n### Fixes\n\n- a thing\n")
-        out = os.path.join(self.tmp, "n.md")
-        r = cli("release-notes", "--root", self.work, "--tag", "v1.0.1", "--out", out)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(slurp(out), "### Fixes\n\n- a thing\n")
+    def test_a_tag_this_checkout_has_no_section_for_is_left_to_the_run_that_made_it(self):
+        self.tag_released("1.0.1")
+        r, tag, _text = self.notes_step()
+        self.assertEqual((r.returncode, tag), (0, ""), r.stderr)
+        self.assertIn("no notes for v1.0.1", r.stdout)
 
-    def test_bootstrap_tag_has_no_section_and_gets_the_fixed_text(self):
-        out = os.path.join(self.tmp, "n.md")
-        r = cli("release-notes", "--root", self.work, "--tag", "v1.0.0", "--out", out)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(slurp(out).strip(), "First versioned release")
+    def test_a_remote_that_cannot_be_read_fails(self):
+        r, tag, _text = self.notes_step(remote=os.path.join(self.tmp, "gone.git"))
+        self.assertEqual((r.returncode, tag), (1, None), r.stdout)
 
-    def test_a_later_tag_without_a_section_is_an_error(self):
-        out = os.path.join(self.tmp, "n.md")
-        self.assertEqual(cli("release-notes", "--root", self.work, "--tag", "v1.0.1", "--out", out).returncode, 1)
+    def test_notes_come_from_the_tag_when_the_tree_is_older(self):
+        self.tag_released("1.0.0")
+        old = self.commit("chore: before the release")
+        self.commit("fix: repair it")
+        self.assertEqual(self.run_release().returncode, 0)
+        git(self.work, "fetch", "-q", "origin", "--tags")
+        git(self.work, "checkout", "-q", old)
+        r, tag, text = self.notes_step()
+        self.assertEqual((r.returncode, tag), (0, "v1.0.1"), r.stderr)
+        self.assertIn("- repair it", text)
+        # control: without the tag in the clone, an older tree has no section
+        git(self.work, "tag", "-d", "v1.0.1")
+        self.assertEqual(self.notes_step()[1], "")
 
 
 class StableBranchTests(RunCase):
-    """`run` moves `stable` in the same atomic push as main and the tag; `bump` decides without pushing."""
+    """A release moves `stable` in the same atomic push as main and the tag; `prepare` decides without pushing."""
 
     def setUp(self):
         RunCase.setUp(self)
@@ -999,12 +1329,6 @@ class StableBranchTests(RunCase):
 
     def seed_stable(self, ref="v1.0.0^{commit}"):
         git(self.work, "push", "-q", "origin", "%s:refs/heads/stable" % ref)
-
-    def bump(self, sha=None, out=None):
-        env = dict(self.env)
-        if out:
-            env["GITHUB_OUTPUT"] = out
-        return cli("bump", "--remote", self.remote, "--sha", sha or self.head(), "--repo-url", URL, cwd=self.work, env=env)
 
     def test_the_first_release_creates_stable_at_the_release_commit(self):
         self.commit("fix: repair it")
@@ -1042,122 +1366,113 @@ class StableBranchTests(RunCase):
         self.assertEqual((self.remote_main(), self.remote_tags()), (sha, ["v1.0.0"]))
         self.assertEqual(self.head(), sha)
 
-    def test_a_diverged_stable_fails_the_push_and_names_stable(self):
+    def diverge_stable(self):
         other = os.path.join(self.tmp, "other")
         git(self.tmp, "clone", "-q", self.remote, other)
         self.write(other, "s.txt", "s\n")
         git(other, "add", "-A")
         git(other, "commit", "-q", "-m", "chore: off to the side")
         git(other, "push", "-q", "origin", "HEAD:refs/heads/stable")
+
+    def test_a_diverged_stable_fails_the_push_and_names_stable(self):
+        # stable leaves main's line between the plan and the approval: only the push can see it
         sha = self.commit("fix: repair it")
-        r = self.run_release()
+        _r, planned = self.prepare()
+        self.diverge_stable()
+        r = self.release_job(planned, sha)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("stable", r.stderr)
         self.assertEqual((self.remote_main(), self.remote_tags()), (sha, ["v1.0.0"]))
 
     def test_a_diverged_stable_is_not_mistaken_for_main_having_moved(self):
         # planted: main also looks moved when the refused push is examined; the diverged stable is the cause and exits 1
-        other = os.path.join(self.tmp, "other")
-        git(self.tmp, "clone", "-q", self.remote, other)
-        self.write(other, "s.txt", "s\n")
-        git(other, "add", "-A")
-        git(other, "commit", "-q", "-m", "chore: off to the side")
-        git(other, "push", "-q", "origin", "HEAD:refs/heads/stable")
         sha = self.commit("fix: repair it")
+        _r, planned = self.prepare()
+        self.diverge_stable()
         calls = []
 
         def remote_main(remote, root):
             calls.append(1)
             return sha if len(calls) == 1 else "9" * 40
 
-        argv = ["run", "--root", self.work, "--remote", self.remote, "--sha", sha, "--date", "2026-01-02",
-                "--repo-url", URL, "--notes-file", os.path.join(self.tmp, "n.md"), "--bot-name", BOT_NAME,
-                "--bot-email", BOT_EMAIL]
-        with mock.patch.object(release, "remote_main", remote_main), mock.patch("sys.stderr", io.StringIO()) as se:
-            code = release.main(argv)
+        code, _out, err = self.push_with(remote_main, sha, planned)
         self.assertEqual(code, 1)
-        self.assertIn("not an ancestor", se.getvalue())
+        self.assertIn("not an ancestor", err)
 
-    def test_bump_prints_each_level(self):
-        for subject, want in (("fix: a", "patch"), ("feat: b", "minor"), ("feat!: c", "major")):
+    def test_prepare_writes_the_level_the_version_and_the_notes(self):
+        for subject, bump, version in (("fix: a", "patch", "1.0.1"), ("feat: b", "minor", "1.1.0"), ("feat!: c", "major", "2.0.0")):
             self.commit(subject)
-            out = os.path.join(self.tmp, "out-" + want)
-            r = self.bump(out=out)
-            self.assertEqual((r.returncode, r.stdout.strip()), (0, want), r.stderr)
-            self.assertEqual(slurp(out), "bump=%s\n" % want)
+            r, planned = self.prepare()
+            self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, bump), r.stderr)
+            self.assertEqual((sorted(planned), planned["bump"], planned["version"]), (["bump", "notes", "version"], bump, version))
+            self.assertIn("- %s (" % subject[-1], base64.b64decode(planned["notes"]).decode("utf-8"))
 
-    def test_bump_is_empty_for_a_docs_range(self):
+    def test_prepare_shows_the_version_and_the_notes_in_the_job_summary(self):
+        self.commit("fix: repair it")
+        summary = os.path.join(self.tmp, "summary.md")
+        self.assertEqual(self.prepare(env={"GITHUB_STEP_SUMMARY": summary})[0].returncode, 0)
+        self.assertIn("1.0.1", slurp(summary))
+        self.assertIn("- repair it (", slurp(summary))
+
+    def test_prepare_is_empty_for_a_docs_range(self):
         self.commit("docs: words")
-        out = os.path.join(self.tmp, "out")
-        r = self.bump(out=out)
-        self.assertEqual((r.returncode, r.stdout.strip(), slurp(out)), (0, "", "bump=\n"), r.stderr)
+        r, planned = self.prepare()
+        self.assertEqual((r.returncode, planned), (0, {"bump": ""}), r.stderr)
 
-    def test_bump_is_empty_over_the_release_commit_itself(self):
+    def test_prepare_is_empty_over_the_release_commit_itself(self):
         self.commit("fix: repair it")
         self.assertEqual(self.run_release().returncode, 0)
         git(self.work, "pull", "-q", "origin", "main")
-        out = os.path.join(self.tmp, "out")
-        r = self.bump(out=out)
-        self.assertEqual((r.returncode, slurp(out)), (0, "bump=\n"), r.stdout + r.stderr)
+        r, planned = self.prepare()
+        self.assertEqual((r.returncode, planned), (0, {"bump": ""}), r.stdout + r.stderr)
 
-    def test_bump_is_empty_when_main_has_moved(self):
+    def test_prepare_is_empty_when_main_has_moved(self):
         stale = self.commit("fix: repair it")
         self.commit("docs: newer")
-        out = os.path.join(self.tmp, "out")
-        r = self.bump(sha=stale, out=out)
-        self.assertEqual((r.returncode, slurp(out)), (0, "bump=\n"), r.stdout + r.stderr)
+        r, planned = self.prepare(stale)
+        self.assertEqual((r.returncode, planned), (0, {"bump": ""}), r.stdout + r.stderr)
         self.assertIn("nothing to release here", r.stdout)
 
-    def test_bump_is_initial_before_the_first_tag(self):
-        git(self.remote, "tag", "-d", "v1.0.0")
-        r = self.bump()
-        self.assertEqual((r.returncode, r.stdout.strip()), (0, "initial"), r.stderr)
-
-    def test_bump_pushes_and_writes_nothing(self):
+    def test_prepare_pushes_nothing_and_leaves_the_checkout_as_it_was(self):
         sha = self.commit("fix: repair it")
         before = (self.remote_main(), self.remote_tags(), git(self.work, "status", "--porcelain").stdout)
-        self.assertEqual(self.bump().returncode, 0)
+        self.assertEqual(self.prepare()[0].returncode, 0)
         self.assertEqual((self.remote_main(), self.remote_tags(), git(self.work, "status", "--porcelain").stdout), before)
         self.assertIsNone(self.remote_stable())
         self.assertEqual(self.head(), sha)
+        self.assertEqual(git(self.work, "tag", "--list").stdout.split(), ["v1.0.0"])
 
-    def test_bump_fails_on_a_rule_failure_so_release_is_skipped(self):
-        self.commit("not a conventional subject")
-        r = self.bump()
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-
-    def test_bump_fails_when_stable_is_not_an_ancestor(self):
-        other = os.path.join(self.tmp, "other")
-        git(self.tmp, "clone", "-q", self.remote, other)
-        self.write(other, "s.txt", "s\n")
-        git(other, "add", "-A")
-        git(other, "commit", "-q", "-m", "chore: off to the side")
-        git(other, "push", "-q", "origin", "HEAD:refs/heads/stable")
+    def test_prepare_refuses_a_tree_with_uncommitted_changes_and_keeps_them(self):
+        # it edits and then resets the tree, so a change it did not make would be lost
         self.commit("fix: repair it")
-        r = self.bump()
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.write(self.work, "f1.txt", "mine\n")
+        r, planned = self.prepare()
+        self.assertEqual((r.returncode, planned), (1, {}), r.stdout + r.stderr)
+        self.assertIn("uncommitted", r.stderr)
+        self.assertEqual(slurp(os.path.join(self.work, "f1.txt")), "mine\n")
+
+    def test_prepare_fails_on_a_rule_failure_so_release_is_skipped(self):
+        self.commit("not a conventional subject")
+        r, planned = self.prepare()
+        self.assertEqual((r.returncode, planned), (1, {}), r.stdout + r.stderr)
+
+    def test_prepare_fails_on_a_leak_check_hit_and_hands_nothing_over(self):
+        self.commit("fix: mention " + "/Users/" + "someone/notes")
+        r, planned = self.prepare()
+        self.assertEqual((r.returncode, planned), (1, {}), r.stdout + r.stderr)
+        self.assertIn("leak", r.stderr.lower())
+        self.assertEqual(git(self.work, "status", "--porcelain").stdout, "")
+
+    def test_prepare_fails_when_stable_is_not_an_ancestor(self):
+        self.diverge_stable()
+        self.commit("fix: repair it")
+        r, planned = self.prepare()
+        self.assertEqual((r.returncode, planned), (1, {}), r.stdout + r.stderr)
         self.assertIn("not an ancestor", r.stderr)
         # control: with stable back on the tag's commit the same range plans a patch
         git(self.work, "push", "-q", "-f", "origin", "v1.0.0^{commit}:refs/heads/stable")
-        r = self.bump()
-        self.assertEqual((r.returncode, r.stdout.strip()), (0, "patch"), r.stderr)
-
-
-class ReleaseNotesFromTagTests(RunCase):
-    def test_notes_come_from_the_tag_when_the_tree_is_older(self):
-        self.tag_released("1.0.0")
-        old = self.commit("chore: before the release")
-        self.commit("fix: repair it")
-        self.assertEqual(self.run_release().returncode, 0)
-        git(self.work, "fetch", "-q", "origin", "--tags")
-        git(self.work, "checkout", "-q", old)
-        out = os.path.join(self.tmp, "n.md")
-        r = cli("release-notes", "--root", self.work, "--tag", "v1.0.1", "--out", out)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("- repair it", slurp(out))
-        # control: without the tag in the clone, an older tree has no section
-        git(self.work, "tag", "-d", "v1.0.1")
-        self.assertEqual(cli("release-notes", "--root", self.work, "--tag", "v1.0.1", "--out", out).returncode, 1)
+        r, planned = self.prepare()
+        self.assertEqual((r.returncode, planned["bump"]), (0, "patch"), r.stderr)
 
 
 if __name__ == "__main__":

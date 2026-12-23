@@ -16,6 +16,6 @@ Only the latest release is supported. A fix ships as a new release; older releas
 ## Scope
 
 In scope: the plugins under `plugins/` (their skills, hooks, commands and bin scripts) and the release workflow
-(`.github/workflows/` and `tools/release.py`).
+(`.github/workflows/`, `tools/release.py` and `tools/release_push.py`).
 
 Out of scope: Claude Code itself, GitHub, and the other tools the plugins call; report those to their own projects.

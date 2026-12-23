@@ -334,28 +334,20 @@ class WorkflowRuleTests(unittest.TestCase):
                             block.append(m.strip())
                         self.assertEqual(block, ["contents: read"], "%s job %s" % (path, job))
 
-    def test_every_checkout_drops_the_token_except_the_releases(self):
-        """The release job's checkout keeps the App token for its push (it is minted for this run and expires); every
-        other checkout, in every workflow, drops the token."""
+    def test_every_checkout_drops_its_token(self):
         for path in workflow_files():
-            lines = read(path)
-            jobs = job_blocks(lines)
-            release = set(id(l) for l in jobs.get("release", []))
-            seen_keep = 0
-            for i, l in enumerate(lines):
-                if re.match(r"^\s*-?\s*uses:\s*actions/checkout@", l):
-                    j = i + 1
-                    while j < len(lines) and not re.match(r"^\s*-\s", lines[j]):
-                        j += 1
-                    window = "\n".join(lines[i + 1:j])
-                    if id(l) in release:
-                        seen_keep += 1
-                        self.assertIn("persist-credentials: true", window, "%s:%d" % (path, i + 1))
-                        self.assertIn("token: ${{ steps.app-token.outputs.token }}", window)
-                    else:
-                        self.assertIn("persist-credentials: false", window, "%s:%d" % (path, i + 1))
-            if path == CI:
-                self.assertEqual(seen_keep, 1, "the release job has exactly one checkout")
+            problems, seen = checkout_problems(read(path), os.path.basename(path))
+            self.assertEqual(problems, [])
+            self.assertGreater(seen, 0, "%s: the check ran over no checkout" % path)
+
+    def test_a_checkout_that_keeps_a_token_is_caught(self):
+        text = "\n".join(read(CI))
+        i = text.index("\n  release:\n")
+        for old, new in (("persist-credentials: false", "persist-credentials: true"),
+                         ("          persist-credentials: false\n", "")):
+            planted = text[:i] + text[i:].replace(old, new, 1)
+            self.assertNotEqual(planted, text)
+            self.assertEqual(len(checkout_problems(planted.split("\n"), "ci.yml")[0]), 1)
 
     def test_unit_linux_requires_the_linters_and_installs_them_with_hashes(self):
         # a dropped CI_REQUIRE_LINT or install step would make the lint suite skip, and every check would stay green
@@ -706,6 +698,86 @@ class ClassifyStepTests(GitCase):
         self.assertEqual((rc, written), (0, "docs_only=false\n"), log)
 
 
+def checkout_problems(lines, name):
+    """(problems, checkouts seen): every actions/checkout step sets `persist-credentials: false`, so no later step finds
+    a token in the git config."""
+    problems, seen = [], 0
+    for i, line in enumerate(lines):
+        if not re.match(r"^\s*-?\s*uses:\s*actions/checkout@", line):
+            continue
+        seen += 1
+        j = i + 1
+        while j < len(lines) and not re.match(r"^\s*-\s", lines[j]):
+            j += 1
+        if not any(re.match(r"^\s+persist-credentials: false\s*$", l) for l in lines[i + 1:j]):
+            problems.append("%s:%d: the checkout keeps its token" % (name, i + 1))
+    return problems, seen
+
+
+def run_text(step):
+    """The shell text of a step's `run:`, block or one-line form; "" for a step without one."""
+    for i, line in enumerate(step):
+        m = re.match(r"^(\s*)(-\s+)?run:\s*(.*)$", line)
+        if m:
+            depth = len(m.group(1)) + len(m.group(2) or "")
+            block = []
+            for l in step[i + 1:]:
+                if l.strip() and len(l) - len(l.lstrip()) <= depth:
+                    break
+                block.append(l.strip())
+            return "\n".join([m.group(3)] + block)
+    return ""
+
+
+PUSH_SCRIPT = "python3 -I tools/release_push.py"
+APP_TOKEN = "${{ steps.app-token.outputs.token }}"
+READY_IF = "steps.check.outputs.state == 'ready'"
+
+
+def release_step(steps, needle):
+    found = [st for st in steps if needle in run_text(st)]
+    return found[0] if len(found) == 1 else []
+
+
+def step_if(step):
+    return [strip_comment(l.split("if:", 1)[1]) for l in step if re.match(r"^(      - |        )if:", l)]
+
+
+def isolation_problems(release_lines):
+    """What lets something other than tools/release_push.py, or text the `plan` job wrote, act in the job that holds the
+    App's key. A step of this job shares its machine with every other, so the order of the steps protects nothing."""
+    lines = [l for l in release_lines if not l.lstrip().startswith("#")]
+    steps = step_blocks(lines)
+    out = []
+    for st in steps:
+        name, text = st[0].strip(), run_text(st)
+        if "${{" in text:
+            out.append("%s: an expression inside a run script is interpolated shell" % name)
+        rest = text.replace(PUSH_SCRIPT, "")
+        if re.search(r"python|tools/|plugins/|\./|(?m:^\s*(sh|bash|source|eval|\.)\s)", rest):
+            out.append("%s: runs something of the repo other than `%s`" % (name, PUSH_SCRIPT))
+        if "needs.plan" in "\n".join(st) and re.search(r"GITHUB_(ENV|PATH|OUTPUT)", text):
+            out.append("%s: passes on what plan wrote" % name)
+        if APP_TOKEN in "\n".join(st) and st not in (release_step(steps, PUSH_SCRIPT + " push"),
+                                                     release_step(steps, "gh release create")):
+            out.append("%s: is given the App token" % name)
+    for l in lines:
+        if "needs.plan" in l and not (l.strip() == "if: " + RELEASE_JOB_IF or re.match(
+                r"^          RELEASE_(BUMP|VERSION|NOTES): \$\{\{ needs\.plan\.outputs\.(bump|version|notes) \}\}$", l)):
+            out.append("plan's outputs enter release other than through a step's env: %s" % l.strip())
+        if "app-token.outputs.token" in l and not re.match(r"^          (APP|GH)_TOKEN: " + re.escape(APP_TOKEN) + "$", l):
+            out.append("the App token goes elsewhere than a step's env: %s" % l.strip())
+    for command, want in ((" check", []), (" commit", [READY_IF]), (" push", [READY_IF]), (" notes", [])):
+        step = release_step(steps, PUSH_SCRIPT + command)
+        if not step:
+            out.append("release has no single%s step" % command)
+        elif step_if(step) != want:
+            out.append("the%s step runs on %s, not %s" % (command, step_if(step), want))
+    if not any(l.strip() == "- id: check" for l in release_step(steps, PUSH_SCRIPT + " check")):
+        out.append("the check step's id is not `check`")
+    return out
+
+
 def mint_problems(release_lines):
     """What is wrong with the release job's App-token mint step (empty when it is right)."""
     steps = step_blocks(release_lines)
@@ -744,10 +816,11 @@ def release_gate_problems(jobs):
         out.append("plan's permissions are not exactly contents: read")
     if re.search(r"(?m)^\s+environment:|secrets\.", ptext):
         out.append("plan names an environment or a secret")
-    if not re.search(r"(?m)^    outputs:\n      bump: \$\{\{ steps\.bump\.outputs\.bump \}\}\s*$", ptext):
-        out.append("plan does not output bump from its bump step")
-    if not any("tools/release.py bump" in l for l in plan):
-        out.append("plan does not run tools/release.py bump")
+    outputs = "".join("\n      %s: ${{ steps.prepare.outputs.%s }}" % (k, k) for k in ("bump", "version", "notes"))
+    if "\n    outputs:" + outputs + "\n    steps:" not in ptext:
+        out.append("plan does not output exactly bump, version and notes from its prepare step")
+    if not any("tools/release.py prepare" in l for l in plan):
+        out.append("plan does not run tools/release.py prepare")
     return out
 
 
@@ -788,8 +861,8 @@ class ReleaseJobTests(unittest.TestCase):
                       "    needs: [changes]"), "plan needs"),
             (with_job("plan", "      contents: read", "      contents: read\n      pull-requests: write"), "plan's permissions"),
             (with_job("plan", "    runs-on: ubuntu-latest", "    runs-on: ubuntu-latest\n    environment: release"), "environment"),
-            (with_job("plan", "steps.bump.outputs.bump", "steps.x.outputs.bump"), "does not output bump"),
-            (with_job("plan", "release.py bump", "release.py plan"), "does not run"),
+            (with_job("plan", "steps.prepare.outputs.bump", "steps.x.outputs.bump"), "does not output exactly"),
+            (with_job("plan", "release.py prepare", "release.py plan"), "does not run"),
         ]
         for jobs, fragment in plants:
             problems = release_gate_problems(jobs)
@@ -820,12 +893,50 @@ class ReleaseJobTests(unittest.TestCase):
             problems = mint_problems(text.replace(old, new).split("\n"))
             self.assertTrue(any(fragment in p for p in problems), "%s not caught: %s" % (fragment, problems))
 
-    def test_the_release_step_gets_the_dry_run_variable_through_env(self):
+    def test_only_the_push_script_runs_beside_the_key_and_plan_text_only_enters_through_env(self):
+        self.assertEqual(isolation_problems(self.release), [])
+
+    def test_planted_isolation_violations_are_caught(self):
+        text = "\n".join(self.release)
+        check = "          python3 -I tools/release_push.py check"
+        notes_env = "          RELEASE_NOTES: ${{ needs.plan.outputs.notes }}"
+        plants = [
+            (check, '          echo "${{ needs.plan.outputs.version }}"\n' + check, "interpolated shell"),
+            (check, '          echo "${{ steps.check.outputs.state }}"\n' + check, "interpolated shell"),
+            (check, "          tools/leak-check.sh\n" + check, "other than `python3"),
+            (check, "          sh notes\n" + check, "other than `python3"),
+            (check, check.replace(" -I", ""), "other than `python3"),
+            (check, '          echo "V=$RELEASE_VERSION" >> "$GITHUB_ENV"\n' + check, "passes on what plan wrote"),
+            (notes_env, notes_env + "\n          APP_TOKEN: " + APP_TOKEN, "is given the App token"),
+            (notes_env, "          PATH: ${{ needs.plan.outputs.notes }}", "other than through a step's env"),
+            ("    environment: release", "    environment: release\n    env:\n      X: ${{ needs.plan.outputs.notes }}",
+             "other than through a step's env"),
+            ("          persist-credentials: false", "          token: " + APP_TOKEN, "elsewhere than a step's env"),
+            (READY_IF, "steps.check.outputs.state != 'stale'", "step runs on"),
+            ("        if: %s\n" % READY_IF, "", "step runs on"),
+            ("- id: check", "- id: checked", "id is not `check`"),
+        ]
+        for old, new, fragment in plants:
+            self.assertIn(old, text)
+            problems = isolation_problems(text.replace(old, new, 1).split("\n"))
+            self.assertTrue(any(fragment in p for p in problems), "%r not caught: %s" % (new, problems))
+
+    def test_a_one_line_run_is_read_too(self):
+        self.assertEqual(run_text(["      - run: echo ${{ x }}"]), "echo ${{ x }}")
+        self.assertEqual(run_text(["      - name: a", "        run: |", "          b", "", "          c", "        env:"]), "|\nb\n\nc")
+        self.assertEqual(run_text(["      - uses: a/b@c"]), "")
+
+    def test_the_push_and_the_github_release_get_the_dry_run_variable_through_env(self):
         steps = step_blocks(self.release)
-        run = [st for st in steps if any("tools/release.py run" in l for l in st)]
-        self.assertEqual(len(run), 1)
-        text = "\n".join(run[0])
-        self.assertRegex(text, r"(?m)^        env:\n(?:          .*\n)*?          RELEASE_DRY_RUN: \$\{\{ vars\.RELEASE_DRY_RUN \}\}")
+        for needle in (PUSH_SCRIPT + " push", "gh release create"):
+            self.assertIn("          RELEASE_DRY_RUN: ${{ vars.RELEASE_DRY_RUN }}", release_step(steps, needle), needle)
+
+    def test_the_push_script_reads_the_names_the_workflow_sets(self):
+        with open(os.path.join(REPO, "tools", "release_push.py")) as fh:
+            script = fh.read()
+        for name in ("RELEASE_BUMP", "RELEASE_VERSION", "RELEASE_NOTES", "APP_TOKEN", "RELEASE_DRY_RUN"):
+            self.assertIn('"%s"' % name, script)
+            self.assertRegex("\n".join(self.release), r"(?m)^          %s: \$" % name)
 
     def test_github_release_uses_verify_tag_and_is_unconditional_within_the_job(self):
         text = "\n".join(self.release)
@@ -863,7 +974,7 @@ def step_script(step):
 
 
 class GithubReleaseStepTests(unittest.TestCase):
-    """Runs the release job's `GitHub Release` step script against a fake `gh` and a fake tools/release.py."""
+    """Runs the release job's `GitHub Release` step script against a fake `gh`."""
 
     FAKE_GH = """#!/bin/sh
 echo "gh $*" >> "$FAKE_LOG"
@@ -883,37 +994,33 @@ case "$1 $2" in
 esac
 exit 3
 """
-    FAKE_RELEASE_PY = """import sys
-if sys.argv[1] == "latest-tag":
-    print("v1.0.1")
-elif sys.argv[1] == "release-notes":
-    open(sys.argv[sys.argv.index("--out") + 1], "w").write("notes\\n")
-"""
-
-    def run_step(self, view, create="ok"):
+    def run_step(self, view, create="ok", **over):
         steps = step_blocks(job_blocks(read(CI))["release"])
         step = [st for st in steps if any("gh release create" in l for l in st)][0]
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, "bin"))
-            os.makedirs(os.path.join(tmp, "tools"))
             gh = os.path.join(tmp, "bin", "gh")
             with open(gh, "w") as fh:
                 fh.write(self.FAKE_GH)
             os.chmod(gh, 0o755)
-            with open(os.path.join(tmp, "tools", "release.py"), "w") as fh:
-                fh.write(self.FAKE_RELEASE_PY)
             with open(os.path.join(tmp, "step.sh"), "w") as fh:
                 fh.write(step_script(step))
             log = os.path.join(tmp, "calls.log")
             open(log, "w").close()
             env = dict(os.environ, PATH=os.path.join(tmp, "bin") + os.pathsep + os.environ["PATH"], FAKE_LOG=log,
                        FAKE_VIEW=view, FAKE_CREATE=create, RUNNER_TEMP=tmp, RELEASE_DRY_RUN="", GH_TOKEN="t",
-                       GH_REPO="o/r")
+                       GH_REPO="o/r", TAG="v1.0.1")
+            env.update(over)
             p = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "step.sh"], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                universal_newlines=True)
             with open(log) as fh:
                 calls = fh.read()
         return p.returncode, p.stdout, calls
+
+    def test_no_tag_or_a_dry_run_asks_and_creates_nothing(self):
+        for over in ({"TAG": ""}, {"RELEASE_DRY_RUN": "true"}):
+            rc, out, calls = self.run_step("notfound", **over)
+            self.assertEqual((rc, calls), (0, ""), out)
 
     def test_an_existing_release_is_left_alone(self):
         rc, out, calls = self.run_step("found")
