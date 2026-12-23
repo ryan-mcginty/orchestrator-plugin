@@ -619,8 +619,8 @@ def setup_screen_reason(text):
     """None when the screen ends at the prompt the setup command was typed after: its last non-blank line,
     right-stripped, is a non-empty proper prefix of its first (the host typed the command after that prompt). Or, when a
     host typed the command before the shell drew its prompt, so the tty echoed it bare as the first line and the shell
-    drew it again behind the prompt: some line after the first and before the last is the last line followed by exactly
-    the first line (the prompt, then the command, nothing else). Text typed at the prompt and not sent, output still
+    drew it again behind the prompt: the first later line that ends with the first line is the last line followed
+    by exactly the first line (the prompt, then the command, nothing else). Text typed at the prompt and not sent, output still
     being written, or a screen the command line scrolled off: why not. A partial line that happens to be a prefix of the
     setup command passes; it is all that is lost. The host wraps long lines at the terminal's width (`rows` and `cols`
     come with the read; `seat-reseat.md`'s capture shows a hard wrap), so a long command wraps at a different column
@@ -632,7 +632,10 @@ def setup_screen_reason(text):
         first, last = lines[0], lines[-1]
         if first.startswith(last) and len(last) < len(first):
             return None
-        if any(line.startswith(last) and line[len(last):].strip() == first for line in lines[1:-1]):
+        # The prompt is read from the first redrawn line, never from the last, so unsent text after a later prompt
+        # (`p$ sudo`, where an earlier `p$ sudo cp a b` ran) is not taken for it.
+        redrawn = next((line for line in lines[1:-1] if line.endswith(first)), None)
+        if redrawn is not None and redrawn[:-len(first)].rstrip() == last:
             return None
     return "its screen does not end at the prompt its setup command was typed after (last line: %s)" % (
         terminal_title(lines[-1] if lines else ""))

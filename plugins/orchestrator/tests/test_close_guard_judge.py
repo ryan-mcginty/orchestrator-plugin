@@ -1051,6 +1051,9 @@ class SetupScreenTests(unittest.TestCase):
                 ("something between the prompt and the command", "cp a b\np$ # cp a b\nout\np$ "),
                 ("something after the command", "cp a b\np$ cp a b && ls\nout\np$ "),
                 ("a redrawn line that is the last line", "cp a b\np$ cp a b"),
+                ("unsent text after a later prompt", "cp a b\np$ cp a b\nout\np$ sudo cp a b\nout\np$ sudo"),
+                ("a bare echo wrapped at the width", "cp a\n b\np$ cp a b\nout\np$ "),
+                ("a redraw wrapped at another column", "cp a b\np$ cp a\n b\nout\np$ "),
                 ("an empty screen", ""),
                 ("a one-line screen", "p$ cp a b")):
             self.assertIsNotNone(closeguard.setup_screen_reason(text), why)
