@@ -138,6 +138,33 @@ POSITIVE = [
     "P=\"$(pgrep x | head -1)\" && kill \"$P\"",
     "read P < <(pgrep x); kill $P",
     "pgrep x > /tmp/p; kill $(cat /tmp/p)",
+    # a pid source whose output something in the call could carry (rule B fails) and is not discarded (rule A fails)
+    "kill $PID; [ \"$(pgrep -f x | wc -l)\" = 0 ] && echo gone",
+    "kill $PID; pgrep x | wc -l",
+    "kill $PID; echo \"$(pgrep -f x | wc -l) left\"",
+    "pgrep -f node | sudo xargs kill -9",
+    "lsof -ti:3000 | sudo xargs kill -9",
+    "pgrep -f node |\n  xargs kill -9",
+    "pgrep x |& xargs kill",
+    "echo $(pgrep -f node) | xargs kill -9",
+    "echo \"$(pgrep -f node | xargs kill -9)\"",
+    "echo $(pgrep x) > /tmp/p; kill $(cat /tmp/p)",
+    "printf -v P %s \"$(pgrep x)\"; kill $P",
+    "pgrep -f node | head -1 > /tmp/p; kill $(cat /tmp/p)",
+    "for n in vite node; do pgrep -f $n; done | xargs kill -9",
+    "{ pgrep -f vite; pgrep -f node; } | xargs kill -9",
+    "sh -c 'pgrep -f node' | xargs kill -9",
+    "bash -c 'pgrep -f node; kill $P'",
+    "P=$(pgrep test); kill $P",
+    "pgrep x 2>&1 | head -1 > /tmp/p; kill $(cat /tmp/p)",
+    # the scanner gave up (`${X:-y}`): the text is read with no shape
+    "lsof -ti:${PORT:-3000} | xargs kill -9",
+    "PIDS=$(pgrep -f ${APP:-node})\nkill -9 $PIDS",
+    "echo ${X:-1}; kill -s 9 -1",
+    # a script or an interpreter fed by a pipe: the text that feeds it is searched
+    "cat <<'EOF' | python3 -\nimport os; os.system(\"pkill -f node\")\nEOF",
+    "echo 'import os; os.system(\"pkill x\")' | python3 -",
+    "echo 'pkill x' > k.sh; sh k.sh",
     "PIDS=($(pgrep x)); kill ${PIDS[@]}",
     "mapfile -t A < <(pgrep x); kill \"${A[@]}\"",
     "while read p; do kill $p; done < <(pgrep x)",
@@ -233,16 +260,24 @@ NEGATIVE = [
     "kill %2",
     "kill -9 12345",
     "pgrep -f x; kill 4242",
+    # rule A: the source's own output is discarded, wherever it sits; rule B: nothing in the call could carry it
+    "kill $PID; pgrep -f x >/dev/null && echo up",
+    "kill $PID; pgrep -f x &>/dev/null && echo up",
+    "kill $PID; pgrep -f x >/dev/null 2>&1 && echo up",
+    "kill $PID; pgrep -f x 2>>check.err || echo gone",
+    "kill $PID; ls | pgrep -f x >/dev/null && echo up",
+    # a raw read searches what could feed the piece, not a commit message or an unrelated grep
+    "tools/leak-check.sh && git commit -m \"$(cat <<'EOF'\nfix: refuse pkill\nEOF\n)\"",
+    "./run.sh 2>&1 | tail -5; grep pkill f",
+    "orch-inbox write --dir d --from s --file - <<'EOF'\nI ran no pkill\nEOF\n./run.sh",
+    "HITS=$(grep -rn pkill src | wc -l)",
     # a recorded pid stopped, then checked: the check is a plain command, or a count nothing takes as pids
     "kill \"$PID\"; sleep 1; pgrep -f myserver || echo gone",
     "kill $PID; pgrep -f x",
-    "kill \"$PID\"; sleep 1; [ \"$(pgrep -f x | wc -l)\" = 0 ] && echo gone",
-    "kill $PID; pgrep x | wc -l",
     "kill $PID; ps -p $PID > /dev/null || echo gone",
     "kill $PID; lsof -ti:3000",
     "kill \"$PID\"; if pgrep -f x >/dev/null; then echo up; fi",
     "kill $P; while pgrep -f x >/dev/null; do sleep 1; done",
-    "kill $PID; echo \"$(pgrep -f x | wc -l) left\"",
     "ps -p $PID; kill $PID",
     "pidof node",
     "lsof -ti:3000",
@@ -305,7 +340,7 @@ class DetectorTests(unittest.TestCase):
 
     def test_the_refusal_text_says_what_to_do(self):
         text = killguard.refusal(["pkill"], None)
-        for part in ("`pkill`", "harness task id", "pid you recorded", "pgrep", "`! <command>`", "Write tool"):
+        for part in ("`pkill`", "harness task id", "pid you recorded", "pgrep", "pgrep -f x >/dev/null", "`! <command>`", "Write tool"):
             self.assertIn(part, text)
         self.assertIn("Matched on the call's text because: x", killguard.refusal(["pkill"], "x"))
         self.assertLess(len(text), 900)
@@ -330,6 +365,22 @@ class PlantedViolationTests(unittest.TestCase):
         def detect(command):
             names, reason = killguard.refused(command)
             if not names and "kill" in command and any(w in command for w in ("pgrep", "lsof", "ps ")):
+                return (["kill (pids from pgrep)"], None)
+            return names, reason
+        self.assertTrue(table_misses(detect, [], NEGATIVE))
+
+    def test_a_detector_without_rule_a_fails_the_negative_table(self):
+        def detect(command):
+            names, reason = killguard.refused(command)
+            if not names and "kill $" in command and "pgrep" in command and "/dev/null" in command:
+                return (["kill (pids from pgrep)"], None)
+            return names, reason
+        self.assertTrue(table_misses(detect, [], NEGATIVE))
+
+    def test_a_detector_without_rule_b_fails_the_negative_table(self):
+        def detect(command):
+            names, reason = killguard.refused(command)
+            if not names and "kill $" in command and "pgrep" in command:
                 return (["kill (pids from pgrep)"], None)
             return names, reason
         self.assertTrue(table_misses(detect, [], NEGATIVE))
