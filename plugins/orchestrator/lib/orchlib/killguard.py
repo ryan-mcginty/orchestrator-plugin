@@ -64,7 +64,9 @@ FAST = re.compile(r"kill|pgrep")
 RAW_WORD = re.compile(r"(?<![.\w-])(pkill|killall5|killall)(?![\w-]|\.\w)")
 # The kill routes by text, for a call the scanner gave up on, with no shape: `kill` with the pid 0 or -1 after any options
 # (`-s SIG` included), `kill` and a `pgrep`/`pidof` word anywhere, `xargs kill` and any pid source word anywhere.
-KILL_ZERO = re.compile(r"(?<![.\w-])kill\s+(?:-s\s+\S+\s+|-\S+\s+)*(?:-0*1|\+?0+)(?![\w.-])")
+# The option group has two branches that cannot match the same word (`-s SIG`, or an option that is not a bare `-s`): a
+# bare `-s` matching either would make the search exponential on `kill -s -! -s -! ...`.
+KILL_ZERO = re.compile(r"(?<![.\w-])kill\s+(?:-s\s+\S+\s+|-(?!s\s)\S+\s+)*(?:-0*1|\+?0+)(?![\w.-])")
 KILL_WORD = re.compile(r"(?<![.\w-])kill(?![\w-])")
 XARGS_KILL = re.compile(r"(?<![.\w-])xargs\s[^\n;|&]*(?<![.\w-])kill(?![\w-])")
 KILL_SUB = re.compile(r"(?<![.\w-])kill\b[^\n;|&]*(?:\$\(|`)\s*(?:pgrep|pidof|lsof|ps)\b")

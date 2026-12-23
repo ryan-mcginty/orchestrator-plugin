@@ -161,6 +161,8 @@ POSITIVE = [
     "lsof -ti:${PORT:-3000} | xargs kill -9",
     "PIDS=$(pgrep -f ${APP:-node})\nkill -9 $PIDS",
     "echo ${X:-1}; kill -s 9 -1",
+    "echo ${X:-1}; kill -s TERM -s 9 0",
+    "echo ${X:-1}; kill -9 -s KILL -1",
     # a script or an interpreter fed by a pipe: the text that feeds it is searched
     "cat <<'EOF' | python3 -\nimport os; os.system(\"pkill -f node\")\nEOF",
     "echo 'import os; os.system(\"pkill x\")' | python3 -",
@@ -277,6 +279,7 @@ NEGATIVE = [
     "pgrep -f x; kill 4242",
     # rule A: the source's own output is discarded, wherever it sits; rule B: nothing in the call could carry it
     "kill $PID; pgrep -f x >/dev/null && echo up",
+    "echo ${X:-1}; kill -s -1",
     "kill $PID; pgrep -f x &>/dev/null && echo up",
     "kill $PID; echo \"a | b > c\"; pgrep -f x || echo gone",
     "kill $PID; pgrep -f x >/dev/null 2>&1 && echo up",
@@ -362,6 +365,25 @@ class DetectorTests(unittest.TestCase):
             self.assertIn(part, text)
         self.assertIn("Matched on the call's text because: x", killguard.refusal(["pkill"], "x"))
         self.assertLess(len(text), 900)
+
+
+def seconds_to_search(pattern, repeats):
+    """How long `pattern` takes on a crafted `kill` text with `repeats` bare `-s` words (what made the old one exponential)."""
+    import time
+    text = "kill " + "-s -! " * repeats + "x"
+    start = time.monotonic()
+    pattern.search(text)
+    return time.monotonic() - start
+
+
+class PatternCostTests(unittest.TestCase):
+    def test_the_kill_zero_pattern_answers_a_crafted_text_fast(self):
+        self.assertLess(seconds_to_search(killguard.KILL_ZERO, 5000), 1.0)
+
+    def test_the_old_pattern_fails_the_same_bound_at_a_small_size(self):
+        import re
+        old = re.compile(r"(?<![.\w-])kill\s+(?:-s\s+\S+\s+|-\S+\s+)*(?:-0*1|\+?0+)(?![\w.-])")
+        self.assertGreater(seconds_to_search(old, 22), 0.5)  # a planted violation: the bound above catches it
 
 
 class PlantedViolationTests(unittest.TestCase):
