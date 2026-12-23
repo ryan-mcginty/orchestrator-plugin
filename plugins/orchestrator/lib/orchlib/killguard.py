@@ -83,8 +83,10 @@ INLINE_CLUSTER = re.compile(r"^-[A-Za-z]*[ceErp][A-Za-z]*$|^--eval=")  # `-c`, `
 FIND_EXEC = frozenset(("-exec", "-execdir", "-ok", "-okdir"))
 # Programs whose arguments and heredoc bodies are data: they print, list, copy or search and never run what they are given.
 DATA = frozenset("cat tee echo printf grep rg head tail wc sort uniq diff jq ls".split())
-# Programs that take a heredoc or a `$(cat <<EOF)` argument as text (a commit message, a PR body), not as commands.
-HEREDOC_DATA = DATA | frozenset("git gh".split())
+# Programs that take a heredoc or a `$(cat <<EOF)` argument as text (a commit message, a PR body, a report written to
+# the inbox or the questions folder), not as commands. The inbox and questions names are not in DATA: only their stdin
+# is text, and `orch-notify` reads none, so it is not listed.
+HEREDOC_DATA = DATA | frozenset("git gh orch-inbox orc-inbox orch-questions orc-questions".split())
 SUDO_VALUE_OPTS = frozenset(("-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t"))
 XARGS_VALUE_OPTS = frozenset(("-n", "-I", "-P", "-L", "-s", "-d", "-E", "-a", "-J", "-R", "-S"))
 TIMEOUT_VALUE_OPTS = frozenset(("-s", "-k", "--signal", "--kill-after"))
