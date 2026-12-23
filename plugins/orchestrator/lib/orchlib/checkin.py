@@ -552,7 +552,7 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
     if not marker_ok:
         parts.append("marker=no")
     if moved:
-        parts.append("moved %s -> %s" % (moved[0][:8], moved[1][:8]))
+        parts.append("moved %s -> %s" % (_clean(moved[0], 128)[:8], _clean(moved[1], 128)[:8]))
     if st and st.get("last"):
         parts.append('last="%s"' % _clean(st["last"], 80))
     lines = []

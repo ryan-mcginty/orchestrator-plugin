@@ -445,7 +445,9 @@ class SessionChoiceTests(World):
         """The printed `orch-roster set` writes this id, and the row is matched against the stored one later."""
         self.seat("a")
         self.state("S1", terminal="T\u00ad9", before=[("T-a", 300)], at=100)
-        self.assertIn("a terminal='T\u00ad9'", "\n".join(self.run_check()[0]))
+        text = "\n".join(self.run_check()[0])
+        self.assertIn("a terminal='T\u00ad9'", text)
+        self.assertIn("moved T-a -> T9", text)  # the shown text drops what a reader cannot see
 
     def test_dead_holder_ranks_left(self):
         self.seat("a")
