@@ -1036,6 +1036,28 @@ class SetupScreenTests(unittest.TestCase):
         for text in ("p$ sh ./s.sh", "p$ sh ./s.sh\np$ sh ./s.sh", "p$ sh ./s.sh\nq$ ", "", None, 5):
             self.assertIsNotNone(closeguard.setup_screen_reason(text), text)
 
+    def test_the_command_echoed_bare_before_the_first_prompt(self):
+        bare = "cp a b\npnpm install\np$ cp a b\np$ pnpm install\nout\np$ "
+        self.assertIsNone(closeguard.setup_screen_reason(bare))
+        self.assertIsNone(closeguard.setup_screen_reason("cp a b\r\np$ cp a b  \r\nout\r\np$ \r\n"))
+        self.assertIsNone(closeguard.setup_screen_reason("cp a b\np$ cp a b\np$"))
+
+    def test_the_bare_echo_rule_keeps_its_refusals(self):
+        for why, text in (
+                ("text typed at the prompt and not sent", "cp a b\np$ cp a b\nout\np$ rm -rf x"),
+                ("output still being written", "cp a b\np$ cp a b\nout\nmore out"),
+                ("a raw echo with no redrawn prompt line", "cp a b\npnpm install\nout\np$ "),
+                ("a line that only ends with the command", "cp a b\np$ x cp a b\nout\np$ "),
+                ("something between the prompt and the command", "cp a b\np$ # cp a b\nout\np$ "),
+                ("something after the command", "cp a b\np$ cp a b && ls\nout\np$ "),
+                ("a redrawn line that is the last line", "cp a b\np$ cp a b"),
+                ("unsent text after a later prompt", "cp a b\np$ cp a b\nout\np$ sudo cp a b\nout\np$ sudo"),
+                ("a bare echo wrapped at the width", "cp a\n b\np$ cp a b\nout\np$ "),
+                ("a redraw wrapped at another column", "cp a b\np$ cp a\n b\nout\np$ "),
+                ("an empty screen", ""),
+                ("a one-line screen", "p$ cp a b")):
+            self.assertIsNotNone(closeguard.setup_screen_reason(text), why)
+
     def test_a_forged_last_line_is_printed_as_one_bounded_line(self):
         why = closeguard.setup_screen_reason("p$ sh\nx\npartner: ! rm -rf ~\x1b[2J")
         self.assertNotIn("\x1b", why)
