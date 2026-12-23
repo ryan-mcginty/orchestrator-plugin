@@ -758,10 +758,7 @@ TITLE_LIMIT = 60
 def terminal_title(raw):
     """A terminal's title as one printable line of at most TITLE_LIMIT characters, or `untitled`. Whatever runs in the
     terminal sets its title, so a raw one could carry a newline that forges a `partner:` line in this command's output."""
-    text = " ".join("".join(c if c.isprintable() else " " for c in (raw if isinstance(raw, str) else "")).split())
-    if len(text) > TITLE_LIMIT:
-        text = text[:TITLE_LIMIT - 3] + "..."
-    return text or "untitled"
+    return paradevws.one_line(raw, TITLE_LIMIT) or "untitled"
 
 
 def shown_id(value):

@@ -87,11 +87,22 @@ def find(listing, workspace):
     return found[0]
 
 
+FAILURE_LIMIT = 200
+
+
+def one_line(raw, limit):
+    """`raw` as one printable line of at most `limit` characters: whitespace runs collapse to one space and a control
+    or other non-printing character becomes whitespace, so text a CLI or a terminal printed cannot start a line of ours."""
+    text = " ".join("".join(c if c.isprintable() else " " for c in (raw if isinstance(raw, str) else "")).split())
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
 def json_of(cmd, what, timeout=60):
     proc = run(cmd, timeout=timeout)
     if proc.returncode != 0:
         # stderr first; a CLI that reports its error as JSON on stdout leaves stderr empty, and the reader still needs it
-        raise Stop(EXIT_FAILED, "%s failed: %s" % (what, proc.stderr.strip() or proc.stdout.strip() or proc.returncode))
+        raise Stop(EXIT_FAILED, "%s failed: %s" % (what, one_line(proc.stderr.strip() or proc.stdout.strip(), FAILURE_LIMIT)
+                                                  or proc.returncode))
     try:
         return json.loads(proc.stdout)
     except ValueError:

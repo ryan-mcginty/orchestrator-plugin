@@ -24,8 +24,9 @@ other server. `orch-seat-mcp` writes each listed name into the seat worktree's `
 
 When the line exists, a seat's create is two calls (the paradev adapter's `references/create.md` says where `set`
 goes): workspace and row, then `orch-seat-mcp set --dir <records> --seat <name> --path <new worktree>`, then the launch.
-A `set` that is refused does not stop the launch: the seat starts every server, as without the line, and your partner is
-told.
+A `set` that is refused stops the launch when the line lists an ask-first server: the seat would start with that server
+on, so ask your partner before launching. With plain servers only, the launch goes ahead: the seat starts every server, as
+without the line, and your partner is told.
 
 1. Run `set`. It reads the line as the seat's folder sees it, writes the entries, and prints what it did.
 2. For each **plain** server the dispatch names as needed, run `on <server>` before the launch.

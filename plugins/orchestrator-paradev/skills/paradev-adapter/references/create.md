@@ -133,7 +133,8 @@ partner is asked first. The launcher has no TTL option, so how the seat is creat
 `orch-seat-mcp set --dir <records> --seat <name> --path <new worktree>` BEFORE the TTL plan (the plan then finds the
 settings file already ignored), then `orch-seat-mcp on <server> --dir <records> --seat <name> --path <new worktree>` for
 each plain server the dispatch names, and ask for each ask-first one as that reference says; item 5's launch follows. A
-refused `set` does not stop the launch: the seat starts every server, as without the line, and your partner is told. A
+refused `set` stops the launch when the line lists an ask-first server (the seat would start with it on): ask your partner
+first. With plain servers only it launches, every server on, and your partner is told. A
 stop with no seat runs `orch-seat-mcp clear --dir <records> --seat <name> --path <new worktree>` before the row's
 `orch-roster retire`, which refuses while `mcp-off=` is set. A re-seat in the same worktree needs nothing.
 

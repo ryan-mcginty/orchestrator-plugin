@@ -17,18 +17,20 @@
 #           once past the compaction threshold.
 #   title   run when the prompt on stdin carries the session-title marker (`orch-session-title=`), in any session: the
 #           session it titles is not marked yet. It runs on every prompt, so it never starts python without the marker, and
-#           it exits 0 when the script is unreadable or python3 is not on the PATH.
+#           it exits 0 on every path: when the script is unreadable or python3 is not on the PATH, and whatever python returns
+#           (it is not `exec`'d, so python's own exit 2 cannot block the prompt).
 #   kill    the kill guard (PreToolUse, Bash): run only when this session is marked AND the call's text holds `kill` or
 #           `pgrep` (stdin is read here and handed to the script, so a call without those words starts no python). Never
 #           on a guess: with the data dir or the id unreadable, or the session unmarked, it exits 0, so the owner's own
-#           sessions are untouched. The script's exit status 2 (the refusal) is this script's; any other status of it, and a
-#           missing script, is 0. It pipes the text into python instead of `exec`, so python's parent is this `sh`.
+#           sessions are untouched. The refusal (status 2 with "kill guard:" first on the script's stderr) is this script's
+#           exit 2; any other status or stderr of it, a status 2 of python itself included, and a missing script, is 0. It
+#           pipes the text into python instead of `exec`, so python's parent is this `sh`.
 #   banner  run when `orch-boot` has armed this session's startup banner (<data dir>/banner/<session id> exists). It
 #           runs after every Bash call, so it never starts python without the flag.
 # The data dir is $CLAUDE_PLUGIN_DATA and the session id $CLAUDE_CODE_SESSION_ID, both in every hook's environment.
 # When either is missing, or the id is not one the markers can name, the script runs: a plain session then gets the
 # behaviour it had before the gate; block never holds on a guess and banner has no flag to show, so both exit 0. An
-# unknown mode exits 0. `exec` keeps python's parent the Claude process (every mode but `kill`, which pipes).
+# unknown mode exits 0. `exec` keeps python's parent the Claude process (every mode but `kill` and `title`, which pipe).
 
 mode=$1
 script=$2
@@ -70,14 +72,12 @@ if [ "$mode" = banner ]; then
 fi
 
 if [ "$mode" = title ]; then
-    # A missing script or no python3 would make `exec` exit 2 or 127: exit 0 instead, before the prompt is read.
+    # A missing script or no python3 would exit 2 or 127, and a python of its own can exit 2: none of them may block the
+    # prompt, so python runs without `exec` and this script always exits 0.
     [ -r "$script" ] || exit 0
     command -v python3 >/dev/null 2>&1 || exit 0
     input=$(cat)
-    case $input in *orch-session-title=*) exec python3 "$script" <<EOF
-$input
-EOF
-    ;; esac
+    case $input in *orch-session-title=*) printf '%s\n' "$input" | python3 "$script" ;; esac
     exit 0
 fi
 
@@ -85,10 +85,16 @@ if [ "$mode" = kill ]; then
     named && [ -e "$d/active/$s" ] || exit 0
     input=$(cat)
     case $input in *kill* | *pgrep*) ;; *) exit 0 ;; esac
-    # Python's own failures (a missing script is its exit 2, the refusal's status) never block: only the script's own 2 does.
+    # Python's own failures (a missing script is its exit 2, the refusal's status) never block: only the refusal does, which
+    # is status 2 with the refusal's text ("kill guard:") first on stderr. Stdout goes through as it is; stderr is read here.
     [ -f "$script" ] && [ -r "$script" ] || exit 0
-    printf '%s' "$input" | python3 "$script"
-    [ $? -eq 2 ] && exit 2
+    exec 3>&1
+    err=$({ printf '%s' "$input" | python3 "$script" 2>&1 1>&3 3>&-; echo "rc=$?"; })
+    exec 3>&-
+    rc=${err##*rc=}
+    err=${err%rc=*}
+    [ -n "$err" ] && printf '%s' "$err" >&2
+    case $err in "kill guard:"*) [ "$rc" = 2 ] && exit 2 ;; esac
     exit 0
 fi
 

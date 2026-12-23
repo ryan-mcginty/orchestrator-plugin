@@ -172,7 +172,8 @@ whose first prompt asks for a title (`docs/reference.md`, Session title row).
 - **The kill guard** (`hooks/kill_guard.py`, `PreToolUse` on Bash) refuses a call that runs `pkill` or `killall`, in a
   marked session only: an agent's broad kill stops other sessions' processes, and the written rule did not hold. It reads
   the call as the close guard does (word test, parsed path, raw fallback; `lib/orchlib/killguard.py`), refuses from its
-  first release and has no option, so no session can switch it off. A seat is unguarded until `orch-mark` has run (its
+  first release and has no option. `orch-unmark` ends it for one session, after asking (a session that bypasses
+  permissions is not asked). A seat is unguarded until `orch-mark` has run (its
   first Bash call); a subagent's call carries the parent's session id and is guarded with it. The human's `!` command
   never reaches it. What it does not see is in the module's docstring.
 - **The startup banner** is shown once per `orch-boot` that marks its session: `orch-boot` writes the flag, and the
