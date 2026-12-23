@@ -41,7 +41,7 @@ piece (a commit message, a report) is never searched on behalf of another piece.
 
 Not seen (the human is the only way round, and nothing here claims more): a script file, `make` or a binary that runs the
 kill and whose own text is not in the call; an alias or shell function defined earlier; a variable holding the program name
-set in an earlier call; text piped to `at` or `crontab`; a `kill $VAR` fed by `ps` or `lsof` through a variable (a `pgrep`, `pidof`, or `xargs kill` one is); a pid source that rule B lets through because the call has no pipe or file redirect, whose output reaches the `kill` by a variable set in an earlier call; a pid spelled by a variable (`x=-1; kill -9 $x`); a
+set in an earlier call; text piped to `at` or `crontab`; a `kill $VAR` fed by `ps` or `lsof` through a variable (a `pgrep`, `pidof`, or `xargs kill` one is); a pid source that rule B lets through because the call has no pipe or file redirect, whose output reaches the `kill` by a variable set in an earlier call; a redirect glued to a word (`pgrep x>f`); a pid source inside a shell function the call defines and then substitutes (`f() { pgrep x; }; kill $(f)`); a script written by a `{ ...; } > f` group and run in the same call; a source whose output is also piped under zsh's `>/dev/null |` (MULTIOS); a pid spelled by a variable (`x=-1; kill -9 $x`); a
 program word split by quotes, a glob or an escape (`pk''ill`, `pkil?`); `launchctl`, `systemctl` and the host's own task
 manager; a program that runs a quoted command text whose first word is not the program (`uv run sh -c 'pkill x'`);
 tools other than Bash and Monitor that run a shell command (a `Bash`-matcher hook runs for Monitor too); a `!` command the
@@ -288,6 +288,21 @@ def xargs_command(words):
     return words[i:]
 
 
+def after_open_assignment(words):
+    """`words` without the leading assignments whose `$(`, backtick or `(` the splitter cut at a space: their words up to the
+    closing one belong to the substitution (`PORT=$(cat .port) pkill x` is a `pkill`, `P=$(pgrep test)` runs nothing)."""
+    i = 0
+    while i < len(words) and shellsplit.ASSIGN.match(words[i]):
+        depth = words[i].count("(") - words[i].count(")")
+        ticks = words[i].count(shellsplit.BACKTICK) % 2
+        i += 1
+        while i < len(words) and (depth > 0 or ticks):
+            depth += words[i].count("(") - words[i].count(")")
+            ticks = (ticks + words[i].count(shellsplit.BACKTICK)) % 2
+            i += 1
+    return words[i:]
+
+
 def stdout_targets(words):
     """The targets of the standard-output redirects among a piece's words (`>f`, `1>>f`, `> f`; `&>` is rewritten to `>`)."""
     out = []
@@ -298,13 +313,53 @@ def stdout_targets(words):
     return out
 
 
+def unquoted(text):
+    """The characters of `text` outside quotes, others blanked, in one pass (`$(...)` inside double quotes is unquoted again)."""
+    out, stack, i = [], [], 0
+    while i < len(text):
+        c = text[i]
+        mode = stack[-1][0] if stack else None
+        if c == "\\" and mode != "'" and i + 1 < len(text):
+            out.append("  ")
+            i += 2
+            continue
+        if mode == "'":
+            if c == "'":
+                stack.pop()
+            out.append(" ")
+        elif mode == '"' and not text.startswith("$(", i):
+            if c == '"':
+                stack.pop()
+            out.append(" ")
+        elif c in "'\"":
+            stack.append((c, 0))
+            out.append(" ")
+        elif text.startswith("$(", i):
+            stack.append(("(", 1))
+            out.append("$(")
+            i += 1
+        elif mode == "(" and c == "(":
+            stack[-1] = ("(", stack[-1][1] + 1)
+            out.append(c)
+        elif mode == "(" and c == ")":
+            depth = stack[-1][1] - 1
+            if depth:
+                stack[-1] = ("(", depth)
+            else:
+                stack.pop()
+            out.append(c)
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def carries(clean):
     """True when the call has a pipe (`|`, `|&`, also after a newline) or a redirect of standard output to anything but
     `/dev/null`, outside quotes: something that could carry a pid source's output on."""
-    if any(not shellsplit.quote_at(clean, m.start()) for m in PIPE.finditer(clean)):
-        return True
-    return any(not shellsplit.quote_at(clean, m.start()) and m.group(1) in ("", "1") and not m.group(2).startswith("/dev/null")
-               for m in OUT_TO.finditer(clean))
+    bare = unquoted(clean)
+    return bool(PIPE.search(bare)) or any(m.group(1) in ("", "1") and not m.group(2).startswith("/dev/null")
+                                          for m in OUT_TO.finditer(bare))
 
 
 class Walk(object):
@@ -321,8 +376,9 @@ class Walk(object):
         self.carried = False  # the call has a pipe or a stdout redirect to a file (rule B)
         self.in_sub = False  # the text being read sits in a substitution or a payload (rule B)
         self.discarded = False  # the piece being read sends its standard output to /dev/null (rule A)
-        self.cur = 0  # the index of the piece being read
-        self.top = None  # (pieces, seps, per-piece searchable text, per-piece file writer) of the top-level call
+        self.cur = 0  # the index of the top-level piece being read
+        self.outer = 0  # the top-level piece a substitution or payload being read sits in
+        self.top = None  # the top-level call's piece index -> the text a raw read of it searches
 
     def raw(self, reason, text):
         if (reason, text) not in self.reasons:
@@ -334,9 +390,12 @@ class Walk(object):
 
     def nested(self, command, depth):
         """Read the text of a substitution or a payload: a pid source in it can hand its output on (rule B)."""
-        before, self.in_sub = self.in_sub, True
+        before, outer = self.in_sub, self.outer
+        if not self.in_sub:
+            self.outer = self.cur
+        self.in_sub = True
         self.text(command, depth)
-        self.in_sub = before
+        self.in_sub, self.outer = before, outer
 
     def text(self, command, depth):
         if depth > MAX_DEPTH:
@@ -351,11 +410,18 @@ class Walk(object):
             self.raw(str(why), command)
             if self.kill_text(command):
                 self.add("kill (pid 0 or -1, or pids from a pid source)")
+            self.sources.update(m.group(1) for m in SOURCE_WORD.finditer(command))  # a source in text no one reads
             return
         if depth == 0:
             self.carried = carries(clean)
-        marked = [(p, sep) for p, sep in shellsplit.split_marked(clean) if p.strip()]
-        pieces, seps = [p for p, _sep in marked], [sep for _p, sep in marked]
+        pieces, pipes, prev = [], [], None  # pipes[i]: a single `|` or `|&` joins piece i to the one before it
+        for p, sep in shellsplit.split_marked(clean):
+            if p.strip():
+                pieces.append(p)
+                pipes.append((sep == "|" and prev is None) or (prev == "|" and sep in ("&", "\n")))
+                prev = None
+            else:
+                prev = sep if prev is None else None
         toks = [shellsplit.tokens(p) for p in pieces]
         holders = [(i, t) for i, (p, t) in enumerate(zip(pieces, toks)) for _ in range(p.count(shellsplit.PLACEHOLDER))]
         owned = [[] for _ in pieces]  # the heredoc bodies each piece owns, searched for a raw read unless a message program's
@@ -379,30 +445,37 @@ class Walk(object):
             else:
                 self.raw("a heredoc fed to a program that is not on the data list", command)
         if depth == 0:
-            self.top = self.searchable(pieces, seps, toks, owned)
+            self.top = self.searchable(pieces, pipes, toks, owned)
+        for inner in substitutions(clean):  # of the whole text: a cut at `&&` or `;` inside `$(...)` must not hide the rest
+            self.nested(inner, depth + 1)
         for i, (piece, tok) in enumerate(zip(pieces, toks)):
             self.cur = i
             self.piece(piece, tok, depth)
 
     @staticmethod
-    def searchable(pieces, seps, toks, owned):
-        """For each piece, the text a raw read of it searches: its own, its heredoc bodies, the pieces that pipe into it, and
-        the pieces that write a file (a stdout redirect or `tee`) with their bodies. A message program's text is left out."""
-        own, writes = [], []
-        for piece, tok, bodies in zip(pieces, toks, owned):
-            words = shellsplit.command_of(tok) if tok is not None else []
+    def searchable(pieces, pipes, toks, owned):
+        """A function from a piece's index to the text a raw read of it searches: its own, its heredoc bodies, the pieces that
+        pipe into it, and the pieces that write a file (a stdout redirect or `tee`) with their own pipelines and bodies. A
+        message program's text is left out. Built when asked for, so a long call costs nothing until a raw read needs it."""
+        own, writes, starts = [], [], []
+        for i, (piece, tok, bodies) in enumerate(zip(pieces, toks, owned)):
+            words = shellsplit.command_of(after_open_assignment(tok)) if tok is not None else []
             head = strip_head(drop_redirects(words))[0] if words else []
             base = os.path.basename(head[0]) if head else ""
             own.append("" if base in MESSAGE else "\n".join([piece] + bodies))
             writes.append(base == "tee" or any(t != "/dev/null" and not t.startswith("&") for t in stdout_targets(words)))
-        out = []
-        for i in range(len(pieces)):
             start = i
-            while start > 0 and seps[start] == "|":
+            while start > 0 and pipes[start]:
                 start -= 1  # the pieces of the pipeline that feeds piece i
-            keep = set(range(start, i + 1)) | {j for j, w in enumerate(writes) if w}
-            out.append("\n".join(own[j] for j in sorted(keep) if own[j]) or pieces[i])
-        return out
+            starts.append(start)
+
+        def text_of(i):
+            keep = set(range(starts[i], i + 1))
+            for j, wrote in enumerate(writes):
+                if wrote:
+                    keep.update(range(starts[j], j + 1))
+            return "\n".join(own[j] for j in sorted(keep) if own[j]) or pieces[i]
+        return text_of
 
     @staticmethod
     def kill_text(text):
@@ -412,15 +485,12 @@ class Walk(object):
                     or (XARGS_KILL.search(text) and SOURCE_WORD.search(text)))
 
     def piece(self, piece, toks, depth):
-        for inner in substitutions(piece):
-            self.nested(inner, depth + 1)
         if toks is None:
             self.raw("a piece the tokeniser cannot read", piece)
             return
-        words = shellsplit.command_of(toks)
-        self.discarded = "/dev/null" in stdout_targets(words)
-        if toks and shellsplit.ASSIGN.match(toks[0]) and (toks[0].count("(") > toks[0].count(")") or toks[0].count(shellsplit.BACKTICK) % 2):
-            return  # `P=$(pgrep x)`: the words after it are the substitution's own, read above
+        words = shellsplit.command_of(after_open_assignment(toks))  # `P=$(pgrep x)`: its words up to the `)` are read above
+        targets = stdout_targets(words)
+        self.discarded = bool(targets) and all(t == "/dev/null" for t in targets)
         cmd, why = strip_head(drop_redirects(words))
         if why:
             self.raw(why, piece)
@@ -429,9 +499,9 @@ class Walk(object):
 
     def feeds(self, piece):
         """The text a raw read of `piece` searches: what could feed it (the pipeline into it, the files the call writes)."""
-        if self.top is None or self.in_sub:
-            return self.whole  # a payload or a call the pieces of are not known: the whole call
-        return self.top[self.cur]
+        if self.top is None:
+            return self.whole  # a call whose pieces are not known: the whole call
+        return self.top(self.outer if self.in_sub else self.cur)
 
     def command(self, piece, cmd, depth):
         first = re.split(r"[<>]", cmd[0])[0] or cmd[0]  # `pkill>/dev/null` is `pkill`
@@ -471,7 +541,7 @@ class Walk(object):
             else:
                 self.nested(got[1], depth + 1)
         elif base in ALWAYS_RAW:
-            self.raw("a word that runs a program: %s" % base, piece)
+            self.raw("a word that runs a program: %s" % base, self.feeds(piece))
             if base == "eval":
                 self.nested(" ".join(cmd[1:]), depth + 1)
         elif base == "find" and any(w in FIND_EXEC for w in cmd[1:]):

@@ -165,6 +165,21 @@ POSITIVE = [
     "cat <<'EOF' | python3 -\nimport os; os.system(\"pkill -f node\")\nEOF",
     "echo 'import os; os.system(\"pkill x\")' | python3 -",
     "echo 'pkill x' > k.sh; sh k.sh",
+    # the second review's forms: a substitution beside a raw read, a pipe cut across lines, a writer's own pipeline, an assignment
+    # prefix, a source after a `cd` inside `$(...)`, a discard that is not the only target, a given-up payload
+    "python3 -c 'import os; os.system(\"pkill -f node\")' \"$(echo a | cat)\"",
+    "cd /tmp; echo 'pkill -f node' | bash -s \"$(pwd)\"",
+    "PORT=$(cat .port) pkill -f vite",
+    "echo 'pkill -f node' | tee k.sh; sh k.sh",
+    "cat <<'EOF' | tee k.sh\npkill -f node\nEOF\nsh k.sh",
+    "echo 'pkill -f node' |\n  sh",
+    "echo 'pkill -f node' |& sh",
+    "pgrep -f node >/dev/null >/tmp/p; kill $(cat /tmp/p)",
+    "echo 'pkill -f node' > k.sh; . k.sh",
+    "echo 'pkill -f node' | dash",
+    "PID=$(cd app && pgrep -f node); kill $PID",
+    "kill $(sleep 1; pgrep -f node)",
+    "sh -c 'lsof -ti:${PORT:-3000}' | xargs kill -9",
     "PIDS=($(pgrep x)); kill ${PIDS[@]}",
     "mapfile -t A < <(pgrep x); kill \"${A[@]}\"",
     "while read p; do kill $p; done < <(pgrep x)",
@@ -263,6 +278,7 @@ NEGATIVE = [
     # rule A: the source's own output is discarded, wherever it sits; rule B: nothing in the call could carry it
     "kill $PID; pgrep -f x >/dev/null && echo up",
     "kill $PID; pgrep -f x &>/dev/null && echo up",
+    "kill $PID; echo \"a | b > c\"; pgrep -f x || echo gone",
     "kill $PID; pgrep -f x >/dev/null 2>&1 && echo up",
     "kill $PID; pgrep -f x 2>>check.err || echo gone",
     "kill $PID; ls | pgrep -f x >/dev/null && echo up",
@@ -271,6 +287,8 @@ NEGATIVE = [
     "./run.sh 2>&1 | tail -5; grep pkill f",
     "orch-inbox write --dir d --from s --file - <<'EOF'\nI ran no pkill\nEOF\n./run.sh",
     "HITS=$(grep -rn pkill src | wc -l)",
+    "V=$(python3 -c 'print(1)'); git commit -m \"refuse pkill\"",
+    "P=$(pgrep test)",
     # a recorded pid stopped, then checked: the check is a plain command, or a count nothing takes as pids
     "kill \"$PID\"; sleep 1; pgrep -f myserver || echo gone",
     "kill $PID; pgrep -f x",
