@@ -887,6 +887,11 @@ class BumpRunTests(RunCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.remote_tags(), ["v1.0.0", "v1.0.1"])
 
+    def test_a_dry_run_says_what_it_did_not_ask(self):
+        # `git push --dry-run` sends no update, so the remote never applies its rulesets to one
+        self.commit("fix: repair it")
+        self.assertIn("rulesets were not asked", self.run_release(env={"RELEASE_DRY_RUN": "true"}).stdout)
+
     def test_a_dry_run_talks_to_the_remote_so_a_refusal_shows(self):
         # planted: a stable off to the side, which the remote's own answer to a dry-run push refuses
         self.commit("fix: repair it")
@@ -980,6 +985,20 @@ class CheckInputTests(RunCase):
         self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr)
         self.assertTrue(r.stderr.startswith("release_push.py: "))
         self.assertNotIn("##[", r.stderr)
+
+    def test_a_manifest_that_carries_no_x_y_z_version_is_one_line_not_a_traceback(self):
+        for body in ('{\n  "version": "##[error]x"\n}\n', "{ not json\n"):
+            sha = self.commit("fix: plant", files={"plugins/%s/.claude-plugin/plugin.json" % n: body for n in PLUGINS})
+            r, state = self.check(self.good, sha=sha)
+            self.assertEqual((r.returncode, state), (2, None), r.stdout + r.stderr)
+            self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr)
+            self.assertNotIn("##[", r.stderr)
+
+    def test_a_newest_tag_that_is_not_the_manifests_version(self):
+        self.tag_released("1.0.5")
+        r, state = self.check(self.good)
+        self.assertEqual((r.returncode, state), (1, None), r.stdout + r.stderr)
+        self.assertIn("newest tag", r.stderr)
 
     def test_a_checkout_at_another_commit(self):
         git(self.work, "checkout", "-q", "HEAD^")
@@ -1083,6 +1102,81 @@ class TokenTests(RunCase):
         push.git(self.work, "push", base + "/o/r", "HEAD:refs/heads/main", check=False, env=env)
         self.assertEqual([auth for _path, auth in seen], [None] * len(seen))
         self.assertTrue(seen, "the control reached the server")
+
+
+class LinkTests(RunCase):
+    """The merged range decides the kind of every file the release edits. A link at one of them would send the edit
+    anywhere on the machine, and .git/config is enough to run a program of the range beside the token."""
+
+    NOTES = "[core]\n\thooksPath = hooks\n"
+
+    def setUp(self):
+        RunCase.setUp(self)
+        self.tag_released("1.0.0")
+        self.planned = {"bump": "patch", "version": "1.0.1", "notes": b64(self.NOTES)}
+        self.config = os.path.join(self.work, ".git", "config")
+
+    def link(self, rel, target):
+        path = os.path.join(self.work, rel)
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+        elif os.path.exists(path):
+            os.unlink(path)
+        os.symlink(target, path)
+        return self.commit("fix: a link")
+
+    def assert_refused(self, sha):
+        before = slurp(self.config)
+        r, state = self.check(self.planned, sha)
+        self.assertEqual((r.returncode, state), (2, None), r.stdout + r.stderr)
+        self.assertIn("is a link", r.stderr)
+        self.assertEqual(self.commit_release(self.planned, sha).returncode, 2)
+        self.assertEqual(slurp(self.config), before)
+        self.assertEqual((self.head(), git(self.work, "status", "--porcelain").stdout), (sha, ""))
+        planned = self.prepare(sha)
+        self.assertEqual((planned[0].returncode, planned[1]), (2, {}), "refused before anyone is asked to approve")
+
+    def test_a_linked_changelog(self):
+        self.assert_refused(self.link("CHANGELOG.md", ".git/config"))
+
+    def test_a_changelog_linked_to_a_file_that_is_not_there_yet(self):
+        self.assert_refused(self.link("CHANGELOG.md", ".git/hooks/pre-push"))
+        self.assertFalse(os.path.exists(os.path.join(self.work, ".git", "hooks", "pre-push")))
+
+    def test_a_linked_manifest(self):
+        name = "plugins/orchestrator-nx/.claude-plugin/plugin.json"
+        shutil.copy(os.path.join(self.work, name), os.path.join(self.work, "other.json"))
+        self.assert_refused(self.link(name, "../../../other.json"))
+
+    def test_a_manifest_under_a_linked_folder(self):
+        shutil.copytree(os.path.join(self.work, "plugins", "orchestrator-nx"), os.path.join(self.work, "elsewhere"))
+        self.assert_refused(self.link("plugins/orchestrator-nx", "../elsewhere"))
+
+    def test_the_notes_of_a_tag_are_not_read_through_a_link(self):
+        self.link("CHANGELOG.md", "f1.txt")
+        self.tag_released("1.0.1")
+        r = push_cli("notes", "--remote", self.remote, "--out", os.path.join(self.tmp, "n.md"), cwd=self.work, env=self.env)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("is a link", r.stderr)
+
+    def test_no_hook_runs_whatever_the_git_config_names(self):
+        ran = os.path.join(self.tmp, "hook-ran")
+        hooks = os.path.join(self.tmp, "hooks")
+        os.makedirs(hooks)
+        for name in ("pre-commit", "pre-push"):
+            with open(os.path.join(hooks, name), "w") as fh:
+                fh.write('#!/bin/sh\necho %s >> "%s"\n' % (name, ran))
+            os.chmod(os.path.join(hooks, name), 0o755)
+        sha = self.commit("fix: repair it")
+        planned = self.prepare(sha)[1]
+        git(self.work, "config", "core.hooksPath", hooks)
+        r = self.release_job(planned, sha)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.remote_tags(), ["v1.0.0", "v1.0.1"])
+        self.assertFalse(os.path.exists(ran), "a hook ran in the release")
+        # control: git alone does run them
+        self.commit("chore: control", push=False)
+        self.assertEqual(slurp(ran), "pre-commit\n")
 
 
 class IsolatedStartTests(unittest.TestCase):
@@ -1455,6 +1549,24 @@ class StableBranchTests(RunCase):
         self.commit("not a conventional subject")
         r, planned = self.prepare()
         self.assertEqual((r.returncode, planned), (1, {}), r.stdout + r.stderr)
+
+    def test_prepare_applies_the_release_jobs_own_test_to_its_plan(self):
+        sha = self.commit("fix: repair it")
+        out = os.path.join(self.tmp, "early")
+        with mock.patch.object(push, "NOTES_LIMIT", 10), mock.patch("sys.stderr", io.StringIO()) as se, \
+                mock.patch("sys.stdout", io.StringIO()), mock.patch.dict(os.environ, {"GITHUB_OUTPUT": out}):
+            code = release.main(["prepare", "--root", self.work, "--remote", self.remote, "--sha", sha,
+                                 "--date", "2026-01-02", "--repo-url", URL])
+        self.assertEqual((code, outputs(out)), (1, {}))
+        self.assertIn("limit", se.getvalue())
+
+    def test_a_control_character_in_a_subject_does_not_block_the_release(self):
+        # a merged subject cannot be edited, so `prepare` failing on it would fail every later release too
+        self.commit("fix: repair\x1b[31m\x85 it\x7f")
+        r, planned = self.prepare()
+        self.assertEqual((r.returncode, planned.get("bump")), (0, "patch"), r.stderr)
+        self.assertIn("- repair[31m it (", base64.b64decode(planned["notes"]).decode("utf-8"))
+        self.assertEqual(self.check(planned)[1], "ready")
 
     def test_prepare_fails_on_a_leak_check_hit_and_hands_nothing_over(self):
         self.commit("fix: mention " + "/Users/" + "someone/notes")

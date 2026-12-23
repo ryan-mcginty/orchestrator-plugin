@@ -21,7 +21,8 @@ Commands, each its own step:
 
 `check` and `commit` read what `plan` decided from $RELEASE_BUMP, $RELEASE_VERSION and $RELEASE_NOTES (base64). The
 `plan` job ran the merged code, so each value is checked before its first use, and neither the notes nor an unchecked
-value is ever printed: a log line that starts with `::` is a command to the runner.
+value is ever printed: a log line that starts with `::` is a command to the runner. The merged range also decides the
+kind of every file, so a manifest or a CHANGELOG.md that is a link, or lies under one, is refused, and no git hook runs.
 
 Exit codes: 0 done or nothing to do, 1 a rule failed or the push was refused, 2 the inputs are inconsistent.
 """
@@ -34,7 +35,6 @@ import os
 import re
 import subprocess
 import sys
-import unicodedata
 
 FIRST_VERSION = "1.0.0"
 FIRST_NOTES = "First versioned release"
@@ -44,6 +44,7 @@ TAG = re.compile(r"^v(\d+\.\d+\.\d+)$")
 BUMPS = ("patch", "minor", "major")
 # The notes travel as one environment value, which Linux caps at 128 KiB; base64 adds a third.
 NOTES_LIMIT = 64 * 1024
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # every control character but tab and newline
 
 
 class ReleaseError(Exception):
@@ -69,8 +70,22 @@ def next_version(current, bump):
     raise ValueError("no such bump: %r" % bump)
 
 
+def own_file(root, *parts):
+    """The path of a file of the checkout; ReleaseError when it is a link or lies under one. An edit through a link
+    lands where the link points, and one that lands in .git/config makes the next git command run a program."""
+    path = os.path.join(root, *parts)
+    if os.path.realpath(path) != os.path.join(os.path.realpath(root), *parts):
+        raise ReleaseError("%s is a link or lies under one" % os.path.join(*parts), 2)
+    return path
+
+
 def manifest_paths(root):
-    return sorted(glob.glob(os.path.join(root, "plugins", "*", ".claude-plugin", "plugin.json")))
+    found = glob.glob(os.path.join(root, "plugins", "*", ".claude-plugin", "plugin.json"))
+    return [own_file(root, *os.path.relpath(path, root).split(os.sep)) for path in sorted(found)]
+
+
+def changelog_path(root):
+    return own_file(root, "CHANGELOG.md")
 
 
 def read_versions(root):
@@ -112,7 +127,7 @@ def write_version(root, version):
 def prepend_changelog(root, section):
     """Insert `section` (a `## <version> (<date>)` heading and its notes) after the `# Changelog` heading and its seed
     text, ahead of the previous newest section. Creates the file when it is absent."""
-    path = os.path.join(root, "CHANGELOG.md")
+    path = changelog_path(root)
     section = section.strip("\n") + "\n"
     if not os.path.exists(path):
         text = "# Changelog\n\n%s\n\n%s" % (SEED, section)
@@ -130,7 +145,7 @@ def prepend_changelog(root, section):
 
 def changelog_section(root, version):
     """The body of version's CHANGELOG section (without its heading), or None."""
-    path = os.path.join(root, "CHANGELOG.md")
+    path = changelog_path(root)
     if not os.path.exists(path):
         return None
     with open(path, encoding="utf-8") as fh:
@@ -148,8 +163,9 @@ def changelog_text_section(text, version):
 
 def git(root, *args, check=True, ident=None, env=None, stdin=None):
     """Run git in `root`; `ident` is (name, email) for commands that record an author or committer, `env` the whole
-    environment of the child (default: this process's), `stdin` text for it to read."""
-    cmd = ["git"]
+    environment of the child (default: this process's), `stdin` text for it to read. No hook runs: a hook of the push
+    would hold the token."""
+    cmd = ["git", "-c", "core.hooksPath=" + os.devnull]
     if ident:
         cmd += ["-c", "user.name=" + ident[0], "-c", "user.email=" + ident[1]]
     proc = subprocess.run(cmd + ["-C", root] + list(args), capture_output=True, encoding="utf-8", env=env,
@@ -243,6 +259,7 @@ def checked_plan(root, bump, version, notes_b64):
         raise ReleaseError("the planned bump is not one of %s" % ", ".join(BUMPS))
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ReleaseError("the planned version is not a x.y.z version")
+    changelog_path(root)
     current = agreed_version(root)
     if version != next_version(current, bump):
         raise ReleaseError("the planned version is not the %s release after %s" % (bump, current))
@@ -254,7 +271,7 @@ def checked_plan(root, bump, version, notes_b64):
         raise ReleaseError("the planned notes are empty")
     if len(notes.encode("utf-8")) > NOTES_LIMIT:
         raise ReleaseError("the planned notes are over the %d-byte limit" % NOTES_LIMIT)
-    if any(unicodedata.category(c) == "Cc" and c not in "\n\t" for c in notes):
+    if CONTROL.search(notes):
         raise ReleaseError("the planned notes hold a control character")
     if re.search(r"^## ", notes, re.M):
         raise ReleaseError("the planned notes hold a `## ` heading, which would read as another version's section")
@@ -346,7 +363,8 @@ def push_release(root, args):
         return _refused(root, args.remote, sha, tag, proc)
     if dry:
         restore(root, sha, tag)
-        print("push (dry run): the remote would take %s on main and stable, with its tag; nothing moved" % tag)
+        print("push (dry run): signed in, and %s would fast-forward main and stable; nothing moved, and the remote's "
+              "rulesets were not asked" % tag)
         return 0
     print("push: released %s at %s" % (tag, head[:7]))
     return 0
@@ -426,6 +444,9 @@ def main(argv=None):
     except ReleaseError as err:
         print("release_push.py: %s" % one_line(str(err)), file=sys.stderr)
         return err.code
+    except (OSError, ValueError) as err:  # a manifest or CHANGELOG.md of the merged range that does not read as one
+        print("release_push.py: %s" % one_line(str(err)), file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

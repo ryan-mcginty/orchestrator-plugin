@@ -40,8 +40,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from release_push import (ReleaseError, agreed_version, apply_release, at_commit, checked_plan, emit_output, git, moved_on,
-                          newest_tag, next_version, release_message, remote_tags, restore, stable_problem)
+from release_push import (CONTROL, ReleaseError, agreed_version, apply_release, at_commit, checked_plan, emit_output, git,
+                          moved_on, newest_tag, next_version, release_message, remote_tags, restore, stable_problem)
 
 TYPES = ("feat", "fix", "docs", "chore", "test", "ci", "refactor", "style", "build", "perf", "revert")
 BUMP_ORDER = {"patch": 1, "minor": 2, "major": 3}
@@ -158,7 +158,9 @@ def as_inline_code(text):
 
 
 def note_text(description):
-    """The description as a release body gets it: markup that would render is shown as code, mentions are defused."""
+    """The description as a release body gets it: control characters are dropped (a merged subject cannot be edited, and
+    `checked_plan` refuses them), markup that would render is shown as code, mentions are defused."""
+    description = CONTROL.sub("", description)
     if ACTIVE_MARKUP.search(re.sub(r"(`+).+?\1", "", description)):
         return as_inline_code(description)
     return defuse_mentions(description)
@@ -302,7 +304,7 @@ def _prev_from_range(rng):
 
 
 def plan_release(root, rng, repo_url, prev_version=None):
-    """The one planning function `plan`, `apply` and `run` share. Returns {bump, current, version, notes, unparsed};
+    """The one planning function `plan`, `apply` and `prepare` share. Returns {bump, current, version, notes, unparsed};
     raises ReleaseError (with .plan set) for the cases in the module docstring."""
     current = agreed_version(root)
     if prev_version is None:

@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 from gitfix import GitCase, git
@@ -714,18 +715,18 @@ def checkout_problems(lines, name):
     return problems, seen
 
 
-def run_text(step):
-    """The shell text of a step's `run:`, block or one-line form; "" for a step without one."""
+def step_script(step):
+    """The shell text of a step's `run:`, block (dedented) or one-line form; "" for a step without one."""
     for i, line in enumerate(step):
-        m = re.match(r"^(\s*)(-\s+)?run:\s*(.*)$", line)
+        m = re.match(r"^(\s*(?:-\s+)?)run:\s*(.*)$", line)
         if m:
-            depth = len(m.group(1)) + len(m.group(2) or "")
             block = []
             for l in step[i + 1:]:
-                if l.strip() and len(l) - len(l.lstrip()) <= depth:
+                if l.strip() and len(l) - len(l.lstrip()) <= len(m.group(1)):
                     break
-                block.append(l.strip())
-            return "\n".join([m.group(3)] + block)
+                block.append(l)
+            first = [] if re.match(r"[|>]", m.group(2)) else [m.group(2)]
+            return "\n".join(first + [textwrap.dedent("\n".join(block))]).strip("\n") + "\n"
     return ""
 
 
@@ -735,7 +736,7 @@ READY_IF = "steps.check.outputs.state == 'ready'"
 
 
 def release_step(steps, needle):
-    found = [st for st in steps if needle in run_text(st)]
+    found = [st for st in steps if needle in step_script(st)]
     return found[0] if len(found) == 1 else []
 
 
@@ -750,7 +751,7 @@ def isolation_problems(release_lines):
     steps = step_blocks(lines)
     out = []
     for st in steps:
-        name, text = st[0].strip(), run_text(st)
+        name, text = st[0].strip(), step_script(st)
         if "${{" in text:
             out.append("%s: an expression inside a run script is interpolated shell" % name)
         rest = text.replace(PUSH_SCRIPT, "")
@@ -915,6 +916,8 @@ class ReleaseJobTests(unittest.TestCase):
             (READY_IF, "steps.check.outputs.state != 'stale'", "step runs on"),
             ("        if: %s\n" % READY_IF, "", "step runs on"),
             ("- id: check", "- id: checked", "id is not `check`"),
+            (check, "          true", "no single check step"),
+            ("      - id: check\n", "      - run: python3 -I tools/release_push.py check\n      - id: check\n", "no single check step"),
         ]
         for old, new, fragment in plants:
             self.assertIn(old, text)
@@ -922,9 +925,9 @@ class ReleaseJobTests(unittest.TestCase):
             self.assertTrue(any(fragment in p for p in problems), "%r not caught: %s" % (new, problems))
 
     def test_a_one_line_run_is_read_too(self):
-        self.assertEqual(run_text(["      - run: echo ${{ x }}"]), "echo ${{ x }}")
-        self.assertEqual(run_text(["      - name: a", "        run: |", "          b", "", "          c", "        env:"]), "|\nb\n\nc")
-        self.assertEqual(run_text(["      - uses: a/b@c"]), "")
+        self.assertEqual(step_script(["      - run: echo ${{ x }}"]), "echo ${{ x }}\n")
+        self.assertEqual(step_script(["      - name: a", "        run: |", "          b", "", "          c", "        env:"]), "b\n\nc\n")
+        self.assertEqual(step_script(["      - uses: a/b@c"]), "")
 
     def test_the_push_and_the_github_release_get_the_dry_run_variable_through_env(self):
         steps = step_blocks(self.release)
@@ -960,17 +963,6 @@ class ReleaseJobTests(unittest.TestCase):
         self.assertTrue(concurrency_problems(shared, self.release))
         self.assertTrue(concurrency_problems(lines, [l.replace("cancel-in-progress: false", "cancel-in-progress: true")
                                                        for l in self.release]))
-
-
-def step_script(step):
-    """The shell text of a step's `run: |` block, dedented."""
-    out, grab = [], False
-    for line in step:
-        if re.match(r"^        run: \|\s*$", line):
-            grab = True
-        elif grab:
-            out.append(line[10:] if line.startswith("          ") else line.strip())
-    return "\n".join(out) + "\n"
 
 
 class GithubReleaseStepTests(unittest.TestCase):

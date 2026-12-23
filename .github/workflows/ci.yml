@@ -308,7 +308,8 @@ jobs:
   # hold the group, so an older waiting release is rejected before a newer one can ask.
   #
   # RELEASE_DRY_RUN (a variable of the environment; `true` turns it on): the job does everything a release does, but the
-  # push only asks the remote (`git push --dry-run`) and no GitHub Release is made, so nothing moves.
+  # push only asks the remote (`git push --dry-run`) and no GitHub Release is made, so nothing moves. It proves the sign-in
+  # and the fast-forward, not that the rulesets admit the App: a dry-run push never reaches them.
   release:
     needs: [changes, unit-linux, unit-macos, lane-linux, lane-macos, leak, acceptance, plan]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork && needs.plan.outputs.bump != ''
