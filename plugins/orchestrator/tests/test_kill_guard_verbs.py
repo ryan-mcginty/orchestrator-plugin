@@ -367,23 +367,18 @@ class DetectorTests(unittest.TestCase):
         self.assertLess(len(text), 900)
 
 
-def seconds_to_search(pattern, repeats):
-    """How long `pattern` takes on a crafted `kill` text with `repeats` bare `-s` words (what made the old one exponential)."""
-    import time
-    text = "kill " + "-s -! " * repeats + "x"
-    start = time.monotonic()
-    pattern.search(text)
-    return time.monotonic() - start
-
-
 class PatternCostTests(unittest.TestCase):
-    def test_the_kill_zero_pattern_answers_a_crafted_text_fast(self):
-        self.assertLess(seconds_to_search(killguard.KILL_ZERO, 5000), 1.0)
-
-    def test_the_old_pattern_fails_the_same_bound_at_a_small_size(self):
-        import re
-        old = re.compile(r"(?<![.\w-])kill\s+(?:-s\s+\S+\s+|-\S+\s+)*(?:-0*1|\+?0+)(?![\w.-])")
-        self.assertGreater(seconds_to_search(old, 22), 0.5)  # a planted violation: the bound above catches it
+    def test_the_kill_zero_search_answers_a_crafted_text_fast(self):
+        """5000 bare `-s` words: a pattern whose option group can match them two ways does not finish. Run in a child with a
+        timeout, so a regression fails in seconds and does not hang the suite."""
+        import subprocess
+        code = ("import sys; sys.path.insert(0, %r); from orchlib import killguard; "
+                "killguard.KILL_ZERO.search('kill ' + '-s -! ' * 5000 + 'x')" % os.path.join(HERE, "..", "lib"))
+        try:
+            done = subprocess.run([sys.executable, "-I", "-c", code], timeout=5, capture_output=True)
+        except subprocess.TimeoutExpired:
+            self.fail("the KILL_ZERO search took over 5 s on a crafted text")
+        self.assertEqual(done.returncode, 0, done.stderr)
 
 
 class PlantedViolationTests(unittest.TestCase):
