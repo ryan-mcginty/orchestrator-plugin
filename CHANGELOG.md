@@ -2,6 +2,24 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.13.0 (2026-12-23)
+
+### Features
+
+- rename the brainstorm seat to the interactive seat, and close two seat rule gaps ([18741c8](https://github.com/ryan-mcginty/orchestrator-plugin/commit/18741c810a0cc81f2b889a1492a75283b28eb0df))
+- turn heavy MCP servers off in a seat, on again for one seat while it runs ([8854673](https://github.com/ryan-mcginty/orchestrator-plugin/commit/8854673198dcd438cd9be17cf1ddd8e960c8f540))
+- refuse pkill and killall in orchestrator and seat sessions ([62d4767](https://github.com/ryan-mcginty/orchestrator-plugin/commit/62d47670c7f8360190759c4cc04221494f2b0b4e))
+- title a re-seated orchestrator's session from its launch prompt ([c632ce4](https://github.com/ryan-mcginty/orchestrator-plugin/commit/c632ce4c789d8994f6a3e1e3b9d99df938a01366))
+
+### Fixes
+
+- open the workspace when panes new-tab reports no pane layout ([fb8c828](https://github.com/ryan-mcginty/orchestrator-plugin/commit/fb8c8288e2f63e630210653ec56f8134b23c4bc7))
+- archive a seat whose setup terminal the host stamped again ([66cd6fe](https://github.com/ryan-mcginty/orchestrator-plugin/commit/66cd6fe8a390bbc45950eb9d7a6d0fa1350e86fc))
+- tighten report reads, the resume sentence and the shared records root ([eee6802](https://github.com/ryan-mcginty/orchestrator-plugin/commit/eee6802886d1bc54ed24804a52fdef74282e51ee))
+- archive a setup terminal whose command was echoed before the first prompt ([98b9d41](https://github.com/ryan-mcginty/orchestrator-plugin/commit/98b9d4195ab1a4e9dea19a2c1e26945fecc12a21))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.12.3...v3.13.0
+
 ## 3.12.3 (2026-12-22)
 
 ### Fixes
