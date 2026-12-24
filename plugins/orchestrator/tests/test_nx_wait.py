@@ -109,13 +109,15 @@ class HookCase(unittest.TestCase):
 
 class ManifestShape(unittest.TestCase):
     def test_keys_and_defaults(self):
-        self.assertEqual(sorted(CFG), ["nx_wait_enabled", "nx_wait_extra_match", "nx_wait_ignore", "nx_wait_seconds"])
+        self.assertEqual(sorted(CFG), ["nx_daemon_idle_minutes", "nx_wait_enabled", "nx_wait_extra_match", "nx_wait_ignore", "nx_wait_seconds"])
         self.assertEqual((CFG["nx_wait_ignore"]["type"], CFG["nx_wait_ignore"]["default"]), ("string", ""))
         # the warning that an ignored command bypasses the lane is part of the option, where /plugin configure shows it
         self.assertIn("bypass", CFG["nx_wait_ignore"]["description"])
         self.assertEqual((CFG["nx_wait_enabled"]["type"], CFG["nx_wait_enabled"]["default"]), ("boolean", False))
         self.assertEqual((CFG["nx_wait_extra_match"]["type"], CFG["nx_wait_extra_match"]["default"]), ("string", ""))
         self.assertEqual(CFG["nx_wait_seconds"]["type"], "number")
+        self.assertEqual((CFG["nx_daemon_idle_minutes"]["type"], CFG["nx_daemon_idle_minutes"]["default"],
+                          CFG["nx_daemon_idle_minutes"]["min"]), ("number", 0, 0))
         for key, opt in CFG.items():
             self.assertTrue(opt.get("title") and opt.get("description"), key)
 

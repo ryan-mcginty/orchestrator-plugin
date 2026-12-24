@@ -60,11 +60,10 @@ def last_use(text, now):
     """(idle minutes, open connections) from the last connection or start line of `text`, or (None, None) when it holds
     none. A start line is a new daemon life, so it resets the count to 0. Other lines (a file edit logs some) are not
     use. `now` is an aware UTC datetime; a line in the future gives a negative idle."""
-    last = None
-    for last in LINE.finditer(text):
-        pass
-    if last is None:
+    found = list(LINE.finditer(text))
+    if not found:
         return None, None
+    last = found[-1]
     try:
         when = _time(last.group(1))
     except ValueError:
@@ -273,7 +272,7 @@ def main_daemons(args):
             print("%d idle=%sm %s %s" % (d.pid, "?" if d.idle is None else d.idle,
                                          "keep: " + d.keep if d.keep else "would stop", d.root))
         return 0
-    except Exception as exc:  # noqa: BLE001 -- a report command never shows a traceback
+    except Exception as exc:  # a report command never shows a traceback
         sys.stderr.write("orch-nx-lane: internal error (%s: %s)\n" % (type(exc).__name__, exc))
         return 3
 
@@ -327,6 +326,6 @@ def main_sweep(args, sleep=time.sleep):
             if stop(d, limit, now, probe=probe, here=hook) == "stopped" and logfile:
                 _append_log(logfile, now, d)
         return 0
-    except Exception as exc:  # noqa: BLE001 -- a hook-started sweep never shows a traceback
+    except Exception as exc:  # a hook-started sweep never shows a traceback
         sys.stderr.write("orch-nx-lane: internal error (%s: %s)\n" % (type(exc).__name__, exc))
         return 3

@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 from datetime import datetime, timedelta, timezone
@@ -301,6 +302,11 @@ class Lsof(Workspace):
             self.assertEqual(nxdaemons._cwds_from_lsof([100]), {100: "/a/b"})  # exit 1 with output is normal
 
 
+def slurp(path):
+    with open(path) as fh:
+        return fh.read()
+
+
 def real_stamp(minutes_ago):
     return (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
@@ -399,6 +405,106 @@ class Bin(unittest.TestCase):
         self.script("ps", "exit 0\n")
         res = self.lane("daemons")
         self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "no Nx daemon is running\n", ""))
+
+
+class GateSweep(unittest.TestCase):
+    """hooks/gate.sh in a copy of the plugin whose bin/orch-nx-lane is a stub that logs its arguments and sleeps."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.plugin = os.path.join(self.tmp, "plugin")
+        os.makedirs(os.path.join(self.plugin, "hooks"))
+        os.makedirs(os.path.join(self.plugin, "bin"))
+        shutil.copy(os.path.join(NX, "hooks", "gate.sh"), os.path.join(self.plugin, "hooks", "gate.sh"))
+        self.calls = os.path.join(self.tmp, "calls")
+        self.data = os.path.join(self.tmp, "data")
+        self.work = os.path.join(self.tmp, "a dir")
+        os.makedirs(self.work)
+        self.stub("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$STUB_CALLS\"\nsleep 5\n")
+        self.script = os.path.join(self.tmp, "planted.py")
+        self.sentinel = os.path.join(self.tmp, "sentinel")
+        with open(self.script, "w") as fh:
+            fh.write("import os, sys\nopen(os.environ['SENTINEL'], 'w').write(sys.stdin.read())\nprint('ran')\n")
+
+    def stub(self, text):
+        path = os.path.join(self.plugin, "bin", "orch-nx-lane")
+        with open(path, "w") as fh:
+            fh.write(text)
+        os.chmod(path, 0o755)
+
+    def gate(self, idle=None, wait=None, data=True, stdin="payload"):
+        env = {"PATH": os.environ["PATH"], "STUB_CALLS": self.calls, "SENTINEL": self.sentinel}
+        if idle is not None:
+            env["CLAUDE_PLUGIN_OPTION_NX_DAEMON_IDLE_MINUTES"] = idle
+        if wait is not None:
+            env["CLAUDE_PLUGIN_OPTION_NX_WAIT_ENABLED"] = wait
+        if data:
+            env["CLAUDE_PLUGIN_DATA"] = self.data
+        return subprocess.run(["sh", os.path.join(self.plugin, "hooks", "gate.sh"), self.script], input=stdin,
+                              capture_output=True, text=True, env=env, cwd=self.work, timeout=30)
+
+    def lines(self, want, wait_for=5.0):
+        end = time.time() + wait_for
+        while time.time() < end:
+            got = slurp(self.calls).splitlines() if os.path.exists(self.calls) else []
+            if len(got) >= want:
+                break
+            time.sleep(0.05)
+        return slurp(self.calls).splitlines() if os.path.exists(self.calls) else []
+
+    def test_off_starts_nothing(self):
+        for idle in (None, "0", "", " 0 "):
+            res = self.gate(idle=idle)
+            self.assertEqual(res.returncode, 0)
+        self.assertEqual(self.lines(1, 1.0), [])
+        self.assertFalse(os.path.exists(os.path.join(self.data, "nx-idle-sweep")))
+
+    def test_on_starts_one_sweep(self):
+        want = "sweep --idle-minutes 30 --hook %s --log %s" % (self.work, os.path.join(self.data, "nx-idle-stops.log"))
+        self.assertEqual(self.gate(idle="30").returncode, 0)
+        self.assertEqual(self.lines(1), [want])
+        self.gate(idle="30")
+        self.assertEqual(self.lines(2, 1.0), [want])  # the second run inside 5 minutes adds none
+        old = time.time() - 6 * 60
+        os.utime(os.path.join(self.data, "nx-idle-sweep"), (old, old))
+        self.gate(idle="30")
+        self.assertEqual(self.lines(2), [want, want])
+
+    def test_the_hook_does_not_wait_for_the_sweep(self):
+        start = time.time()
+        res = self.gate(idle="30")  # run() reads both pipes to end of file: a sweep holding them would take 5 s
+        self.assertLess(time.time() - start, 2.0)
+        self.assertEqual((res.stdout, res.stderr, res.returncode), ("", "", 0))
+        self.assertEqual(len(self.lines(1)), 1)  # the control: the sweep did start
+
+    def test_the_sweep_is_in_its_own_session(self):
+        out = os.path.join(self.tmp, "sid")
+        self.stub("#!%s\nimport os\nopen(%r, 'w').write(str(os.getsid(0)))\n" % (sys.executable, out))
+        self.gate(idle="30")
+        end = time.time() + 5
+        while time.time() < end and not (os.path.exists(out) and slurp(out)):
+            time.sleep(0.05)
+        self.assertNotEqual(int(slurp(out)), os.getsid(0))
+
+    def test_a_missing_data_folder_is_made(self):
+        self.assertFalse(os.path.exists(self.data))
+        self.gate(idle="30")
+        self.assertTrue(os.path.isdir(self.data))
+
+    def test_no_data_setting_or_a_file_in_its_place_starts_nothing_and_exits_0(self):
+        self.assertEqual(self.gate(idle="30", data=False).returncode, 0)
+        with open(self.data, "w") as fh:
+            fh.write("a file")
+        self.assertEqual(self.gate(idle="30").returncode, 0)
+        self.assertEqual(self.lines(1, 1.0), [])
+
+    def test_the_wait_hook_still_gets_its_input(self):
+        res = self.gate(idle="30", wait="true", stdin="the whole payload")
+        self.assertEqual((res.returncode, res.stdout), (0, "ran\n"))
+        with open(self.sentinel) as fh:
+            self.assertEqual(fh.read(), "the whole payload")
+        self.assertEqual(len(self.lines(1)), 1)
 
 
 class LastUse(unittest.TestCase):

@@ -296,7 +296,7 @@ holding the current token can claim an item, and a report written under `reseati
 
 ## Presets
 
-- `orchestrator-nx`: `orch-nx-lane busy|wait|run`. One heavy Nx run at a time across every worktree on the machine, by
+- `orchestrator-nx`: `orch-nx-lane busy|wait|run|daemons|sweep`. One heavy Nx run at a time across every worktree on the machine, by
   default. A run holds the lane only when one of its targets is on the list: `build`, `format`, `lint`, `test`,
   `typecheck` (and `<target>:<x>` or `<target>-<x>` names such as `format:check` or `build-storybook`), plus the names
   in `ORCH_NX_LANE_TARGETS` (`settings.json`'s `env` block, separated by commas or blanks; it only adds). A run whose
@@ -320,6 +320,15 @@ holding the current token can claim an item, and a report written under `reseati
   background call is waited for at its start only. A wait whose lane check never once succeeded allows the call with a
   note (the hook's own failure never blocks). `orch-nx-lane run -- <cmd>` runs a command that is exactly one Nx
   invocation reading free (a dev server) at once, without the lock; any other command takes the lock.
+  **Idle daemon stop,** off by default (`nx_daemon_idle_minutes`, number, 0 is off): with it above 0 the Bash hook
+  starts `orch-nx-lane sweep` in a new session, at most once every 5 minutes per plugin data folder, and the sweep stops
+  (SIGTERM, once) each Nx daemon of this user, in any worktree, that no Nx command has talked to for that many minutes
+  (5 to 1440), judged from the daemon's own `daemon.log` and `server-process.json`. It keeps a daemon with a command
+  connected, an Nx process running in its worktree, the sweeping session's own worktree, a start under the limit, or
+  anything it cannot read, and it judges each one again just before its signal. The next Nx command starts a new daemon
+  (a cold start). `orch-nx-lane daemons [--idle-minutes <n>]` lists each daemon as `would stop` or `keep: <why>` and
+  signals nothing; `sweep` is the hook's, with `--log <file>` for the stop log (`nx-idle-stops.log` in the plugin data
+  folder, its last 1000 lines).
 - `orchestrator-paradev`: the adapter and self-re-seat above.
 - `orchestrator-superpowers`: maps roles (debugging, TDD, planning, brainstorming, code review, plan execution) to the
   `superpowers` skills. Without it the core uses your project's own skills or asks you.
