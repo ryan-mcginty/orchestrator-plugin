@@ -186,7 +186,7 @@ class AskRuleTests(unittest.TestCase):
                 new_ask, added, removed = ar.merge(ask + ["Bash(npm publish *)"], group, key="ask")
                 self.assertEqual((new_ask, added, removed), (["Bash(npm publish *)"], [], ask))
                 new_allow, _, gone = ar.merge(allow, group)
-                self.assertEqual(new_allow, ar.rules(group))
+                self.assertEqual(sorted(new_allow), sorted(ar.rules(group)))  # plugin v6 appends `nx-lane daemons`
                 self.assertEqual(gone, [] if group == "plugin" else ["Bash(gh %s *)" % c for c in ar.GH_READS])
                 self.assertEqual(ar.merge(new_allow, group)[1:], ([], []))
                 self.assertEqual(ar.merge(new_ask, group, key="ask")[1:], ([], []))
@@ -446,8 +446,9 @@ class StatusTests(unittest.TestCase):
                 self.assertTrue(st["accepted"])
                 for key in ("new", "missing", "stale", "ask_missing", "ask_stale"):
                     self.assertEqual(st[key], [], key)
-                # plugin v3 introduces the `inbox waiting` verbs and v4 the roster's read verbs; general v2 introduces no allow rule
-                self.assertEqual((st["seen"], st["latest"]), (4, 5) if group == "plugin" else (1, 3))
+                # plugin v3 introduces the `inbox waiting` verbs, v4 the roster's read verbs and v6 `nx-lane daemons`; general
+                # v2 introduces no allow rule
+                self.assertEqual((st["seen"], st["latest"]), (6, 6) if group == "plugin" else (1, 3))
         # control: the general list with the ask entries v2 wrote still has them to remove
         self.assertEqual(len(ar.status(ar.merge([], "general")[0], "general", ask=V2_GENERAL_ASK)["ask_stale"]), 40)
 
@@ -599,7 +600,7 @@ class ClassificationGuardTests(unittest.TestCase):
 
     def test_the_subcommand_reader_sees_a_planted_extra(self):
         with open(glob.glob(os.path.join(PLUGINS, "*", "bin", "orch-nx-lane"))[0], encoding="utf-8") as fh:
-            text = fh.read().replace("busy | wait | run | names-nx | filter)", "busy | wait | run | names-nx | filter | exec)", 1)
+            text = fh.read().replace("filter | daemons | sweep)", "filter | daemons | sweep | exec)", 1)
         import tempfile
         with tempfile.NamedTemporaryFile("w", suffix="-orch-nx-lane", delete=False) as fh:
             fh.write(text)

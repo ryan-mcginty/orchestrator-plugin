@@ -32,6 +32,15 @@
 # `busy` prints each holder with why it holds and its cwd (the worktree it runs in): when that is a false holder, add
 # `--exclude <substring>` for it. `wait` names the holders on stderr when it starts waiting and again on a timeout.
 #
+#   orch-nx-lane daemons [--idle-minutes <n>]
+#                                one line per Nx daemon of this user, in any worktree: `<pid> idle=<n|?>m <would stop|keep: reason> <root>`,
+#                                or `no Nx daemon is running`. <n> is a whole number from 5 to 1440 (default 30). Signals nothing.
+#   orch-nx-lane sweep --idle-minutes <n> [--hook <folder>] [--log <file>]
+#                                SIGTERM to each daemon that `daemons` would stop, each judged again just before its signal; one
+#                                line per stop appended to <file> (its last 1000 lines are kept). The Bash hook runs it when the
+#                                option nx_daemon_idle_minutes is above 0; there is no other reason to run it by hand. With
+#                                --hook, <n> is the raw setting (0 or less or a non-number: nothing; clamped to 5..1440), the
+#                                sweep waits 20 s first, and the worktree of <folder> keeps its daemon.
 #   orch-nx-lane busy [--slots <n>]
 #   orch-nx-lane wait [--timeout <s>] [--slots <n>]
 #   orch-nx-lane run [--timeout <s>] [--slots <n>] -- <cmd...>
@@ -86,30 +95,51 @@
 set -u
 SUB=${1:-}
 case $SUB in
-    busy | wait | run | names-nx | filter) shift ;;
+    busy | wait | run | names-nx | filter | daemons | sweep) shift ;;
     -h | --help) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
-    '') echo "orch-nx-lane: needs a subcommand: busy, wait, run, names-nx or filter" >&2; exit 2 ;;
-    *) echo "orch-nx-lane: unknown subcommand: $SUB (busy, wait, run, names-nx or filter)" >&2; exit 2 ;;
+    '') echo "orch-nx-lane: needs a subcommand: busy, wait, run, names-nx, filter, daemons or sweep" >&2; exit 2 ;;
+    *) echo "orch-nx-lane: unknown subcommand: $SUB (busy, wait, run, names-nx, filter, daemons or sweep)" >&2; exit 2 ;;
 esac
 BIN=$(cd "$(dirname "$0")" && pwd -P) || { echo "orch-nx-lane: cannot find its own directory" >&2; exit 2; }
 # The rule lives in ../lib/nxtargets.py. -I keeps the working folder off sys.path: a repo's own re.py or types.py must not
 # run in its place. A load failure is exit 3, never 1 ("none holds"), so a broken install reads busy, not free.
-STUB='import sys
+STUB='import importlib, sys
 try:
     sys.path.insert(0, sys.argv[1])
-    import nxtargets
-    main = getattr(nxtargets, sys.argv[2])
+    main = getattr(importlib.import_module(sys.argv[2]), sys.argv[3])
 except Exception as exc:
-    sys.stderr.write("orch-nx-lane: cannot load lib/nxtargets.py (%s: %s)\n" % (type(exc).__name__, exc))
+    sys.stderr.write("orch-nx-lane: cannot load lib/%s.py (%s: %s)\n" % (sys.argv[2], type(exc).__name__, exc))
     sys.exit(3)
-sys.exit(main(sys.argv[3:]))'
+sys.exit(main(sys.argv[4:]))'
 py() {
     fn=$1; shift
-    python3 -I -c "$STUB" "$BIN/../lib" "$fn" "$@"
+    python3 -I -c "$STUB" "$BIN/../lib" nxtargets "$fn" "$@"
+}
+# `daemons` and `sweep` parse their options here and hand lib/nxdaemons.py plain values (lib/ parses no options).
+daemon_cmd() {
+    minutes=""; given=""; hook=""; logfile=""
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --idle-minutes) [ $# -ge 2 ] || { echo "orch-nx-lane $SUB: --idle-minutes needs a value" >&2; exit 2; }
+                            minutes=$2; given=1; shift 2 ;;
+            --hook | --log) [ "$SUB" = sweep ] || { echo "orch-nx-lane $SUB: unknown option: $1" >&2; exit 2; }
+                            [ $# -ge 2 ] || { echo "orch-nx-lane $SUB: $1 needs a value" >&2; exit 2; }
+                            if [ "$1" = --hook ]; then hook=$2; else logfile=$2; fi; shift 2 ;;
+            *) echo "orch-nx-lane $SUB: unknown argument: $1" >&2; exit 2 ;;
+        esac
+    done
+    if [ "$SUB" = daemons ]; then
+        [ -n "$given" ] || minutes=30
+        python3 -I -c "$STUB" "$BIN/../lib" nxdaemons main_daemons "$minutes"
+    else
+        [ -n "$given" ] || { echo "orch-nx-lane sweep: needs --idle-minutes <n>" >&2; exit 2; }
+        python3 -I -c "$STUB" "$BIN/../lib" nxdaemons main_sweep "$minutes" "$hook" "$logfile"
+    fi
 }
 case $SUB in
     names-nx) py main_names_nx; exit $? ;;
     filter) py main_filter; exit $? ;;
+    daemons | sweep) daemon_cmd "$@"; exit $? ;;
 esac
 command -v orch-lane >/dev/null 2>&1 || { echo "orch-nx-lane: orch-lane not found on PATH; enable the orchestrator plugin" >&2; exit 2; }
 orch-lane --help 2>/dev/null | grep -q -- '--filter <name>' ||

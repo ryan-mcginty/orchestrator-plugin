@@ -818,10 +818,10 @@ class ShippedListsNoticeTests(DispatcherCase):
         v1 = {g: allowrules.HISTORY[g][0][1] for g in allowrules.GROUPS}
         text = self.run_hook(v1["plugin"] + v1["general"], [])
         self.assertIn("/orc-settings", text)
-        # to add: migrate list, inbox waiting on|off|list and roster show|check|find (x2 spellings); to remove: v1's
+        # to add: migrate list, inbox waiting on|off|list and roster show|check|find and nx-lane daemons (x2 spellings); to remove: v1's
         # resume-pointer and migrate, v3's dropped boot, inbox waiting and questions hook-sync, and the whole `roster`
         # rule (x2)
-        self.assertIn("the plugin's commands (14 to add, 12 to remove)", text)
+        self.assertIn("the plugin's commands (16 to add, 12 to remove)", text)
         self.assertIn("the read-only Paradev list and its dropped gh reads (10 to remove)", text)  # the gh reads
         allow, ask = v1["plugin"] + v1["general"], []
         for group in allowrules.GROUPS:  # what a yes to each group writes

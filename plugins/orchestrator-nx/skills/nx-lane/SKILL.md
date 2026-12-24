@@ -292,6 +292,28 @@ daemon with `nx reset --onlyDaemon`, through the lane, then retry.
 - **The daemon reads its environment when it starts.** Changing an `NX_*` variable for the daemon does nothing until
   the daemon restarts: reset the daemon first, then run with the variable set.
 
+## Idle daemons
+
+With the option `nx_daemon_idle_minutes` above 0 (the default is 0, off), an Nx daemon that no Nx command has talked to
+for that many minutes is stopped with SIGTERM, in every worktree of this user. The check runs from the Bash hook, at most
+every 5 minutes per plugin data folder; a Bash call waits for one short Python start when it runs, and for nothing else.
+The next Nx command in that worktree starts a new daemon, which costs a cold start.
+
+- **See the list:** `orch-nx-lane daemons` prints each daemon as `would stop` or `keep: <reason>` and signals nothing. The
+  stop log is `nx-idle-stops.log` in the plugin data folder.
+- **What keeps a daemon:** a command connected, a long-lived `nx` process (`nx serve`, a queued lane run) in the same
+  worktree, the sweeping session's own worktree, a daemon that started less than the limit ago, and anything the sweep
+  cannot read. A workspace whose Nx data folder is somewhere else is never swept.
+- **The cost of a stop.** Two commands started together right after a stop can make Nx turn its daemon off in that
+  worktree. Commands there still succeed but run slower, until the marker named below is deleted. The cause is likely
+  a start collision, which Nx also has on any cold start; it is not proven. A stop that lands in the middle of a
+  running command was not measured; Nx's code says that command stalls for a minute or more and then runs without the
+  daemon. The counts are in `docs/platform-notes.md` § Nx's daemon stop and reconnect.
+- **Nobody needs `sweep` by hand.** The hook runs it; `daemons` is the command to run.
+- If Nx says its daemon is disabled in a worktree, delete the marker file `.nx/workspace-data/d/disabled` there (and
+  `d/daemon-error.log` beside it): the next command starts a daemon again. Do not use a bare `nx reset` for this: it
+  deletes caches (§ A stale graph or daemon). Report it: a stop may have hit a command.
+
 ## After a rebase: check the install before calling a red flaky
 
 A rebase or any ref move can change the lockfile under you: the remote default branch is shared by every worktree, so a

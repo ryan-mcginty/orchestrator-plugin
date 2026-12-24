@@ -48,11 +48,12 @@ PLUGIN_SAFE = (
     "notify match", "notify scope",
     "lane busy", "lane wait", "settings-merge plan",
     # orchestrator-nx
-    "nx-lane busy", "nx-lane wait", "nx-lane names-nx",
+    "nx-lane busy", "nx-lane wait", "nx-lane names-nx", "nx-lane daemons",
     # orchestrator-paradev
     "own-workspace", "session-alive", "workspace-mark",
 )
-PLUGIN_RISKY = ("boot", "cache-ttl", "seat-mcp", "close", "reseat", "seat-reseat", "lane run", "nx-lane run", "nx-lane filter", "settings-merge apply",
+# `nx-lane sweep` is risky: it signals Nx daemons of other sessions' worktrees.
+PLUGIN_RISKY = ("boot", "cache-ttl", "seat-mcp", "close", "reseat", "seat-reseat", "lane run", "nx-lane run", "nx-lane sweep", "nx-lane filter", "settings-merge apply",
                 "inbox token", "inbox address set", "inbox waiting hook-sync", "questions withdraw", "questions mode",
                 "questions hook-sync", "notify send", "resume-pointer", "migrate keep", "migrate unkeep", "unmark",
                 "roster locate", *ROSTER_WRITES)
@@ -89,6 +90,24 @@ _PLUGIN_V2_SAFE = (
     "notify match", "notify scope",
     "lane busy", "lane wait", "settings-merge plan",
     "nx-lane busy", "nx-lane wait", "nx-lane names-nx",
+    "own-workspace", "session-alive", "workspace-mark",
+)
+
+# The plugin list as v5 offered it (before `nx-lane daemons`), kept so v4's and v5's records stay what they were.
+_PLUGIN_V5_SAFE = (
+    # core
+    "check-in", "continuation-lint", "mark", "migrate list", "pr-watch", "prereqs", "profile-detect",
+    "roster show", "roster check", "roster find", "skill-diff",
+    "inbox write", "inbox list", "inbox claim", "inbox done", "inbox waiting on", "inbox waiting off",
+    "inbox waiting list", "inbox address get", "inbox address find", "inbox address rename",
+    "inbox address wait-online",
+    "questions add", "questions list", "questions answer", "questions acted", "questions notified",
+    "questions how", "questions snippet", "questions count",
+    "notify match", "notify scope",
+    "lane busy", "lane wait", "settings-merge plan",
+    # orchestrator-nx
+    "nx-lane busy", "nx-lane wait", "nx-lane names-nx",
+    # orchestrator-paradev
     "own-workspace", "session-alive", "workspace-mark",
 )
 
@@ -157,7 +176,8 @@ def _roster_ask():
 
 HISTORY = {
     "plugin": [(1, _plugin_v1()), (2, _plugin_rules(_PLUGIN_V2_SAFE)), (3, _plugin_rules(_PLUGIN_V3_SAFE)),
-               (4, _plugin_rules(PLUGIN_SAFE), _roster_ask()), (5, _plugin_rules(PLUGIN_SAFE))],
+               (4, _plugin_rules(_PLUGIN_V5_SAFE), _roster_ask()), (5, _plugin_rules(_PLUGIN_V5_SAFE)),
+               (6, _plugin_rules(PLUGIN_SAFE))],
     "general": [(1, _general_v1()), (2, _general_v1(), _general_ask_v2()), (3, _paradev_reads())],
 }
 KEYS = ("allow", "ask")

@@ -440,6 +440,29 @@ runs are not kept in this repo.
   finds the core's `bin/` through `$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`, else the sibling directory of
   its own plugin root.
 
+## Nx's daemon stop and reconnect (probed on Nx 24.1.1, 2026-12-23)
+
+Read from the installed code and real daemon logs; the idle stop (`orch-nx-lane sweep`) rests on it.
+
+- The daemon is `node .../node_modules/nx/dist/src/daemon/server/start.js` (no `dist/` in 21.x) with the workspace root as
+  its working folder. `<root>/.nx/workspace-data/d/server-process.json` holds `processId`; `d/daemon.log` is appended
+  to across daemon lives and never truncated. A starting daemon writes the process file up to 0.2 s before it logs
+  `Started listening on:`.
+- Log lines (UTC): `Established a connection. Number of open connections: <n>`, `Closed a connection. Number of open
+  connections: <n>` and `Started listening on: <socket>`; the count is per daemon life. A file edit logs other lines,
+  which are not use.
+- A client whose daemon gets SIGTERM before it connects, or while connected with nothing pending, starts a new daemon
+  (a cold start). With a message in flight it waits 60 s or more for a daemon and starts none; between its probe and its
+  connection it is refused at once. Either way the command then goes on without the daemon, exits 0 and writes
+  `d/disabled`: no daemon in that worktree until that marker is deleted (deleting `d/disabled` and `d/daemon-error.log`
+  brought the daemon back in every scratch round; a bare reset also works but deletes caches). That is the one cost of a stop that lands on a command.
+- `d/disabled` also appears without any stop, when two starts collide.
+- Measured on a scratch workspace (24.1.1): two commands started at once right after a stop wrote `d/disabled` in 2 of 10
+  rounds, none in 10 with the daemon up; every command exited 0 and the daemon-less worktree runs each command slower
+  until its marker is deleted. The cause is likely the start collision above, not proven (the error text was not kept). A
+  bare SIGTERM sent into a running command hit the in-flight case in 0 of 12 tries, so that cost is read from the code
+  only. A first command after a stop took 1.7 to 2.5 s against 0.5 to 1.0 s with the daemon up.
+
 ## Close guard hook (probed and read)
 
 What the close guard hook (`orchestrator-paradev/hooks/close_guard.py`) rests on. The Task 0 probe ran a throwaway plugin
