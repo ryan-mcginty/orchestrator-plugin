@@ -93,6 +93,24 @@ _PLUGIN_V2_SAFE = (
     "own-workspace", "session-alive", "workspace-mark",
 )
 
+# The plugin list as v5 offered it (before `nx-lane daemons`), kept so v4's and v5's records stay what they were.
+_PLUGIN_V5_SAFE = (
+    # core
+    "check-in", "continuation-lint", "mark", "migrate list", "pr-watch", "prereqs", "profile-detect",
+    "roster show", "roster check", "roster find", "skill-diff",
+    "inbox write", "inbox list", "inbox claim", "inbox done", "inbox waiting on", "inbox waiting off",
+    "inbox waiting list", "inbox address get", "inbox address find", "inbox address rename",
+    "inbox address wait-online",
+    "questions add", "questions list", "questions answer", "questions acted", "questions notified",
+    "questions how", "questions snippet", "questions count",
+    "notify match", "notify scope",
+    "lane busy", "lane wait", "settings-merge plan",
+    # orchestrator-nx
+    "nx-lane busy", "nx-lane wait", "nx-lane names-nx",
+    # orchestrator-paradev
+    "own-workspace", "session-alive", "workspace-mark",
+)
+
 GH_READS = ("pr view", "pr list", "pr checks", "pr diff", "pr status", "run view", "run list", "issue view",
             "issue list", "repo view")
 PARADEV_READS = ("workspaces list", "terminals list", "terminals read", "panes list", "snapshot")
@@ -158,7 +176,8 @@ def _roster_ask():
 
 HISTORY = {
     "plugin": [(1, _plugin_v1()), (2, _plugin_rules(_PLUGIN_V2_SAFE)), (3, _plugin_rules(_PLUGIN_V3_SAFE)),
-               (4, _plugin_rules(PLUGIN_SAFE), _roster_ask()), (5, _plugin_rules(PLUGIN_SAFE))],
+               (4, _plugin_rules(_PLUGIN_V5_SAFE), _roster_ask()), (5, _plugin_rules(_PLUGIN_V5_SAFE)),
+               (6, _plugin_rules(PLUGIN_SAFE))],
     "general": [(1, _general_v1()), (2, _general_v1(), _general_ask_v2()), (3, _paradev_reads())],
 }
 KEYS = ("allow", "ask")

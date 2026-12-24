@@ -310,7 +310,8 @@ class ShippedPluginListTests(MigrationCase):
                         "Bash(orc-inbox waiting *)", "Bash(orch-questions hook-sync *)", "Bash(orc-questions hook-sync *)",
                         "Bash(orch-roster *)", "Bash(orc-roster *)"]
         self.added = (["Bash(%s-inbox waiting %s *)" % (p, w) for w in ("on", "off", "list") for p in ("orch", "orc")]
-                      + ["Bash(%s-roster %s *)" % (p, w) for w in ("show", "check", "find") for p in ("orch", "orc")])
+                      + ["Bash(%s-roster %s *)" % (p, w) for w in ("show", "check", "find") for p in ("orch", "orc")]
+                      + ["Bash(%s-nx-lane daemons *)" % p for p in ("orch", "orc")])
 
     def test_v2_holds_the_rules_v3_drops(self):
         for rule in self.dropped:
@@ -322,9 +323,9 @@ class ShippedPluginListTests(MigrationCase):
         st = self.allowrules.status(self.v2, "plugin")
         self.assertEqual(sorted(st["missing"]), sorted(self.added))
         self.assertEqual(sorted(st["stale"]), sorted(self.dropped))
-        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (12, 8)})
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (14, 8)})
         text = migrations.notice(self.env, self.data, managed_path=self.managed)
-        self.assertIn("the plugin's commands (12 to add, 8 to remove)", text)
+        self.assertIn("the plugin's commands (14 to add, 8 to remove)", text)
         self.assertIn("/orc-settings", text)
         merged, _added, removed = self.allowrules.merge(list(self.v2), "plugin")
         for rule in self.dropped:
