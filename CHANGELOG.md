@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.13.1 (2026-12-24)
+
+### Fixes
+
+- harden the report heredoc, seat MCP launch and clear, kill-guard scan and hook gate ([f0a6726](https://github.com/ryan-mcginty/orchestrator-plugin/commit/f0a672650e0c2953eee7c4d3c81e273f33ce6985))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.13.0...v3.13.1
+
 ## 3.13.0 (2026-12-23)
 
 ### Features
