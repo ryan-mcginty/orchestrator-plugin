@@ -104,9 +104,9 @@ Say what this group allows and what keeps asking. Allowed, each as `Bash(orch-<c
 `inbox waiting off`, `inbox waiting list`, `inbox address get`, `inbox address find`, `inbox address rename`,
 `inbox address wait-online`, `questions add`, `questions list`, `questions answer`, `questions acted`,
 `questions notified`, `questions how`, `questions snippet`, `questions count`, `notify match`, `notify scope`,
-`lane busy`, `lane wait`, `settings-merge plan`, `nx-lane busy`, `nx-lane wait`, `nx-lane names-nx`,
+`lane busy`, `lane wait`, `settings-merge plan`, `nx-lane busy`, `nx-lane wait`, `nx-lane names-nx`, `nx-lane daemons`,
 `own-workspace`, `session-alive` and `workspace-mark`. They keep asking: `close`,
-`reseat`, `seat-reseat`, `lane run` and `nx-lane run` (they run whatever command follows `--`),
+`reseat`, `seat-reseat`, `lane run` and `nx-lane run` (they run whatever command follows `--`), `nx-lane sweep` (it signals Nx daemons of other sessions' worktrees),
 `settings-merge apply`, `cache-ttl` (a seat's cache setting, session transcripts it reads, and the prior-state
 records and settings backups forget deletes),
 `seat-mcp` (set, on and clear write a seat's settings file and its roster row; question prints what the owner is asked),

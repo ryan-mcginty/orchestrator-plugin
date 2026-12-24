@@ -7,9 +7,13 @@ subprocess tests signal only `sleep` children they started themselves, never a p
 """
 import os
 import shutil
+import signal
+import stat
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -20,6 +24,7 @@ import nxdaemons  # (after the sys.path line that makes it importable)
 
 NOW = datetime(2026, 12, 23, 22, 0, 0, tzinfo=timezone.utc)
 LIMIT = 30
+LANE = os.path.join(NX, "bin", "orch-nx-lane")
 DAEMON_ARGV = "node /w/node_modules/nx/dist/src/daemon/server/start.js"
 CLIENT_ARGV = "node ./node_modules/.bin/../nx/dist/bin/nx.js serve api"
 HEAD = "[NX v24.1.1 Daemon Server] - "
@@ -180,6 +185,220 @@ class Judge(Workspace):
     def test_etime_forms(self):
         got = [nxdaemons.etime_minutes(t) for t in ("05:06", "01:02:03", "2-03:04:05", "x")]
         self.assertEqual(got, [5, 62, 3064, None])
+
+
+class Stop(Workspace):
+    def probe(self, rows=None, cwds=None):
+        rows = {100: (90, DAEMON_ARGV)} if rows is None else rows
+        cwds = {100: self.root} if cwds is None else cwds
+        return lambda: (rows, cwds)
+
+    def stop(self, probe=None, kill=None, daemon=None, judge=None):
+        daemon = daemon or self.judge()[0]
+        calls = []
+        kill = kill or (lambda pid, sig: calls.append((pid, sig)))
+        if judge:
+            with mock.patch.object(nxdaemons, "judge", judge):
+                got = nxdaemons.stop(daemon, LIMIT, NOW, probe=probe or self.probe(), kill=kill)
+        else:
+            got = nxdaemons.stop(daemon, LIMIT, NOW, probe=probe or self.probe(), kill=kill)
+        return got, calls
+
+    def test_stop_sends_sigterm_once(self):
+        self.assertEqual(self.stop(), ("stopped", [(100, signal.SIGTERM)]))
+
+    def test_stop_reads_everything_again(self):
+        daemon = self.judge()[0]  # the idle one: every case below changes something after this judgement
+        rows, cwds = {100: (90, DAEMON_ARGV), 200: (5, CLIENT_ARGV)}, {100: self.root, 200: self.root}
+        self.assertEqual(self.stop(probe=self.probe(rows, cwds), daemon=daemon),
+                         ("Nx is running in the worktree", []))
+        self.append_log(conn(0, "Established", 1))
+        self.assertEqual(self.stop(daemon=daemon), ("a command is connected", []))
+        self.write_log([conn(31)])
+        self.write_process(101)
+        self.assertEqual(self.stop(daemon=daemon), ("its process file does not name it", []))
+        self.write_process(100)
+        self.assertEqual(self.stop(probe=lambda: None, daemon=daemon), ("the process list cannot be read", []))
+        self.assertEqual(self.stop(daemon=daemon)[1], [(100, signal.SIGTERM)])  # the control: nothing changed
+
+    def test_a_log_that_grows_after_the_second_reading_stops_the_signal(self):
+        real = nxdaemons.judge
+
+        def grows(*args):
+            found = real(*args)
+            self.append_log(edit(0))
+            return found
+        self.assertEqual(self.stop(judge=grows), ("its log moved", []))
+
+    def test_a_log_that_grows_between_the_stat_and_the_read_stops_the_signal(self):
+        real, fired, daemon = os.fstat, [], self.judge()[0]
+
+        def fstat(fd):
+            got = real(fd)
+            if not fired:
+                fired.append(1)
+                self.append_log(edit(0))
+            return got
+        with mock.patch.object(os, "fstat", fstat):
+            self.assertEqual(self.stop(daemon=daemon), ("its log moved", []))
+
+    def test_a_process_that_is_gone_is_not_an_error(self):
+        def gone(pid, sig):
+            raise ProcessLookupError()
+        self.assertEqual(self.stop(kill=gone), ("already gone", []))
+        self.assertEqual(self.stop(probe=self.probe(rows={}, cwds={})), ("already gone", []))
+
+
+class MainSweep(Workspace):
+    def test_the_hook_form_waits_then_reads(self):
+        events = []
+        with mock.patch.object(nxdaemons, "probe", lambda: events.append("probe")):
+            self.assertEqual(nxdaemons.main_sweep(["30", "/x", ""], sleep=lambda s: events.append(("sleep", s))), 3)
+            self.assertEqual(events, [("sleep", 20), "probe"])
+            del events[:]
+            nxdaemons.main_sweep(["30", "", ""], sleep=lambda s: events.append(("sleep", s)))
+            self.assertEqual(events, ["probe"])
+
+    def test_the_hook_form_reads_the_raw_setting(self):
+        seen = []
+
+        def judge(limit, *rest):
+            seen.append(limit)
+            return []
+        with mock.patch.object(nxdaemons, "judge", judge), mock.patch.object(nxdaemons, "probe", lambda: ({}, {})):
+            for raw in ("30", "30.0", "1", "9999"):
+                self.assertEqual(nxdaemons.main_sweep([raw, "/x", ""], sleep=lambda s: None), 0)
+            self.assertEqual(seen, [30, 30, 5, 1440])
+            del seen[:]
+            for raw in ("0", "0.0", "-3", "abc", ""):
+                self.assertEqual(nxdaemons.main_sweep([raw, "/x", ""], sleep=lambda s: None), 0)
+            self.assertEqual(seen, [])
+
+    def test_the_stop_log_keeps_its_last_1000_lines(self):
+        path = os.path.join(self.tmp, "stops.log")
+        with open(path, "w") as fh:
+            fh.write("old\n" * 1000)
+        nxdaemons._append_log(path, NOW, nxdaemons.Daemon(100, self.root, 31, "", 1))
+        with open(path) as fh:
+            lines = fh.read().splitlines()
+        self.assertEqual(len(lines), 1000)
+        self.assertEqual(lines[-1], "2026-12-23T22:00:00Z stopped pid=100 idle=31m " + self.root)
+
+
+class Lsof(Workspace):
+    def test_a_failing_lsof_reads_no_folder(self):
+        bindir = os.path.join(self.tmp, "bin")
+        os.makedirs(bindir)
+        script = os.path.join(bindir, "lsof")
+        with open(script, "w") as fh:
+            fh.write("#!/bin/sh\necho oops\nexit 1\n")
+        os.chmod(script, 0o755)
+        with mock.patch.dict(os.environ, {"PATH": bindir + os.pathsep + os.environ["PATH"]}):
+            self.assertEqual(nxdaemons._cwds_from_lsof([100]), {})
+        with open(script, "w") as fh:
+            fh.write("#!/bin/sh\nprintf 'p100\\nn%s\\n' '/a/b'\nexit 1\n")
+        with mock.patch.dict(os.environ, {"PATH": bindir + os.pathsep + os.environ["PATH"]}):
+            self.assertEqual(nxdaemons._cwds_from_lsof([100]), {100: "/a/b"})  # exit 1 with output is normal
+
+
+def real_stamp(minutes_ago):
+    return (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+class Bin(unittest.TestCase):
+    """The real orch-nx-lane over two real `sleep` children, each started with its own workspace as working folder, with
+    a stub `ps` (and `lsof`, for a system with no /proc) first on PATH that lists them as Nx daemons. Only those two
+    children are ever signalled."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.stubs = os.path.join(self.tmp, "stubs")
+        os.makedirs(self.stubs)
+        self.kids = {}
+        for name in ("idle", "used"):
+            root = os.path.join(self.tmp, name)
+            os.makedirs(os.path.join(root, ".nx", "workspace-data", "d"))
+            kid = subprocess.Popen(["sleep", "600"], cwd=root)
+            self.addCleanup(self.reap, kid)
+            self.kids[name] = (kid, root)
+            d = os.path.join(root, ".nx", "workspace-data", "d")
+            with open(os.path.join(d, "server-process.json"), "w") as fh:
+                fh.write('{"processId": %d}' % kid.pid)
+            with open(os.path.join(d, "daemon.log"), "w") as fh:
+                fh.write(conn(31 if name == "idle" else 1).replace(stamp(31 if name == "idle" else 1),
+                                                                    real_stamp(31 if name == "idle" else 1)))
+        rows = "".join("%d 01:30:00 %s\n" % (kid.pid, DAEMON_ARGV) for kid, _ in self.kids.values())
+        self.script("ps", "cat %s\n" % self.file("rows", rows))
+        self.script("lsof", "".join("echo p%d; echo n%s\n" % (kid.pid, root) for kid, root in self.kids.values()))
+
+    def reap(self, kid):
+        if kid.poll() is None:
+            kid.terminate()
+        kid.wait()
+
+    def file(self, name, text):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w") as fh:
+            fh.write(text)
+        return path
+
+    def script(self, name, body):
+        path = os.path.join(self.stubs, name)
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n" + body)
+        os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+
+    def lane(self, *args):
+        env = dict(os.environ, PATH=self.stubs + os.pathsep + os.environ["PATH"])
+        return subprocess.run([LANE] + list(args), capture_output=True, text=True, env=env, timeout=60)
+
+    def alive(self, name):
+        return self.kids[name][0].poll() is None
+
+    def test_daemons_signals_nothing(self):
+        res = self.lane("daemons")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        lines = res.stdout.splitlines()
+        self.assertEqual(sorted(int(line.split()[0]) for line in lines), sorted(k.pid for k, _ in self.kids.values()))
+        by_pid = {int(line.split()[0]): line for line in lines}
+        self.assertIn("would stop", by_pid[self.kids["idle"][0].pid])
+        self.assertIn("keep: used 1 min ago", by_pid[self.kids["used"][0].pid])
+        self.assertTrue(self.alive("idle") and self.alive("used"))
+
+    def test_sweep_stops_only_the_idle_one(self):
+        logfile = os.path.join(self.tmp, "stops.log")
+        res = self.lane("sweep", "--idle-minutes", "30", "--log", logfile)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.kids["idle"][0].wait(timeout=10), -signal.SIGTERM)
+        self.assertTrue(self.alive("used"))
+        with open(logfile) as fh:
+            lines = fh.read().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("stopped pid=%d idle=31m " % self.kids["idle"][0].pid, lines[0])
+
+    def test_a_failed_probe_signals_nothing(self):
+        self.script("ps", "echo 'ps: broken'\nexit 1\n")
+        for sub in (["daemons"], ["sweep", "--idle-minutes", "30"]):
+            res = self.lane(*sub)
+            self.assertEqual(res.returncode, 3, sub)
+            self.assertEqual(len(res.stderr.splitlines()), 1, res.stderr)
+        self.assertTrue(self.alive("idle") and self.alive("used"))
+
+    def test_bad_input_exits_2(self):
+        for sub in ("daemons", "sweep"):
+            for args in (["--idle-minutes", "4"], ["--idle-minutes", "1441"], ["--idle-minutes", "x"],
+                         ["--idle-minutes", ""], ["--idle-minutes"], ["--nope"], *([[]] if sub == "sweep" else [])):
+                res = self.lane(sub, *args)
+                self.assertEqual(res.returncode, 2, (sub, args, res.stderr))
+                self.assertEqual(len(res.stderr.splitlines()), 1, (sub, args, res.stderr))
+                self.assertEqual(res.stdout, "")
+        self.assertTrue(self.alive("idle") and self.alive("used"))
+
+    def test_daemons_with_none_running(self):
+        self.script("ps", "exit 0\n")
+        res = self.lane("daemons")
+        self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "no Nx daemon is running\n", ""))
 
 
 class LastUse(unittest.TestCase):

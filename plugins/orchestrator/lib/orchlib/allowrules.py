@@ -48,11 +48,12 @@ PLUGIN_SAFE = (
     "notify match", "notify scope",
     "lane busy", "lane wait", "settings-merge plan",
     # orchestrator-nx
-    "nx-lane busy", "nx-lane wait", "nx-lane names-nx",
+    "nx-lane busy", "nx-lane wait", "nx-lane names-nx", "nx-lane daemons",
     # orchestrator-paradev
     "own-workspace", "session-alive", "workspace-mark",
 )
-PLUGIN_RISKY = ("boot", "cache-ttl", "seat-mcp", "close", "reseat", "seat-reseat", "lane run", "nx-lane run", "nx-lane filter", "settings-merge apply",
+# `nx-lane sweep` is risky: it signals Nx daemons of other sessions' worktrees.
+PLUGIN_RISKY = ("boot", "cache-ttl", "seat-mcp", "close", "reseat", "seat-reseat", "lane run", "nx-lane run", "nx-lane sweep", "nx-lane filter", "settings-merge apply",
                 "inbox token", "inbox address set", "inbox waiting hook-sync", "questions withdraw", "questions mode",
                 "questions hook-sync", "notify send", "resume-pointer", "migrate keep", "migrate unkeep", "unmark",
                 "roster locate", *ROSTER_WRITES)
