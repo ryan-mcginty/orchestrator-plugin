@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.14.0 (2026-12-24)
+
+### Features
+
+- stop Nx daemons that sit idle ([bdb970e](https://github.com/ryan-mcginty/orchestrator-plugin/commit/bdb970ef21ba09cc1732a1a1728cbf3155b23343))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.13.1...v3.14.0
+
 ## 3.13.1 (2026-12-24)
 
 ### Fixes
