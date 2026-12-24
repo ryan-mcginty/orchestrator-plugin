@@ -304,6 +304,11 @@ The next Nx command in that worktree starts a new daemon, which costs a cold sta
 - **What keeps a daemon:** a command connected, a long-lived `nx` process (`nx serve`, a queued lane run) in the same
   worktree, the sweeping session's own worktree, a daemon that started less than the limit ago, and anything the sweep
   cannot read. A workspace whose Nx data folder is somewhere else is never swept.
+- **The cost of a stop.** Two commands started together right after a stop can make Nx turn its daemon off in that
+  worktree (seen in 2 of 10 forced rounds on Nx 24.1.1, 0 of 10 with the daemon up). Commands there still succeed but
+  run slower, until the reset named below. The cause is likely a start collision, which Nx also has on any cold
+  start; it is not proven. A stop that lands in the middle of a running command was not measured (0 hits in 12
+  tries); Nx's code says that command stalls for a minute or more and then runs without the daemon.
 - **Nobody needs `sweep` by hand.** The hook runs it; `daemons` is the command to run.
 - If Nx says its daemon is disabled in a worktree, `nx reset` there turns it back on. Report it: a stop may have hit a command.
 
