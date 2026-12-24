@@ -49,7 +49,7 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(seatmcp.parse_line("none"), [])
 
     def test_a_bad_item_is_refused_and_named(self):
-        for bad in ("x (ask)", "x (ask first) y", "a,,b", "a, a", "n" * 101, "a\x01b", "x!", "x (ask first) (ask first)"):
+        for bad in ("x (ask)", "x (ask first) y", "a,,b", "a, a", "n" * 101, "a\x01b", "x!", "-", "- (ask first)", "x (ask first) (ask first)"):
             with self.assertRaises(address.BadInput, msg=bad) as ctx:
                 seatmcp.parse_line(bad)
             self.assertIn("seat-mcp-off", str(ctx.exception))
@@ -177,6 +177,11 @@ class DeniedPlanTests(Base):
         (path, old, new), = sm.plan_denied_servers(self.main, [], ["x"])
         self.assertEqual((old, new), (None, None))
 
+    def test_remove_takes_one_exactly_equal_entry_and_never_a_longer_one(self):
+        self.write_settings({"deniedMcpServers": [{"serverName": "x", "note": 1}, {"serverName": "x"}, {"serverName": "x"}]})
+        (_, _, new), = sm.plan_denied_servers(self.wt, [], ["x"])
+        self.assertEqual(json.loads(new)["deniedMcpServers"], [{"serverName": "x", "note": 1}, {"serverName": "x"}])
+
     def test_a_list_that_is_not_a_list_is_refused(self):
         self.write_settings({"deniedMcpServers": "x"})
         with self.assertRaises(sm.Refused):
@@ -224,6 +229,33 @@ class SetTests(Base):
         self.assertEqual(denied(self.wt), ["playwright", "mine", "railway-mcp-server"])
         self.clear()
         self.assertEqual(denied(self.wt), ["playwright", "mine"])
+
+    def test_an_entry_added_after_set_survives_clear_and_on_and_is_said_so(self):
+        self.policy()
+        self.set()
+        data = self.read_settings()
+        data["deniedMcpServers"].append({"serverName": "playwright", "extra": True})
+        self.write_settings(data)
+        with self.assertRaises(seatmcp.cachettl.Partial) as ctx:
+            self.on("playwright")
+        lines = ctx.exception.lines
+        self.assertIn("not on: playwright in seat s1", str(ctx.exception))
+        self.assertTrue([l for l in lines if l.startswith("note: playwright still denied")], lines)
+        self.assertFalse([l for l in lines if l.startswith("on:")], lines)
+        self.assertEqual(self.row()["mcp-on"], "-")
+        self.assertEqual(self.row()["mcp-off"], "railway-mcp-server!")
+        self.assertEqual(denied(self.wt), ["railway-mcp-server", "playwright"])
+
+    def test_clear_keeps_an_entry_added_after_set_and_says_so(self):
+        self.policy()
+        self.set()
+        data = self.read_settings()
+        data["deniedMcpServers"].append({"serverName": "playwright", "extra": True})
+        self.write_settings(data)
+        lines = self.clear()
+        self.assertTrue([l for l in lines if l.startswith("note: playwright still denied")], lines)
+        self.assertEqual(self.read_settings()["deniedMcpServers"], [{"serverName": "playwright", "extra": True}])
+        self.assertEqual((self.row()["mcp-off"], self.row()["mcp-on"]), ("-", "-"))
 
     def test_a_rerun_never_turns_off_what_the_seat_turned_on(self):
         self.policy()

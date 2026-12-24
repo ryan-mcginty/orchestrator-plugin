@@ -202,16 +202,28 @@ def command_of(toks):
 def quote_at(piece, pos):
     """The quote (`'` or `"`) that piece[pos] sits inside, or None. A quote of the other kind does not open one, and a
     backslash escapes the next character outside single quotes. Quotes are read as paired, as valid shell has them."""
-    quote, i = None, 0
-    while i < pos:
-        c = piece[i]
-        if c == "\\" and quote != "'":
-            i += 2
-            continue
-        if c in "'\"" and quote in (None, c):
-            quote = None if quote else c
-        i += 1
-    return quote
+    return QuoteScan(piece).at(pos)
+
+
+class QuoteScan(object):
+    """`quote_at` for a run of ascending positions in one text, in one forward pass: `at(pos)` answers what
+    `quote_at(text, pos)` does, provided each call's `pos` is no smaller than the last one's."""
+
+    def __init__(self, text):
+        self.text, self.quote, self.i = text, None, 0
+
+    def at(self, pos):
+        text, quote, i = self.text, self.quote, self.i
+        while i < pos:
+            c = text[i]
+            if c == "\\" and quote != "'":
+                i += 2
+                continue
+            if c in "'\"" and quote in (None, c):
+                quote = None if quote else c
+            i += 1
+        self.quote, self.i = quote, i
+        return quote
 
 
 def sub_heads(piece):

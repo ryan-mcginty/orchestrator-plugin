@@ -40,7 +40,8 @@ def parse_line(value):
     """[(name, ask_first)] in line order for a `seat-mcp-off` value: comma-separated names, each optionally followed by
     `(ask first)` (any case). `none`, an empty value or None is []. Raises `address.BadInput` naming the item for a
     suffix that is not `(ask first)` (a mistyped one is never read as part of a name), an empty or repeated item, a name
-    over 100 characters or holding a control character, a parenthesis or ending in `!` (the row's ask-first mark)."""
+    over 100 characters or holding a control character, a parenthesis, ending in `!` (the row's ask-first mark) or being `-`
+    (its empty mark)."""
     if value is None or not value.strip() or value.strip().lower() == "none":
         return []
     out, seen = [], set()
@@ -64,6 +65,8 @@ def parse_line(value):
             raise address.BadInput("%s item %r: a name holds no control character" % (KEY, name))
         if name.endswith("!"):
             raise address.BadInput("%s item %r: a name does not end in !" % (KEY, name))
+        if name == "-":
+            raise address.BadInput("%s item %r: `-` is the row's empty mark, not a name" % (KEY, name))
         if name in seen:
             raise address.BadInput("%s item %r is listed twice" % (KEY, name))
         seen.add(name)
@@ -244,11 +247,22 @@ class _File(object):
         self.managed = settingsmerge.managed_paths(None)
         self.old = settingsmerge.read_text(self.target)
         self.denied = settingsmerge.denied_names(settingsmerge.parse_settings(self.target, self.old), self.target)
+        self.after = list(self.denied)
+
+    def kept(self, names):
+        """One line for the names of `names` an entry this command did not write still denies after `edit`."""
+        left = [n for n in names if n in self.after]
+        if not left:
+            return []
+        return ["note: %s still denied in %s by an entry this command did not write; left as it is" % (
+            ", ".join(left), self.target)]
 
     def edit(self, add, remove):
         """(old, new) text after adding and removing names; checks the file may be written."""
         (_, old, new), = settingsmerge.plan_denied_servers(self.folder, add, remove)
         settingsmerge.refuse_managed([(self.target, old, new)], self.managed)
+        # an entry the command did not write can still name a server it just took its own entry out for
+        self.after = settingsmerge.denied_names(settingsmerge.parse_settings(self.target, new), self.target)
         if old != new and not settingsmerge.writable(self.target):
             raise settingsmerge.Refused("%s is not writable; nothing was changed" % self.target)
         return old, new
@@ -354,7 +368,9 @@ def set_off(env, records, seat, path=None):
         for name, ask in keep:
             lines.append("off%s: %s" % (" (ask first)" if ask else "", name))
         for name in out:
-            lines.append("on again: %s (no longer in the policy line)" % name)
+            if name not in f.after:
+                lines.append("on again: %s (no longer in the policy line)" % name)
+        lines.extend(f.kept(out))
         _add_exclude(folder, ignore, lines, failed)
         try:
             r = roster.read(records) or roster.Roster()
@@ -429,13 +445,14 @@ def clear(env, records, seat, path=None, gone=False):
             return ["gone: %s no longer exists; emptied mcp-off= and mcp-on= on the row of %s" % (named or folder, seat)]
         real = _guard(env, r, row, seat, path)
         f = _File(env, real)
-        old, new = f.edit([], [n for n, _ in off if n in f.denied])
+        names = [n for n, _ in off if n in f.denied]
+        old, new = f.edit([], names)
         _check_roster(records, r)
         if old != new:
             f.write(old, new)
         _write_row(records, r, seat, empty)
-        return [("wrote %s" if old != new else "unchanged %s") % f.target,
-                "roster: %s mcp-off=- mcp-on=-" % seat]
+        return [("wrote %s" if old != new else "unchanged %s") % f.target] + f.kept(names) + [
+            "roster: %s mcp-off=- mcp-on=-" % seat]
 
 
 # ------------------------------------------------------------------------------------------------- on and the question
@@ -498,6 +515,9 @@ def turn_on(env, records, seat, server, approved=None, path=None):
         if old != new:
             f.write(old, new)  # the file loses the entry first, then the row
         rest = [(n, a) for n, a in off if n != server]
+        if server in f.after:  # another entry still denies it: this command's entry is out, the server is not on
+            _write_row(records, r, seat, {"mcp-off": _row_value(rest), "mcp-on": _row_value([(n, False) for n in on])})
+            raise cachettl.Partial(notes + f.kept([server]), "not on: %s in seat %s" % (server, seat))
         _write_row(records, r, seat, {"mcp-off": _row_value(rest), "mcp-on": _row_value(
             [(n, False) for n in on + [server]])})
         return notes + ["on: %s in seat %s only" % (server, seat),

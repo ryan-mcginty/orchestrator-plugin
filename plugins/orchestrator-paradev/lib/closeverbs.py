@@ -187,12 +187,12 @@ def substitutions(text):
     """The texts of the substitutions in `text` that run: `$(...)`, backticks, `<(...)`, `>(...)`, outermost first (each is
     read in turn, so a nested one is found then). Not one inside single quotes or after a backslash, and `<(`/`>(` are
     text inside double quotes. An unclosed one runs to the end of the text."""
-    out, pos = [], 0
+    out, pos, scan = [], 0, shellsplit.QuoteScan(text)
     while True:
         m = OPEN.search(text, pos)
         if not m:
             return out
-        quote = shellsplit.quote_at(text, m.start())
+        quote = scan.at(m.start())
         if quote == "'" or shellsplit.escaped(text, m.start()) or (quote and m.group()[0] in "<>"):
             pos = m.end()
             continue

@@ -168,7 +168,7 @@ def live_chats(wid, closed):
             raise Stop(EXIT_FAILED, "superset sessions list printed rows that are not objects with a string sessionId "
                                     "and a boolean live")
     except Stop as stop:
-        if closeguard.NO_CHAT_RUNTIME in str(stop):
+        if stop.says(closeguard.NO_CHAT_RUNTIME):
             say("note: the host has no chat runtime, so no chat session can be live in %s" % wid)
             return {}
         if not closed:

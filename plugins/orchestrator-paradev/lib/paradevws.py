@@ -20,12 +20,17 @@ def out_line(line):
 class Stop(Exception):
     """`code` is the exit code. `transient` is True when the same call may succeed later unchanged (a command that
     failed, timed out or printed nothing usable), False when something must be fixed first (no such command, no such
-    workspace)."""
+    workspace). `full` is the text before any cut for printing: a caller that looks for a marker in a host's error tests
+    `says`, so the marker is found wherever the host put it."""
 
-    def __init__(self, code, message, transient=False):
+    def __init__(self, code, message, transient=False, full=None):
         Exception.__init__(self, message)
         self.code = code
         self.transient = transient
+        self.full = message if full is None else full
+
+    def says(self, marker):
+        return marker in self.full
 
 
 def run(cmd, timeout=60):
@@ -87,11 +92,23 @@ def find(listing, workspace):
     return found[0]
 
 
+FAILURE_LIMIT = 200
+
+
+def printable_line(raw, limit):
+    """`raw` as one printable line of at most `limit` characters: whitespace runs collapse to one space and a control
+    or other non-printing character becomes whitespace, so text a CLI or a terminal printed cannot start a line of ours."""
+    text = " ".join("".join(c if c.isprintable() else " " for c in (raw if isinstance(raw, str) else "")).split())
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
 def json_of(cmd, what, timeout=60):
     proc = run(cmd, timeout=timeout)
     if proc.returncode != 0:
         # stderr first; a CLI that reports its error as JSON on stdout leaves stderr empty, and the reader still needs it
-        raise Stop(EXIT_FAILED, "%s failed: %s" % (what, proc.stderr.strip() or proc.stdout.strip() or proc.returncode))
+        said = proc.stderr.strip() or proc.stdout.strip()
+        raise Stop(EXIT_FAILED, "%s failed: %s" % (what, printable_line(said, FAILURE_LIMIT) or proc.returncode),
+                   full=" ".join(said.split()))
     try:
         return json.loads(proc.stdout)
     except ValueError:

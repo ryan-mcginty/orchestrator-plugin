@@ -857,7 +857,9 @@ def denied_names(data, path):
 def plan_denied_servers(folder, add, remove):
     """[(path, old, new)] for `orch-seat-mcp`: the folder's `.claude/settings.local.json` with `{"serverName": name}`
     entries added for the names in `add` (one already denied by name is not added twice) and those for the names in
-    `remove` taken out, every other key and every other entry kept in place and in order. A list this empties drops the
+    `remove` taken out (one entry exactly equal to `{"serverName": name}` per name: an entry that holds more than the
+    name, or a second one, is the person's and stays), every other key and entry kept in place and in order. A list this
+    empties drops the
     key. A `deniedMcpServers` that is not a list is `Refused`. old == new when nothing changes, and a missing file is
     not created to remove something."""
     path = os.path.join(folder, LOCAL_SETTINGS_REL)
@@ -865,7 +867,12 @@ def plan_denied_servers(folder, add, remove):
     data = parse_settings(path, old)
     present = denied_names(data, path)
     entries = list(data.get(DENIED_KEY, []))
-    kept = [e for e in entries if not (isinstance(e, dict) and e.get("serverName") in remove)]
+    pending, kept = list(remove), []
+    for e in entries:
+        if isinstance(e, dict) and len(e) == 1 and e.get("serverName") in pending:
+            pending.remove(e["serverName"])
+        else:
+            kept.append(e)
     for name in add:
         if name not in present:
             kept.append({"serverName": name})

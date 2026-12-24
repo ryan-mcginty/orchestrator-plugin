@@ -242,6 +242,24 @@ class TitleModeTests(GateCase):
                 self.assertEqual(fh.read(), body + "\n")  # the here-document adds the one newline
         self.each(go)
 
+    def test_a_python_status_2_never_blocks_the_prompt(self):
+        two = os.path.join(self.tmp, "two.py")
+        with open(two, "w") as fh:
+            fh.write("import sys\nsys.exit(2)\n")
+        stub = os.path.join(self.tmp, "stub")
+        os.makedirs(stub)
+        with open(os.path.join(stub, "python3"), "w") as fh:
+            fh.write("#!/bin/sh\nexit 2\n")
+        os.chmod(os.path.join(stub, "python3"), 0o755)
+        path = stub + os.pathsep + os.environ["PATH"]
+        body = '{"prompt": "go (orch-session-title=t)"}'
+
+        def go(shell):
+            self.assertEqual(self.run_gate(shell, CORE_GATE, "title", two, env=self.env(), stdin=body).returncode, 0)
+            self.assertEqual(self.run_gate(shell, CORE_GATE, "title", self.script, env=self.env(PATH=path),
+                                           stdin=body).returncode, 0)
+        self.each(go)
+
     def test_no_ids_still_runs_for_the_marker(self):
         def go(shell):
             self.run_gate(shell, CORE_GATE, "title", self.script, env={}, stdin="x orch-session-title=t")
@@ -592,11 +610,53 @@ class KillModeTests(GateCase):
         self.mark()
         refuse = os.path.join(self.tmp, "refuse.py")
         with open(refuse, "w") as fh:
-            fh.write("import sys\nsys.stderr.write('no\\n')\nsys.exit(2)\n")
+            fh.write("import sys\nsys.stderr.write('kill guard: no\\n')\nsys.exit(2)\n")
 
         def go(shell):
             proc = self.run_gate(shell, CORE_GATE, "kill", refuse, env=self.env(), stdin=self.HIT)
-            self.assertEqual((proc.returncode, proc.stderr), (2, "no\n"))
+            self.assertEqual((proc.returncode, proc.stderr), (2, "kill guard: no\n"))
+        self.each(go)
+
+    def test_a_status_2_that_is_not_the_refusal_never_blocks(self):
+        # python's own exit 2 (a missing module, a bad usage) carries no refusal text; neither does a stub python3
+        self.mark()
+        bare = os.path.join(self.tmp, "bare.py")
+        with open(bare, "w") as fh:
+            fh.write("import sys\nsys.stderr.write('usage: oops\\n')\nsys.exit(2)\n")
+        stub = os.path.join(self.tmp, "stub")
+        os.makedirs(stub)
+        with open(os.path.join(stub, "python3"), "w") as fh:
+            fh.write("#!/bin/sh\nexit 2\n")
+        os.chmod(os.path.join(stub, "python3"), 0o755)
+        path = stub + os.pathsep + os.environ["PATH"]
+
+        def go(shell):
+            proc = self.run_gate(shell, CORE_GATE, "kill", bare, env=self.env(), stdin=self.HIT)
+            self.assertEqual(proc.returncode, 0)
+            proc = self.run_gate(shell, CORE_GATE, "kill", self.script, env=self.env(PATH=path), stdin=self.HIT)
+            self.assertEqual(proc.returncode, 0)
+        self.each(go)
+
+    def test_a_warning_line_before_the_refusal_still_blocks(self):
+        self.mark()
+        refuse = os.path.join(self.tmp, "refuse3.py")
+        with open(refuse, "w") as fh:
+            fh.write("import sys\nsys.stderr.write('a warning from a shim\\nkill guard: no\\n')\nsys.exit(2)\n")
+
+        def go(shell):
+            proc = self.run_gate(shell, CORE_GATE, "kill", refuse, env=self.env(), stdin=self.HIT)
+            self.assertEqual((proc.returncode, proc.stderr), (2, "a warning from a shim\nkill guard: no\n"))
+        self.each(go)
+
+    def test_the_refusal_still_blocks_with_stdout_passed_through(self):
+        self.mark()
+        refuse = os.path.join(self.tmp, "refuse2.py")
+        with open(refuse, "w") as fh:
+            fh.write("import sys\nsys.stdout.write('out')\nsys.stderr.write('kill guard: no')\nsys.exit(2)\n")
+
+        def go(shell):
+            proc = self.run_gate(shell, CORE_GATE, "kill", refuse, env=self.env(), stdin=self.HIT)
+            self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (2, "out", "kill guard: no"))
         self.each(go)
 
     def test_the_text_reaches_the_script_byte_for_byte(self):

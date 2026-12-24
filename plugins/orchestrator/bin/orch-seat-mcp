@@ -10,7 +10,8 @@ by `(ask first)`; `none` or an empty value turns the feature off. With no line n
             worktree's `.claude/settings.local.json` and record the names on the seat's roster row (`mcp-off=`). Entries
             the file already holds are kept; a name it already denies is the person's and is not recorded. Run it again
             to repair, or after the line changed. A server the seat turned on stays on.
-  on        take one server off the list: it starts in the running session within seconds. An ask-first server needs
+  on        take one server off the list (the entry `set` wrote; one the person added stays and exits 1, `not on:`): it
+            starts in the running session within seconds. An ask-first server needs
             `--approved <id>` of the owner's recorded yes (a question from `question`, answered `Allow for this seat`,
             asked after this row's first `set`). A yes covers one server in one seat.
   show      per listed server, from the file: off, off (ask first) or on.

@@ -124,8 +124,9 @@ completed around it**.
 
 1. **Publish it to disk before you message anyone.** If the dispatch names a records folder (`<records>`, the folder
    holding the `ORCHESTRATOR` address file and `inbox/`), publish the report there:
-   `orch-inbox write --dir <records> --from <your seat name> --file -`, with the report on stdin (a heredoc's delimiter
-   quoted, `<<'EOF'`, or the shell runs what the text holds in backticks) and exactly the `--from` your dispatch names,
+   `orch-inbox write --dir <records> --from <your seat name> --file -`, with the report on stdin (a heredoc whose delimiter is quoted and is a
+   random word you make up for this call (`<<'<word>'`), that no line of the report equals: a line equal to the delimiter ends the heredoc and the shell runs the rest;
+   unquoted, the shell runs what the text holds in backticks) and exactly the `--from` your dispatch names,
    on every report. `--file <report>` works too, for a file in that records folder or elsewhere under the records root
    and no other (exit 2), but writing it there first may ask. It prints the item's absolute path. The report went when
    `orch-inbox write` exited 0 and printed a path; a later claim may move the item, so never re-check the path and never

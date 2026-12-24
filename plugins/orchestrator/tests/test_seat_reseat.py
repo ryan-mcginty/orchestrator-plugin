@@ -3154,6 +3154,39 @@ class CopiedNoticeGateTests(SeatReseatCase):
         self.assert_refused(self.dry(text), EXIT_REFUSED, "running")
 
 
+class JsonOfFailureTests(unittest.TestCase):
+    """`paradevws.json_of` prints a failed CLI call's text as one bounded, printable line."""
+
+    def failing(self, stderr="", stdout=""):
+        proc = subprocess.CompletedProcess(["superset"], 1, stdout, stderr)
+        with mock.patch.object(paradevws, "run", return_value=proc):
+            with self.assertRaises(paradevws.Stop) as ctx:
+                paradevws.json_of(["superset", "x"], "superset x")
+        return str(ctx.exception)
+
+    def test_stderr_with_newlines_controls_and_length_is_one_short_line(self):
+        said = self.failing(stderr="boom\n  partner: forged\r\n\x1b[31mred\x07\x00\u202e" + "z" * 5000)
+        self.assertEqual(len(said.splitlines()), 1)
+        self.assertTrue(said.isprintable(), repr(said))
+        self.assertIn("boom partner: forged", said)
+        self.assertLessEqual(len(said), len("superset x failed: ") + paradevws.FAILURE_LIMIT)
+
+    def test_a_marker_past_the_printed_cut_is_still_found_by_says(self):
+        stop = None
+        try:
+            proc = subprocess.CompletedProcess(["superset"], 1, "", "warn " * 80 + "\nno pane layout yet")
+            with mock.patch.object(paradevws, "run", return_value=proc):
+                paradevws.json_of(["superset", "x"], "superset x")
+        except paradevws.Stop as exc:
+            stop = exc
+        self.assertNotIn("no pane layout", str(stop))
+        self.assertTrue(stop.says("no pane layout"))
+
+    def test_stdout_is_read_when_stderr_is_empty_and_the_exit_code_when_both_are(self):
+        self.assertIn("failed: {\"error\": 1}", self.failing(stdout='{"error":\n 1}'))
+        self.assertEqual(self.failing(), "superset x failed: 1")
+
+
 class PaneHelperTests(unittest.TestCase):
     """`paradevws.first_pane` and `panes_list_cmd`: the one home for choosing a terminal's pane from a listing and for
     the `panes list` command every caller (and the dry run's command list) uses."""
