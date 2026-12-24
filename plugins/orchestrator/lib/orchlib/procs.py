@@ -2,7 +2,8 @@
 ancestry from a seat's Claude process.
 
 The cwd probe is a second copy, batched, of `holder_cwd` in `bin/orch-lane` (that one asks about one pid; this one asks
-about all of them). Change both together.
+about all of them). A third copy, batched, is `_cwds_from_lsof` in the orchestrator-nx preset's `lib/nxdaemons.py` (the
+presets install separately, so it cannot import this one). Change all three together.
 
 Probe: on Linux `/proc/<pid>/cwd` for every pid (own uid; unreadable ones skipped), else ONE `lsof -a -d cwd -Fpn`
 (exit 1 with output is normal for lsof). Then ONE `ps -A -o pid=,ppid=,etime=,lstart=,args=` run under `LC_ALL=C
