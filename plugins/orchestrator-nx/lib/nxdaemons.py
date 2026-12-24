@@ -19,6 +19,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 
@@ -33,6 +34,7 @@ LINE = re.compile(
     r"^\[NX v[^\]]*Daemon Server\] - (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) - "
     r"(?:(Closed|Established) a connection\. Number of open connections: (\d+)|(Started listening on:))",
     re.M)
+CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 ETIME = re.compile(r"^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d\d)$")
 MIN_MINUTES, MAX_MINUTES = 5, 1440
 HOOK_DELAY = 20  # seconds: the hook starts a sweep before its Bash call runs; a call that works elsewhere shows itself
@@ -95,6 +97,12 @@ def read_log(path):
 
 def log_path(root):
     return os.path.join(root, ".nx", "workspace-data", "d", "daemon.log")
+
+
+def clean(text):
+    """`text` with control characters (a newline, an escape) removed: a folder name is printed and logged, and a name
+    holding a newline must not read as a second line of output."""
+    return CONTROL.sub("", text)
 
 
 def _inside(path, root):
@@ -270,7 +278,7 @@ def main_daemons(args):
             print("no Nx daemon is running")
         for d in found:
             print("%d idle=%sm %s %s" % (d.pid, "?" if d.idle is None else d.idle,
-                                         "keep: " + d.keep if d.keep else "would stop", d.root))
+                                         "keep: " + d.keep if d.keep else "would stop", clean(d.root)))
         return 0
     except Exception as exc:  # a report command never shows a traceback
         sys.stderr.write("orch-nx-lane: internal error (%s: %s)\n" % (type(exc).__name__, exc))
@@ -288,8 +296,11 @@ def _raw_minutes(text):
 
 
 def _append_log(path, now, d):
-    """One line per stop, the file kept to its last LOG_LINES lines. A log that cannot be written is not an error."""
-    line = "%s stopped pid=%d idle=%dm %s\n" % (now.strftime("%Y-%m-%dT%H:%M:%SZ"), d.pid, d.idle, d.root)
+    """One line per stop, the file kept to its last LOG_LINES lines. The file is written whole under a new owner-only
+    temp name and renamed over the log: a link planted at the log's name is replaced, never written through, and the
+    paths it records are not readable by other users. A log that cannot be written is not an error."""
+    line = "%s stopped pid=%d idle=%dm %s\n" % (now.strftime("%Y-%m-%dT%H:%M:%SZ"), d.pid, d.idle, clean(d.root))
+    tmp = None
     try:
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
@@ -297,10 +308,19 @@ def _append_log(path, now, d):
         except OSError:
             lines = []
         lines = (lines + [line])[-LOG_LINES:]
-        with open(path, "w", encoding="utf-8") as fh:
+        fd, tmp = tempfile.mkstemp(prefix=".nx-idle-stops.", dir=os.path.dirname(path) or ".")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.writelines(lines)
+        os.replace(tmp, path)
+        tmp = None
     except OSError:
         pass
+    finally:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 
 def main_sweep(args, sleep=time.sleep):

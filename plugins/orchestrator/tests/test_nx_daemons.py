@@ -286,6 +286,28 @@ class MainSweep(Workspace):
         self.assertEqual(lines[-1], "2026-12-23T22:00:00Z stopped pid=100 idle=31m " + self.root)
 
 
+class StopLog(Workspace):
+    def test_the_log_is_owner_only_and_a_planted_link_is_replaced_not_followed(self):
+        target = os.path.join(self.tmp, "victim")
+        with open(target, "w") as fh:
+            fh.write("keep me\n")
+        path = os.path.join(self.tmp, "stops.log")
+        os.symlink(target, path)
+        nxdaemons._append_log(path, NOW, nxdaemons.Daemon(100, self.root, 31, "", 1))
+        self.assertFalse(os.path.islink(path))
+        self.assertEqual(slurp(target), "keep me\n")
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        self.assertEqual(os.listdir(self.tmp).count("stops.log"), 1)
+        self.assertEqual([n for n in os.listdir(self.tmp) if n.startswith(".nx-idle-stops.")], [])
+
+    def test_a_folder_name_with_a_newline_is_one_line(self):
+        odd = os.path.join(self.tmp, "a\nb \x1b[31m")
+        self.assertEqual(nxdaemons.clean(odd), os.path.join(self.tmp, "ab [31m"))
+        path = os.path.join(self.tmp, "stops.log")
+        nxdaemons._append_log(path, NOW, nxdaemons.Daemon(100, odd, 31, "", 1))
+        self.assertEqual(len(slurp(path).splitlines()), 1)
+
+
 class Lsof(Workspace):
     def test_a_failing_lsof_reads_no_folder(self):
         bindir = os.path.join(self.tmp, "bin")
@@ -433,7 +455,7 @@ class GateSweep(unittest.TestCase):
             fh.write(text)
         os.chmod(path, 0o755)
 
-    def gate(self, idle=None, wait=None, data=True, stdin="payload"):
+    def gate(self, idle=None, wait=None, data=True, stdin="payload", shell="sh"):
         env = {"PATH": os.environ["PATH"], "STUB_CALLS": self.calls, "SENTINEL": self.sentinel}
         if idle is not None:
             env["CLAUDE_PLUGIN_OPTION_NX_DAEMON_IDLE_MINUTES"] = idle
@@ -441,7 +463,7 @@ class GateSweep(unittest.TestCase):
             env["CLAUDE_PLUGIN_OPTION_NX_WAIT_ENABLED"] = wait
         if data:
             env["CLAUDE_PLUGIN_DATA"] = self.data
-        return subprocess.run(["sh", os.path.join(self.plugin, "hooks", "gate.sh"), self.script], input=stdin,
+        return subprocess.run([shell, os.path.join(self.plugin, "hooks", "gate.sh"), self.script], input=stdin,
                               capture_output=True, text=True, env=env, cwd=self.work, timeout=30)
 
     def lines(self, want, wait_for=5.0):
@@ -450,7 +472,7 @@ class GateSweep(unittest.TestCase):
             got = slurp(self.calls).splitlines() if os.path.exists(self.calls) else []
             if len(got) >= want:
                 break
-            time.sleep(0.05)
+            time.sleep(0.05)  # polling: the sweep is a detached process of its own, which the test cannot wait on
         return slurp(self.calls).splitlines() if os.path.exists(self.calls) else []
 
     def test_off_starts_nothing(self):
@@ -471,6 +493,35 @@ class GateSweep(unittest.TestCase):
         self.gate(idle="30")
         self.assertEqual(self.lines(2), [want, want])
 
+    def test_a_refreshed_stamp_holds_the_next_calls_back(self):
+        want = "sweep --idle-minutes 30 --hook %s --log %s" % (self.work, os.path.join(self.data, "nx-idle-stops.log"))
+        stamp = os.path.join(self.data, "nx-idle-sweep")
+        self.gate(idle="30")
+        self.assertEqual(self.lines(1), [want])
+        old = time.time() - 6 * 60
+        os.utime(stamp, (old, old))
+        self.gate(idle="30")
+        self.assertEqual(self.lines(2), [want, want])
+        self.assertGreater(os.stat(stamp).st_mtime, time.time() - 60)  # the aged stamp was written again, not left old
+        self.gate(idle="30")
+        self.assertEqual(self.lines(3, 1.0), [want, want])  # so the call right after the second sweep adds none
+
+    def test_an_unwritable_stamp_starts_nothing_and_the_wait_hook_still_runs(self):
+        os.makedirs(self.data)
+        link = os.path.join(self.data, "nx-idle-sweep")
+        os.symlink(os.path.join(self.tmp, "no", "such", "dir", "stamp"), link)
+        old = time.time() - 6 * 60  # an old link, so the 5-minute check passes and the write is tried
+        os.utime(link, (old, old), follow_symlinks=False)
+        for shell in [sh for sh in ("sh", "dash") if shutil.which(sh)]:  # dash exits 2 on a failed `:` redirection
+            res = self.gate(idle="30", wait="true", shell=shell)
+            self.assertEqual((res.returncode, res.stdout), (0, "ran\n"), shell)
+        self.assertEqual(self.lines(1, 1.0), [])
+
+    def test_the_data_folder_is_made_owner_only(self):
+        self.gate(idle="30")
+        self.assertEqual(stat.S_IMODE(os.stat(self.data).st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.data, "nx-idle-sweep")).st_mode), 0o600)
+
     def test_the_hook_does_not_wait_for_the_sweep(self):
         start = time.time()
         res = self.gate(idle="30")  # run() reads both pipes to end of file: a sweep holding them would take 5 s
@@ -484,7 +535,7 @@ class GateSweep(unittest.TestCase):
         self.gate(idle="30")
         end = time.time() + 5
         while time.time() < end and not (os.path.exists(out) and slurp(out)):
-            time.sleep(0.05)
+            time.sleep(0.05)  # polling: the sweep is a detached process of its own, which the test cannot wait on
         self.assertNotEqual(int(slurp(out)), os.getsid(0))
 
     def test_a_missing_data_folder_is_made(self):

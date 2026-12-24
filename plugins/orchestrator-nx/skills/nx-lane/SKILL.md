@@ -305,12 +305,14 @@ The next Nx command in that worktree starts a new daemon, which costs a cold sta
   worktree, the sweeping session's own worktree, a daemon that started less than the limit ago, and anything the sweep
   cannot read. A workspace whose Nx data folder is somewhere else is never swept.
 - **The cost of a stop.** Two commands started together right after a stop can make Nx turn its daemon off in that
-  worktree (seen in 2 of 10 forced rounds on Nx 24.1.1, 0 of 10 with the daemon up). Commands there still succeed but
-  run slower, until the reset named below. The cause is likely a start collision, which Nx also has on any cold
-  start; it is not proven. A stop that lands in the middle of a running command was not measured (0 hits in 12
-  tries); Nx's code says that command stalls for a minute or more and then runs without the daemon.
+  worktree. Commands there still succeed but run slower, until the marker named below is deleted. The cause is likely
+  a start collision, which Nx also has on any cold start; it is not proven. A stop that lands in the middle of a
+  running command was not measured; Nx's code says that command stalls for a minute or more and then runs without the
+  daemon. The counts are in `docs/platform-notes.md` § Nx's daemon stop and reconnect.
 - **Nobody needs `sweep` by hand.** The hook runs it; `daemons` is the command to run.
-- If Nx says its daemon is disabled in a worktree, `nx reset` there turns it back on. Report it: a stop may have hit a command.
+- If Nx says its daemon is disabled in a worktree, delete the marker file `.nx/workspace-data/d/disabled` there (and
+  `d/daemon-error.log` beside it): the next command starts a daemon again. Do not use a bare `nx reset` for this: it
+  deletes caches (§ A stale graph or daemon). Report it: a stop may have hit a command.
 
 ## After a rebase: check the install before calling a red flaky
 

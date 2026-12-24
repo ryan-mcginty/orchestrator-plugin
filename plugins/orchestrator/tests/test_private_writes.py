@@ -1,6 +1,6 @@
 """Every file or folder a plugin creates goes through its owner-only helper (`orchlib.private`, `privatefs`).
 
-An AST walk over the plugins' runtime Python (`lib/`, `hooks/*.py` and the Python scripts in `bin/` of both plugins;
+An AST walk over the plugins' runtime Python (`lib/`, `hooks/*.py` and the Python scripts in `bin/` of the plugins;
 never the helpers themselves). A problem is:
   - `open(...)` with a literal mode containing `w`, `a`, `x` or `+`;
   - `Path.write_text` or `Path.write_bytes`;
@@ -26,7 +26,7 @@ sys.path.insert(0, HERE)
 import test_stdlib_only as stdlib_only  # module import, so unittest does not collect its classes twice
 
 REPO = stdlib_only.REPO
-PLUGINS = ("orchestrator", "orchestrator-paradev")
+PLUGINS = ("orchestrator", "orchestrator-paradev", "orchestrator-nx")
 HELPERS = ("plugins/orchestrator/lib/orchlib/private.py", "plugins/orchestrator-paradev/lib/privatefs.py")
 MIN_FILES = 60  # the scan must read a real tree: a wrong path filter fails here, not by passing on nothing
 

@@ -14,9 +14,12 @@ n=${n%"${n##*[![:space:]]}"}
 case $n in
     '' | 0 | 0.0) ;;
     *)
-        if [ -n "${CLAUDE_PLUGIN_DATA:-}" ] && mkdir -p "$CLAUDE_PLUGIN_DATA" 2>/dev/null; then
+        # owner-only (umask 077): the data folder then holds the stop log, which records worktree paths. The stamp is
+        # written with `touch`, never a `:` redirection: a failed redirection on a special builtin ends a POSIX shell
+        # (dash exits 2, which blocks the Bash call). touch also refreshes the mtime of a stamp that already exists.
+        if [ -n "${CLAUDE_PLUGIN_DATA:-}" ] && (umask 077; mkdir -p "$CLAUDE_PLUGIN_DATA") 2>/dev/null; then
             stamp=$CLAUDE_PLUGIN_DATA/nx-idle-sweep
-            if [ -z "$(find "$stamp" -mmin -5 2>/dev/null)" ] && : >"$stamp" 2>/dev/null; then
+            if [ -z "$(find "$stamp" -mmin -5 2>/dev/null)" ] && (umask 077; touch "$stamp") 2>/dev/null; then
                 # stdin is /dev/null: the hook's own stdin carries the payload nx_wait.py reads below
                 python3 -I -c 'import subprocess, sys
 d = subprocess.DEVNULL

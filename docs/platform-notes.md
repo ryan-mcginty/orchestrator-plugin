@@ -454,11 +454,12 @@ Read from the installed code and real daemon logs; the idle stop (`orch-nx-lane 
 - A client whose daemon gets SIGTERM before it connects, or while connected with nothing pending, starts a new daemon
   (a cold start). With a message in flight it waits 60 s or more for a daemon and starts none; between its probe and its
   connection it is refused at once. Either way the command then goes on without the daemon, exits 0 and writes
-  `d/disabled`: no daemon in that worktree until the next reset. That is the one cost of a stop that lands on a command.
+  `d/disabled`: no daemon in that worktree until that marker is deleted (deleting `d/disabled` and `d/daemon-error.log`
+  brought the daemon back in every scratch round; a bare reset also works but deletes caches). That is the one cost of a stop that lands on a command.
 - `d/disabled` also appears without any stop, when two starts collide.
 - Measured on a scratch workspace (24.1.1): two commands started at once right after a stop wrote `d/disabled` in 2 of 10
   rounds, none in 10 with the daemon up; every command exited 0 and the daemon-less worktree runs each command slower
-  until `nx reset` there. The cause is likely the start collision above, not proven (the error text was not kept). A
+  until its marker is deleted. The cause is likely the start collision above, not proven (the error text was not kept). A
   bare SIGTERM sent into a running command hit the in-flight case in 0 of 12 tries, so that cost is read from the code
   only. A first command after a stop took 1.7 to 2.5 s against 0.5 to 1.0 s with the daemon up.
 
