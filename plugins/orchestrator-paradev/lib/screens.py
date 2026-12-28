@@ -25,8 +25,9 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
      `─`, the title, a closing run of `─`, as wide as the bottom rule; a titled line of another width is text)>
     ❯<prompt text, possibly empty>
     <bottom rule: always plain>
-    <footer lines, none naming a shell, a task or `to manage` outside its `⎇ <branch>` segment and the questions
-     footer's `hand-over stalled:` segment (a branch or an effort named `fix/shell-prompts` is not a shell); a line that is exactly `/tasks to see subagents`, with
+    <footer lines, none naming a shell, a task or `to manage` outside its `⎇ <branch>` segment, a `▪ <name>` segment that
+     repeats that branch (`names_dropped`) and the questions footer's `hand-over stalled:` segment (a branch, its worktree
+     or an effort named `fix/shell-prompts` is not a shell); a line that is exactly `/tasks to see subagents`, with
      no count, is not counted on the hand-over path once the done-line check holds, and keeps the footer busy on
      the strict path and the degraded box (the hint alone is backed by one report, not a capture)>
 
@@ -66,7 +67,8 @@ an hour of `since` (daylight-saving change): `other`.
 A second, independent path closes a predecessor that DECLARED itself (`idle_tail`, `is_running_wide`; the caller,
 `orch-own-workspace`, holds the address conditions): everything above the input box is ignored and only the tail is
 judged: the last rule, a `❯` row right above it, a rule above that, and a short footer (at most FOOTER_MAX lines)
-that names no shell, task, monitor or selection (outside the `⎇ <branch>` token and the `hand-over stalled:` segment). A screen with no rule line at all but a bare `❯` row between blank lines (a read
+that names no shell, task, monitor or selection (outside the `⎇ <branch>` token, a `▪ <name>` that repeats it, and the
+`hand-over stalled:` segment). A screen with no rule line at all but a bare `❯` row between blank lines (a read
 that lost the rules) is `degraded_box`, which the hand-over path accepts only with corroboration (`Reader.hand_over`). On that path the bare
 `/tasks to see subagents` footer hint also needs the continuation path and the done line (`Reader.hint_reason`), so it
 needs --continuation. Whether the screen is idle is then proven by reading it twice.
@@ -204,10 +206,13 @@ FOOTER_BUSY = re.compile(r"\bshells?\b|\btasks?\b|\bmonitors?\b|to" + _SP + "+ma
 # digit directly after it is let through: a status line's commits-behind count (`↓2`), a shape no cut of the tail leaves.
 FOOTER_ARROW = re.compile("↓(?![0-9])")
 # The status line's branch segment, `⎇ <branch>`: a branch name holds no space, and its words (`fix/shell-prompts`) are the
-# branch's, not a shell's. It and FOOTER_STALLED below are the only text dropped before FOOTER_BUSY reads a line, so
-# every other word, in any segment or order, still keeps the footer busy; a repo or PR-title segment is not dropped and
-# refuses.
+# branch's, not a shell's. It, FOOTER_WORKTREE and FOOTER_STALLED below are the only text dropped before FOOTER_BUSY reads
+# a line, so every other word, in any segment or order, still keeps the footer busy; a repo or PR-title segment is not
+# dropped and refuses.
 FOOTER_BRANCH = re.compile("⎇" + _SP + r"+\S+")
+# The status line's worktree segment, `▪ <name>`, with the branch segment directly after it (spaces only between). It is
+# dropped only when the row itself proves the name is the branch's (`names_dropped`).
+FOOTER_WORKTREE = re.compile("▪" + _SP + r"+(?P<name>\S+)(?=" + _SP + "+⎇" + _SP + r"+(?P<branch>\S+))")
 # The core's questions footer segment for other efforts' stalled hand-overs, in its own grammar
 # (`orchlib.questioncount.stalled_text`): `hand-over stalled: ` or `hand-overs stalled: `, then one to three items
 # `<name> <age> (bound <N>m)` joined by `, `, then an optional `, +<N> more`. A name is a folder name the core caps at 40
@@ -224,10 +229,22 @@ FOOTER_STALLED = re.compile(
     + "(?=" + _SP + "*(?:·|$))")
 
 
+def names_dropped(line):
+    """`line` without its `⎇ <branch>` segment and without a `▪ <name>` segment that repeats it: `<name>` is the whole
+    branch, or the branch's whole last path part (`▪ fix-task ⎇ fix/fix-task`). The branch is split at its last `/`, never
+    matched with a free prefix, so a name of several parts must be the whole branch. Any other name stays on the line."""
+    def repeated(found):
+        name, branch = found.group("name", "branch")
+        return "" if name in (branch, branch.rsplit("/", 1)[-1]) else found.group(0)
+
+    return FOOTER_BRANCH.sub("", FOOTER_WORKTREE.sub(repeated, line))
+
+
 def footer_busy(line):
-    """True when a footer line names a shell, a task, a monitor or `to manage` outside its branch segment and its
-    stalled hand-over segment."""
-    return bool(FOOTER_BUSY.search(FOOTER_STALLED.sub("", FOOTER_BRANCH.sub("", line))))
+    """The word by which a footer line names a shell, a task, a monitor or `to manage` outside its branch, its worktree
+    segment that repeats the branch, and its stalled hand-over segment; None when it names none."""
+    found = FOOTER_BUSY.search(FOOTER_STALLED.sub("", names_dropped(line)))
+    return found.group(0) if found else None
 
 
 # A selection or a dialog's footer: not the idle input box's.
@@ -398,11 +415,12 @@ def footer_reason(lines, hint_ok=False, agents_ok=False):
         return "more than %d lines after the input box" % FOOTER_MAX
     if agents_ok:  # after `esc to interrupt` and the line count, which judged the unstripped lines
         footer = strip_agents_lines(footer)
-    if any(footer_busy(line) for line in footer):
-        return "the footer names a shell, task or monitor"
+    busy = next(filter(None, (footer_busy(line) for line in footer)), None)
+    if busy:  # the word alone, never its row: a status line can hold a private title
+        return 'the footer names a shell, task or monitor ("%s")' % busy
     if any(FOOTER_SELECTION.search(line) for line in footer):
         return "the footer is a selection's, not the input box's"
-    if any(FOOTER_ARROW.search(FOOTER_BRANCH.sub("", line)) for line in footer):
+    if any(FOOTER_ARROW.search(names_dropped(line)) for line in footer):
         return ("the footer holds a `↓`, the head of the agents tail `↓ to manage` (whole, cut or wrapped): a subagent "
                 "may be running")
     return None
@@ -500,9 +518,9 @@ AGENTS_TRACE = re.compile(r"←|\bagents?\b", re.IGNORECASE)
 
 
 def agents_trace(lines):
-    """True when a line of `lines` (a footer) holds any trace of the agents segment (`AGENTS_TRACE`) outside its
-    `⎇ <branch>` token, whose name is the partner's and may hold the word."""
-    return any(AGENTS_TRACE.search(FOOTER_BRANCH.sub("", line)) for line in lines)
+    """True when a line of `lines` (a footer) holds any trace of the agents segment (`AGENTS_TRACE`) outside the
+    names `names_dropped` drops, which are the partner's and may hold the word."""
+    return any(AGENTS_TRACE.search(names_dropped(line)) for line in lines)
 
 
 def degraded_box(lines, agents_ok=False):

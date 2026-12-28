@@ -1816,6 +1816,41 @@ class ScreensFooterTests(unittest.TestCase):
             with self.subTest(row):
                 self.assertIn("shell, task or monitor", screens.footer_reason([row]))
 
+    def test_a_worktree_segment_that_repeats_the_branch_is_idle(self):
+        """`▪ <name>` directly before `⎇ <branch>`: the whole branch, or its whole last path part."""
+        for seg in ("▪ x-notify-task  ⎇ x-notify-task", "▪ fix-task ⎇ fix/fix-task", "▪ a/b-task ⎇ a/b-task",
+                    "▪ b-task ⎇ x/a/b-task", "▪\u00a0fix-shell\u00a0⎇\u00a0fix/fix-shell"):
+            with self.subTest(seg):
+                self.assertIsNone(screens.footer_reason(["● demo  " + seg + "  · 1k/1M (1%)"]))
+                self.assertIn("shell, task or monitor", screens.footer_reason(["● demo  " + seg + " · 1 shell"]))  # the control
+
+    def test_a_worktree_segment_that_is_not_the_branchs_own_name_refuses(self):
+        """Planted: every looser reading of "the same name" (a prefix, a suffix of a part, a middle part, several last
+        parts, a name with a space, the two segments apart) must keep the busy word."""
+        for row in ("▪ x-notify-task  ⎇ x-notify-item", "▪ task ⎇ task-two", "▪ task ⎇ fix/fix-task", "▪ task ⎇ task/x",
+                    "▪ fix-task ⎇ fix-task/x", "▪ a-task ⎇ x/a-task/b", "▪ a/b-task ⎇ x/a/b-task", "▪ 1 task ⎇ fix/task",
+                    "▪ 1 shell ⎇ shell", "▪ x-task", "▪ x-task · ⎇ x-task", "▪ fix-task ⎇ fix/fix-task-2",
+                    "▪ fix-task ⎇ fix/x-fix-task", "▪ x-task ⎇ x-task · 1 shell", "1 task ▪ x-task ⎇ x-task",
+                    "● task  ▪ x-task  ⎇ x-task"):
+            with self.subTest(row):
+                self.assertIn("shell, task or monitor", screens.footer_reason(["  " + row]) or "")
+
+    def test_a_worktree_segment_is_kept_when_it_is_the_branchs_first_part(self):
+        """No busy word is left once the branch is dropped, so the refusal cannot show this one: the text does."""
+        self.assertIn("▪ fix", screens.names_dropped("▪ fix ⎇ fix/fix-task"))
+        self.assertNotIn("fix", screens.names_dropped("▪ fix-task ⎇ fix/fix-task"))
+
+    def test_the_footer_refusal_names_the_word_and_never_the_row(self):
+        why = screens.footer_reason(["  PR 12 a private title · 2 Tasks"])
+        self.assertIn('names a shell, task or monitor ("Tasks")', why)
+        self.assertNotIn("title", why)
+
+    def test_a_repeated_worktree_name_holds_no_arrow_or_agents_trace(self):
+        self.assertIsNone(screens.footer_reason(["  ▪ x-↓-y ⎇ fix/x-↓-y"]))
+        self.assertIn("agents tail", screens.footer_reason(["  ▪ x-↓-y ⎇ fix/z"]))
+        self.assertFalse(screens.agents_trace(["  ▪ x-agent ⎇ fix/x-agent"]))
+        self.assertTrue(screens.agents_trace(["  ▪ x-agent ⎇ fix/z"]))
+
     def test_the_bare_agents_segment_passes_and_its_tail_refuses(self):
         """On a read with rules the bare `← <n> agent` (or `← 1 done`) names nothing busy, and the `↓ to manage` tail,
         which drew while a subagent ran, refuses: when the tail is drawn whole, and when only its `↓` head is left."""
@@ -1911,6 +1946,15 @@ class ScreensParseGateTests(SeatReseatCase):
         self.assertEqual(self.dry(text).returncode, 0)
         busy = text.replace("(shift+tab to cycle)", "· 1 shell · ↓ to manage")
         self.assert_refused(self.dry(busy), EXIT_REFUSED, "shell, task or monitor")
+
+    def test_a_worktree_row_named_as_its_branch_passes_and_another_name_refuses(self):
+        """The row as captured (names replaced), and the same row with a worktree name of its own."""
+        row = "● demo  ▪ x-notify-task  ⎇ x-notify-task"
+        text = self.screen("finished.txt").replace("  " + BRANCH_ROW.strip(), row)
+        self.assertIn(row, text)
+        self.assertEqual(self.dry(text).returncode, 0)
+        self.assert_refused(self.dry(text.replace("⎇ x-notify-task", "⎇ x-notify-item")), EXIT_REFUSED,
+                            'shell, task or monitor ("task")')
 
     def test_the_failed_update_line_passes_alone_after_the_task_notice_and_under_a_recap(self):
         recap = ("※ recap: Goal: make a change land safely. A pull request is open, and the next action is waiting for a review of the\n"

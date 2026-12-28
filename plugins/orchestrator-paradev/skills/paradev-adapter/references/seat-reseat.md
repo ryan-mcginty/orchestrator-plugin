@@ -88,10 +88,13 @@ not the banner's.
   wrap lines (reported, never captured), the `✘ Auto-update failed · Run claude doctor` notice (real capture, alone or
   joined to the other notices), and a resumed session's `∷ Copied to <address>. The original stays with the account that
   started it.` (real capture, after the session was copied to another Claude account; the address is the only part
-  that varies, so the line with any other text on it still refuses). The footer rule ignores only the status line's `⎇ <branch>` token and the questions footer's
+  that varies, so the line with any other text on it still refuses). The footer rule ignores only the status line's `⎇ <branch>` token, a
+  `▪ <name>` directly before it that is the same text as the whole branch or its whole last path part (`▪ fix-task ⎇ fix/fix-task`; a worktree
+  with any other name is read), and the questions footer's
   `hand-over stalled:` segment (other efforts' folder names), the segment only when it is whole in the core's grammar
   (one to three `<name> <age> (bound <N>m)` items, an optional `+<N> more`, a `·` or the line's end after it): a branch
-  or an effort named for a shell is idle, and every other shell, task or monitor word still refuses. A segment the pane
+  or an effort named for a shell is idle, and every other shell, task or monitor word still refuses, a repo or PR title that
+  holds one included; the refusal quotes the word. A segment the pane
   cut is read as text, so an effort named for a busy word refuses then: widen the pane and run again. A hint beside a joined notice row, a weekly-limit line or an effort line is
   refused until a capture backs it.
 - **A titled top rule and a restored session's line** need no flag. The input box's top rule may carry the session's

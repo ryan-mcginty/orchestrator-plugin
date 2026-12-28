@@ -444,6 +444,14 @@ class OwnCase(unittest.TestCase):
         self.setUp_reset()
         self.assert_other_text(text.replace("(shift+tab to cycle)", "· 1 shell · ↓ to manage"))
 
+    def test_a_worktree_row_named_as_its_branch_is_finished_and_another_name_is_other(self):
+        row = "▪ fix-task  ⎇ fix/fix-task"
+        text = self.screen("finished.txt").replace("⎇ feat/example-branch · 191k/1M (19%) · Model X", row)
+        self.assertIn(row, text)
+        self.assert_class(text, "finished")
+        self.setUp_reset()
+        self.assert_other_text(text.replace("⎇ fix/fix-task", "⎇ fix/fix-item"))
+
     def test_the_failed_update_line_is_a_notice_on_the_hand_over_path(self):
         failed = "✘ Auto-update failed · Run claude doctor"
         for notice in (failed, self.NOTICE_TASK + " · " + failed):
