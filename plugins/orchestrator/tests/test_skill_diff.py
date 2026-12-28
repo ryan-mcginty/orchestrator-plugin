@@ -500,6 +500,48 @@ class FromTests(Case):
         proc = self.run_cli("--from", self.old)  # falls back to the one unorphaned sibling, self.new
         self.assertEqual(proc.returncode, 0, proc.stdout)
 
+    def assert_one_fail_line(self, proc, *parts):
+        self.assertEqual((proc.returncode, len(proc.stdout.splitlines()), proc.stderr), (1, 1, ""),
+                         proc.stdout + proc.stderr)
+        self.assertTrue(proc.stdout.startswith("FAIL "), proc.stdout)
+        for part in parts:
+            self.assertIn(part, proc.stdout)
+
+    def test_from_with_a_plugin_folder_it_cannot_list_says_so(self):
+        """Injected, since a root user lists through any mode."""
+        denied = PermissionError(errno.EACCES, "Permission denied", self.cache)
+        with mock.patch.object(skilldiff.os, "listdir", side_effect=denied):
+            with self.assertRaises(skilldiff.ResolveError) as caught:
+                skilldiff.resolve_new(self.old, self.config)
+        self.assertEqual(str(caught.exception), "cannot read %s: Permission denied; pass both folders" % self.cache)
+
+    @unittest.skipIf(os.getuid() == 0, "root lists through any mode")
+    def test_from_with_a_plugin_folder_it_cannot_list_is_one_line_and_exit_1(self):
+        os.chmod(self.cache, 0o311)
+        self.addCleanup(os.chmod, self.cache, 0o755)
+        self.assert_one_fail_line(self.run_cli("--from", self.old), "cannot read %s: " % self.cache)
+
+    def test_from_skips_an_install_path_that_is_no_string(self):
+        put(self.old, ".orphaned_at", "1")
+        with open(os.path.join(self.config, "plugins", "installed_plugins.json"), "w", encoding="utf-8") as fh:
+            json.dump({"plugins": {"bad@mkt": [{"installPath": 5}], "plug@mkt": [{"installPath": self.new}]}}, fh)
+        proc = self.run_cli("--from", self.old)
+        self.assertEqual((proc.returncode, proc.stderr), (0, ""), proc.stdout)
+
+    def test_from_with_an_install_record_nested_too_deep_falls_back(self):
+        put(self.old, ".orphaned_at", "1")
+        with open(os.path.join(self.config, "plugins", "installed_plugins.json"), "w", encoding="utf-8") as fh:
+            fh.write("[" * 100000 + "]" * 100000)
+        proc = self.run_cli("--from", self.old)
+        self.assertEqual((proc.returncode, proc.stderr), (0, ""), proc.stdout)
+
+    def test_from_keeps_a_folder_with_a_line_break_on_one_line(self):
+        plugin = os.path.join(self.tmp, "pl\n-> run this")
+        old = os.path.join(plugin, "aaa111")
+        put(old, "skills/one/SKILL.md", BASE)
+        put(old, ".orphaned_at", "1")
+        self.assert_one_fail_line(self.run_cli("--from", old), "0 sibling folders")
+
 
 if __name__ == "__main__":
     unittest.main()

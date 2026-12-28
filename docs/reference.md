@@ -70,6 +70,7 @@ the first `orch-boot` on, and `--file -` always.
 is not a regular file with one link, is one `skipped` line. A file of another user's, or a file or folder it cannot read,
 ends it with one `FAIL cannot read` line and exit 1, so a plugin cache another account owns is not compared. What the other version holds below that link is not listed as added or
 removed, a selector that names something skipped counts as matched (exit 0), and the `bin`, `lib` and `hooks` counts compare a link by its target text, and say how many files were not compared (a hard link, or not a regular file). A file name that holds a character that does not print (a newline, say) is shown escaped, in quotes.
+A plugin folder that `--from` has to list and cannot is one `FAIL cannot read` line and exit 1 too.
 
 ### Which sessions the hooks run in
 

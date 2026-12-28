@@ -74,7 +74,7 @@ def main(argv):
             parser.error('--section takes "<skill>:<heading>", got %r' % sel)
     old = version_folder(old)
     if not os.path.isdir(os.path.join(old, "skills")):
-        print("FAIL no skills/ folder in %s" % old)
+        print("FAIL no skills/ folder in %s" % skilldiff.shown(old))
         return 1
     if args.from_old:
         config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
@@ -86,10 +86,10 @@ def main(argv):
     else:
         new = version_folder(args.folders[1])
     if not os.path.isdir(os.path.join(new, "skills")):
-        print("FAIL no skills/ folder in %s" % new)
+        print("FAIL no skills/ folder in %s" % skilldiff.shown(new))
         return 1
     if os.path.realpath(old) == os.path.realpath(new):
-        print("FAIL the same folder twice: %s" % old)
+        print("FAIL the same folder twice: %s" % skilldiff.shown(old))
         return 1
     try:  # both reads come before the first line, so a failure is the one line printed
         results = skilldiff.compare(old, new)

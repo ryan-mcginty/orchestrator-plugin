@@ -15,8 +15,8 @@ import subprocess
 import sys
 import time
 
-from orchlib import (activation, address, config, contextseam, ghrun, inbox, private, procs, prwatchstate, roster,
-                     seatreg, seatwait, sessionstate)
+from orchlib import (activation, address, config, contextseam, ghrun, inbox, pointer, private, procs, prwatchstate,
+                     roster, seatreg, seatwait, sessionstate)
 
 PROC_ROOT = "/proc"
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -454,11 +454,16 @@ def _mark_line(records, row, data_dir):
 BAD_NAME = "  -> this row's name= is not a plain name: fix it in the roster file, then run the check-in again"
 
 
+# One variation selector after a visible character that takes one: an emoji's, or a keycap's base. A second in a row, or
+# one anywhere else, stays for `pointer.HIDDEN`: a run of the two kinds would spell hidden bits.
+_EMOJI_SELECTOR = re.compile("(?:(?<=[^\\x00-\\x7f\\ufe0e\\ufe0f])|(?<=[0-9#*]))[\\ufe0e\\ufe0f]")
+
+
 def _plain_name(name):
     """Whether a row's `name=` can go into a printed command. `shlex.quote` keeps a line break, and the roster decodes
-    `%0A`, so a name could otherwise write a `->` line of its own: no control, separator or bidi character
-    (`sessionstate.stored` drops those and keeps an emoji's variation selector)."""
-    return sessionstate.stored(name, len(name)) == name
+    `%0A`, so a name could otherwise write a `->` line of its own, or hide text in one: no character with no glyph
+    (`pointer.HIDDEN`) but an emoji's variation selector."""
+    return not pointer.HIDDEN.search(_EMOJI_SELECTOR.sub("", name))
 
 
 def build_seat(row, records, states_choice, snap, reports, io, prior_identities, now, limits, marker_ok=True,

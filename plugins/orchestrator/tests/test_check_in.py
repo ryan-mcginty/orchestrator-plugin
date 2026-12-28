@@ -2026,6 +2026,22 @@ class MarkingTests(World):
                           lines)
             del self.roster_lines[:]
 
+    def test_a_name_with_a_character_that_does_not_show_is_not_plain(self):
+        for name in ("a\U000e0041", "a\u00ad", "a\u3164", "a\U000e0100", "\ufe0fa", "a\ufe0f",
+                     "\u2714\ufe0f\ufe0e", "\u2714\ufe0f\ufe0f", "a\u200d", "a\n"):
+            with self.subTest(name=ascii(name)):
+                self.assertFalse(checkin._plain_name(name))
+        for name in ("seat (retry) &2", "\u00e9\u2714\ufe0f", "\u2714\ufe0e", "1\ufe0f\u20e3 2\u2714\ufe0f"):
+            with self.subTest(name=ascii(name)):
+                self.assertTrue(checkin._plain_name(name))
+
+    def test_a_row_with_tag_characters_in_its_name_gets_no_command(self):
+        for build in (self.moved_row, self.two_sessions_row):
+            build("evil\U000e0041\U000e0042")
+            lines, _ = self.run_check()
+            self.assert_no_command_from_the_name(lines)
+            del self.roster_lines[:]
+
     def test_a_records_folder_reached_through_a_link_and_dot_dot_is_printed_real(self):
         self.basic("a", marked=False)
         deep = os.path.join(self.tmp, "deep", "er")
