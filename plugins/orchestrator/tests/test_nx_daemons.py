@@ -5,6 +5,7 @@ workspace and change one thing in the idle fixture, which is every test's contro
 minutes ago and whose last connection closed 31 minutes ago with none open. The limit is 30 minutes throughout. The
 subprocess tests signal only `sleep` children they started themselves, never a process of another session.
 """
+import json
 import os
 import shutil
 import signal
@@ -188,6 +189,91 @@ class Judge(Workspace):
         self.assertEqual(got, [5, 62, 3064, None])
 
 
+# judge() in a child, so a read that blocks fails the test instead of hanging the suite.
+# argv: the lib folder, {pid: folder} as JSON, the daemon's argv
+CHILD = """import json, sys
+from datetime import datetime, timezone
+sys.path.insert(0, sys.argv[1])
+import nxdaemons
+cwds = {int(k): v for k, v in json.loads(sys.argv[2]).items()}
+rows = {pid: (90, sys.argv[3]) for pid in cwds}
+now = datetime(2026, 12, 23, 22, 0, 0, tzinfo=timezone.utc)
+print(json.dumps({d.pid: d.keep for d in nxdaemons.judge(30, now, rows, cwds)}))
+"""
+
+
+class UnreadableFiles(Workspace):
+    """Each case spoils one file of the daemon at pid 100; pid 101, an idle neighbour in the same table, is the
+    control."""
+
+    def setUp(self):
+        super().setUp()
+        self.other = self.make("x")
+        data = os.path.join(self.other, ".nx", "workspace-data", "d")
+        os.makedirs(data)
+        with open(os.path.join(data, "server-process.json"), "w") as fh:
+            fh.write('{"processId": 101}')
+        with open(os.path.join(data, "daemon.log"), "w") as fh:
+            fh.write(conn(31))
+
+    def assert_kept(self, why):
+        res = subprocess.run([sys.executable, "-c", CHILD, os.path.join(NX, "lib"),
+                              json.dumps({100: self.root, 101: self.other}), DAEMON_ARGV],
+                             capture_output=True, text=True, timeout=5)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(json.loads(res.stdout), {"100": why, "101": ""})
+
+    def spoil(self, name, put):
+        path = os.path.join(self.data, name)
+        os.remove(path)
+        put(path)
+
+    def test_a_fifo_as_the_process_file(self):
+        self.spoil("server-process.json", os.mkfifo)
+        self.assert_kept("its process file does not name it")
+
+    def test_a_fifo_as_the_log(self):
+        self.spoil("daemon.log", os.mkfifo)
+        self.assert_kept("its log cannot be read")
+
+    def test_a_character_device_as_the_process_file(self):
+        self.spoil("server-process.json", lambda path: os.symlink("/dev/zero", path))
+        self.assert_kept("its process file does not name it")
+
+    def test_a_character_device_as_the_log(self):
+        self.spoil("daemon.log", lambda path: os.symlink("/dev/zero", path))
+        self.assert_kept("its log cannot be read")
+
+    def test_only_a_regular_file_is_opened(self):
+        link = os.path.join(self.tmp, "device")
+        os.symlink("/dev/null", link)
+        with self.assertRaises(OSError):
+            nxdaemons._open_regular(link)
+
+    def test_a_process_file_over_the_cap_does_not_name_the_pid(self):
+        with open(os.path.join(self.data, "server-process.json"), "w") as fh:
+            fh.write('{"processId": 100}' + " " * (64 * 1024))
+        self.assert_kept("its process file does not name it")
+
+    def test_deeply_nested_json_keeps_that_daemon_only(self):
+        with open(os.path.join(self.data, "server-process.json"), "w") as fh:
+            fh.write("[" * 60000)
+        self.assert_kept("it cannot be judged")
+
+    def test_stop_signals_nothing_for_a_daemon_that_cannot_be_judged(self):
+        daemon, calls = self.judge()[0], []
+        with mock.patch.object(nxdaemons, "_names_pid", mock.Mock(side_effect=RuntimeError("unlisted"))):
+            got = nxdaemons.stop(daemon, LIMIT, NOW, probe=lambda: ({100: (90, DAEMON_ARGV)}, {100: self.root}),
+                                 kill=lambda *a: calls.append(a))
+        self.assertEqual((got, calls), ("it cannot be judged", []))
+
+    def test_a_count_of_5000_digits_keeps_the_daemon(self):
+        # Without the bound on the count this fails only where int() has a digit limit (newer Pythons); elsewhere the
+        # huge number reads as open connections either way.
+        self.write_log([conn(31).replace("connections: 0", "connections: " + "1" * 5000)])
+        self.assert_kept("a command is connected")
+
+
 class Stop(Workspace):
     def probe(self, rows=None, cwds=None):
         rows = {100: (90, DAEMON_ARGV)} if rows is None else rows
@@ -233,10 +319,11 @@ class Stop(Workspace):
 
     def test_a_log_that_grows_between_the_stat_and_the_read_stops_the_signal(self):
         real, fired, daemon = os.fstat, [], self.judge()[0]
+        log = os.stat(os.path.join(self.data, "daemon.log")).st_ino
 
         def fstat(fd):
             got = real(fd)
-            if not fired:
+            if not fired and got.st_ino == log:  # the process file is read first: fire on the log's descriptor
                 fired.append(1)
                 self.append_log(edit(0))
             return got
@@ -299,6 +386,28 @@ class StopLog(Workspace):
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
         self.assertEqual(os.listdir(self.tmp).count("stops.log"), 1)
         self.assertEqual([n for n in os.listdir(self.tmp) if n.startswith(".nx-idle-stops.")], [])
+
+    def append_in_child(self, path):
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import nxdaemons; "
+                "from datetime import datetime, timezone; "
+                "nxdaemons._append_log(sys.argv[2], datetime(2026, 12, 23, tzinfo=timezone.utc), "
+                "nxdaemons.Daemon(100, '/w', 31, '', 1))")
+        res = subprocess.run([sys.executable, "-c", code, os.path.join(NX, "lib"), path], capture_output=True,
+                             text=True, timeout=5)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_an_old_log_that_is_not_a_regular_file_counts_as_empty(self):
+        path = os.path.join(self.tmp, "stops.log")
+        os.mkfifo(path)
+        self.append_in_child(path)
+        self.assertEqual(len(slurp(path).splitlines()), 1)
+
+    def test_an_old_log_over_the_cap_counts_as_empty(self):
+        path = os.path.join(self.tmp, "stops.log")
+        with open(path, "w") as fh:
+            fh.write("old\n" * (nxdaemons.MAX_READ // 4 + 1))
+        nxdaemons._append_log(path, NOW, nxdaemons.Daemon(100, self.root, 31, "", 1))
+        self.assertEqual(len(slurp(path).splitlines()), 1)
 
     def test_a_folder_name_with_a_newline_is_one_line(self):
         odd = os.path.join(self.tmp, "a\nb \x1b[31m")
