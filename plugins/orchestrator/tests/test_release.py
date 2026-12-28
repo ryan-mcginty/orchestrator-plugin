@@ -570,7 +570,7 @@ class RunCase(GitCase):
         """The `release` job's steps, each under the condition the workflow gives it. One result for the job: the first
         non-zero exit ends it."""
         sha = sha or self.head()
-        r, state = self.check(planned, sha)
+        r, state = self.check(planned, sha, **(env or {}))
         done = [r]
         if r.returncode == 0 and state == "ready":
             done.append(self.commit_release(planned, sha))
@@ -905,6 +905,50 @@ class BumpRunTests(RunCase):
         self.assertIn("stable", r.stderr)
 
 
+class DryRunSwitchTests(RunCase):
+    """RELEASE_DRY_RUN is empty, `false` or `true`; anything else stops the job, never a real release by mistake."""
+
+    BAD = ("True", "true ", "1")
+
+    def setUp(self):
+        RunCase.setUp(self)
+        self.tag_released("1.0.0")
+        self.sha = self.commit("fix: repair it")
+        self.planned = self.prepare()[1]
+
+    def assert_refused(self, r):
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr)
+        for word in ("RELEASE_DRY_RUN", "empty", "`false`", "`true`"):
+            self.assertIn(word, r.stderr)
+
+    def test_check_refuses_any_other_value(self):
+        for value in self.BAD:
+            r, state = self.check(self.planned, RELEASE_DRY_RUN=value)
+            self.assert_refused(r)
+            self.assertIsNone(state, value)
+
+    def test_check_refuses_it_even_when_main_has_moved(self):
+        self.commit("chore: moved")
+        r, state = self.check(self.planned, self.sha, RELEASE_DRY_RUN="True")
+        self.assert_refused(r)
+        self.assertIsNone(state)
+        self.assertEqual(self.check(self.planned, self.sha)[1], "stale")  # the control: the same run, the variable unset
+
+    def test_push_refuses_any_other_value_before_any_push(self):
+        self.assertEqual(self.commit_release(self.planned, self.sha).returncode, 0)
+        for value in self.BAD:
+            self.assert_refused(self.push_release(self.sha, RELEASE_DRY_RUN=value))
+            self.assertEqual((self.remote_main(), self.remote_tags()), (self.sha, ["v1.0.0"]), value)
+
+    def test_check_takes_the_three_values_and_unset_and_says_which(self):
+        for over, said in (({}, "off"), ({"RELEASE_DRY_RUN": ""}, "off"), ({"RELEASE_DRY_RUN": "false"}, "off"),
+                           ({"RELEASE_DRY_RUN": "true"}, "on")):
+            r, state = self.check(self.planned, **over)
+            self.assertEqual((r.returncode, state), (0, "ready"), r.stdout + r.stderr)
+            self.assertIn("dry run: %s\n" % said, r.stdout, over)
+
+
 class CheckInputTests(RunCase):
     """`release_push.py check` trusts nothing the `plan` job hands over: that job ran the merged code."""
 
@@ -987,7 +1031,7 @@ class CheckInputTests(RunCase):
         self.assertNotIn("##[", r.stderr)
 
     def test_a_manifest_that_carries_no_x_y_z_version_is_one_line_not_a_traceback(self):
-        for body in ('{\n  "version": "##[error]x"\n}\n', "{ not json\n"):
+        for body in ('{\n  "version": "##[error]x"\n}\n', "{ not json\n", "[]\n", "null\n", '"##[error]x"\n'):
             sha = self.commit("fix: plant", files={"plugins/%s/.claude-plugin/plugin.json" % n: body for n in PLUGINS})
             r, state = self.check(self.good, sha=sha)
             self.assertEqual((r.returncode, state), (2, None), r.stdout + r.stderr)

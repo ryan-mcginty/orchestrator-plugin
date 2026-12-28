@@ -107,7 +107,8 @@ publishes a GitHub Release. Release commits are made by a bot and are unsigned. 
 the README), so an unapproved change on `main` reaches no one who installed from it. A release job that failed after its
 push can be re-run: the Release step creates a missing GitHub Release from the tag's own `CHANGELOG.md`. Re-run the
 failed job, not all jobs: after the push `plan` finds nothing to release, and `release` would be skipped.
-With the `release` environment's variable `RELEASE_DRY_RUN` set to `true`, an approved release signs in and asks the
+The `release` environment's variable `RELEASE_DRY_RUN` is unset or empty, `false` or `true`; any other value fails the
+release job before anything moves. With it set to `true`, an approved release signs in and asks the
 remote about its push, but moves nothing. That proves the sign-in and the fast-forward, not that the rulesets let the
 App push: a dry-run push never reaches them.
 A release run covers every commit since the last tag, and only the run for the newest tip of `main` releases. When that newer
