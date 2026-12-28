@@ -2965,6 +2965,60 @@ class HeldMessageTests(SeatReseatCase):
         self.assertIn("Held peer message", proc.stderr)
 
 
+# A wake-up that failed: the background command that woke the session, then the error (shortened in the report it is from).
+WOKE = '⏺ Background command "Watch the ready PR until it merges or something changes" failed with exit code 20'
+API_ERROR = ("∷ API Error: Could not load AWS credentials · Token is expired. To refresh this SSO session run '...'",
+             "  your AWS credentials and try again.")
+
+
+class FailedWakeTests(SeatReseatCase):
+    """A turn that failed on an API error draws no done line of its own. The gate names the state and its remedy, and no
+    flag passes it: the error's text is free, so nothing fixed would be matched."""
+
+    def refusal(self, *rows, flags=()):
+        proc = self.dry(self.after_done(*rows), *flags)
+        self.assert_refused(proc, EXIT_REFUSED)
+        return proc.stderr
+
+    def test_a_failed_wake_up_refuses_with_its_state_and_remedy(self):
+        for rows in ((WOKE, "") + API_ERROR, (WOKE, "") + API_ERROR + ("", RESTORED_HINT), (RECAP_ONE, "", WOKE, "") + API_ERROR,
+                     (WOKE[:60], "  " + WOKE[60:], "") + API_ERROR):
+            for flags in ((), ("--accept-turn", "why")):
+                with self.subTest(rows=rows, flags=flags):
+                    err = self.refusal(*rows, flags=flags)
+                    for words in ("the last wake-up failed on an API error and its result was not acted on", "Background command",
+                                  "Could not load AWS credentials", "send the seat one message", "No flag passes this"):
+                        self.assertIn(words, err)
+
+    def test_an_api_error_in_any_other_place_says_the_turn_failed(self):
+        for rows in (API_ERROR, (WOKE, "") + API_ERROR + ("", "⏺ I am looking into it"), ("⏺ On it.", "") + API_ERROR,
+                     (WOKE, "", "⏺ On it.", "") + API_ERROR, (WOKE,) + API_ERROR):
+            with self.subTest(rows):
+                err = self.refusal(*rows, flags=("--accept-turn", "why"))
+                self.assertIn("the last turn failed on an API error", err)
+                self.assertIn("send the seat one message", err)
+                self.assertNotIn("not acted on", err)
+
+    def test_a_background_row_with_no_api_error_keeps_the_plain_refusal(self):
+        for rows in ((WOKE,), (WOKE, "", "⏺ API Error: quoted by the agent"), (WOKE, "", "  ∷ API Error: indented")):
+            with self.subTest(rows):
+                err = self.refusal(*rows)
+                self.assertIn("unrecognised line", err)
+                self.assertNotIn("send the seat", err)
+
+    def test_a_message_after_the_turn_is_still_named_first(self):
+        self.assertIn(screens.MESSAGE_AFTER_TURN, self.refusal("› Message from @orch: go", "", *API_ERROR))
+
+    def test_a_wake_up_that_fails_before_the_close_keeps_both_sessions_and_gives_no_remedy(self):
+        """Two sessions are live there: a message to the old one is not the next step."""
+        plain = self.screen("finished.txt")
+        self.world(pred=[plain, plain, self.after_done(WOKE, "", *API_ERROR)])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stdout + proc.stderr)
+        self.assertIn("the last wake-up failed on an API error", proc.stderr)
+        self.assertNotIn("send the seat", proc.stderr)
+
+
 IDLE = {"id": "claude", "state": "idle"}
 WHY = "focused read: stopped on its continuation, prompt row empty"
 

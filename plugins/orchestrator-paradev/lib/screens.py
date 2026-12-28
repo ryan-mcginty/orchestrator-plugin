@@ -214,7 +214,7 @@ HELD_BLOCK = re.compile(HELD_HEAD + r" — from \S+ \[verified pid \d+\] \(peer 
                         r"below, or set \"crossSessionInbound\" to \"accept\"\.")
 HELD_DROPPED = re.compile(r"∷ A held message was dropped because nobody answered in time\. To wait longer, change "
                           r"\"Dialog expiry\" in /config\.")
-HELD_ROWS_MAX = 12
+BLOCK_ROWS_MAX = 12  # the most rows `joined_block` joins
 MESSAGE_AFTER_TURN = "a message arrived after the last turn; its turn may not have started"
 
 
@@ -614,16 +614,16 @@ def skip_harness(lines, i, end):
 
 
 def joined_block(lines, i, end):
-    """(the `∷` block at `i` as one line, the index after it): its first row at column 0, then the wrapped rows, each
+    """(the block at `i` as one line, the index after it): its first row as drawn, then the wrapped rows, each
     indented exactly two, up to a blank row or a tail notice (drawn directly under a block, as under a recap). (None, i)
     when a row breaks that shape (another indent, a structure glyph, a `∷` or a `›` at its start) or the block is longer
-    than HELD_ROWS_MAX rows."""
-    if i >= end or not lines[i].startswith("∷ "):
+    than BLOCK_ROWS_MAX rows."""
+    if i >= end:
         return None, i
     text, j = lines[i].rstrip(), i + 1
     while j < end and not is_blank(lines[j]) and not is_tail_notice(lines[j]):
         row = lines[j].strip()
-        if len(lines[j]) - len(lines[j].lstrip()) != 2 or row[0] in STRUCTURE_GLYPHS + "∷›" or j - i >= HELD_ROWS_MAX:
+        if len(lines[j]) - len(lines[j].lstrip()) != 2 or row[0] in STRUCTURE_GLYPHS + "∷›" or j - i >= BLOCK_ROWS_MAX:
             return None, i
         text += " " + row
         j += 1
@@ -746,7 +746,7 @@ def after_done(lines, d, end, recap=False):
     """None when the lines between the done line `lines[d]` and `end` are only blank lines, a recap block (with
     `recap`), one restored-session line, one expired held message, one idle-compaction block, one feedback-survey pair, then one notice line, one usage-credits line and one auto-compact hint line in any order,
     and wrapped idle-subscription notices between them: the lines Claude Code
-    draws on its own after a turn ends. Else why not."""
+    draws on its own after a turn ends. Else why not; a turn that failed on an API error is named (`api_error_reason`)."""
     i = d + 1
     while i < end and is_blank(lines[i]):
         i += 1
@@ -761,10 +761,38 @@ def after_done(lines, d, end, recap=False):
     if i != end and HARNESS_ECHO.match(lines[i]):
         return MESSAGE_AFTER_TURN
     if i != end:
+        failed = api_error_reason(lines, i, end)
+        if failed is not None:
+            return failed
         what = ("a recap block (not accepted on this path)" if RECAP_LINE.match(lines[i]) and not recap
                 else repr(lines[i].rstrip()))
         return "unrecognised line between the done line and the input box: %s" % what
     return None
+
+
+# A turn that failed on an API error: the harness prints the error and draws no done line for that turn. The text after the
+# prefix is free, so it is named in a refusal and never accepted. In the one captured state a background command's end woke
+# the session, and that turn failed.
+API_ERROR_HEAD = "∷ API Error: "
+BACKGROUND_HEAD = '⏺ Background command "'
+WAKE_FAILED = "the last wake-up failed on an API error and its result was not acted on"
+TURN_FAILED = "the last turn failed on an API error"
+
+
+def api_error_reason(lines, i, end):
+    """Why the unrecognised lines from `i` to `end` are a turn that failed on an API error, or None when no line there
+    starts one. WAKE_FAILED only for the captured shape (the background command's block, blank rows, the error's block,
+    then only tail notices), where nothing else was drawn; an error anywhere else is TURN_FAILED."""
+    first = next((k for k in range(i, end) if lines[k].startswith(API_ERROR_HEAD)), None)
+    if first is None:
+        return None
+    error = lines[first].rstrip()
+    woke, j = joined_block(lines, i, end)
+    if woke is not None and woke.startswith(BACKGROUND_HEAD) and all(is_blank(l) for l in lines[j:first]):
+        rest = joined_block(lines, first, end)[1]
+        if rest > first and all(is_blank(l) or is_tail_notice(l) for l in lines[rest:end]):
+            return "%s: %r, then %r" % (WAKE_FAILED, woke, error)
+    return "%s: %r" % (TURN_FAILED, error)
 
 
 def message_after_last_turn(lines, end):

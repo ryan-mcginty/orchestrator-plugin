@@ -1645,6 +1645,17 @@ class OwnCase(unittest.TestCase):
         block = self.assert_class(self.region_screen([]), "finished")
         self.assertFalse([l for l in block if l.startswith("  held:")], block)
 
+    def test_a_failed_wake_up_is_other_and_never_says_to_message_it(self):
+        rows = ["", '⏺ Background command "Watch it" failed with exit code 20', "", "∷ API Error: Token is expired."]
+        block = self.assert_class(self.region_screen(rows), "other")
+        self.assertIn("  -> report it to your partner; never close it, never message it", block)
+        self.assertFalse([l for l in block if "send the" in l], block)
+        self.degraded_world(text=self.screen("finished-degraded-box.txt").replace("\n❯", "\n".join(rows) + "\n\n❯", 1))
+        block = self.pred_lines(self.out(self.hand()))
+        self.assertTrue(block[0].endswith(": other"), block)
+        self.assertTrue([l for l in block if "the last wake-up failed on an API error" in l], block)
+        self.assertFalse([l for l in block if "send the" in l], block)
+
     def test_a_session_without_the_restored_line_prints_no_restored_line(self):
         self.hand_world(reads={PREV: [self.screen("finished.txt")]})
         block = self.pred_lines(self.out(self.hand()))
