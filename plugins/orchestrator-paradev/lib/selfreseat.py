@@ -167,7 +167,7 @@ def address_get(records, token=None, timeout=None):
     cmd = ["orch-inbox", "address", "get", "--dir", records] + (["--token", token] if token else [])
     proc = run(cmd, timeout=timeout)
     if proc.returncode != 0:
-        raise Stop(EXIT_REFUSED, "cannot read the address: %s" % (proc.stderr.strip() or proc.returncode))
+        raise Stop(EXIT_REFUSED, "cannot read the address: %s" % paradevws.failure_text(proc.stderr, proc.returncode))
     return paradevws.address_fields(proc.stdout)
 
 
@@ -355,7 +355,7 @@ def reseat(args):
                                       "Read it with `orch-inbox address get`; do not set online yourself. Tell your "
                                       "partner." % seen)
     if proc.returncode != 0:
-        raise Stop(EXIT_REFUSED, "reseating was not written: %s" % proc.stderr.strip())
+        raise Stop(EXIT_REFUSED, "reseating was not written: %s" % paradevws.failure_text(proc.stderr, ""))
     say("reseating written at epoch %s (bound %d minutes, prev_terminal %s%s)" % (
         epoch, bound, terminal, ", finishing a human-path reseating" if mode == FINISH else ""))
     # The one way back online is the command's own, after it closed the successor it launched, and never in a run
@@ -387,7 +387,7 @@ def reclaim_online(args, epoch, call_timeout, nonce_env):
             now = {}
         if now.get("state") == "online" and now.get("holder") == "yes":
             return True, now.get("epoch", "?")
-    return False, (proc.stderr or "").strip() or "exit %d" % proc.returncode
+    return False, paradevws.failure_text(proc.stderr, "exit %d" % proc.returncode)
 
 
 def launch_and_read_back(args, steps, epoch, interval, call_timeout, readback, reclaim):
@@ -404,8 +404,10 @@ def launch_and_read_back(args, steps, epoch, interval, call_timeout, readback, r
     if not successor:
         raise Stop(EXIT_LAUNCH, "the launch failed (exit %d): %s. `reseating` stands; do not set online yourself. "
                                 "Tell your partner, with `superset terminals list --workspace %s --local`, which "
-                                "shows whether anything started." % (proc.returncode, (proc.stderr or proc.stdout)
-                                                                    .strip(), args.workspace))
+                                "shows whether anything started."
+                   # 600: a refused model prints the accepted list, which the default limit would cut
+                   % (proc.returncode, paradevws.failure_text(proc.stderr or proc.stdout, "", limit=600),
+                      args.workspace))
     say("successor terminal %s" % successor)
 
     # 4. Read back: the banner, then a newer epoch at online.
@@ -414,7 +416,7 @@ def launch_and_read_back(args, steps, epoch, interval, call_timeout, readback, r
     if proc.returncode != 0:
         raise Stop(EXIT_READBACK, "read-back failed: no Claude Code banner on terminal %s within %ss (%s). "
                                   "`reseating` stands; do not set online yourself. Tell your partner."
-                   % (successor, args.banner_timeout, proc.stderr.strip()))
+                   % (successor, args.banner_timeout, paradevws.failure_text(proc.stderr, "")))
     deadline = time.time() + args.online_timeout
     model = ModelReadback(args, successor, call_timeout, reclaim) if readback else None
     if model is None:

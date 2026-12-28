@@ -17,6 +17,8 @@ import closerun
 import launcher
 import ownworkspace
 import paradevws
+import seatreseat
+import selfreseat
 import workspacemark
 
 # two lines with an escape and a bell, the shape a host CLI can print
@@ -117,6 +119,16 @@ class Sites(unittest.TestCase):
         with mock.patch.object(workspacemark.subprocess, "run", lambda *a, **k: done(2)):
             self.assertIn("(exit 2: %s): update it" % LAST,
                           self.raised(paradevws.Stop, workspacemark.hook_sync, "/core", "{}", {}))
+
+    def test_selfreseat_address(self):
+        with mock.patch.object(selfreseat, "run", call):
+            self.assertEqual(self.raised(paradevws.Stop, selfreseat.address_get, "/r"),
+                             "cannot read the address: " + WHOLE)
+
+    def test_seatreseat_roster_and_lint(self):
+        ctx = mock.Mock(records="/r", continuation="/c", call=call)
+        self.assertEqual(self.raised(paradevws.Stop, seatreseat.seat_row, ctx), "orch-roster show failed: " + LAST)
+        self.assertIn("the first: %s). Run" % WHOLE, self.raised(paradevws.Stop, seatreseat.check_lint, ctx))
 
 
 if __name__ == "__main__":

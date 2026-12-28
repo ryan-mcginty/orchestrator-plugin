@@ -632,6 +632,26 @@ class HandOverTests(ReseatCase):
         self.assertEqual((addr["state"], addr["token"]), ("reseating", stored("old-token")))
         self.assertEqual([c[:2] for c in self.calls()], [["agents", "create"]])
 
+    def test_a_failed_launch_keeps_the_accepted_model_list_on_one_line(self):
+        # the launcher passes the model check, then refuses the launch with the list the captured CLI printed
+        stub = os.path.join(self.stubdir, "superset")
+        said = "Error: Unsupported model \"claude-test-model-1\" for Claude. Choose one of: %s." % ", ".join(
+            CAPTURED_MODELS.split(","))
+        with open(stub, "w") as fh:
+            fh.write("#!%s\nimport sys\n"
+                     "if sys.argv[1:] == ['--version']:\n    print('2.0.13')\n    sys.exit(0)\n"
+                     "if '__orch_probe_invalid__' in sys.argv:\n"
+                     "    print('Error: Unsupported model \"__orch_probe_invalid__\" for Claude. Choose one of: "
+                     "claude-test-model-1.', file=sys.stderr)\n    sys.exit(1)\n"
+                     "sys.stderr.write(%r)\nsys.exit(1)\n" % (sys.executable, said.replace(". Choose", ".\n\x1b[31mChoose")))
+        os.chmod(stub, 0o755)
+        proc = self.reseat("--no-background-tasks", env=self.env(STUB_BANNER="1"))
+        self.assertEqual(proc.returncode, EXIT_LAUNCH, proc.stderr)
+        lines = [l for l in proc.stderr.splitlines() if "the launch failed" in l]
+        self.assertEqual(len(lines), 1, proc.stderr)
+        self.assertIn("%s." % ", ".join(CAPTURED_MODELS.split(",")), lines[0])
+        self.assertNotIn("\x1b", proc.stderr)
+
     def test_a_missing_command_is_caught_before_anything_is_written(self):
         # No `superset` on PATH: the gate refuses as bad input with the address untouched, never after `reseating`.
         os.remove(os.path.join(self.stubdir, "superset"))
