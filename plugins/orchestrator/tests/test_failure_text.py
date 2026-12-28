@@ -105,6 +105,10 @@ class Sites(unittest.TestCase):
         with mock.patch.object(paradevws, "run", lambda *a: done(9, "odd\x07 out\n", "")):
             note = ownworkspace.locate_prev({"state": "online", "session": "s", "prev_session": "p"}, "s")[1]
         self.assertIn("orch-roster locate exit 9: odd out; ", note)
+        # the reason an `unlocated` answer gives comes from the same stdout
+        with mock.patch.object(paradevws, "run", lambda *a: done(1, "unlocated gone\x1b[31m\x07now\n", "")):
+            note = ownworkspace.locate_prev({"state": "online", "session": "s", "prev_session": "p"}, "s")[1]
+        self.assertTrue(note.endswith("(gone [31m now)"), note)
 
     def test_workspacemark_address_count_and_rename(self):
         with mock.patch.object(workspacemark, "run", call):

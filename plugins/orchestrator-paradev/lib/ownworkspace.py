@@ -131,7 +131,7 @@ def locate_prev(address, session_id):
             return tid, None
         return None, "%s (orch-roster locate printed %r, not a terminal id)" % (head, first[:80])
     if proc.returncode == 1 and first.startswith("unlocated "):
-        return None, "%s (%s)" % (head, first[len("unlocated "):][:200])
+        return None, "%s (%s)" % (head, paradevws.failure_text(first[len("unlocated "):], "no reason given"))
     why = paradevws.failure_text(proc.stderr, paradevws.failure_text(first, "no output"), last_line=True)
     return None, "%s (orch-roster locate exit %s: %s; a core older than the locate verb cannot locate it)" % (
         head, proc.returncode, why)

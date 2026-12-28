@@ -563,6 +563,18 @@ class Bin(unittest.TestCase):
                 self.assertEqual(res.stdout, "")
         self.assertTrue(self.alive("idle") and self.alive("used"))
 
+    def test_a_very_long_idle_minutes_value_is_bad_input_and_is_echoed_short(self):
+        # The bound on the digit count can fail only where int() has a digit limit (newer Pythons: exit 3 there without
+        # it); the cut of the echoed value can fail everywhere.
+        for sub in ("daemons", "sweep"):
+            res = self.lane(sub, "--idle-minutes", "9" * 5000)
+            self.assertEqual(res.returncode, 2, (sub, res.stderr[:200]))
+            self.assertEqual(len(res.stderr.splitlines()), 1)
+            self.assertLess(len(res.stderr), 200)
+        self.assertTrue(self.alive("idle") and self.alive("used"))
+        res = self.lane("daemons", "--idle-minutes", "0" * 5000 + "30")
+        self.assertEqual(res.returncode, 0, res.stderr[:200])
+
     def test_daemons_with_none_running(self):
         self.script("ps", "exit 0\n")
         res = self.lane("daemons")

@@ -283,12 +283,19 @@ def stop(daemon, limit, now, probe=probe, here="", kill=os.kill):
 
 def _minutes(text):
     """A whole number from 5 to 1440, else None."""
-    if not WHOLE.fullmatch(text) or not (MIN_MINUTES <= int(text) <= MAX_MINUTES):
+    if not WHOLE.fullmatch(text):
         return None
-    return int(text)
+    whole = text.lstrip("0")
+    if len(whole) > len(str(MAX_MINUTES)):  # int() refuses very long numbers on newer Pythons
+        return None
+    value = int(whole or "0")
+    return value if MIN_MINUTES <= value <= MAX_MINUTES else None
 
 
 def _bad_minutes(text):
+    text = clean(text)
+    if len(text) > 20:
+        text = text[:20] + "..."
     sys.stderr.write("orch-nx-lane: --idle-minutes needs a whole number from %d to %d, got '%s'\n"
                      % (MIN_MINUTES, MAX_MINUTES, text))
     return 2
