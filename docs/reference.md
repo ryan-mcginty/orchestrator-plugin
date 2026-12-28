@@ -271,7 +271,8 @@ How a seat's workspace is created, re-seated and closed depends on the backend.
   `orch-reseat` goes on; `--effort <level>` (with the `claude` agent one of `low`, `medium`, `high`, `xhigh`, `max`;
   `ultracode` is refused as bad input, since it also turns on dynamic workflows) is passed to the launch, read back from
   the banner's ` with <level> effort` tail as an `effort read-back:` line that never closes, and written as `effort=`
-  beside `model=` on the row, `effort=-` when none was passed), and
+  beside `model=` on the row, `effort=-` when none was passed; after `landed:` a `permission mode:` line says the mode the
+  successor's footer shows, with a warning for any mode but bypass and auto, or `not read`: never a close, and no mode is set), and
   `orch-reseat`, the
   orchestrator's **self-re-seat**: at a boundary, when no subagent or background task is running and no question waits
   on you, the orchestrator writes `reseating`, launches its successor, reads back the banner and the address epoch, and
@@ -279,7 +280,8 @@ How a seat's workspace is created, re-seated and closed depends on the backend.
   banner instead of probing the launcher, and closes a successor whose banner says Claude Code does not recognise the
   model. It takes `--effort` as `orch-seat-reseat` does; omitted, it carries the session's own `$CLAUDE_EFFORT` (set
   by Claude Code in a Bash subprocess) when that is one of the levels, says so in an `effort:` line, and reports the
-  banner's tail as `effort read-back:` where it reads the banner. `--domain <d>` (optional) titles the successor
+  banner's tail as `effort read-back:` where it reads the banner. Its `permission mode:` line is `orch-seat-reseat`'s, from
+  the model check's own reads of the banner: `not read` on a run that makes none. `--domain <d>` (optional) titles the successor
   `[orc] <d>`; a domain outside letters, digits, `.`, `-`, `_` and inner spaces gets a warning and no title, and the
   re-seat goes on. The successor's first prompt tells it to run every step of the `orchestrator-reseat` successor boot before
   the continuation's Next step, and, with `--domain`, ends with the marker that titles the session `[orc] <domain>`; a hand-cleared orchestrator's prompt does not name it, so it runs `orch-boot` itself first (`context-continuation` § Clear and resume). The successor

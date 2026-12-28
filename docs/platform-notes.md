@@ -407,6 +407,21 @@ Probed with scratch workspaces and sessions (Claude Code 2.1.327, superset CLI 2
   pty a startup with two notices folded one under `1 more notice hidden`, so the row shown as given is the read-back's
   first signal and the notice its second. Captures: `plugins/orchestrator/tests/fixtures/screens/successor-model-*-real.txt`.
   Not probed: a narrow pane's banner layout.
+- **The footer names the permission mode.** Claude Code's docs list six status-bar labels: `⏸ manual mode on` (the config
+  value `default`), `⏵⏵ accept edits on`, `⏸ plan mode on`, `⏵⏵ auto mode on`, `⏵⏵ don't ask on` and `⏵⏵ bypass permissions on`
+  (https://code.claude.com/docs/en/permission-modes, read 2026-12-28). Manual (2.1.327), auto and bypass were seen on real
+  screens, followed by the row's end, ` (shift+tab to cycle)` or ` · <more>`; the other three were not.
+  `screens.footer_mode` reads these rows whole.
+- **The bypass flag under a managed setting that turns bypass off** (REPORTED in a tracker issue from session transcripts,
+  the last two rows seen once each; not probed here). The launcher's preset passed `--dangerously-skip-permissions` each time:
+
+  | Model passed | `permissions.disableBypassPermissionsMode` | Mode recorded |
+  | --- | --- | --- |
+  | `haiku` (ran as Haiku 4.5) | not set | `bypassPermissions` |
+  | `haiku` (ran as Haiku 4.5) | `disable` | `default` (manual) |
+  | `claude-haiku-5-5` | `disable` | `auto` |
+
+  Why the second read manual is inferred: the docs' list of models that have auto mode does not name Haiku 4.5.
 - Probed on CLI 2.0.15 and Claude Code 2.1.339 (two scratch sessions in one workspace, 103 `terminals read`s over
   about 7 minutes each, 2026-12-08):
   - A message sent while a turn runs is drawn above the input box as `❯ <message>` with `⎿  Queued · ctrl+x ctrl+s to

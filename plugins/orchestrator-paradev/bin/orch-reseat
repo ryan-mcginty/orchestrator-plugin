@@ -65,6 +65,11 @@ says it was carried (or why it was not). Where the model read-back reads the ban
 reports its ` with <level> effort` tail (ok, a different level, or not shown); it never closes the successor. Where no
 banner is read (a validating launcher, or --no-model-check), the line says it was not run.
 
+The permission mode: a `permission mode:` line says the mode the successor's footer showed on the newest of the model
+read-back's reads (no read is added for it), with a warning for any mode but bypass and auto, where a session nobody
+watches can stall. It reads `not read` when no read showed one or no screen was read. It never closes the successor or
+changes the exit code, and this command sets no mode.
+
 The bound: --bound-minutes, else the `reseat_bound_minutes` option, else that option's default in this plugin's
 manifest. The launch gets --launch-timeout seconds (default 120); a launch that outlasts it is a failed launch (exit
 5). $ORCH_RESEAT_POLL, the read-back poll in seconds (default 5, above 0 and at most a day), is checked before anything

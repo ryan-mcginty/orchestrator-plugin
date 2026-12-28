@@ -355,6 +355,21 @@ def last_rule(lines):
     return None
 
 
+# The footer row that names the session's permission mode, whole: its glyph, one of the six labels Claude Code documents for
+# the status bar, ` on`, then the row's end, ` (` or ` ·` (docs/platform-notes.md § Sessions and the Superset CLI).
+MODE_ROW = re.compile(r"^\s*(?:⏵⏵|⏸)" + _SP + "(?P<mode>manual mode|accept edits|plan mode|auto mode|don't ask|bypass permissions)"
+                      " on(?=\\s*$|" + _SP + "+[·(])")
+
+
+def footer_mode(lines):
+    """The permission mode the rows after the last rule name (`auto mode`, `manual mode`, ...), or None: no rule, no mode
+    row, a cut one, a label not known, or two rows that differ. Only ever said to a person, never a reason to act."""
+    r = last_rule(lines)
+    rows = [] if r is None else [MODE_ROW.match(line) for line in lines[r + 1:]]
+    modes = {row.group("mode") for row in rows if row}
+    return modes.pop() if len(modes) == 1 else None
+
+
 def is_running(lines):
     rule = last_rule(lines)
     footer = lines[rule + 1:] if rule is not None else lines[-3:]

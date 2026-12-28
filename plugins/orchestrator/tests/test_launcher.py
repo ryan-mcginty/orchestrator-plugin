@@ -274,6 +274,20 @@ class LauncherTests(unittest.TestCase):
         line = launcher.effort_readback("low", banner("Sonnet 5.5 · Claude Max"))
         self.assertTrue(line.startswith("effort read-back: not shown"), line)
 
+    def test_mode_line_warns_on_every_mode_but_bypass_and_auto(self):
+        for mode in ("auto mode", "bypass permissions"):
+            self.assertEqual(launcher.mode_line(mode), "permission mode: %s" % mode)
+        for mode in ("manual mode", "accept edits", "plan mode", "don't ask"):
+            line = launcher.mode_line(mode)
+            self.assertTrue(line.startswith("permission mode: %s: WARNING: " % mode), line)
+            self.assertIn("needs bypass or auto mode", line)
+
+    def test_mode_line_says_why_no_mode_was_read(self):
+        self.assertEqual(launcher.mode_line(None),
+                         "permission mode: not read (no mode row in the successor's footer): look at its screen")
+        self.assertEqual(launcher.mode_line(None, "no screen read on this run: --no-model-check"),
+                         "permission mode: not read (no screen read on this run: --no-model-check): look at its screen")
+
     def test_budget_names_each_part_and_the_cap(self):
         launcher.budget([("launch", 100), (None, 30), ("online", 440)])  # exactly the cap passes
         with self.assertRaises(Stop) as caught:

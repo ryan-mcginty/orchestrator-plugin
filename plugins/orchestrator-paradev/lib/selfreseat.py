@@ -417,9 +417,11 @@ def launch_and_read_back(args, steps, epoch, interval, call_timeout, readback, r
                    % (successor, args.banner_timeout, proc.stderr.strip()))
     deadline = time.time() + args.online_timeout
     model = ModelReadback(args, successor, call_timeout, reclaim) if readback else None
-    if model is None and args.effort is not None:
-        say("effort read-back: not run (no banner read on this run: %s): --effort %s is unconfirmed" % (
-            "--no-model-check" if args.no_model_check else "the launcher checked the model", args.effort))
+    if model is None:
+        why = "--no-model-check" if args.no_model_check else "the launcher checked the model"
+        if args.effort is not None:
+            say("effort read-back: not run (no banner read on this run: %s): --effort %s is unconfirmed" % (why, args.effort))
+        say(launcher.mode_line(None, "no screen read on this run: %s" % why))
 
     def address():
         return paradevws.address_fields(run(steps[5], timeout=call_timeout, failed=EXIT_READBACK, stands=True).stdout)
@@ -429,6 +431,8 @@ def launch_and_read_back(args, steps, epoch, interval, call_timeout, readback, r
             return code
         now = address()
         if moved_online(now, epoch):
+            if model is not None:
+                model.say_mode()
             if model is not None and model.unconfirmed():
                 say("model read-back: %s, yet the successor went online before a second read: tell your partner which "
                     "model it was asked to run and what its banner said" % model.detail)
@@ -473,10 +477,23 @@ class ModelReadback(object):
         self.strikes = 0
         self.done = False
         self.detail = None  # what the first `unrecognised` read said
+        self.mode = None  # the permission mode of the newest read that showed one
+        self.mode_said = False
 
     def unconfirmed(self):
         """True while an `unrecognised` read stands with no recognised read since."""
         return bool(self.strikes) and not self.done
+
+    def say_mode(self):
+        """The `permission mode:` line, once: when no read is left (`done`), or before the hand-over is said."""
+        if not self.mode_said:
+            self.mode_said = True
+            say(launcher.mode_line(self.mode))
+
+    def finish(self):
+        """No read is left to make."""
+        self.done = True
+        self.say_mode()
 
     def step(self, address, epoch):
         """One read and judgement. Returns EXIT_UNCONFIRMED when the successor went online after two `unrecognised`
@@ -487,7 +504,7 @@ class ModelReadback(object):
         if not self.strikes and time.time() >= self.until:  # a standing strike always gets its second read
             say("model read-back: not read (the banner's model row did not show within %ds); the hand-over goes on "
                 "without it" % MODEL_READ_SECONDS)
-            self.done = True
+            self.finish()
             return None
         try:
             lines = screens.lines_of(paradevws.read_text(self.args.workspace, self.successor,
@@ -495,6 +512,7 @@ class ModelReadback(object):
         except Stop as stop:
             say("a read of the successor failed (%s); reading again" % stop)
             return None
+        self.mode = screens.footer_mode(lines) or self.mode
         state, detail = launcher.readback_model(self.args.model, lines)
         if state is None:
             return None
@@ -505,7 +523,7 @@ class ModelReadback(object):
             say(launcher.readback_line(state, detail, self.args.model))
             if self.strikes:  # the earlier read is the only positive evidence the read-back had: say it too
                 say("model read-back: an earlier read said %s; the later read above is the one that counts" % self.detail)
-            self.done = True
+            self.finish()
             return None
         self.strikes += 1
         if self.detail is None:
@@ -516,6 +534,7 @@ class ModelReadback(object):
         if moved_online(now, epoch):
             say("model read-back: %s, yet the successor went online: tell your partner which model it was asked to run "
                 "and what its banner said" % detail)
+            self.say_mode()
             handed_over(now, self.successor)
             return EXIT_UNCONFIRMED
         closed = closeguard.close_terminal(

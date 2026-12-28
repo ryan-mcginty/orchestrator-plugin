@@ -40,7 +40,9 @@ stopping at the first refusal:
      the prompt lands, closes the launch (exit 4). A recognised name sharing no word with --model is printed. With
      --effort, the row's ` with <level> effort` tail is read once (`launcher.effort_readback`) and printed as `effort
      read-back:`: ok, a different level, not shown, or not read before the prompt landed. It never closes: the tail was
-     seen missing on some models at their default level.
+     seen missing on some models at their default level. The newest permission mode those reads show under the input box
+     (`screens.footer_mode`) is printed after `landed:` as `permission mode:`, with a warning for any mode but bypass and
+     auto, or `not read`. It never closes either, and this command sets no mode.
   6. Reads the seat's screen again (the pane resolved first, so the read is the last call before the close): the gate's
      judgement must still hold, on the same turn and the same prompt row. A prompt row with text, a turn accepted
      by --accept-turn or a read passed by --accept-rules-missing is saved to `<records>/seat-reseat/<seat>-<UTC>-prompt-row.txt` first. Then closes it through
@@ -84,7 +86,7 @@ must match on every row, footer included. With
 left (a cut noun, a segment beside another counted one) still refuses. It is refused with --accept-turn. The reason is
 printed on the `gate:` line and saved with the prompt row.
 
-Output: verdict lines on stdout (`gate:`, `redraw:` (only when the gate had the seat's terminal draw its screen again), `restored:` (only when the seat's session was resumed by a restart; a second wording ("restarted during the re-seat"), before `closed:`, when the line first shows after the gate), `held:` (only when a message to the seat was held for approval and expired unread; before `closed:` when the pair of lines first shows after the gate), `lint:`, `model check:`, `launched:`, `banner:`, `model read-back:`, `effort read-back:`, `landed:`, `prompt row
+Output: verdict lines on stdout (`gate:`, `redraw:` (only when the gate had the seat's terminal draw its screen again), `restored:` (only when the seat's session was resumed by a restart; a second wording ("restarted during the re-seat"), before `closed:`, when the line first shows after the gate), `held:` (only when a message to the seat was held for approval and expired unread; before `closed:` when the pair of lines first shows after the gate), `lint:`, `model check:`, `launched:`, `banner:`, `model read-back:`, `effort read-back:`, `landed:`, `permission mode:`, `prompt row
 saved:`, `closed:`, `dead pane`, `note:` (only when more than one pane shows the successor after the open; before `shown:`), `shown:`, `re-seated:`); a refusal or failure is one line on stderr,
 `orch-seat-reseat: <why>`.
 

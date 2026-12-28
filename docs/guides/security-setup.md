@@ -195,6 +195,14 @@ by mode:
   - Several shell forms ask under every rule set short of a blanket `Bash` rule or auto mode (a `$?`, `$(...)` or
     `${...}`, `bash -c`, `bash <file>`; `docs/platform-notes.md` § Shell forms that ask), and a project's own commands
     and a script run still ask (`README.md` § Setup).
+- **An organisation can turn bypass off** (`permissions.disableBypassPermissionsMode` set to `disable` in managed
+  settings, https://code.claude.com/docs/en/permission-modes, read 2026-12-28). A session launched with the bypass flag then
+  starts in another mode: auto in one launch seen, manual in another with an older model (`docs/platform-notes.md`
+  § Sessions and the Superset CLI). The same page says a session that would start in auto mode "starts the session in Manual
+  instead" when auto mode is not available to it, "a model that doesn't support it" included. An unattended seat stalls in
+  manual mode, so on such a machine seats need models that support auto mode, passed by full id. The trade-off is the
+  auto-mode one above: a classifier decides, and it can still pause and prompt. `orch-seat-reseat` and `orch-reseat` print
+  the mode a successor started in and warn on any but bypass and auto (`docs/reference.md`); neither sets one.
 - **Run every session in one permission-mode class.** A message sent to a session in a different class is held for a
   human (`docs/reference.md` § Troubleshooting).
 

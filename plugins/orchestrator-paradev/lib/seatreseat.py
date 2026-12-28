@@ -752,7 +752,7 @@ def read_back(ctx):
         close_failed_launch(ctx, "read-back failed: no Claude Code banner on %s within %ss (%s)" % (
             ctx.successor, opts.banner_timeout, (proc.stderr or "").strip() or proc.returncode))
     deadline = time.monotonic() + opts.landed_timeout
-    shown = None
+    shown = mode = None
     model = not ctx.model_readback  # judged already when the launcher checked it
     effort = opts.effort is None  # read back once, only when a level was passed
     while True:
@@ -772,6 +772,7 @@ def read_back(ctx):
             if line:
                 verdict(line)
                 effort = True
+        mode = screens.footer_mode(lines) or mode  # the newest read that shows one
         how = landed(ctx, lines)
         if how and not model:
             close_failed_launch(ctx, "read-back failed: the banner's model line could not be read on %s, so --model "
@@ -781,6 +782,7 @@ def read_back(ctx):
                 verdict("effort read-back: not read (the banner's model row was not read before the prompt landed): "
                         "--effort %s is unconfirmed" % opts.effort)
             verdict("landed: yes (%s)" % how)
+            verdict(launcher.mode_line(mode))
             return
         if time.monotonic() >= deadline:
             close_failed_launch(ctx, "read-back failed: the successor %s showed neither a running turn nor the "

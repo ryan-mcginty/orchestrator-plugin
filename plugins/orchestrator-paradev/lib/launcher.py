@@ -279,6 +279,21 @@ def effort_readback(effort, lines):
     return "effort read-back: the banner shows %s, not --effort %s: check the session's level" % (shown, effort)
 
 
+# The modes in which nothing waits for a person to approve it: a classifier decides in auto mode, and bypass has no prompts.
+UNATTENDED_MODES = ("auto mode", "bypass permissions")
+
+
+def mode_line(mode, unread="no mode row in the successor's footer"):
+    """The `permission mode:` line for the mode a successor's footer showed (`screens.footer_mode`; None: not read, and
+    `unread` says why). It is only ever printed: the plugin sets no mode, so a person changes it."""
+    if mode is None:
+        return "permission mode: not read (%s): look at its screen" % unread
+    if mode in UNATTENDED_MODES:
+        return "permission mode: %s" % mode
+    return ("permission mode: %s: WARNING: a session nobody watches can stall or be denied in this mode; an unattended one "
+            "needs bypass or auto mode. The plugin sets no mode: tell your partner" % mode)
+
+
 def readback_model(model, lines):
     """Judge --model on a fresh session's screen. Returns (None, None) while the banner's model row is unread, else
     ("unrecognised", why), ("ok", the name shown) or ("unnamed", the name shown).

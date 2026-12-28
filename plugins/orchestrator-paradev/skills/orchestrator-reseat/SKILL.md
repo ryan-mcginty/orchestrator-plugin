@@ -112,7 +112,9 @@ Pass `--effort` with your policy's `deciding` level when it has an `effort-tiers
 is deciding). Without the line, leave it out: the command carries your own session's level (`$CLAUDE_EFFORT`, which
 Claude Code sets in your shell) and says so in an `effort:` line, so the successor runs at yours. With `--effort` or a
 carried level, an `effort read-back:` line reports the banner's ` with <level> effort` tail where the model read-back
-reads the banner; it is never a close.
+reads the banner; it is never a close. A `permission mode:` line reports the mode the successor's footer showed on those
+same reads: on a `WARNING` (any mode but bypass and auto) or `not read`, tell your partner, since a successor nobody
+watches can stall at its first prompt. It is never a close, and you set no mode.
 
 Pass the model by a name the launcher accepts (the one the policy names: no provider or region prefix, so not the id your
 own session reports if that carries one), so the successor runs on the model the next stretch needs, never on whatever

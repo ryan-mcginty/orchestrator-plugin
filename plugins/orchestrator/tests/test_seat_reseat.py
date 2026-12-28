@@ -1578,6 +1578,80 @@ class EffortTests(SeatReseatCase):
         self.assertEqual(self.row()["effort"], "-")
 
 
+BYPASS_ROW = "  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+
+
+class FooterModeTests(unittest.TestCase):
+    """`screens.footer_mode`: the mode the one mode row under the input box names, whole, or None."""
+
+    def mode(self, *footer):
+        return screens.footer_mode(["❯ ", RULE, "  ⎇ feat/demo · 45k/1M (4%) · Opus 5.5"] + list(footer))
+
+    def test_each_documented_label_reads(self):
+        for glyph, label in (("⏸", "manual mode"), ("⏵⏵", "accept edits"), ("⏸", "plan mode"), ("⏵⏵", "auto mode"),
+                             ("⏵⏵", "don't ask"), ("⏵⏵", "bypass permissions")):
+            for tail in ("", "   ", " (shift+tab to cycle)", " (shift+tab to cycle) · ← for agents", " · esc to interrupt",
+                         "\u00a0· ← for agents"):
+                with self.subTest(label=label, tail=tail):
+                    self.assertEqual(self.mode("  %s %s on%s" % (glyph, label, tail)), label)
+
+    def test_a_row_that_is_not_whole_or_not_known_reads_none(self):
+        """Planted: a mode is named only from a whole row in the known wording."""
+        for row in ("  ⏵⏵ auto mode o", "  ⏵⏵ auto mode", "  ⏵⏵ auto mode only", "  ⏵⏵ auto mode on…", "  ⏵⏵ turbo mode on",
+                    "  auto mode on", "  ⎇ x · ⏵⏵ auto mode on", "  ⏵⏵ auto mode disabled by settings", "  ⏵⏵ Auto mode on"):
+            with self.subTest(row):
+                self.assertIsNone(self.mode(row))
+        self.assertIsNone(self.mode())
+
+    def test_two_rows_that_differ_read_none(self):
+        self.assertIsNone(self.mode(BYPASS_ROW, "  ⏸ manual mode on"))
+        self.assertEqual(self.mode(BYPASS_ROW, BYPASS_ROW), "bypass permissions")
+
+    def test_only_rows_under_the_last_rule_count(self):
+        self.assertIsNone(screens.footer_mode([BYPASS_ROW, RULE, "❯ ", RULE, "  45k/1M"]))
+        self.assertIsNone(screens.footer_mode([BYPASS_ROW]))  # no rule: no footer to tell from the text above it
+        self.assertIsNone(screens.footer_mode([]))
+
+    def test_the_real_successor_screens_read(self):
+        for name in ("successor-model-opus-real.txt", "successor-model-unrecognised-real.txt"):
+            with self.subTest(name):
+                self.assertEqual(screens.footer_mode(screens.lines_of(screen_text(name, "/x"))), "bypass permissions")
+
+
+class PermissionModeTests(SeatReseatCase):
+    """The successor's permission mode, one line after `landed:`: said, never a failure, a close or an extra read."""
+
+    def run_with(self, *reads):
+        """A run whose successor shows `reads`, each (the mode row, where the prompt is): the line, the calls, the row."""
+        self.setUp()  # a full run replaces the row's terminal
+        self.world(succ=[successor_screen(self.cont, where).replace(BYPASS_ROW, row) for row, where in reads])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = proc.stdout.splitlines()
+        said = [l for l in out if l.startswith("permission mode: ")]
+        self.assertEqual(len(said), 1, out)
+        self.assertEqual(out.index(said[0]), out.index("landed: yes (path on screen)") + 1)
+        return said[0], self.ops(), {k: v for k, v in self.row().items() if k in ("terminal", "model", "effort", "successor", "session")}
+
+    def test_the_mode_is_said_and_changes_nothing_else(self):
+        bypass, ops, row = self.run_with((BYPASS_ROW, "landed"))
+        self.assertEqual(bypass, "permission mode: bypass permissions")
+        for shown, says in (("  ⏵⏵ auto mode on (shift+tab to cycle)", "permission mode: auto mode"),
+                            ("  ⏸ manual mode on · ← for agents", "permission mode: manual mode: WARNING: "),
+                            ("  ⏵⏵ turbo mode on", "permission mode: not read (no mode row in the successor's footer)")):
+            with self.subTest(shown):
+                line, ops_now, row_now = self.run_with((shown, "landed"))
+                self.assertTrue(line.startswith(says), line)
+                self.assertEqual("WARNING" in line, "manual" in line)
+                self.assertEqual(ops_now, ops)
+                self.assertEqual(row_now, row)
+
+    def test_the_newest_mode_over_the_reads_counts(self):
+        booting = ("  ⏸ manual mode on", "booting")
+        self.assertEqual(self.run_with(booting, ("  ⏵⏵ auto mode on", "landed"))[0], "permission mode: auto mode")
+        self.assertIn("manual mode: WARNING", self.run_with(booting, ("  ", "landed"))[0])  # the landing read shows no row
+
+
 class NonValidatingLauncherTests(SeatReseatCase):
     """CLI 2.0.20 takes any --model and starts a session with it (read in its help and launched, 2026-12-18;
     STUB_VERSION=2.0.20 plays it). The gate reads the version and never probes; the read-back judges the model in the
