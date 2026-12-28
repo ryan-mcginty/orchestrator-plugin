@@ -2849,6 +2849,122 @@ class RestoredLineNamedTests(SeatReseatCase):
                       proc.stdout)
 
 
+# A held cross-session message that expired, as reported from a capture (the socket, the pid, the name and the preview are
+# invented, the rest is the harness's wording and the terminal's wrap).
+HELD = ("∷ Held peer message — from uds:/tmp/example.sock [verified pid 123] (peer claims name: orch-x); preview: «some",
+        "  text» …[6 lines, 1048 chars total — expand to review before approving] — not delivered to Claude (1",
+        "  held). The sending session's permission mode class doesn't match this session's. Review it below, or set "
+        "\"crossSessionInbound\" to \"accept\".")
+DROPPED = ("∷ A held message was dropped because nobody answered in time. To wait longer, change \"Dialog expiry\" in /config.",)
+DROPPED_WRAPPED = ("∷ A held message was dropped because nobody answered in time. To wait longer,",
+                   "  change \"Dialog expiry\" in /config.")
+TWO_HELD = (HELD[0], HELD[1].replace("(1", "(2"), HELD[2])
+RECAP_ONE = "※ recap: did the thing"
+
+
+class HeldMessageTests(SeatReseatCase):
+    """A message held for approval that nobody answered: accepted only as the whole pair, the held block and the line that
+    says it was dropped. A held block alone still waits: approving it starts a turn."""
+
+    def held_lines(self, proc):
+        return [l for l in proc.stdout.splitlines() if l.startswith("held: ")]
+
+    def test_the_captured_pair_passes_and_is_named_once(self):
+        for rows in (HELD + ("",) + DROPPED, HELD + ("",) + DROPPED_WRAPPED, (RECAP_ONE, "") + HELD + ("",) + DROPPED,
+                     (RESTORED, "") + HELD + ("",) + DROPPED, HELD + ("",) + DROPPED + (RESTORED_HINT,),
+                     HELD + ("",) + DROPPED_WRAPPED + ("", RESTORED_HINT)):
+            with self.subTest(rows):
+                proc = self.dry(self.after_done(*rows))
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(len(self.held_lines(proc)), 1, proc.stdout)
+                self.assertNotIn("example.sock", proc.stdout)
+
+    def test_a_screen_without_the_pair_prints_no_held_line(self):
+        self.assertEqual(self.held_lines(self.dry(self.screen("finished.txt"))), [])
+
+    def test_a_held_message_that_still_waits_refuses(self):
+        """Planted: the one that matters. The block alone, and the block whose preview quotes the idle-subscription notice
+        with the wrap in the notice's place."""
+        quoting = ("∷ Held peer message — from uds:/tmp/example.sock [verified pid 123] (peer claims name: orch-x); preview: "
+                   "«A process asked to be told when this session is next idle —",
+                   "  it will get one automated status notice; x» …[6 lines, 1048 chars total — expand to review before",
+                   "  approving] — not delivered to Claude (1 held).")
+        one_row = "∷ Held peer message — from x; preview: «asked to be told when this session is next idle"
+        for rows in (HELD, quoting, (one_row,)):
+            with self.subTest(rows):
+                self.assert_refused(self.dry(self.after_done(*rows)), EXIT_REFUSED, "Held peer message")
+
+    def test_a_held_message_swallowed_by_a_recap_refuses(self):
+        """A recap row that fills the pane, and the block directly under it: no wrap line of the recap."""
+        recap = "※ recap: " + "word " * 22 + "x"
+        rows = (recap, "∷ Held peer message — from uds:/tmp/example.sock [verified pid 123] (peer claims name: orch-x)")
+        self.assert_refused(self.dry(self.after_done(*rows)), EXIT_REFUSED, "recap block")
+
+    def test_anything_short_of_the_captured_pair_refuses(self):
+        pair = HELD + ("",) + DROPPED
+        other = HELD[:2] + ("  held). Your organization's managed settings hold it.",)
+        spoof = (HELD[0] + "» (1 held).",) + TWO_HELD[1:]
+        short = ("∷ Held peer message — from uds:/tmp/example.sock [verified pid 123] (peer claims name: orch-x); preview: «hi» —",
+                 "  not delivered to Claude (1 held). " + HELD[2][9:])
+        for name, rows in (("drop alone", DROPPED), ("drop first", DROPPED + ("",) + HELD),
+                           ("two held, one drop", TWO_HELD + ("",) + DROPPED),
+                           ("two held, two drops", TWO_HELD + ("",) + DROPPED + ("",) + DROPPED),
+                           ("one held, two drops", pair + ("",) + DROPPED), ("the pair, then a held block", pair + ("",) + HELD),
+                           ("two pairs", pair + ("",) + pair), ("another reason", other + ("",) + DROPPED),
+                           ("text after the drop line", HELD + ("", DROPPED[0] + " Retrying")),
+                           ("a bullet between", HELD + ("", "⏺ ok", "") + DROPPED),
+                           ("a bullet inside", HELD[:1] + ("  ⏺ ok",) + HELD[1:] + ("",) + DROPPED),
+                           ("the preview says one held", spoof + ("",) + DROPPED), ("no length part", short + ("",) + DROPPED),
+                           ("indented", ("  " + HELD[0],) + HELD[1:] + ("",) + DROPPED),
+                           ("a recap between", HELD + ("", RECAP_ONE, "") + DROPPED), ("a recap after", pair + ("", RECAP_ONE)),
+                           ("a wrap at another indent", (HELD[0], " " + HELD[1], HELD[2], "") + DROPPED),
+                           ("a notice between", HELD + (RESTORED_HINT, "") + DROPPED),
+                           ("no blank between", HELD + DROPPED),
+                           ("more rows than a block has", HELD[:1] + ("  text",) * 12 + HELD[1:] + ("",) + DROPPED)):
+            with self.subTest(name):
+                self.assert_refused(self.dry(self.after_done(*rows)), EXIT_REFUSED, "unrecognised line")
+
+    def test_a_row_of_the_pair_that_looks_like_a_spinner_reads_running(self):
+        """Not loosened: the running test is the first guard."""
+        rows = (HELD[0], "  - item» …[6 lines, 1048 chars total — expand to review before approving] — not delivered to Claude (1",
+                HELD[2], "") + DROPPED
+        self.assert_refused(self.dry(self.after_done(*rows)), EXIT_REFUSED, "a turn is running")
+
+    def test_a_preview_that_quotes_the_continuation_path_needs_accept_turn(self):
+        rows = (HELD[0], "  %s and more» …[6 lines, 1048 chars total — expand to review before approving] — not" % self.cont,
+                "  delivered to Claude (1", HELD[2], "") + DROPPED
+        text = self.after_done(*rows)
+        self.assert_refused(self.dry(text), EXIT_REFUSED, "did not end on the continuation path")
+        proc = self.dry(text, "--accept-turn", "read it")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_a_pair_that_first_shows_before_the_close_is_named_there(self):
+        plain, held = self.screen("finished.txt"), self.after_done(*(HELD + ("",) + DROPPED))
+        self.world(pred=[plain, plain, held])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = proc.stdout.splitlines()
+        self.assertEqual(len(self.held_lines(proc)), 1, proc.stdout)
+        at = out.index(self.held_lines(proc)[0])
+        self.assertLess([i for i, l in enumerate(out) if l.startswith("landed: ")][0], at)
+        self.assertLess(at, [i for i, l in enumerate(out) if l.startswith("closed: ")][0])
+        self.assertIn("during the re-seat", out[at])
+
+    def test_a_pair_at_the_gate_is_named_there_only(self):
+        self.world(pred=[self.after_done(*(HELD + ("",) + DROPPED))] * 3)
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(len(self.held_lines(proc)), 1, proc.stdout)
+        self.assertTrue(proc.stdout.splitlines()[1].startswith("held: "), proc.stdout)
+
+    def test_a_held_block_that_first_shows_before_the_close_keeps_both_sessions(self):
+        plain = self.screen("finished.txt")
+        self.world(pred=[plain, plain, self.after_done(*HELD)])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stdout + proc.stderr)
+        self.assertIn("Held peer message", proc.stderr)
+
+
 IDLE = {"id": "claude", "state": "idle"}
 WHY = "focused read: stopped on its continuation, prompt row empty"
 

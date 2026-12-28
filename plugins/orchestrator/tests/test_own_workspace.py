@@ -1628,6 +1628,23 @@ class OwnCase(unittest.TestCase):
         self.assertIn("  by: screen", block)
         self.assertEqual(len([l for l in block if l.startswith("  restored: ")]), 1, block)
 
+    def test_an_expired_held_message_is_finished_by_screen_and_named(self):
+        """The whole pair is the harness's own; the held block alone is a message that still waits."""
+        held = ["∷ Held peer message — from uds:/tmp/example.sock [verified pid 123] (peer claims name: orch-x); preview: «some",
+                "  text» …[6 lines, 1048 chars total — expand to review before approving] — not delivered to Claude (1",
+                "  held). The sending session's permission mode class doesn't match this session's. Review it below, or set "
+                "\"crossSessionInbound\" to \"accept\"."]
+        drop = "∷ A held message was dropped because nobody answered in time. To wait longer, change \"Dialog expiry\" in /config."
+        block = self.assert_class(self.region_screen([""] + held + ["", drop]), "finished")
+        self.assertEqual(len([l for l in block if l.startswith("  held: ")]), 1, block)
+        self.assertLess([i for i, l in enumerate(block) if l.startswith("  by: screen")][0],
+                        [i for i, l in enumerate(block) if l.startswith("  held: ")][0])
+        self.setUp_reset()
+        self.assert_class(self.region_screen([""] + held), "other")
+        self.setUp_reset()
+        block = self.assert_class(self.region_screen([]), "finished")
+        self.assertFalse([l for l in block if l.startswith("  held:")], block)
+
     def test_a_session_without_the_restored_line_prints_no_restored_line(self):
         self.hand_world(reads={PREV: [self.screen("finished.txt")]})
         block = self.pred_lines(self.out(self.hand()))

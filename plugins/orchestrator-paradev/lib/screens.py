@@ -14,6 +14,9 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
      line or the recap (a resumed session's own line; the sentence is from Claude Code's binary, its position a peer's
      report; after any other block it reads `other`)]
     <blank lines>
+    [ONE expired held message, whole or not at all (`skip_expired_message`): the `∷ Held peer message ... (1 held). ...`
+     block, blank lines, then the `∷ A held message was dropped ...` line; a held block alone is a message that waits]
+    <blank lines>
     [ONE feedback-survey block: `⏺ How is Claude doing this session?[ (optional)]` and, on the next line, its
      `<digit>: <Word>` options]                                            <- Claude Code's survey, one capture
     <blank lines>
@@ -180,7 +183,10 @@ SPINNER_WIDE = re.compile(r"^\s*[^\w\s] .{1,80}…")
 HARNESS_ECHO = re.compile(r"^\s*› Message from @\S")
 # Newer harness text ends the first line ` —` and wraps the rest (`it will get one automated status notice; ...`) onto
 # indented continuation lines (REPORTED, v2.1.346, never captured here; `skip_harness` reads the wrap).
-HARNESS_IDLE_NOTICE = re.compile(r"^\s*∷ .*asked to be told when this session is next idle(?P<dash>\s+—)?\s*$")
+# A held message's block quotes another session's text, which can hold the notice's words: a row that starts one is never
+# this notice.
+HELD_HEAD = "∷ Held peer message"
+HARNESS_IDLE_NOTICE = re.compile(r"^\s*(?!" + HELD_HEAD + r")∷ .*asked to be told when this session is next idle(?P<dash>\s+—)?\s*$")
 IDLE_NOTICE_WRAP = re.compile(r"^\s+it will get one automated status notice\b")
 IDLE_NOTICE_WRAP_MORE = 2
 # The notice a resumed session shows after it was copied to another Claude account
@@ -195,6 +201,20 @@ HARNESS_COPIED_NOTICE = re.compile(r"^∷ Copied to [^\s@]+@[^\s@]+\. The origin
 # before the `new task?` hint, over an idle box) is a peer's report, not a capture held here. Matched whole, on the glyph
 # and the sentence only: any other `⏺` text is the agent's.
 RESTORED_LINE = re.compile(r"^⏺ Background shell command didn't finish before the previous session ended\s*$")
+# A message from a session in another permission mode, held for the partner's approval, and the line that says it was dropped
+# unanswered. While it waits the block stands alone, and approving it starts a turn, so only the whole pair is read as the
+# harness's own (`skip_expired_message`). The wording is from ONE capture that reached us shortened, through an issue: the
+# address, the pid, the name, the preview and the two counts vary; `(1 held)`, the reason after it and every other word are
+# fixed, since no capture shows how the drop line reads for several held messages. Each is matched on its rows joined by a
+# space. The preview is another session's text: the match is anchored on the harness's own words after its closing `»`,
+# up to the end of the block.
+HELD_BLOCK = re.compile(HELD_HEAD + r" — from \S+ \[verified pid \d+\] \(peer claims name: [^)]*\); preview: «.*» "
+                        r"…\[\d+ lines, \d+ chars total — expand to review before approving\] — not delivered to Claude "
+                        r"\(1 held\)\. The sending session's permission mode class doesn't match this session's\. Review it "
+                        r"below, or set \"crossSessionInbound\" to \"accept\"\.")
+HELD_DROPPED = re.compile(r"∷ A held message was dropped because nobody answered in time\. To wait longer, change "
+                          r"\"Dialog expiry\" in /config\.")
+HELD_ROWS_MAX = 12
 MESSAGE_AFTER_TURN = "a message arrived after the last turn; its turn may not have started"
 
 
@@ -593,6 +613,37 @@ def skip_harness(lines, i, end):
     return i
 
 
+def joined_block(lines, i, end):
+    """(the `∷` block at `i` as one line, the index after it): its first row at column 0, then the wrapped rows, each
+    indented exactly two, up to a blank row or a tail notice (drawn directly under a block, as under a recap). (None, i)
+    when a row breaks that shape (another indent, a structure glyph, a `∷` or a `›` at its start) or the block is longer
+    than HELD_ROWS_MAX rows."""
+    if i >= end or not lines[i].startswith("∷ "):
+        return None, i
+    text, j = lines[i].rstrip(), i + 1
+    while j < end and not is_blank(lines[j]) and not is_tail_notice(lines[j]):
+        row = lines[j].strip()
+        if len(lines[j]) - len(lines[j].lstrip()) != 2 or row[0] in STRUCTURE_GLYPHS + "∷›" or j - i >= HELD_ROWS_MAX:
+            return None, i
+        text += " " + row
+        j += 1
+    return text, j
+
+
+def skip_expired_message(lines, i, end):
+    """The index after one held message that expired (`HELD_BLOCK`, blank rows, `HELD_DROPPED`, and what `skip_harness`
+    passes after it), else `i` unchanged, so the caller refuses anything short of the pair."""
+    text, j = joined_block(lines, i, end)
+    if text is None or not HELD_BLOCK.fullmatch(text):
+        return i
+    while j < end and is_blank(lines[j]):
+        j += 1
+    text, j = joined_block(lines, j, end)
+    if text is None or not HELD_DROPPED.fullmatch(text):
+        return i
+    return skip_harness(lines, j, end)
+
+
 # The block Claude Code draws when it compacts an idle session: `⎿ Referenced file <path>` lines (a long path wraps
 # onto indented lines), an optional `⎿ Skills restored (...)` line, blank lines, then the `∷ Compacted while idle ...`
 # line. Matched by the fixed prefixes only, never the wording after them. The bullet is `⎿` then two characters, each a
@@ -645,8 +696,8 @@ def is_tail_notice(line):
 
 
 def skip_survey_and_notice(lines, i, end):
-    """The index after an optional restored-session line (`RESTORED_LINE`, first), an optional idle-compaction block
-    (`skip_idle_compaction`), the optional feedback-survey pair
+    """The index after an optional restored-session line (`RESTORED_LINE`, first), an optional expired held message
+    (`skip_expired_message`), an optional idle-compaction block (`skip_idle_compaction`), the optional feedback-survey pair
     and the optional notice line, usage-credits line and auto-compact hint line (each at most once, in any order) that may
     follow the done
     line (and a recap block), with the blank lines around them, and any number of `HARNESS_IDLE_NOTICE` lines between
@@ -657,6 +708,7 @@ def skip_survey_and_notice(lines, i, end):
     if i < end and RESTORED_LINE.match(lines[i]):  # at most once, first: directly after the done line or the recap
         i = skip_harness(lines, i + 1, end)
     i = skip_harness(lines, i, end)
+    i = skip_expired_message(lines, i, end)
     i = skip_idle_compaction(lines, i, end)
     if i + 1 < end and SURVEY_QUESTION.match(lines[i]) and SURVEY_OPTIONS.match(lines[i + 1]):
         i = skip_harness(lines, i + 2, end)
@@ -692,7 +744,7 @@ def done_line_reason(lines, paths, end, recap=False):
 
 def after_done(lines, d, end, recap=False):
     """None when the lines between the done line `lines[d]` and `end` are only blank lines, a recap block (with
-    `recap`), one restored-session line, one idle-compaction block, one feedback-survey pair, then one notice line, one usage-credits line and one auto-compact hint line in any order,
+    `recap`), one restored-session line, one expired held message, one idle-compaction block, one feedback-survey pair, then one notice line, one usage-credits line and one auto-compact hint line in any order,
     and wrapped idle-subscription notices between them: the lines Claude Code
     draws on its own after a turn ends. Else why not."""
     i = d + 1
@@ -754,11 +806,24 @@ RESTORED_LATE_NOTE = ("the seat's session was restarted during the re-seat (the 
                       "successor's screen: a restart may have idled it too" % RESTORED_CUT_OFF)
 
 
+HELD_LOST = "was held for approval and dropped unread; if it still matters, it must be sent again, to the successor"
+HELD_NOTE = "a message to this session " + HELD_LOST
+# Said when the pair first shows after the gate's reads.
+HELD_LATE_NOTE = "during the re-seat (the lines were not there at the gate) a message to the seat's session " + HELD_LOST
+
+
 def restored_seen(lines, top, recap=False):
     """True when a restored-session line (`RESTORED_LINE`) sits between the last turn's done line and `top`: the line
     `after_done` accepts, said aloud so a caller can name it."""
     d, _ = done_tail(lines, top, recap)
     return d is not None and any(RESTORED_LINE.match(l) for l in lines[d + 1:top])
+
+
+def held_seen(lines, top, recap=False):
+    """True when an expired held message sits between the last turn's done line and `top`. `done_tail` passes a held block
+    only in its whole pair, so its first row is enough here."""
+    d, _ = done_tail(lines, top, recap)
+    return d is not None and any(l.startswith(HELD_HEAD) for l in lines[d + 1:top])
 
 
 def continuation_paths(continuation):
@@ -992,6 +1057,7 @@ def recap_block_end(lines, i, end, width):
         stripped = line.lstrip()
         indent = len(line) - len(stripped)
         if (width <= 0 or indent not in (lead, lead + 2, lead + len(RECAP_PREFIX)) or stripped[0] in STRUCTURE_GLYPHS
+                or stripped.startswith(HELD_HEAD)  # a message that waits, never the recap's text
                 or SPINNER.match(line)
                 or len(lines[j - 1].rstrip()) + 1 + len(first_word(line)) <= width):
             return None

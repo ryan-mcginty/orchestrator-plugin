@@ -325,7 +325,7 @@ class RulesLost(Stop):
 class Judged(object):
     """The gate's reading of one screen."""
 
-    def __init__(self, lines, top, row, done, turn, last, agents=(), restored=False, degraded=False):
+    def __init__(self, lines, top, row, done, turn, last, agents=(), restored=False, degraded=False, held=False):
         self.lines = lines
         self.top = top        # the input box's top rule; the bare `❯` row when `degraded`
         self.row = row        # the prompt row's text, stripped ('' when empty)
@@ -335,6 +335,7 @@ class Judged(object):
         self.agents = list(agents)  # the footer agents segments --accept-stopped-agents dropped
         self.restored = restored    # a restored-session line followed the turn: accepted, and said in the output
         self.degraded = degraded    # the rules were lost and --accept-rules-missing passed the read
+        self.held = held            # a held message that expired unread followed the turn: accepted, and said
 
 
 def judge(ctx, text, where):
@@ -377,7 +378,7 @@ def judge(ctx, text, where):
                    % (where, trimmed(last or "(no ⏺ line on the screen)", ROW_TEXT_MAX)))
     agents = screens.agents_segments(lines[top + 3:]) if agents_ok else []
     return Judged(lines, top, "" if screens.is_blank(row) else row.strip(), done, turn, last, agents,
-                  screens.restored_seen(lines, top, recap=True))
+                  screens.restored_seen(lines, top, recap=True), held=screens.held_seen(lines, top, recap=True))
 
 
 def judge_lost(ctx, lines, where):
@@ -419,7 +420,8 @@ def judge_lost(ctx, lines, where):
     done = screens.done_tail(lines, k, recap=True)[0]  # found: the path's done line holds, so it is the last one
     return Judged(lines, k, "", done, "path", screens.last_bullet(lines, k),
                   screens.agents_segments(footer) if agents_ok else [],
-                  restored=screens.restored_seen(lines, k, recap=True), degraded=True)
+                  restored=screens.restored_seen(lines, k, recap=True), degraded=True,
+                  held=screens.held_seen(lines, k, recap=True))
 
 
 def focus_hint(ctx):
@@ -644,13 +646,15 @@ def gate_line(ctx, judged):
 
 
 def say_gate(ctx, judged):
-    """The gate's verdict line, then a `redraw:` line when the gate had the terminal draw its screen again to read it, and a
-    `restored:` line when the seat's session was resumed by a restart."""
+    """The gate's verdict line, then a `redraw:` line when the gate had the terminal draw its screen again to read it, a
+    `restored:` line when the seat's session was resumed by a restart, and a `held:` line when a message to it expired."""
     verdict(gate_line(ctx, judged))
     if ctx.redrawn:
         verdict("redraw: a read held no input box; %s" % ctx.redraw)
     if judged.restored:
         verdict("restored: %s" % screens.RESTORED_NOTE)
+    if judged.held:
+        verdict("held: %s" % screens.HELD_NOTE)
 
 
 # ---------------------------------------------------------------- launch and read back (exits 4, 5)
@@ -1124,6 +1128,8 @@ def reseat(ctx, gated, warns, check_line, read):
     now = pre_close(ctx, gated, read)
     if now.restored and not gated.restored:
         verdict("restored: %s" % screens.RESTORED_LATE_NOTE)
+    if now.held and not gated.held:
+        verdict("held: %s" % screens.HELD_LATE_NOTE)
     try:
         saved = save_row(ctx, now)
     except OSError as exc:

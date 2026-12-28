@@ -520,7 +520,8 @@ class Reader:
         top = screens.idle_tail(lines)[0] if by == "screen" else None
         return cls, prompt, dict(session, _text=text, _reason=reason if cls == "other" else None, _by=by,
                                  _note=note if cls == "other" else None,
-                                 _restored=top is not None and screens.restored_seen(lines, top, recap=True))
+                                 _restored=top is not None and screens.restored_seen(lines, top, recap=True),
+                                 _held=top is not None and screens.held_seen(lines, top, recap=True))
 
 
 def above_rule(text, count=8):
@@ -659,6 +660,8 @@ def run(args):
                 print("  by: %s" % (session or {}).get("_by"))
                 if (session or {}).get("_restored"):
                     print("  restored: %s" % screens.RESTORED_NOTE)
+                if (session or {}).get("_held"):
+                    print("  held: %s" % screens.HELD_NOTE)
                 print("  prompt row: %s" % ("empty" if prompt == "empty" else
                                             "has text (a suggestion or a draft; the read cannot tell)"))
             if shown:
