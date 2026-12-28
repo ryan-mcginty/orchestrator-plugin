@@ -355,11 +355,17 @@ class MainSweep(Workspace):
             seen.append(limit)
             return []
         with mock.patch.object(nxdaemons, "judge", judge), mock.patch.object(nxdaemons, "probe", lambda: ({}, {})):
-            for raw in ("30", "30.0", "1", "9999"):
+            for raw in ("30", " 30.0 ", "1", "9999", "0.5", "30.5", "00030", "0000000009"):
                 self.assertEqual(nxdaemons.main_sweep([raw, "/x", ""], sleep=lambda s: None), 0)
-            self.assertEqual(seen, [30, 30, 5, 1440])
+            self.assertEqual(seen, [30, 30, 5, 1440, 5, 30, 30, 9])
             del seen[:]
-            for raw in ("0", "0.0", "-3", "abc", ""):
+            # over 4 digits is 1440 without converting. Without that this fails only where int() has a digit limit
+            # (newer Pythons).
+            self.assertEqual(nxdaemons.main_sweep(["9" * 5000, "/x", ""], sleep=lambda s: None), 0)
+            self.assertEqual(seen, [1440])
+            del seen[:]
+            for raw in ("0", "0.0", "00", "-3", "abc", "", "5.", ".5", "+5", "nan", "inf", "1e3", "\u00b2", "\u0663",
+                        "3 0"):
                 self.assertEqual(nxdaemons.main_sweep([raw, "/x", ""], sleep=lambda s: None), 0)
             self.assertEqual(seen, [])
 
@@ -549,7 +555,8 @@ class Bin(unittest.TestCase):
     def test_bad_input_exits_2(self):
         for sub in ("daemons", "sweep"):
             for args in (["--idle-minutes", "4"], ["--idle-minutes", "1441"], ["--idle-minutes", "x"],
-                         ["--idle-minutes", ""], ["--idle-minutes"], ["--nope"], *([[]] if sub == "sweep" else [])):
+                         ["--idle-minutes", ""], ["--idle-minutes", "\u00b2"], ["--idle-minutes", "\u0663\u0660"],
+                         ["--idle-minutes"], ["--nope"], *([[]] if sub == "sweep" else [])):
                 res = self.lane(sub, *args)
                 self.assertEqual(res.returncode, 2, (sub, args, res.stderr))
                 self.assertEqual(len(res.stderr.splitlines()), 1, (sub, args, res.stderr))

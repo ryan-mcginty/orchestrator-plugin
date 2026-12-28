@@ -39,7 +39,7 @@
 #                                SIGTERM to each daemon that `daemons` would stop, each judged again just before its signal; one
 #                                line per stop appended to <file> (its last 1000 lines are kept). The Bash hook runs it when the
 #                                option nx_daemon_idle_minutes is above 0; there is no other reason to run it by hand. With
-#                                --hook, <n> is the raw setting (0 or less or a non-number: nothing; clamped to 5..1440), the
+#                                --hook, <n> is the raw setting (0 or less or a non-number: nothing; rounded down, clamped to 5..1440), the
 #                                sweep waits 20 s first, and the worktree of <folder> keeps its daemon.
 #   orch-nx-lane busy [--slots <n>]
 #   orch-nx-lane wait [--timeout <s>] [--slots <n>]

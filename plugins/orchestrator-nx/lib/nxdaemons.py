@@ -40,6 +40,8 @@ CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028\u2029\u2
 SURROGATE = re.compile("[\ud800-\udfff]")  # a name's undecodable bytes; UTF-8 cannot write them
 ETIME = re.compile(r"^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d\d)$")
 MIN_MINUTES, MAX_MINUTES = 5, 1440
+WHOLE = re.compile(r"[0-9]+")  # ASCII only: str.isdigit() also takes digits int() refuses
+SETTING = re.compile(r"([0-9]+)(\.[0-9]+)?")  # the option's number as the hook passes it
 HOOK_DELAY = 20  # seconds: the hook starts a sweep before its Bash call runs; a call that works elsewhere shows itself
 LOG_LINES = 1000
 FIRST_READ, MAX_READ = 256 * 1024, 8 * 1024 * 1024
@@ -281,7 +283,7 @@ def stop(daemon, limit, now, probe=probe, here="", kill=os.kill):
 
 def _minutes(text):
     """A whole number from 5 to 1440, else None."""
-    if not text.isdigit() or not (MIN_MINUTES <= int(text) <= MAX_MINUTES):
+    if not WHOLE.fullmatch(text) or not (MIN_MINUTES <= int(text) <= MAX_MINUTES):
         return None
     return int(text)
 
@@ -319,13 +321,15 @@ def main_daemons(args):
 
 
 def _raw_minutes(text):
-    """The hook's raw setting as minutes clamped to 5..1440, or None for off (0 or less, or not a number)."""
-    text = text.strip()
-    if text.endswith(".0"):
-        text = text[:-2]
-    if not text.isdigit() or int(text) <= 0:
+    """The hook's raw setting as whole minutes: any value above 0 is rounded down and clamped to 5..1440. None for off
+    (0, or anything but digits with at most one fraction)."""
+    m = SETTING.fullmatch(text.strip())
+    if not m or not m.group(0).strip("0."):
         return None
-    return max(MIN_MINUTES, min(MAX_MINUTES, int(text)))
+    whole = m.group(1).lstrip("0")
+    if len(whole) > len(str(MAX_MINUTES)):  # int() refuses very long numbers on newer Pythons
+        return MAX_MINUTES
+    return max(MIN_MINUTES, min(MAX_MINUTES, int(whole or "0")))
 
 
 def _append_log(path, now, d):

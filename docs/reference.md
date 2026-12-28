@@ -334,7 +334,7 @@ holding the current token can claim an item, and a report written under `reseati
   **Idle daemon stop,** off by default (`nx_daemon_idle_minutes`, number, 0 is off): with it above 0 the Bash hook
   starts `orch-nx-lane sweep` in a new session, at most once every 5 minutes per plugin data folder, and the sweep stops
   (SIGTERM, once) each Nx daemon of this user, in any worktree, that no Nx command has talked to for that many minutes
-  (5 to 1440), judged from the daemon's own `daemon.log` and `server-process.json`. It keeps a daemon with a command
+  (5 to 1440; a fraction rounds down), judged from the daemon's own `daemon.log` and `server-process.json`. It keeps a daemon with a command
   connected, an Nx process running in its worktree, the sweeping session's own worktree, a start under the limit, or
   anything it cannot read, and it judges each one again just before its signal. The next Nx command starts a new daemon
   (a cold start). `orch-nx-lane daemons [--idle-minutes <n>]` lists each daemon as `would stop` or `keep: <why>` and
