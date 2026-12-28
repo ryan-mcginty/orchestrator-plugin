@@ -56,7 +56,7 @@ install takes the marketplace's current content. The cache directory of an insta
 `claude plugin validate --strict` fails on a missing `version` ("No version specified") and passes once it is set, so
 `--strict` is a pass/fail gate. 2.1.336 and 2.1.337 exit 1 on a plugin with a `bin/` folder (next paragraphs), so
 `tools/acceptance.sh` judges each strict run with `tools/strict-filter.sh`. One of its negative controls is a manifest
-copy without `version`, which fails with that one line. Non-strict `validate` also exits 0 on every target. `validate`
+copy without `version`, which fails with that one line. Non-strict `validate` exits 0 on every target. `validate`
 prints informational "plugin directory" notes (README, LICENSE, icon); those do not change the exit status.
 
 2026-12-03: Claude Code 2.1.336 adds a warning to `validate` for a plugin with a `bin/` folder (`orchestrator`,

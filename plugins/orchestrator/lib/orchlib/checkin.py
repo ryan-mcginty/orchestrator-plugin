@@ -14,6 +14,7 @@ import shlex
 import subprocess
 import sys
 import time
+import unicodedata
 
 from orchlib import (activation, address, config, contextseam, ghrun, inbox, pointer, private, procs, prwatchstate,
                      roster, seatreg, seatwait, sessionstate)
@@ -454,16 +455,31 @@ def _mark_line(records, row, data_dir):
 BAD_NAME = "  -> this row's name= is not a plain name: fix it in the roster file, then run the check-in again"
 
 
-# One variation selector after a visible character that takes one: an emoji's, or a keycap's base. A second in a row, or
-# one anywhere else, stays for `pointer.HIDDEN`: a run of the two kinds would spell hidden bits.
-_EMOJI_SELECTOR = re.compile("(?:(?<=[^\\x00-\\x7f\\ufe0e\\ufe0f])|(?<=[0-9#*]))[\\ufe0e\\ufe0f]")
+# The emoji that are not symbols by Unicode category: double and interrobang marks, information, wavy and part marks.
+_PUNCTUATION_EMOJI = "\u203c\u2049\u2139\u3030\u303d"
+
+
+def _without_emoji_selectors(name):
+    """`name` less each variation selector that spells an emoji: one after a symbol (not the blank Braille pattern) or
+    one of `_PUNCTUATION_EMOJI`, or between a keycap's base and U+20E3. Any other stays for `pointer.HIDDEN`: after a
+    letter or a blank, or second in a row, the two kinds would spell hidden bits."""
+    kept = []
+    for i, char in enumerate(name):
+        before = name[i - 1] if i else ""
+        if char in "\ufe0e\ufe0f" and before:
+            symbol = before > "\x7f" and before != "\u2800" and unicodedata.category(before) in ("So", "Sm")
+            keycap = before in "0123456789#*" and name[i + 1:i + 2] == "\u20e3"
+            if symbol or keycap or before in _PUNCTUATION_EMOJI:
+                continue
+        kept.append(char)
+    return "".join(kept)
 
 
 def _plain_name(name):
     """Whether a row's `name=` can go into a printed command. `shlex.quote` keeps a line break, and the roster decodes
     `%0A`, so a name could otherwise write a `->` line of its own, or hide text in one: no character with no glyph
     (`pointer.HIDDEN`) but an emoji's variation selector."""
-    return not pointer.HIDDEN.search(_EMOJI_SELECTOR.sub("", name))
+    return not pointer.HIDDEN.search(_without_emoji_selectors(name))
 
 
 def build_seat(row, records, states_choice, snap, reports, io, prior_identities, now, limits, marker_ok=True,
