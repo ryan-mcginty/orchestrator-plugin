@@ -36,7 +36,8 @@ LINE = re.compile(
     r"^\[NX v[^\]\n]*Daemon Server\] - (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) - "
     r"(?:(Closed|Established) a connection\. Number of open connections: (\d{1,9})|(Started listening on:))",
     re.M)
-CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]")
+SURROGATE = re.compile("[\ud800-\udfff]")  # a name's undecodable bytes; UTF-8 cannot write them
 ETIME = re.compile(r"^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d\d)$")
 MIN_MINUTES, MAX_MINUTES = 5, 1440
 HOOK_DELAY = 20  # seconds: the hook starts a sweep before its Bash call runs; a call that works elsewhere shows itself
@@ -126,9 +127,9 @@ def log_path(root):
 
 
 def clean(text):
-    """`text` with control characters (a newline, an escape) removed: a folder name is printed and logged, and a name
-    holding a newline must not read as a second line of output."""
-    return CONTROL.sub("", text)
+    """`text` with control characters (a newline, an escape) removed and surrogates replaced: a folder name is printed
+    and logged, a name holding a newline must not read as a second line of output, and every name must be writable."""
+    return SURROGATE.sub("?", CONTROL.sub("", text))
 
 
 def _inside(path, root):

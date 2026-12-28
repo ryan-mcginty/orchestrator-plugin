@@ -5,6 +5,7 @@ workspace and change one thing in the idle fixture, which is every test's contro
 minutes ago and whose last connection closed 31 minutes ago with none open. The limit is 30 minutes throughout. The
 subprocess tests signal only `sleep` children they started themselves, never a process of another session.
 """
+import io
 import json
 import os
 import shutil
@@ -415,6 +416,29 @@ class StopLog(Workspace):
         path = os.path.join(self.tmp, "stops.log")
         nxdaemons._append_log(path, NOW, nxdaemons.Daemon(100, odd, 31, "", 1))
         self.assertEqual(len(slurp(path).splitlines()), 1)
+
+
+class OddNames(Workspace):
+    """A folder name with undecodable bytes reaches Python as a lone surrogate, which UTF-8 cannot write. The string is
+    fed in directly: not every file system here takes such a name."""
+
+    def test_the_stop_log_takes_a_folder_name_with_a_surrogate(self):
+        path = os.path.join(self.tmp, "stops.log")
+        nxdaemons._append_log(path, NOW, nxdaemons.Daemon(100, "/w/a\udcffb", 31, "", 1))
+        self.assertIn("idle=31m /w/a?b\n", slurp(path))
+
+    def test_daemons_prints_a_folder_name_with_a_surrogate(self):
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        found = [nxdaemons.Daemon(100, "/w/a\udcffb", 31, "", 1)]
+        with mock.patch.object(nxdaemons, "judge", lambda *a: found), \
+                mock.patch.object(nxdaemons, "probe", lambda: ({}, {})), mock.patch.object(sys, "stdout", out):
+            self.assertEqual(nxdaemons.main_daemons(["30"]), 0)
+            out.flush()
+        self.assertIn(b"/w/a?b", out.buffer.getvalue())
+
+    def test_separators_and_invisible_characters_are_removed(self):
+        for char in ("\u061c", "\u200b", "\u2028", "\u2029", "\ufeff"):
+            self.assertEqual(nxdaemons.clean("a" + char + "b"), "ab", repr(char))
 
 
 class Lsof(Workspace):
