@@ -98,7 +98,8 @@ skill offers it in words and runs no step of it. In the user `settings.json`, re
 leading slash (`/srv/orch-records` gives `Read(//srv/orch-records/**)`). A root reached through a symlink needs
 two rules, one with the link's path and one with the real one. Add it only for a folder `plan add-directory` (below)
 accepts: a rule typed by hand is not checked, and one for `$HOME`, a config folder or a folder above either lets every
-session read all of it unasked. Reads then stay unasked, in accept-edits and default
+session read all of it unasked. Add it for the records folder itself: that check knows no other sensitive folder
+(`~/.ssh`). Reads then stay unasked, in accept-edits and default
 mode. Say what it costs and where it does not help:
 
 - every hand write into records then asks in accept-edits mode, so a seat there stops at a prompt whenever it writes a

@@ -439,15 +439,26 @@ def waiting_since(records):
 def _mark_line(records, row, data_dir):
     """The line under an `unmarked` row. The orchestrator passes its command on to the seat, and `from=` is roster text:
     only a seat name (`seatwait.valid`, the test `orch-mark` applies) goes into it. The seat works in another folder, so
-    `--dir` is absolute; `data_dir` (one taken as given) is named because the seat cannot derive it either."""
+    `--dir` is the real path; `data_dir` (one taken as given) is named because the seat cannot derive it either. A
+    plain `orch-mark` needs no name, so a bad `from=` never leaves the seat without its hooks."""
+    data = " --data-dir %s" % shlex.quote(os.path.realpath(data_dir)) if data_dir else ""
     if not seatwait.valid(row.get("from")):
-        return "  -> this row's from= is not a seat name: fix it before the seat can mark itself"
-    command = "orch-mark --dir %s --from %s" % (shlex.quote(os.path.abspath(records)), row["from"])
+        return ("  -> this row's from= is not a seat name: ask the seat to run `orch-mark%s` now, which turns its hooks "
+                "on, and fix from= so it can register" % data)
+    command = "orch-mark --dir %s --from %s" % (shlex.quote(os.path.realpath(records)), row["from"])
     if row.get("role") in ("interactive", "brainstorm"):
         command += " --every-turn"
-    if data_dir:
-        command += " --data-dir %s" % shlex.quote(os.path.abspath(data_dir))
-    return "  -> ask the seat to run `%s`" % command
+    return "  -> ask the seat to run `%s`" % (command + data)
+
+
+BAD_NAME = "  -> this row's name= is not a plain name: fix it in the roster file, then run the check-in again"
+
+
+def _plain_name(name):
+    """Whether a row's `name=` can go into a printed command. `shlex.quote` keeps a line break, and the roster decodes
+    `%0A`, so a name could otherwise write a `->` line of its own: no control, separator or bidi character
+    (`sessionstate.stored` drops those and keeps an emoji's variation selector)."""
+    return sessionstate.stored(name, len(name)) == name
 
 
 def build_seat(row, records, states_choice, snap, reports, io, prior_identities, now, limits, marker_ok=True,
@@ -580,7 +591,10 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
     lines.append(("! " if flags else "") + head)
     if unmarked:
         lines.append(_mark_line(records, row, mark_data_dir))
-    if moved:
+    if (moved or (st is None and status == "ambiguous" and not terminal and candidate_terminals)) \
+            and not _plain_name(row["name"]):
+        lines.append(BAD_NAME)
+    elif moved:
         lines.append("  -> orch-roster set --dir %s %s terminal=%s" % (
             shlex.quote(records), shlex.quote(row["name"]), shlex.quote(moved[1])))
     elif st is None and status == "ambiguous" and not terminal:

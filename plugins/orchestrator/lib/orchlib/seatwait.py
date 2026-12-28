@@ -54,10 +54,10 @@ def prompt_hash(text):
 
 
 def count_waiting(records):
-    """How many seats wait in `records`: the `SEAT_RE` names in `waiting/`. 0 when the folder is missing; an unlistable
+    """How many seats wait in `records`: the `valid` names in `waiting/`. 0 when the folder is missing; an unlistable
     folder raises OSError."""
     try:
-        return sum(1 for name in os.listdir(waiting_dir(records)) if SEAT_RE.match(name))
+        return sum(1 for name in os.listdir(waiting_dir(records)) if valid(name))
     except FileNotFoundError:
         return 0
 
@@ -111,7 +111,7 @@ def entries(records):
         except OSError:
             continue
         for name in names:
-            if not SEAT_RE.match(name):
+            if not valid(name):
                 continue
             path = os.path.join(folder, name)
             fields = _read_file(path)

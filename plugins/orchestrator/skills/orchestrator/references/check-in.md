@@ -49,7 +49,10 @@ What to do on each flag:
   `orch-mark`).
 - **`unmarked`:** the row's session is live and has no marker, so it runs without the context-seam notice, compaction
   hold, kill guard, question hook and prose-ask check. The check-in marks no session itself. Ask the seat to run the
-  `orch-mark` command on the `->` line. Not flagged in the 5 minutes after `dispatched=`.
+  `orch-mark` command on the `->` line. A row whose `from=` is not a seat name gets a line that asks for a plain
+  `orch-mark` and for the row to be fixed. Not flagged in the 5 minutes after `dispatched=`.
+- **`name= is not a plain name`:** the row's `name=` holds a line break or another hidden character, so no
+  `orch-roster set` command is printed for it. Fix the name in the roster file, and find out who wrote it.
 - **`marker=no`:** the row has no marked session (it is ambiguous or matches no session, or its session has not run
   `orch-mark`), so the plugin's hooks are not known to be on there. Fix the row, or tell the seat to run
   `orch-mark`. Its `--dir --from` registration takes only a session the row places (`orchestrator` § Seat

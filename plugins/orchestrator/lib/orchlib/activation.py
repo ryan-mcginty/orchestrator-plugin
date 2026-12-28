@@ -156,7 +156,7 @@ def touch(data_dir, session, now=None):
     if not path:
         return
     stamp = time.time() if now is None else now
-    try:  # never through a link: a data dir taken as given may hold one that names a file elsewhere
+    try:  # a marker that is itself a link keeps its target's time; a linked `active/` folder is still followed
         os.utime(path, (stamp, stamp), follow_symlinks=False)
     except OSError:
         pass
