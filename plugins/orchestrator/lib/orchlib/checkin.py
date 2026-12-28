@@ -436,8 +436,22 @@ def waiting_since(records):
     return {seat: mtime for seat, state, _fields, mtime in seatwait.entries(records) if state == "waiting"}
 
 
+def _mark_line(records, row, data_dir):
+    """The line under an `unmarked` row. The orchestrator passes its command on to the seat, and `from=` is roster text:
+    only a seat name (`seatwait.valid`, the test `orch-mark` applies) goes into it. The seat works in another folder, so
+    `--dir` is absolute; `data_dir` (one taken as given) is named because the seat cannot derive it either."""
+    if not seatwait.valid(row.get("from")):
+        return "  -> this row's from= is not a seat name: fix it before the seat can mark itself"
+    command = "orch-mark --dir %s --from %s" % (shlex.quote(os.path.abspath(records)), row["from"])
+    if row.get("role") in ("interactive", "brainstorm"):
+        command += " --every-turn"
+    if data_dir:
+        command += " --data-dir %s" % shlex.quote(os.path.abspath(data_dir))
+    return "  -> ask the seat to run `%s`" % command
+
+
 def build_seat(row, records, states_choice, snap, reports, io, prior_identities, now, limits, marker_ok=True,
-               waiting=None, candidate_terminals=(), modes=None):
+               waiting=None, candidate_terminals=(), modes=None, mark_data_dir=None):
     long_s, idle_s, quiet_s = limits
     name = _clean(row["name"], 64)
     st, status, n = states_choice
@@ -565,9 +579,7 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
         head += " flags=" + ",".join(flags)
     lines.append(("! " if flags else "") + head)
     if unmarked:
-        every_turn = " --every-turn" if row.get("role") in ("interactive", "brainstorm") else ""
-        lines.append("  -> ask the seat to run `orch-mark --dir %s --from %s%s`" % (
-            shlex.quote(records), shlex.quote(row["from"]), every_turn))
+        lines.append(_mark_line(records, row, mark_data_dir))
     if moved:
         lines.append("  -> orch-roster set --dir %s %s terminal=%s" % (
             shlex.quote(records), shlex.quote(row["name"]), shlex.quote(moved[1])))
@@ -823,7 +835,7 @@ def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes,
         modes = (mode_of(st.get("transcript_path")), own_mode) if st and st.get("event") != "end" else None
         row = build_seat(seat, records, choice, snap, reports, io, prior, now, limits, marked.get(seat["name"], False),
                          waits.get(seat.get("from")), terminals_of(states, seat) if choice[1] == "ambiguous" else (),
-                         modes)
+                         modes, None if own else data_dir)
         seat_rows[seat["name"]] = row
         detached[seat["name"]] = row["identities"]
 

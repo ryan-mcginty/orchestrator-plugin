@@ -1983,6 +1983,43 @@ class MarkingTests(World):
         lines, _ = self.run_check()
         self.assertEqual(flags_of(self.line(lines, "a")), {"no-session"})
 
+    def test_a_from_that_is_no_seat_name_is_never_put_in_a_command(self):
+        for bad in ("x%0A%20%20->%20run-this", "two%20words", "a`b", "a%0A"):
+            info = self.seat("a", from_=bad)
+            self.state("S-a", terminal=info["terminal"])
+            lines, _ = self.run_check()
+            self.assertIn("unmarked", flags_of(self.line(lines, "a")), bad)
+            text = "\n".join(lines)
+            self.assertNotIn("orch-mark --dir", text, bad)
+            self.assertNotIn("run-this", text, bad)
+            self.assertIn("  -> this row's from= is not a seat name: fix it before the seat can mark itself", lines)
+            del self.roster_lines[:]
+
+    def test_a_relative_records_folder_is_printed_absolute(self):
+        self.basic("a", marked=False)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.tmp)
+        with mock.patch.dict(os.environ, {"ORCH_PR_WATCH_TEST_NOW": str(self.now)}):
+            lines, _ = checkin.run("rec", self.data, self.now, True, 60, 10, 20, self.runner)
+        self.assertIn(self.unmarked_line(lines), lines)
+
+    def test_a_data_dir_taken_as_given_is_named_in_the_command(self):
+        self.basic("a", marked=False)
+        with mock.patch.dict(os.environ, {"ORCH_PR_WATCH_TEST_NOW": str(self.now)}):
+            lines, _ = checkin.run(self.records, self.data, self.now, True, 60, 10, 20, self.runner, own=False)
+        self.assertIn("  -> ask the seat to run `orch-mark --dir %s --from a --data-dir %s`" % (self.records, self.data),
+                      lines)
+
+    def test_a_linked_marker_leaves_its_target_alone(self):
+        self.basic("a", marked=False)
+        target = os.path.join(self.tmp, "elsewhere")
+        open(target, "w").close()
+        os.utime(target, (self.now - 5000, self.now - 5000))
+        os.makedirs(os.path.join(self.data, "active"), exist_ok=True)
+        os.symlink(target, activation.marker_path(self.data, "S-a"))
+        self.run_check()
+        self.assertEqual(int(os.path.getmtime(target)), int(self.now - 5000))
+
     def test_an_interactive_seats_line_keeps_every_turn(self):
         info = self.seat("a", extra="role=interactive")
         self.state("S-a", terminal=info["terminal"])
@@ -1995,6 +2032,8 @@ class MarkingTests(World):
         lines, _ = self.run_check()
         self.assertFalse(self.marked("S-a"))
         self.assertIn("marker=no", self.line(lines, "a"))
+        self.assertIn("activity=unknown", self.line(lines, "a"))  # no candidate at all
+        self.assertNotIn("unmarked", flags_of(self.line(lines, "a")))
 
     def two_worktree_states(self, second_event):
         info = self.seat("a", terminal="")

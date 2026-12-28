@@ -96,7 +96,9 @@ with permissions bypassed nothing asks anyway.
 skill offers it in words and runs no step of it. In the user `settings.json`, remove the records root from
 `permissions.additionalDirectories` and add `Read(//<root>/**)` to `permissions.allow`, `<root>` written without its
 leading slash (`/srv/orch-records` gives `Read(//srv/orch-records/**)`). A root reached through a symlink needs
-two rules, one with the link's path and one with the real one. Reads then stay unasked, in accept-edits and default
+two rules, one with the link's path and one with the real one. Add it only for a folder `plan add-directory` (below)
+accepts: a rule typed by hand is not checked, and one for `$HOME`, a config folder or a folder above either lets every
+session read all of it unasked. Reads then stay unasked, in accept-edits and default
 mode. Say what it costs and where it does not help:
 
 - every hand write into records then asks in accept-edits mode, so a seat there stops at a prompt whenever it writes a

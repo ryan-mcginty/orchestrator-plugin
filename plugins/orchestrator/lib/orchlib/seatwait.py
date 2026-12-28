@@ -45,7 +45,7 @@ def idle_dir(records):
 
 
 def valid(seat):
-    return isinstance(seat, str) and SEAT_RE.match(seat) is not None
+    return isinstance(seat, str) and SEAT_RE.fullmatch(seat) is not None  # `$` alone allows a newline
 
 
 def prompt_hash(text):

@@ -156,8 +156,8 @@ def touch(data_dir, session, now=None):
     if not path:
         return
     stamp = time.time() if now is None else now
-    try:
-        os.utime(path, (stamp, stamp))
+    try:  # never through a link: a data dir taken as given may hold one that names a file elsewhere
+        os.utime(path, (stamp, stamp), follow_symlinks=False)
     except OSError:
         pass
 
