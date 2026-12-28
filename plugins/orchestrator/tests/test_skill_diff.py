@@ -375,7 +375,7 @@ class UnreadableTests(Case):
     """A file or a folder that cannot be read ends the comparison: read as absent or skipped, a cache of another user's
     would pass as one with nothing to show. Errors are injected, since a root user reads through any mode."""
 
-    def main(self):
+    def main(self, argv=None):
         out = io.StringIO()
         loader = importlib.machinery.SourceFileLoader("orch_skill_diff", CLI)
         spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -386,7 +386,7 @@ class UnreadableTests(Case):
         finally:
             sys.dont_write_bytecode = writes
         with contextlib.redirect_stdout(out):
-            code = module.main([self.old, self.new])
+            code = module.main(argv or [self.old, self.new])
         return code, out.getvalue()
 
     def test_another_users_file_is_one_line_and_exit_1(self):
@@ -399,6 +399,18 @@ class UnreadableTests(Case):
                 self.assertTrue(out.startswith("FAIL cannot read "), out)
                 self.assertIn("another user's file is refused", out)
         self.assertEqual(self.main()[0], 0)  # control: the real uid owns them
+
+    def test_a_plugin_folder_from_cannot_list_is_one_line_and_exit_1(self):
+        real = os.listdir
+
+        def listdir(path):
+            if path == self.cache:
+                raise PermissionError(errno.EACCES, "Permission denied", path)
+            return real(path)
+
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": self.config}), mock.patch.object(os, "listdir", listdir):
+            code, out = self.main(["--from", self.old])
+        self.assertEqual((code, out), (1, "FAIL cannot read %s: Permission denied; pass both folders\n" % self.cache))
 
     def test_an_unreadable_folder_is_one_line_and_exit_1(self):
         put(self.new, "lib/sub/x.py", "x")
@@ -514,12 +526,6 @@ class FromTests(Case):
             with self.assertRaises(skilldiff.ResolveError) as caught:
                 skilldiff.resolve_new(self.old, self.config)
         self.assertEqual(str(caught.exception), "cannot read %s: Permission denied; pass both folders" % self.cache)
-
-    @unittest.skipIf(os.getuid() == 0, "root lists through any mode")
-    def test_from_with_a_plugin_folder_it_cannot_list_is_one_line_and_exit_1(self):
-        os.chmod(self.cache, 0o311)
-        self.addCleanup(os.chmod, self.cache, 0o755)
-        self.assert_one_fail_line(self.run_cli("--from", self.old), "cannot read %s: " % self.cache)
 
     def test_from_skips_an_install_path_that_is_no_string(self):
         put(self.old, ".orphaned_at", "1")
