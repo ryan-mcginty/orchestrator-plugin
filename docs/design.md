@@ -181,7 +181,7 @@ whose first prompt asks for a title (`docs/reference.md`, Session title row).
   war-chief as a `systemMessage`, which the partner sees and the model is not sent (docs/platform-notes.md § Hook
   messages on screen). A seat's `orch-mark` never arms it, and the theme stays out of the skills and rules.
 - **The marker** is `active/<session id>`. The orchestrator's own session is marked by `orch-boot`. A seat's session
-  is marked when it is recognised at its start (the resume pointer it consumed was set by a marked session), when `orch-check-in` matches it to a roster row, or by `orch-mark`, the seat's own backup. An `online` address
+  is marked when it is recognised at its start (the resume pointer it consumed was set by a marked session), or by `orch-mark`, the seat's own step. `orch-check-in` marks none: roster text decides what is watched and reported, never which session's hooks are on. An `online` address
   naming a session does not mark it: any session that can write the records folder can write that line.
   A seat's `orch-mark --dir --from` also registers it, only where its row places it (the row's terminal, workspace,
   worktree or branch; any session for a row naming none) and past a holder that still runs only from the row's
@@ -199,12 +199,13 @@ whose first prompt asks for a title (`docs/reference.md`, Session title row).
   terminal, or, while the row names neither a terminal nor a workspace (a create), its branch checked out there.
   That match identifies nothing, so one dispatch opens a watch for the first such session only, and it alone does
   not make a session a seat. A hit writes `watch/<session id>/<origin>`, which opens the `state` gate so the
-  session's state is recorded; `orch-check-in` then marks it or releases the entry. Headless sessions are never
+  session's state is recorded; `orch-check-in` flags it `unmarked` while a row places it, and releases the entry once none does. Headless sessions are never
   watched.
 - **Dispatcher limits.** The dispatcher prints before it does anything slow, skips a stage that would start more than
   8 seconds after it began, and bounds its `ps` call, because a hook killed by its timeout loses its output.
-- **Accepted costs.** A human's plain session in a seat's worktree is watched while the row lives. A seat the check-in
-  cannot match (`marker=no`) runs without the seam warning until the seat runs `orch-mark`.
+- **Accepted costs.** A human's plain session in a seat's worktree is watched while the row lives. A seat that has not run
+  `orch-mark` (`marker=no`) runs without the seam warning and the other gated hooks until it does; the check-in's
+  `unmarked` flag says so.
 
 ## The prose-ask check (decided behaviour)
 

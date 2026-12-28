@@ -1,7 +1,7 @@
 """Which sessions the plugin's hooks act in: the session marker, the watch, seat candidacy and the SessionStart flow.
 
 A session is *marked* when `<data dir>/active/<session id>` exists: the orchestrator's own session (`orch-boot`), a
-seat's session (recognised at its start, or marked by `orch-check-in` or `orch-mark`). A session that may be a seat
+seat's session (recognised at its start, or marked by `orch-mark`). A session that may be a seat
 but is not yet known to be one is *watched*: `<data dir>/watch/<session id>/` holds one entry per records folder
 (origin) whose roster row could be its own. A self re-seat's predecessor, unmarked by its successor's `orch-boot`, keeps
 only `<data dir>/held/<session id>`, which the PreCompact hold alone reads (`hand_over`). `hooks/gate.sh` tests only for

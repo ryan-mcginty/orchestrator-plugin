@@ -65,7 +65,7 @@ def _terminals_before(state):
 
 def candidates(states, row):
     """The state files that could be this seat's session: matched by the row's terminal (or, with none, its worktree),
-    seen since it was dispatched, and not headless. `choose` picks among them and the marking marks them."""
+    seen since it was dispatched, and not headless. `choose` picks among them."""
     terminal = row.get("terminal")
     worktree = row.get("worktree")
     dispatched = prwatchstate.epoch_or_none(row["dispatched"]) if row.get("dispatched") else None
@@ -379,18 +379,16 @@ def seat_io(row, terminal, runner):
     return liveness(row, terminal, runner), local_of(row.get("worktree"), runner)
 
 
-def mark_seats(data_dir, states, seats, choices, now, own=True):
-    """Mark the session each seat row chose. `{seat name: True}` when its session was marked: `ok` rows only; a `none`
-    or `ambiguous` row, or a failed mark, reads False (the row prints `marker=no`). An `ambiguous` row marks nothing
-    even when it has no terminal (several live sessions match its worktree, and marking each would mark one that is
-    not the seat's); `build_seat` prints the hint that settles it. Outside the own data dir a mark removes nothing
-    (`activation.mark`'s `tidy`)."""
+def refresh_marks(data_dir, states, seats, choices, now):
+    """Refresh the marker of the session each seat row chose, and mark none: a roster row is text in the records
+    folder, so it never turns a session's hooks on (`orch-mark`, run by the session itself, does). `{seat name: True}`
+    for an `ok` row whose session is marked; a `none` or `ambiguous` row, or an unmarked session, reads False (the row
+    prints `marker=no`)."""
     marked = {}
     for seat, (st, status, _n) in zip(seats, choices):
-        failed = False
-        if st is not None:
-            failed = activation.mark(data_dir, st.get("session"), now, tidy=own) is not None
-        marked[seat["name"]] = status == "ok" and not failed
+        sid = st.get("session") if st is not None else None
+        activation.touch(data_dir, sid, now)  # does nothing for a session with no marker
+        marked[seat["name"]] = status == "ok" and activation.is_marked(data_dir, sid)
     return marked
 
 
@@ -532,6 +530,12 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
         mode_text = "mode=%s orchestrator=%s" % tuple(mode or "unknown" for mode in modes)
         if None not in modes:
             flags.append("mode-differs")
+    # a seat's live session with no marker runs without the hooks until it runs `orch-mark`; a flag, so it is counted
+    # on every run, where `marker=no` shows only when the row changes
+    unmarked = (status == "ok" and not marker_ok and act["kind"] != "ended" and proc_enum != "gone"
+                and session_kind != "no-session" and (dispatched is None or now - dispatched > GRACE_S))
+    if unmarked:
+        flags.append("unmarked")
     flags = sorted(set(flags))
 
     parts = [name, "activity=" + act["text"]]
@@ -560,6 +564,10 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
     if flags:
         head += " flags=" + ",".join(flags)
     lines.append(("! " if flags else "") + head)
+    if unmarked:
+        every_turn = " --every-turn" if row.get("role") in ("interactive", "brainstorm") else ""
+        lines.append("  -> ask the seat to run `orch-mark --dir %s --from %s%s`" % (
+            shlex.quote(records), shlex.quote(row["from"]), every_turn))
     if moved:
         lines.append("  -> orch-roster set --dir %s %s terminal=%s" % (
             shlex.quote(records), shlex.quote(row["name"]), shlex.quote(moved[1])))
@@ -756,7 +764,7 @@ def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes,
         own=True):
     """(lines, exit code): 0 nothing flagged, 1 something flagged, 2 a roster or read error. `own` False is a data dir
     taken as given (`pointer.own_data_dir`, a plugin loaded in place): nothing in it is removed (no watch release, no
-    prune, marks that remove nothing), its states move no waiting entry, and a last line says so."""
+    prune), its states move no waiting entry, and a last line says so."""
     try:
         ros = roster.read(records)
     except roster.RosterError as exc:
@@ -775,11 +783,11 @@ def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes,
     prior_detached = last.get("detached") if isinstance(last.get("detached"), dict) else {}
 
     choices = [choose(states, seat, snap) for seat in ros.seats]
-    try:  # marking, releasing and pruning never change the check-in's result or exit code
-        marked = mark_seats(data_dir, states, ros.seats, choices, now, own)
+    try:  # refreshing, releasing and pruning never fail the check-in
+        marked = refresh_marks(data_dir, states, ros.seats, choices, now)
     except Exception:
         marked = {seat["name"]: False for seat in ros.seats}
-    try:  # a release or prune failure leaves the marks already made as they are
+    try:  # a release or prune failure leaves the refreshed marks as they are
         if own:
             release_watches(records, data_dir, states, ros, now)
             keep, origin_state = activation.prune_context(os.environ if env is None else env)

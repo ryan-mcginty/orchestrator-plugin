@@ -67,14 +67,21 @@ separately. Say this, so the person knows what they are agreeing to; the key wid
 scope to that folder.
 
 Say also what the key lets a write do, since it sits in the user `settings.json` and so reaches every session in every
-project. In accept-edits mode a Write, an Edit, a shell redirect and `mkdir` into a listed folder run with no prompt
-(`docs/platform-notes.md` § Shell forms that ask); auto mode was not probed. So a session in accept-edits mode
-anywhere on the machine, one a prompt injection steers included, can create or rewrite any effort's records unasked; `rm`, `mv` and `sed` were not probed and may run unasked there too.
+project (`docs/platform-notes.md` § Writes into a listed folder):
+
+- in accept-edits mode a Write, an Edit, a shell redirect, `mkdir`, `touch`, `cp` and `rm` into a listed folder run
+  with no prompt. `mv`, `sed -i`, `tee`, `ln -s` and a `python3 -c` write were denied in the same run;
+- in auto mode the writes tried (a Write, a redirect, `rm`) ran with no prompt, whether the folder was listed or not.
+  The test prompt itself asked for them, so this does not say how auto mode judges an injected instruction.
+
+So a session in accept-edits mode anywhere on the machine, one a prompt injection steers included, can create, rewrite
+or delete any effort's records unasked.
+
 Name what the plugin does not check there:
 
 - dispatches and continuations, which seats and resumed sessions are told to read and follow;
 - roster rows, which the session-start hook and `orch-check-in` act on (a planted row can get a session watched at its
-  start, and the pre-allowed `orch-check-in` then marks it);
+  start, and its state recorded; neither marks a session from a row, so a row turns on no other hook);
 - inbox items and `waiting/` entries, which the orchestrator is told to claim and act on and which drive the footer and a seat's marks;
 - question and answer files, which the question hooks report into the orchestrator's session;
 - the address file, whose `session:` line points an orchestrator's question hooks and footer at a folder, and whose
@@ -84,6 +91,22 @@ Name what the plugin does not check there:
 A session started in `$HOME`, or in any folder that holds the records root, has the root inside its working folder
 whether or not it is listed, so the same holds there without the key. On default permissions every such write asks;
 with permissions bypassed nothing asks anyway.
+
+**The way out, for a person who wants accept-edits writes into records to ask.** It is theirs to make by hand: this
+skill offers it in words and runs no step of it. In the user `settings.json`, remove the records root from
+`permissions.additionalDirectories` and add `Read(//<root>/**)` to `permissions.allow`, `<root>` written without its
+leading slash (`/srv/orch-records` gives `Read(//srv/orch-records/**)`). A root reached through a symlink needs
+two rules, one with the link's path and one with the real one. Reads then stay unasked, in accept-edits and default
+mode. Say what it costs and where it does not help:
+
+- every hand write into records then asks in accept-edits mode, so a seat there stops at a prompt whenever it writes a
+  plan, a report or a continuation, at a seam nobody is watching included. The `orch-*` commands step 2 allows are unaffected;
+- it changes nothing in bypass or auto mode;
+- a session started above the records root (`$HOME` included) has it inside its working folder and writes unasked, and
+  one started inside an effort's folder writes that effort's;
+- a broad allow rule still writes: under `Bash(git *)`, `git diff --output=<a record>` overwrote a record.
+
+A later run of this step offers the listing again: a person who took this way out says no.
 
 Resolve the root: the `records-root` answer setup just collected, when setup runs this, else the `records-root` line in
 the policy file, else `$HOME/orch-records`, as an absolute path (expand `$HOME`; never write a variable or `~`; symlinks

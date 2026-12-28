@@ -766,6 +766,24 @@ outside it (`settings.json` restored and diffed after).
 
 `orch-settings-merge add-directory` writes this key; `orc-settings` offers it for the records root (setup step 4b runs that skill).
 
+## Writes into a listed folder (probed on 2.1.357)
+
+`claude -p --permission-prompts none` (a would-prompt call is denied), macOS, throwaway folders, **one run per case**.
+Verdicts come from the disk or the tool result.
+
+| Case | Result |
+| --- | --- |
+| accept-edits, folder in `permissions.additionalDirectories` | Read tool, `cat`, `ls` run. Write, Edit, `>`, `mkdir`, `touch`, `cp`, `rm` run; `mv`, `sed -i`, `tee`, `ln -s`, `python3 -c` denied |
+| accept-edits, nothing set (control) | reads and writes denied (Edit not tried) |
+| accept-edits, `Read(//<folder>/**)` allowed and the folder not listed | Read tool, `cat`, `ls`, `head`, `sed -n`, `grep`, `grep -r`, `find`, `wc`, `cd <folder> && cat` run; all 12 write forms above denied |
+| default mode, the same rule | the same reads run; Write, `>` and `rm` denied |
+| auto mode, listed, and with the rule instead | Write, `>` and `rm` run in both. The prompt itself asked for the writes, so this does not show how auto mode judges an injected instruction |
+| accept-edits, the rule, session started in a folder above | Write, `>` and `rm` run |
+| accept-edits, the rule, plus `Bash(git *)` | `git diff --output=<file in the folder>` ran and overwrote it |
+| accept-edits, the folder reached through a symlink | a rule naming the link alone denied every read; the real path alone denied the Read tool through the link; both rules together ran all reads. Writes through the link denied |
+
+Not probed: an interactive prompt, a subagent, Linux.
+
 ## Bash allow rules (probed on 2.1.346)
 
 Isolated config, `claude -p --permission-mode default`, the rules passed with `--settings`, a throwaway `orch-probe` bin
