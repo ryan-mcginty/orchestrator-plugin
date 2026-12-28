@@ -1910,6 +1910,58 @@ class ScreensFooterTests(unittest.TestCase):
         self.assertFalse(screens.NOTICE_LINE.match(FAILED_NOTICE))  # no leading whitespace
 
 
+# The two dated forms, as captured on seats left idle past midnight (the clock and the day are the captures').
+DATED = ("Thursday 6:59 AM", "Friday, Dec 18 at 3:52 PM")
+DATED_NEAR = ("Thursday, 6:59 AM", "Friday, Dec 18 3:52 PM", "Dec 18 at 3:52 PM", "Friday, Dec 18, 2025 at 3:52 PM",
+              "Friday, Dec 32 at 3:52 PM", "Friday, Dec 0 at 3:52 PM", "Friday, December 18 at 3:52 PM", "Thu 6:59 AM",
+              "thursday 6:59 AM", "Thursday 6:59 am", "Thursday 18:59", "Thursday 6:59", "Friday, Dec 18 at 15:52",
+              "yesterday 6:59 AM", "Thursday", "Thursday at 6:59 AM", "Thursday 6:59 AM and more", "Thursday 99:99 AM",
+              "Thursday 13:05 PM", "Thursday 0:00 AM", "Thursday 6:60 AM", "Thursday Friday 6:59 AM")
+
+
+class DatedDoneLineTests(SeatReseatCase):
+    """A turn that ended on an earlier day: Claude Code puts the day before the clock time."""
+
+    def dated(self, when):
+        return self.screen("finished.txt").replace(DONE, "✻ Worked for 23s · done " + when)
+
+    def test_a_dated_done_line_passes_on_the_path_and_under_accept_turn(self):
+        for when in DATED:
+            with self.subTest(when):
+                self.assertEqual(self.dry(self.dated(when)).returncode, 0)
+                other = self.dated(when).replace(self.cont, "Halted as asked.")
+                self.assert_refused(self.dry(other), EXIT_REFUSED, "did not end on the continuation path")
+                proc = self.dry(other, "--accept-turn", "the halt")
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_an_unknown_line_after_a_dated_done_line_refuses(self):
+        for when in DATED:
+            with self.subTest(when):
+                text = self.dated(when).replace("done " + when, "done " + when + "\n\n⏺ drawn after the turn")
+                self.assert_refused(self.dry(text), EXIT_REFUSED, "drawn after the turn")
+
+    def test_a_near_miss_of_a_dated_done_line_is_no_done_line(self):
+        for when in DATED_NEAR:
+            with self.subTest(when):
+                self.assertIsNone(screens.FINISHED_LINE.match("✻ Worked for 23s · done " + when))
+        self.assert_refused(self.dry(self.dated(DATED_NEAR[0])), EXIT_REFUSED, "last turn's end is not on the screen")
+
+    def test_a_dated_match_keeps_the_clock_groups(self):
+        for when, want in zip(DATED, (("Thursday", "6:59 AM", "6", "59", "AM"),
+                                      ("Friday, Dec 18", "3:52 PM", "3", "52", "PM"))):
+            found = screens.FINISHED_LINE.match("✻ Worked for 23s · done " + when)
+            self.assertEqual(found.group("day", "time", "h", "m", "ap"), want)
+        self.assertIsNone(screens.FINISHED_LINE.match(DONE).group("day"))
+
+    def test_a_message_above_a_dated_done_line_is_answered_and_one_below_is_not(self):
+        echo = "› Message from @orch: go"
+        for when in DATED:
+            done = "✻ Worked for 23s · done " + when
+            with self.subTest(when):
+                self.assertFalse(screens.message_after_last_turn([echo, "", "⏺ ok", "", done, ""], 6))
+                self.assertTrue(screens.message_after_last_turn([done, "", echo, ""], 4))
+
+
 class ScreensRecapNoticeTests(unittest.TestCase):
     """A notice drawn directly under a recap ends the recap block; any other line there is a wrap line to judge."""
 

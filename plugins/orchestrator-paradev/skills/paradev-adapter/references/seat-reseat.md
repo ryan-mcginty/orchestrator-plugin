@@ -97,6 +97,10 @@ not the banner's.
   holds one included; the refusal quotes the word. A segment the pane
   cut is read as text, so an effort named for a busy word refuses then: widen the pane and run again. A hint beside a joined notice row, a weekly-limit line or an effort line is
   refused until a capture backs it.
+- **A done line that carries a day** needs no flag. A seat left idle past midnight shows its last turn as `done Thursday 6:59 AM` or
+  `done Friday, Dec 18 at 3:52 PM` (one capture each); the gate reads both as the turn's end, however old, and any other
+  spelling (a 24-hour clock, a year, a short day name) refuses. `orch-own-workspace`'s `by: screen` path, which ties the turn to the hand-over by its clock, never
+  passes a line with a day.
 - **A titled top rule and a restored session's line** need no flag. The input box's top rule may carry the session's
   title inline (`──── <title> (Branch) ─`, a real capture); it counts when it is as wide as the plain bottom rule and
   its title holds no `❯`, `⏺`, `✻`, `⎿`, `※` or `esc to interrupt`; a titled bottom rule is refused. A title with an emoji or a joiner is measured per code point and may read as no box (no capture settles how the harness pads it), and the gate then refuses: hold and tell your partner, as for any exit 3 (focusing the pane does not help: the width mismatch is in the title, not the read). The one line

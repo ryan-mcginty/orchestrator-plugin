@@ -1059,6 +1059,16 @@ class OwnCase(unittest.TestCase):
             self.assertFalse([l for l in block if l.strip().startswith("close:")], block)
         return block
 
+    def test_a_dated_done_line_is_other_though_its_clock_is_in_the_window(self):
+        """The day is another one, so the clock alone must not tie the turn to the hand-over. Control: the same clock with
+        no day is `finished`."""
+        self.assert_class(self.region_screen([], fin="✻ Worked for 2m 24s · done 6:39 AM"), "finished")
+        for day, at in (("Thursday", ""), ("Friday, Nov 27", " at")):
+            with self.subTest(day):
+                self.setUp_reset()
+                block = self.assert_class(self.region_screen([], fin="✻ Worked for 2m 24s · done %s%s 6:39 AM" % (day, at)), "other")
+                self.assertTrue(any("carries a day (%s)" % day in l for l in block), block)
+
     def test_update_notice_after_done_line_is_finished(self):
         """Capture 1's shape: `✻ ... done`, then the update notice alone, then the rule."""
         self.assert_class(self.screen("finished-update-notice.txt"), "finished")

@@ -5,7 +5,8 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
 
     <the continuation path, alone on its line>
     <blank lines>
-    ONE `✻ <word> for <duration> · done <time>` line and nothing else on it
+    ONE `✻ <word> for <duration> · done <time>` line and nothing else on it (a day before the time, as Claude Code draws a
+     turn from an earlier day, is still the line, but never ties the turn to the hand-over: `window_reason`)
     <blank lines>
     [ONE recap block: `※ recap: <text>` and its word-wrap lines, if any]   <- Claude Code draws it once idle
     <blank lines>
@@ -60,8 +61,8 @@ One real wrapped recap has been captured (indent 2, `finished-recap-wrapped-real
 What the screen proves: the LAST turn ended with the path. It does not prove no turn followed the hand-over, so
 `finished` also needs the hand-over window: the `done <time>` (local wall-clock, minute resolution) lies 0 to 5 whole
 minutes after the minute of `since` (the address's online stamp, epoch seconds), the turn, which lasted the
-`for <duration>`, began before `since`, and `since` is at most 12 hours old (the line has no date, so a turn a day later
-at the same clock minute would otherwise match). No `done` part, an invalid time, no `since`, or a UTC offset that changes within
+`for <duration>`, began before `since`, and `since` is at most 12 hours old (a line with no day does not say which one,
+so a turn a day later at the same clock minute would otherwise match). A line that carries a day never ties. No `done` part, an invalid time, no `since`, or a UTC offset that changes within
 an hour of `since` (daylight-saving change): `other`.
 
 A second, independent path closes a predecessor that DECLARED itself (`idle_tail`, `is_running_wide`; the caller,
@@ -94,8 +95,15 @@ RULE_CHARS = set("─  ")
 # columns the harness pads to: such a title reads as no box (a refusal, never an accept) until a capture settles it. A title is text the harness drew, never a structure glyph or a
 # spinner's `esc to interrupt`.
 TITLED_RULE = re.compile(r"^─{3,} (?P<title>[^\s─].*) ─+\s*$")
+# A turn from an earlier day carries the day before its clock time. Two forms are known, each from one capture (Claude Code
+# 2.1.358): `done Thursday 6:59 AM` and `done Friday, Dec 18 at 3:52 PM`. The format is not readable in the binary, so only
+# those two are matched, with the English names and a valid 12-hour clock (checked here, since the gate judges no time).
+# `day` says one was there: a caller that places the time on a date must refuse it (`window_reason`).
+_DONE_DAY = (r"(?P<day>(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day"
+             r"(?P<date>, (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?:[12]\d|3[01]|[1-9]))?)(?(date) at)"
+             r" (?=(?:1[0-2]|[1-9]):[0-5]\d [AP]M\s*$)")
 FINISHED_LINE = re.compile(r"^\s*✻ \S+ for (?P<dur>\d+[hms](?: \d+[hms]){0,2})"
-                           r"(?: · done (?P<time>(?P<h>\d{1,2}):(?P<m>\d{2})(?: ?(?P<ap>[AP]M))?))?\s*$")
+                           r"(?: · done (?:" + _DONE_DAY + r")?(?P<time>(?P<h>\d{1,2}):(?P<m>\d{2})(?: ?(?P<ap>[AP]M))?))?\s*$")
 DURATION_PART = re.compile(r"(\d+)([hms])")
 RECAP_LINE = re.compile(r"^(\s*)※ recap: \S")
 RECAP_PREFIX = "※ recap: "
@@ -927,15 +935,19 @@ def local_clock(epoch):
 
 def window_reason(done, duration, since, now):
     """None when the `✻` line's `done` time (a FINISHED_LINE match) ties the last turn to the hand-over, else the
-    reason it does not. Pure: `since` and `now` are epoch seconds; the zone is the process's (`time.localtime`). The
-    line carries no date, so the clock time is placed on the date nearest `since`: a turn that ended a day later at the
-    same clock minute reads as in the window. A stamp older than MAX_STAMP_AGE is therefore too old to tie any turn to
+    reason it does not. Pure: `since` and `now` are epoch seconds; the zone is the process's (`time.localtime`). A
+    line that carries a day is refused: its turn is from an earlier day than the screen, and its clock alone, read as
+    today's, could fall in the window. A line with none is placed on the date nearest `since`: a turn that ended a day
+    later at the same clock minute reads as in the window. A stamp older than MAX_STAMP_AGE is therefore too old to tie any turn to
     the hand-over, and the closing happens soon after the hand-over in every flow that offers one."""
     if now - since > MAX_STAMP_AGE:
         return "the address's online stamp (%s local) is more than %d hours old: too old to tie a turn to it" % (
             local_clock(since), MAX_STAMP_AGE // 3600)
     if done.group("time") is None:
         return "no done time on the finished line"
+    if done.group("day"):
+        return ("the done line carries a day (%s): the last turn is not from today, so it is not tied to the hand-over"
+                % done.group("day"))
     hour, minute, ap = int(done.group("h")), int(done.group("m")), done.group("ap")
     if minute > 59 or (ap and not 1 <= hour <= 12) or (not ap and hour > 23):
         return "done time %s is not a valid clock time" % done.group("time")
