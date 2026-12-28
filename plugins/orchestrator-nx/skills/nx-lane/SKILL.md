@@ -296,7 +296,8 @@ daemon with `nx reset --onlyDaemon`, through the lane, then retry.
 
 With the option `nx_daemon_idle_minutes` above 0 (the default is 0, off), an Nx daemon that no Nx command has talked to
 for that many minutes is stopped with SIGTERM, in every worktree of this user. The check runs from the Bash hook, at most
-every 5 minutes per plugin data folder; a Bash call waits for one short Python start when it runs, and for nothing else.
+every 5 minutes per plugin data folder. With the option on, every Bash call also starts `mkdir` and `find`; the call that
+starts a check also waits for `touch` and one short Python start, not for the check itself.
 The next Nx command in that worktree starts a new daemon, which costs a cold start.
 
 - **See the list:** `orch-nx-lane daemons` prints each daemon as `would stop` or `keep: <reason>` and signals nothing. The

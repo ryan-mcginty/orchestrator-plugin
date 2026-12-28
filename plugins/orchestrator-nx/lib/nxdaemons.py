@@ -4,8 +4,8 @@ A daemon is idle when no Nx command has talked to it for N minutes. Its own file
 workspace's Nx data folder logs every connection a client opens and closes, and `d/server-process.json` names its pid.
 Anything unreadable means "leave it running". The only signal is SIGTERM, once, and it is the last step after a second
 reading of everything (`stop`): a client that connects in between is the one case no check can exclude, and Nx handles
-it by starting a new daemon or, with a message in flight, by running without one until `nx reset` (docs/platform-notes.md
-§ Nx's daemon stop and reconnect).
+it by starting a new daemon or, with a message in flight, by running without one. A worktree Nx turns its daemon off in
+stays so until its `d/disabled` marker is deleted (docs/platform-notes.md § Nx's daemon stop and reconnect).
 
 `ps` and `lsof` are found on PATH, never by absolute path: the tests and a scratch run put a wrapper there.
 No option parsing and no `sys.exit` here: `bin/orch-nx-lane` parses the options and passes plain values.
