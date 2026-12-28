@@ -2900,6 +2900,16 @@ class HeldMessageTests(SeatReseatCase):
         rows = (recap, "∷ Held peer message — from uds:/tmp/example.sock [verified pid 123] (peer claims name: orch-x)")
         self.assert_refused(self.dry(self.after_done(*rows)), EXIT_REFUSED, "recap block")
 
+    def test_a_message_echo_swallowed_by_a_recap_refuses(self):
+        """The same full recap row, and a message that came in after the turn directly under it. The control has a blank
+        row between them, and refuses by the message's own reason."""
+        recap = "※ recap: " + "word " * 22 + "x"
+        echo = "› Message from @orch: go"
+        for indent in ("", "  "):
+            with self.subTest(indent):
+                self.assert_refused(self.dry(self.after_done(recap, indent + echo)), EXIT_REFUSED, "recap block")
+        self.assert_refused(self.dry(self.after_done(recap, "", echo)), EXIT_REFUSED, "a message arrived after the last turn")
+
     def test_anything_short_of_the_captured_pair_refuses(self):
         pair = HELD + ("",) + DROPPED
         other = HELD[:2] + ("  held). Your organization's managed settings hold it.",)

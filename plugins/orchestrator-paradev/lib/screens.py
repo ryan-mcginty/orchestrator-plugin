@@ -53,8 +53,8 @@ notices are known gaps: they read `other` until a real capture adds them; so do 
 no capture has, and a notice too wide for the terminal, which would wrap onto a second line (two notice lines read `other`) or be
 cut, in a way nobody has captured; the width is not checked against the rule line).
 A recap's wrap lines (a) follow with no blank between,
-(b) are indented as the recap line is, two columns in (the one real capture), or aligned to where its text starts, (c) do not start with `❯ ⏺ ✻ ⎿ ※` or look
-like a spinner, (d) keep the block's text within 400 characters plus 40 slack, and (e) are word-wrap proven: the
+(b) are indented as the recap line is, two columns in (the one real capture), or aligned to where its text starts, (c) do not start with `❯ ⏺ ✻ ⎿ ※`, a held
+message's head or a message's echo, or look like a spinner, (d) keep the block's text within 400 characters plus 40 slack, and (e) are word-wrap proven: the
 previous line plus a space plus the next line's first word would exceed the terminal width (the rule line's length).
 The survey block is accepted in exactly that slot (after the `✻` line or the recap, before the notice, its two lines
 adjacent) and matched by its stable parts; its real capture is `finished-survey-real.txt`. The same two lines
@@ -1085,7 +1085,7 @@ def recap_block_end(lines, i, end, width):
         stripped = line.lstrip()
         indent = len(line) - len(stripped)
         if (width <= 0 or indent not in (lead, lead + 2, lead + len(RECAP_PREFIX)) or stripped[0] in STRUCTURE_GLYPHS
-                or stripped.startswith(HELD_HEAD)  # a message that waits, never the recap's text
+                or stripped.startswith(HELD_HEAD) or HARNESS_ECHO.match(line)  # a message that waits, never the recap's text
                 or SPINNER.match(line)
                 or len(lines[j - 1].rstrip()) + 1 + len(first_word(line)) <= width):
             return None
