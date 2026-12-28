@@ -269,7 +269,7 @@ def resolve_new(old, config_dir):
                 path = entry.get("installPath") if isinstance(entry, dict) else None
                 if isinstance(path, str) and os.path.realpath(os.path.dirname(path)) == plugin_dir and os.path.isdir(path):
                     found.add(os.path.realpath(path))
-    except (OSError, ValueError, AttributeError, RecursionError):
+    except (OSError, ValueError, AttributeError):
         found = set()
     if len(found - {old}) >= 1:
         found.discard(old)  # an entry still on the old folder (another scope) is not the new version

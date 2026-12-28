@@ -264,7 +264,7 @@ def load_json_object(path):
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # RecursionError: nested too deep for the parser
         return None
     return data if isinstance(data, dict) else None
 

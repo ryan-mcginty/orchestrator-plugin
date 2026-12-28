@@ -105,7 +105,7 @@ def parse_settings(path, text):
         return {}
     try:
         data = json.loads(text)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise Refused("%s is not valid JSON (%s); not touching it" % (path, exc))
     if not isinstance(data, dict):
         raise Refused("%s is not a JSON object; not touching it" % path)
@@ -256,7 +256,7 @@ def leftover_scripts(env, cwd, paths, edits, retired):
     for path in paths:
         try:
             data = json.loads(planned[path] if path in planned else read_text(path) or "{}")
-        except (ValueError, Refused, OSError):  # unreadable or not JSON: it runs nothing we can see
+        except (ValueError, Refused, OSError, RecursionError):  # unreadable or not JSON: it runs nothing we can see
             continue
         if isinstance(data, dict):
             running |= handhook.hook_files(data, cwd)
@@ -789,7 +789,7 @@ def autocompact_override(env, cwd, managed_path, value):
         try:
             with open(path, encoding="utf-8") as fh:
                 data = json.load(fh)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             continue
         if isinstance(data, dict) and isinstance(data.get("autoCompactEnabled"), bool):
             return (path, data["autoCompactEnabled"]) if data["autoCompactEnabled"] != value else None

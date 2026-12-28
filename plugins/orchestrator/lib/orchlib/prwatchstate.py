@@ -104,7 +104,7 @@ class Store:
             raise ValueError("cannot read %s: %s" % (self.path, exc.strerror))
         try:
             state = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ValueError("%s is not JSON; left as it is (remove it to start over)" % self.path)
         if not isinstance(state, dict) or state.get("pr") != self.key:
             raise ValueError("%s is not the state of %s; left as it is" % (self.path, self.key))
