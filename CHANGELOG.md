@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.14.1 (2026-12-28)
+
+### Fixes
+
+- a check-in refreshes a seat's mark and never marks a session itself ([682b1f1](https://github.com/ryan-mcginty/orchestrator-plugin/commit/682b1f11cee7c334d58dcecef46535c20f73e680))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.14.0...v3.14.1
+
 ## 3.14.0 (2026-12-24)
 
 ### Features
