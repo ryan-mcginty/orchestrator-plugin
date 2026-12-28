@@ -19,7 +19,7 @@ import time
 
 import orcname
 import privatefs
-from paradevws import EXIT_FAILED, EXIT_REFUSED, Stop, entries, find, run, tag_set
+from paradevws import EXIT_FAILED, EXIT_REFUSED, Stop, entries, failure_text, find, run, tag_set
 
 PREFIX = orcname.MARK
 SEAT_MARK = orcname.SEAT_MARK
@@ -33,7 +33,7 @@ def holds(records, token, timeout=60):
     """The by-hand gate: `orch-inbox address get` (on the Bash tool's PATH) says this token holds it online."""
     proc = run(["orch-inbox", "address", "get", "--dir", records, "--token", token], timeout=timeout)
     if proc.returncode != 0:
-        raise Stop(EXIT_REFUSED, "cannot read the address: %s" % (proc.stderr.strip() or proc.returncode))
+        raise Stop(EXIT_REFUSED, "cannot read the address: %s" % failure_text(proc.stderr, proc.returncode))
     fields = {}
     for line in proc.stdout.splitlines():  # the last `holder:` line is the real one; an extra key may print earlier
         key, sep, value = line.partition(": ")
@@ -105,7 +105,7 @@ def count_by_hand(records, timeout=60):
     proc = run(["orch-questions", "list", "--dir", records, "--count"], timeout=timeout)
     try:
         if proc.returncode != 0:
-            raise ValueError(proc.stderr.strip() or proc.returncode)
+            raise ValueError(failure_text(proc.stderr, proc.returncode))
         return int(proc.stdout.strip())
     except ValueError as exc:
         raise Stop(EXIT_FAILED, "cannot count the open questions: %s" % exc)
@@ -118,7 +118,7 @@ def rename(entry, name, timeout=60):
                timeout=timeout)
     if proc.returncode != 0:
         raise Stop(EXIT_FAILED, "the rename failed, so the name was not changed: %s"
-                   % (proc.stderr.strip() or proc.returncode), transient=True)
+                   % failure_text(proc.stderr, proc.returncode), transient=True)
     try:
         back = json.loads(proc.stdout)
     except ValueError:
@@ -286,7 +286,7 @@ def hook_sync(core, payload_text, env, timeout=10, context=False, seats=False):
     if proc.returncode == 3:
         return None
     lines = proc.stdout.splitlines()
-    said = proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else ""
+    said = failure_text(proc.stderr, "", last_line=True)
     if proc.returncode == 0 and 2 <= len(lines) <= 4 and lines[1].strip().isdigit():
         line, rows = None, None
         for extra in lines[2:]:

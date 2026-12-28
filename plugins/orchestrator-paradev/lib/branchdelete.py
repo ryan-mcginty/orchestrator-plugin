@@ -26,6 +26,8 @@ import os
 import re
 import subprocess
 
+from paradevws import failure_text
+
 GIT_TIMEOUT = 120
 OPTION_SHAPED = "an option-shaped branch or remote name is never passed to git"
 PR_NAMESPACE = "refs/remotes/orch-pr"  # outside refs/remotes/<remote>/, so the pruning fetch never deletes it
@@ -132,11 +134,6 @@ def _run(repo, args, stdin, child):
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(args, 124, "", "timed out after %ss" % GIT_TIMEOUT)
     return subprocess.CompletedProcess(proc.args, proc.returncode, decoded(proc.stdout), decoded(proc.stderr))
-
-
-def one_line(text, fallback):
-    lines = (text or "").strip().splitlines()
-    return lines[-1].strip() if lines else fallback
 
 
 def repo_of(worktree):
@@ -320,7 +317,7 @@ def only_copies(repo, branch, remote, pr_numbers=None):
     fetched = git(repo, "fetch", "--no-recurse-submodules", "--quiet", "--prune", remote,
                   "+refs/heads/*:refs/remotes/%s/*" % remote)
     if fetched.returncode != 0:
-        return None, "could not fetch %s: %s" % (remote, one_line(fetched.stderr, fetched.returncode))
+        return None, "could not fetch %s: %s" % (remote, failure_text(fetched.stderr, fetched.returncode, last_line=True))
     try:
         count = unique_commits(repo, branch, remote)
         if count and pr_numbers is not None:
@@ -343,12 +340,12 @@ def delete(repo, branch, detach_in=None):
     if detach_in:
         proc = git(detach_in, "switch", "--detach")
         if proc.returncode != 0:
-            return "could not detach %s: %s" % (detach_in, one_line(proc.stderr, proc.returncode))
+            return "could not detach %s: %s" % (detach_in, failure_text(proc.stderr, proc.returncode, last_line=True))
     proc = git(repo, "branch", "-D", "--", branch)
     if proc.returncode != 0:
         if detach_in:
             git(detach_in, "switch", "--ignore-other-worktrees", branch)  # leave the worktree where it was
-        return one_line(proc.stderr, "git branch -D exited %s" % proc.returncode)
+        return failure_text(proc.stderr, "git branch -D exited %s" % proc.returncode, last_line=True)
     return None
 
 

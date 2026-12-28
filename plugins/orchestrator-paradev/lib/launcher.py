@@ -9,7 +9,7 @@ import os
 import re
 import subprocess
 
-from paradevws import Stop
+from paradevws import Stop, failure_text
 
 EXIT_BAD = 2
 BANNER = "Claude Code v[0-9]"
@@ -199,7 +199,7 @@ def model_check(agent, model, launch, workspace, call_timeout, close=None):
     if proc.returncode == 124:
         return "cannot", ("the check call %s, so a session may have started: look with `superset terminals list "
                           "--workspace %s --local` and report any you did not start to your partner" % (
-                              proc.stderr.strip() or "timed out", workspace))
+                              failure_text(proc.stderr, "timed out"), workspace))
     found = REJECTION.search(out)
     if not found or found.group("model") != SENTINEL_MODEL:
         reason = "the launcher's answer (exit %d) carried no accepted-model list I can read" % proc.returncode

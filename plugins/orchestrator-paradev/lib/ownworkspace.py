@@ -29,7 +29,8 @@ def address_fields(records):
     same read)."""
     proc = paradevws.run(["orch-inbox", "address", "get", "--dir", records])
     if proc.returncode != 0:
-        raise Stop(paradevws.EXIT_FAILED, "orch-inbox address get failed: %s" % (proc.stderr.strip() or proc.returncode))
+        raise Stop(paradevws.EXIT_FAILED, "orch-inbox address get failed: %s"
+                   % paradevws.failure_text(proc.stderr, proc.returncode))
     return paradevws.address_fields(proc.stdout)
 
 
@@ -131,7 +132,7 @@ def locate_prev(address, session_id):
         return None, "%s (orch-roster locate printed %r, not a terminal id)" % (head, first[:80])
     if proc.returncode == 1 and first.startswith("unlocated "):
         return None, "%s (%s)" % (head, first[len("unlocated "):][:200])
-    why = ((proc.stderr or "").strip().splitlines() or [first or "no output"])[-1][:200]
+    why = paradevws.failure_text(proc.stderr, paradevws.failure_text(first, "no output"), last_line=True)
     return None, "%s (orch-roster locate exit %s: %s; a core older than the locate verb cannot locate it)" % (
         head, proc.returncode, why)
 
@@ -178,8 +179,8 @@ def roster_rows(records):
     except (OSError, Stop):
         return [], "note: orch-roster could not be run: no roster-file candidate"
     if proc.returncode != 0:
-        why = (proc.stderr or proc.stdout or "").strip().splitlines()
-        return [], "note: the roster file is not readable (%s): falling back to the Me line" % (why[-1] if why else proc.returncode)
+        return [], "note: the roster file is not readable (%s): falling back to the Me line" % paradevws.failure_text(
+            proc.stderr or proc.stdout, proc.returncode, last_line=True)
     return closeguard.parse_roster(proc.stdout), None
 
 
