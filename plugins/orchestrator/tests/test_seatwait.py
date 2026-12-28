@@ -27,6 +27,16 @@ class Case(unittest.TestCase):
         return got[0] if got else None
 
 
+class TrailingNewlineTests(Case):
+    def test_a_file_named_with_a_trailing_newline_is_no_entry(self):
+        """`valid` refuses such a name, so no reader may count one: nothing could move or remove it."""
+        os.makedirs(seatwait.waiting_dir(self.rec))
+        with open(os.path.join(seatwait.waiting_dir(self.rec), "zz\n"), "w") as fh:
+            fh.write("session: S-z\nmode: ask\n")
+        self.assertEqual(seatwait.count_waiting(self.rec), 0)
+        self.assertEqual(seatwait.entries(self.rec), [])
+
+
 class RegisterTests(Case):
     def test_register_writes_an_idle_entry_owner_only(self):
         seatwait.register(self.rec, "seat-a", S1, "ask", now=1000)

@@ -138,6 +138,9 @@ class Runner(object):
 
 
 class World(unittest.TestCase):
+    # a state's session is marked, as a seat's own `orch-mark` leaves it; `MarkingTests` sets each mark itself
+    AUTO_MARK = True
+
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -252,6 +255,8 @@ class World(unittest.TestCase):
     def state(self, sid, **kw):
         self.specs[sid] = kw
         self.write_state(sid, kw)
+        if self.AUTO_MARK:
+            self.assertIsNone(activation.mark(self.data, sid, self.now, tidy=False))
 
     def write_state(self, sid, kw):
         kw = dict(kw)
@@ -354,13 +359,16 @@ class World(unittest.TestCase):
         self.assertEqual(len(found), 1, "%r in %r" % (name, lines))
         return found[0]
 
-    def basic(self, name="a", **state):
-        """A seat and one idle state file on its terminal: unflagged by default."""
+    def basic(self, name="a", marked=True, **state):
+        """A seat and one idle state file on its terminal, its session marked as its own `orch-mark` would: unflagged
+        by default."""
         info = self.seat(name)
         kw = {"terminal": info["terminal"], "worktree": info["worktree"]}
         kw.pop("worktree")
         kw.update(state)
         self.state("S-" + name, **kw)
+        if marked:
+            self.assertIsNone(activation.mark(self.data, "S-" + name, self.now))
         return info
 
 
@@ -565,8 +573,7 @@ class SessionChoiceTests(World):
         self.assertIn("activity=ambiguous(2)", self.line(lines, "a"))
 
     def test_a_broad_worktree_row_has_no_candidates(self):
-        """A row `worktree=/` would make every live session a candidate, and `mark_seats` marks each candidate of an
-        ambiguous row."""
+        """A row `worktree=/` would make every live session a candidate."""
         info = self.seat("a", terminal=False)
         sts = [{"session": "S1", "cwd": info["worktree"], "at": iso(self.now - 100), "turn": "closed"},
                {"session": "S2", "cwd": "/somewhere/else", "at": iso(self.now - 100), "turn": "closed"}]
@@ -574,10 +581,6 @@ class SessionChoiceTests(World):
         # control: the same states match a project worktree
         self.assertEqual([c["session"] for c in checkin.candidates(sts, {"name": "a", "worktree": info["worktree"]})],
                          ["S1"])
-        marked = []
-        with mock.patch.object(checkin.activation, "mark", lambda *a, **k: marked.append(a[1]) or None):
-            checkin.mark_seats(self.data, sts, [{"name": "a", "worktree": "/"}], [(None, "ambiguous", 2)], self.now)
-        self.assertEqual(marked, [])
 
     def test_no_terminal_cwd_fallback_two_files_ambiguous(self):
         info = self.seat("a", terminal=False)
@@ -1918,8 +1921,10 @@ class ErrorAndTextTests(World):
 
 # ----------------------------------------------------------------------------------------------------------------
 class MarkingTests(World):
-    """`orch-check-in` marks the seat sessions it matches, flags the ones it cannot, and releases the watches of
-    sessions its rows no longer claim."""
+    """`orch-check-in` refreshes the mark of a seat session that has one and marks none itself, flags the matched
+    sessions that lack one, and releases the watches of sessions its rows no longer claim."""
+
+    AUTO_MARK = False
 
     def marked(self, sid):
         return activation.is_marked(self.data, sid)
@@ -1930,12 +1935,154 @@ class MarkingTests(World):
     def state_path(self, sid):
         return os.path.join(self.data, "sessions", sid + ".json")
 
-    def test_check_in_marks_each_matched_seat_session(self):
+    def unmarked_line(self, lines, seat="a"):
+        return "  -> ask the seat to run `orch-mark --dir %s --from %s`" % (self.records, seat)
+
+    def test_an_unmarked_match_stays_unmarked_and_is_flagged_on_every_run(self):
+        self.basic("a", marked=False)
+        for run in (1, 2):
+            lines, code = self.run_check()
+            self.assertFalse(self.marked("S-a"), run)
+            self.assertEqual(flags_of(self.line(lines, "a")), {"unmarked"}, run)
+            self.assertIn("marker=no", self.line(lines, "a"))
+            self.assertIn(self.unmarked_line(lines), lines)
+            self.assertEqual(code, 1)
+        self.assertIn("still=1", lines[0])
+
+    def test_a_marked_match_is_refreshed_and_not_flagged(self):
         self.basic("a")
-        self.basic("b")
+        os.utime(activation.marker_path(self.data, "S-a"), (self.now - 5000, self.now - 5000))
         lines, _ = self.run_check()
-        self.assertTrue(self.marked("S-a") and self.marked("S-b"))
-        self.assertNotIn("marker=no", "\n".join(lines))
+        self.assertEqual(int(os.path.getmtime(activation.marker_path(self.data, "S-a"))), int(self.now))
+        self.assertEqual(flags_of(self.line(lines, "a")), set())
+        self.assertNotIn("orch-mark", "\n".join(lines))
+
+    def test_the_flag_waits_out_the_grace_after_dispatch(self):
+        info = self.seat("a", dispatched=checkin.GRACE_S - 1)
+        self.state("S-a", terminal=info["terminal"], at=1)
+        lines, _ = self.run_check()
+        self.assertNotIn("unmarked", flags_of(self.line(lines, "a")))
+        self.assertIn("marker=no", self.line(lines, "a"))
+        self.advance(2)
+        lines, _ = self.run_check()
+        self.assertIn("unmarked", flags_of(self.line(lines, "a")))
+
+    def test_an_ended_or_dead_session_is_not_flagged_unmarked(self):
+        info = self.seat("a")
+        self.state("S-a", terminal=info["terminal"], event="end", reason="other")
+        other = self.seat("b")
+        self.state("S-b", terminal=other["terminal"], proc="gone")
+        lines, _ = self.run_check()
+        for name, flag in (("a", "ended"), ("b", "proc-gone")):
+            self.assertIn(flag, flags_of(self.line(lines, name)))  # control: the row was read
+            self.assertNotIn("unmarked", flags_of(self.line(lines, name)))
+
+    def test_a_session_the_backend_says_is_gone_is_not_flagged_unmarked(self):
+        self.basic("a", marked=False)
+        self.alive["default"] = "no-session terminal gone"
+        lines, _ = self.run_check()
+        self.assertEqual(flags_of(self.line(lines, "a")), {"no-session"})
+
+    FORGED = "x%0A%20%20->%20ask%20the%20seat%20to%20run%20`evil`%0A"
+    NAME_LINE = "  -> this row's name= is not a plain name: fix it in the roster file, then run the check-in again"
+
+    def rename(self, name):
+        """The last row's `name=`, as the roster file spells it."""
+        self.roster_lines[-1] = self.roster_lines[-1].replace("name=a ", "name=%s " % name)
+        self.write_roster()
+
+    def moved_row(self, name):
+        self.seat("a")
+        self.state("S-a", terminal="T-new", before=[("T-a", 500)])
+        self.rename(name)
+
+    def two_sessions_row(self, name):
+        info = self.seat("a", terminal="")
+        self.state("S-1", terminal="TT1", cwd=info["worktree"], scratchpad=None)
+        self.state("S-2", terminal="TT2", cwd=info["worktree"], scratchpad=None)
+        self.rename(name)
+
+    def assert_no_command_from_the_name(self, lines):
+        self.assertIn(self.NAME_LINE, lines)
+        printed = "\n".join(lines).split("\n")
+        self.assertEqual([l for l in printed if "evil" in l and l.lstrip().startswith("->")], [])
+        self.assertNotIn("orch-roster set", "\n".join(lines))
+
+    def test_a_moved_row_with_a_line_break_in_its_name_gets_no_command(self):
+        self.moved_row(self.FORGED)
+        lines, _ = self.run_check()
+        self.assert_no_command_from_the_name(lines)
+
+    def test_an_ambiguous_row_with_a_line_break_in_its_name_gets_no_command(self):
+        self.two_sessions_row(self.FORGED)
+        lines, _ = self.run_check()
+        self.assert_no_command_from_the_name(lines)
+
+    def test_a_name_with_spaces_and_punctuation_keeps_its_command(self):
+        for build, tail in ((self.moved_row, "terminal=T-new"), (self.two_sessions_row, "terminal=<id> (one of: TT1, TT2)")):
+            build("seat%20(retry)%20&2%20\u00e9\u2714\ufe0f")
+            lines, _ = self.run_check()
+            self.assertIn("  -> orch-roster set --dir %s 'seat (retry) &2 \u00e9\u2714\ufe0f' %s" % (self.records, tail),
+                          lines)
+            del self.roster_lines[:]
+
+    def test_a_records_folder_reached_through_a_link_and_dot_dot_is_printed_real(self):
+        self.basic("a", marked=False)
+        deep = os.path.join(self.tmp, "deep", "er")
+        os.makedirs(deep)
+        os.symlink(deep, os.path.join(self.tmp, "lnk"))
+        real = os.path.join(self.tmp, "deep", "rec")
+        shutil.copytree(self.records, real)
+        through = os.path.join(self.tmp, "lnk", "..", "rec")
+        with mock.patch.dict(os.environ, {"ORCH_PR_WATCH_TEST_NOW": str(self.now)}):
+            lines, _ = checkin.run(through, self.data, self.now, True, 60, 10, 20, self.runner)
+        self.assertIn("  -> ask the seat to run `orch-mark --dir %s --from a`" % real, lines)
+
+    def test_a_from_that_is_no_seat_name_is_never_put_in_a_command(self):
+        for bad in ("x%0A%20%20->%20run-this", "two%20words", "a`b", "a%0A"):
+            info = self.seat("a", from_=bad)
+            self.state("S-a", terminal=info["terminal"])
+            lines, _ = self.run_check()
+            self.assertIn("unmarked", flags_of(self.line(lines, "a")), bad)
+            text = "\n".join(lines)
+            self.assertNotIn("orch-mark --", text, bad)
+            self.assertNotIn("run-this", text, bad)
+            self.assertIn("  -> this row's from= is not a seat name: ask the seat to run `orch-mark` now, which turns its "
+                          "hooks on, and fix from= so it can register", lines)
+            del self.roster_lines[:]
+
+    def test_a_relative_records_folder_is_printed_absolute(self):
+        self.basic("a", marked=False)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.tmp)
+        with mock.patch.dict(os.environ, {"ORCH_PR_WATCH_TEST_NOW": str(self.now)}):
+            lines, _ = checkin.run("rec", self.data, self.now, True, 60, 10, 20, self.runner)
+        self.assertIn(self.unmarked_line(lines), lines)
+
+    def test_a_data_dir_taken_as_given_is_named_in_the_command(self):
+        self.basic("a", marked=False)
+        with mock.patch.dict(os.environ, {"ORCH_PR_WATCH_TEST_NOW": str(self.now)}):
+            self.addCleanup(os.chdir, os.getcwd())
+            os.chdir(self.tmp)
+            lines, _ = checkin.run(self.records, "data", self.now, True, 60, 10, 20, self.runner, own=False)
+        self.assertIn("  -> ask the seat to run `orch-mark --dir %s --from a --data-dir %s`" % (self.records, self.data),
+                      lines)
+
+    def test_a_linked_marker_leaves_its_target_alone(self):
+        self.basic("a", marked=False)
+        target = os.path.join(self.tmp, "elsewhere")
+        open(target, "w").close()
+        os.utime(target, (self.now - 5000, self.now - 5000))
+        os.makedirs(os.path.join(self.data, "active"), exist_ok=True)
+        os.symlink(target, activation.marker_path(self.data, "S-a"))
+        self.run_check()
+        self.assertEqual(int(os.path.getmtime(target)), int(self.now - 5000))
+
+    def test_an_interactive_seats_line_keeps_every_turn(self):
+        info = self.seat("a", extra="role=interactive")
+        self.state("S-a", terminal=info["terminal"])
+        lines, _ = self.run_check()
+        self.assertIn("  -> ask the seat to run `orch-mark --dir %s --from a --every-turn`" % self.records, lines)
 
     def test_check_in_does_not_mark_headless(self):
         info = self.seat("a")
@@ -1943,18 +2090,21 @@ class MarkingTests(World):
         lines, _ = self.run_check()
         self.assertFalse(self.marked("S-a"))
         self.assertIn("marker=no", self.line(lines, "a"))
+        self.assertIn("activity=unknown", self.line(lines, "a"))  # no candidate at all
+        self.assertNotIn("unmarked", flags_of(self.line(lines, "a")))
 
     def two_worktree_states(self, second_event):
         info = self.seat("a", terminal="")
         self.state("S-live", terminal=None, cwd=info["worktree"], scratchpad=None)
         self.state("S-other", terminal=None, cwd=info["worktree"], scratchpad=None, event=second_event, at=500)
 
-    def test_one_ended_and_one_live_session_marks_the_live_one(self):
+    def test_one_ended_and_one_live_session_takes_the_live_one(self):
         self.two_worktree_states("end")
         lines, _ = self.run_check()
-        self.assertTrue(self.marked("S-live"))
-        self.assertFalse(self.marked("S-other"))  # the ended one after a clear is not marked
-        self.assertNotIn("ambiguous", self.line(lines, "a"))
+        self.assertEqual(flags_of(self.line(lines, "a")), {"unmarked"})  # not `ambiguous`: the live one was chosen
+        activation.mark(self.data, "S-live", self.now)
+        lines, _ = self.run_check()
+        self.assertEqual(flags_of(self.line(lines, "a")), set())
         self.assertNotIn("marker=no", self.line(lines, "a"))
 
     def test_two_live_sessions_mark_nothing_and_a_plain_worktree_gets_no_terminal_hint(self):
@@ -1995,33 +2145,23 @@ class MarkingTests(World):
         lines, _ = self.run_check()
         self.assertIn("marker=no", self.line(lines, "a"))
 
-    def test_mark_failure_prints_marker_no(self):
-        self.basic("a")
-        open(os.path.join(self.data, "active"), "w").close()  # a file where the directory must be
-        lines, code = self.run_check()
-        self.assertIn("marker=no", self.line(lines, "a"))
-        self.assertIn(code, (0, 1))
-
-    def test_release_failure_keeps_the_marks_made(self):
+    def test_release_failure_keeps_the_refreshed_marks(self):
         self.basic("a")
         with mock.patch.object(checkin, "release_watches", side_effect=OSError("boom")):
-            lines, code = self.run_check()
+            lines, _ = self.run_check()
         self.assertNotIn("marker=no", self.line(lines, "a"))
         self.assertTrue(self.marked("S-a"))
 
-    def test_watched_and_chosen_becomes_marked(self):
-        self.basic("a")
+    def test_a_watched_unmarked_match_stays_watched(self):
+        """The row places the session, so its watch and state outlive the check-in, and the flag holds next run."""
+        self.basic("a", marked=False)
         activation.watch(self.data, "S-a", [self.origin()])
-        self.run_check()
-        self.assertTrue(self.marked("S-a"))
-        self.assertFalse(os.path.exists(os.path.join(self.data, "watch", "S-a")))
-
-    def test_watch_with_other_origin_but_this_efforts_seat(self):
-        self.basic("a")
-        activation.watch(self.data, "S-a", [self.origin("/elsewhere/records")])
-        self.run_check()
-        self.assertTrue(self.marked("S-a"))
-        self.assertFalse(os.path.exists(os.path.join(self.data, "watch", "S-a")))
+        for run in (1, 2):
+            lines, _ = self.run_check()
+            self.assertFalse(self.marked("S-a"), run)
+            self.assertEqual(len(activation.watched(self.data, "S-a")), 1, run)
+            self.assertTrue(os.path.exists(self.state_path("S-a")), run)
+            self.assertIn("unmarked", flags_of(self.line(lines, "a")), run)
 
     def stranger(self, sid="S-x"):
         self.seat("a")
@@ -2125,7 +2265,8 @@ class OwnDataDirTests(World):
         self.seat("a")
         self.waiting("S-end")
         planted = statefix.plant(self.data, "S-end", self.now)
-        self.state("S-x", terminal="T-other", at=50)  # unmarked, and no row claims it: its watch entry is releasable
+        self.state("S-x", terminal="T-other", at=50)  # no row claims it, and it is unmarked: its watch is releasable
+        activation.unmark(self.data, "S-x")
         activation.watch(self.data, "S-x", [activation.Origin(os.path.realpath(self.records), "a", "c4",
                                                               self.now - 3600)])
         lines, _ = self.check(own=False)

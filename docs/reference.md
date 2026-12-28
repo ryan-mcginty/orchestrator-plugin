@@ -80,12 +80,16 @@ shell per gated hook and writes nothing, except the session-title hook (the Mark
 title marker, on a session's first prompt, it writes one empty `titled/<session id>` file.
 
 - **Marked:** `${CLAUDE_PLUGIN_DATA}/active/<session id>` exists. An orchestrator's session is marked by `orch-boot`; a
-  seat's session is marked at its start (after a `/clear` whose pointer a marked session set), by `orch-check-in` when
-  it matches a roster row, or by the seat itself with `orch-mark`. An `online` address naming a session marks nothing:
+  seat's session is marked at its start (after a `/clear` whose pointer a marked session set), or by the seat itself
+  with `orch-mark`. `orch-check-in` marks nothing: a roster row is text in the records folder. It refreshes the marker
+  of a marked session that a row matches, and flags a matched, live seat session without one as `unmarked`, on every
+  run from 5 minutes after `dispatched=`, with the `orch-mark` command to ask the seat for. Until the seat runs it,
+  that session has no context-seam notice, compaction hold, kill guard, question hook or prose-ask check, and its
+  state stops being recorded when its watch ends, after which a check-in can show old activity, then none. An `online` address naming a session marks nothing:
   any session that can write the records folder can write one, so the orchestrator's marker comes from `orch-boot`
   alone (the prune at session start and in `orch-check-in` keeps it while an address names the session)
   (`orch-mark --status` reads it; `orch-unmark`, which asks first, undoes it). The context-seam, session-state, prose-ask and question
-  hooks run in marked sessions. Every mark (`orch-boot`, session start, `orch-check-in`, `orch-mark`) also deletes the
+  hooks run in marked sessions. Every mark (`orch-boot`, session start, `orch-mark`) also deletes the
   session's hold record (`held/<session id>`): a marked session is held as a marked session, with no hand-over bound
   (in a data dir taken as given, below, the record stays and the marker still wins).
 - **Watched:** `${CLAUDE_PLUGIN_DATA}/watch/<session id>/` holds one entry per records folder whose roster row could
@@ -96,7 +100,7 @@ title marker, on a session's first prompt, it writes one empty `titled/<session 
   checked out in the session's folder (the first such session claims the row's dispatch under `claim/`; a later one
   is not watched for it). A watched session records its
   state (so `orch-check-in` can read it) but is not marked, and a headless (`claude -p`) session is never watched. A
-  watch ends when `orch-check-in` marks the session or finds no row for it, or after 24 hours.
+  watch ends when the session is marked, when `orch-check-in` finds no row for it, or after 24 hours.
 - **Another data dir:** `orch-check-in`, `orch-mark` and `orch-unmark` take `--data-dir`, which must name the plugin's
   own data dir (`$CLAUDE_PLUGIN_DATA`, else the one a cached install implies), compared by real path; a flag naming
   another folder is bad input (exit 2) and nothing is read or written. So the two the allow list runs unasked can

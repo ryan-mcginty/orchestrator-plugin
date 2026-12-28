@@ -44,11 +44,17 @@ What to do on each flag:
   (`orch-roster set <name> terminal=<new>`) once you know the move is real; the roster then matches.
 - **`ambiguous`:** two sessions both claim the terminal, or a mix of interactive and headless files. Read the seat's
   screen once, then fix the row; do not pick one by guess. A row with no `terminal=` whose worktree holds one live session
-  and an ended one marks the live one; with several live sessions it marks none, and the line says what settles it (the
+  and an ended one takes the live one; with several live sessions it takes none, and the line says what settles it (the
   `orch-roster set` command that takes a terminal id on a backend, else end the stale session or have the seat run
   `orch-mark`).
-- **`marker=no`:** the check-in could not mark that seat's session (the row is ambiguous or matches no session, or
-  the marker could not be written), so the plugin's hooks stay off there. Fix the row, or tell the seat to run
+- **`unmarked`:** the row's session is live and has no marker, so it runs without the context-seam notice, compaction
+  hold, kill guard, question hook and prose-ask check. The check-in marks no session itself. Ask the seat to run the
+  `orch-mark` command on the `->` line. A row whose `from=` is not a seat name gets a line that asks for a plain
+  `orch-mark` and for the row to be fixed. Not flagged in the 5 minutes after `dispatched=`.
+- **`name= is not a plain name`:** the row's `name=` holds a line break or another hidden character, so no
+  `orch-roster set` command is printed for it. Fix the name in the roster file, and find out who wrote it.
+- **`marker=no`:** the row has no marked session (it is ambiguous or matches no session, or its session has not run
+  `orch-mark`), so the plugin's hooks are not known to be on there. Fix the row, or tell the seat to run
   `orch-mark`. Its `--dir --from` registration takes only a session the row places (`orchestrator` § Seat
   ownership): fix the row first when it names somewhere else.
 - **`no-session`:** the backend says the workspace or terminal holds no live session. Confirm with `proc=`, then
