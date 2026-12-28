@@ -33,7 +33,7 @@ Daemon = collections.namedtuple("Daemon", "pid root idle keep size")
 
 DAEMON_ARGV = re.compile(r"/node_modules/nx/(dist/)?src/daemon/server/start\.js( |$)")
 LINE = re.compile(
-    r"^\[NX v[^\]]*Daemon Server\] - (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) - "
+    r"^\[NX v[^\]\n]*Daemon Server\] - (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) - "
     r"(?:(Closed|Established) a connection\. Number of open connections: (\d{1,9})|(Started listening on:))",
     re.M)
 CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")

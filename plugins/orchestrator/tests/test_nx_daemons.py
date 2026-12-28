@@ -674,5 +674,18 @@ class LastUse(unittest.TestCase):
         self.assertEqual(nxdaemons.last_use("nothing here\n", NOW), (None, None))
 
 
+    def test_the_line_pattern_stays_linear(self):
+        def cost(lines):  # the best of three, in CPU time: these machines are loaded
+            text, best = "[NX v\n" * lines, []
+            for _ in range(3):
+                start = time.process_time()
+                self.assertIsNone(nxdaemons.LINE.search(text))
+                best.append(time.process_time() - start)
+            return min(best)
+        small, large = cost(4000), cost(16000)
+        # 4 times the text: about 4 times the work when linear, about 16 times when each line scans the rest
+        self.assertLess(large, 10 * max(small, 0.001))
+
+
 if __name__ == "__main__":
     unittest.main()
