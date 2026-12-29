@@ -139,7 +139,9 @@ records and settings backups forget deletes),
 `seat-mcp` (set, on and clear write a seat's settings file and its roster row; question prints what the owner is asked),
 `boot`, `inbox token`, `inbox address set`, `questions withdraw`, `questions mode` and
 `notify send` (they change who holds the address, withdraw a question, set the notification mode or message another
-session), `questions hook-sync` and `inbox waiting hook-sync` (only hooks run them: they file and answer questions
+session), `questions repin` (it moves what an answer will cover, and it fetches into a clone; filing a merge question
+with the add command's `--merge` flag stays unasked: it reads that PR through gh, as pr-watch reads any repo),
+`questions hook-sync` and `inbox waiting hook-sync` (only hooks run them: they file and answer questions
 or move a seat's waiting state for the session a payload on stdin names, and a command line can write that
 payload), `nx-lane filter` (only the lane's own process check runs it, as its child), `roster locate` (it reads a
 session state file in whatever folder its data-dir flag names; the own-workspace and close commands run it as their
