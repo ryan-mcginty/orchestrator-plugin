@@ -192,10 +192,12 @@ CONTEXTS_QUERY = (
     "query($owner:String!,$repo:String!,$oid:GitObjectID!,$n:Int!,$after:String!){repository(owner:$owner,name:$repo){"
     "object(oid:$oid){... on Commit{statusCheckRollup{contexts(first:100,after:$after){totalCount "
     "pageInfo{hasNextPage endCursor} " + _NODE + "}}}}}}")
+NEWEST_COMMENTS = 20  # how many comments a merge question is judged on: one page, never paged
 MERGE_QUERY = (
     "query($owner:String!,$repo:String!,$n:Int!,$after:String!){repository(owner:$owner,name:$repo){"
     "pullRequest(number:$n){headRefOid isDraft title body "
-    "comments(first:1,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{databaseId updatedAt author{login}}} "
+    "comments(first:%d,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage} "
+    "nodes{databaseId updatedAt author{login}}} " % NEWEST_COMMENTS +
     "reviews(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{databaseId state updatedAt "
     "author{__typename login}}}}}}")
 THREADS_QUERY = (
@@ -391,9 +393,10 @@ def _is_bot(node, path):
 
 
 def merge_facts(repo, n, run, env=None):
-    """What a merge question is about beyond the core read: the head, `draft`, `title`, `body`, the comment edited or
-    written last (`comment`: id, at, login; or None) and every submitted review (`reviews`: id, state, at, login,
-    `bot`: whether the author is a Bot; a deleted author is not one)."""
+    """What a merge question is about beyond the core read: the head, `draft`, `title`, `body`, the comments edited or
+    written last (`comments`: id, at, login; newest first, NEWEST_COMMENTS at most), whether the PR has more
+    (`more_comments`), the first of them (`comment`; or None) and every submitted review (`reviews`: id, state, at,
+    login, `bot`: whether the author is a Bot; a deleted author is not one)."""
     after, reviews, out = "", [], None
     for _page in range(MAX_PAGES):
         pr = _pull_request(_graphql(repo, n, run, env, MERGE_QUERY, (("after", after),)))
@@ -403,12 +406,14 @@ def merge_facts(repo, n, run, env=None):
                 need(pr, key, p)
             if not isinstance(pr["title"], str) or not isinstance(pr["body"], str):
                 raise ParseFail("pullRequest.title or body")
-            newest = None
-            for c in need(need(pr, "comments", p), "nodes", p + ".comments"):
-                at = p + ".comments.nodes"
-                newest = {"id": need(c, "databaseId", at), "at": need(c, "updatedAt", at), "login": _login(c, at)}
+            page = need(pr, "comments", p)
+            at = p + ".comments.nodes"
+            comments = [{"id": need(c, "databaseId", at), "at": need(c, "updatedAt", at), "login": _login(c, at)}
+                        for c in need(page, "nodes", p + ".comments")]
+            more_comments = need(need(page, "pageInfo", p + ".comments"), "hasNextPage", p + ".comments.pageInfo")
             out = {"head": pr["headRefOid"], "draft": bool(pr["isDraft"]), "title": pr["title"], "body": pr["body"],
-                   "comment": newest, "reviews": reviews}
+                   "comment": comments[0] if comments else None, "comments": comments,
+                   "more_comments": bool(more_comments), "reviews": reviews}
         conn = need(pr, "reviews", p)
         for r in need(conn, "nodes", p + ".reviews"):
             at = p + ".reviews.nodes"

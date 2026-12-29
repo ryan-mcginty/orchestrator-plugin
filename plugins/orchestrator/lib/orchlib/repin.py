@@ -114,9 +114,9 @@ def _read(merge, to, read_through, run, env, sleep):
     _reviews_stand(merge, facts["reviews"], core["author"])
     if any(r["state"] == "APPROVED" and not r["bot"] for r in facts["reviews"]):
         raise Final("a human approval exists: its count in the question would no longer be true")
-    _comment_read(merge, facts["comment"], read_through)
+    _comment_read(merge, facts["comments"], facts["more_comments"], read_through)
     return {"base_tip": core["base_tip"], "unresolved": core["unresolved"],
-            "title": facts["title"], "body": facts["body"], "comment": facts["comment"],
+            "title": facts["title"], "body": facts["body"], "comments": [(c["id"], c["at"]) for c in facts["comments"]],
             "reviews": sorted((r["id"], r["state"], r["at"]) for r in facts["reviews"]),
             "outcomes": core["checks"]["all_outcomes"]}
 
@@ -136,24 +136,34 @@ def _reviews_stand(merge, reviews, author):
         raise Final("review %d of the question is gone" % min(gone))
 
 
-def _comment_read(merge, comment, read_through):
-    """A passed --read-through is stored, so it must be the newest comment's own time: a later one would mark every
-    comment up to it as read."""
-    if comment is None:
+def _comment_read(merge, comments, more, read_through):
+    """Every comment newer than the stored one must be named before --read-through can pass it. A passed value is
+    stored, so it must be the newest comment's own time: a later one would mark every comment up to it as read."""
+    if not comments:
         if read_through is not None:
             raise CannotJudge("the PR has no comment: run again without --read-through")
         return
-    at = comment["at"]
-    if not isinstance(at, str) or not roster.valid_iso(at):
+    if not all(isinstance(c["at"], str) and roster.valid_iso(c["at"]) for c in comments):
         raise CannotJudge("a comment's time cannot be read")
+    new = [c for c in comments if merge["commented"] is None or c["at"] > merge["commented"]]
+    if more and len(new) == len(comments):
+        # before the --read-through match: a comment past the page was never named, so no value can cover it
+        raise Final("the %d newest comments are all new and the PR has more: too many to name"
+                    % prwatch.NEWEST_COMMENTS)
+    at = comments[0]["at"]
     if at == read_through:
         return
-    new = merge["commented"] is None or at > merge["commented"]
-    if new or read_through is not None:
-        raise CannotJudge("comment %s by %s, updated %s, %s: read it; if it does not bear on the merge, run again with "
-                          "--read-through %s"
-                          % (prwatch.clean(comment["id"]), prwatch.clean(comment["login"] or "-"), at,
-                             "is new" if new else "is the newest and --read-through does not name it", at))
+    if not new and read_through is None:
+        return
+    named = "; ".join("comment %s by %s, updated %s"
+                      % (prwatch.clean(c["id"]), prwatch.clean(c["login"] or "-"), prwatch.clean(c["at"]))
+                      for c in new or comments[:1])
+    if len(new) > 1:
+        verdict = "are new: read each; if none bears on the merge"
+    else:
+        state = "is new" if new else "is the newest and --read-through does not name it"
+        verdict = "%s: read it; if it does not bear on the merge" % state
+    raise CannotJudge("%s, %s, run again with --read-through %s" % (named, verdict, prwatch.clean(at)))
 
 
 def _check_rule(approved, outcomes):
@@ -201,7 +211,7 @@ def repin(records, qid, token, to, clone, read_through=None, check=False, run=su
     if not prsame.is_sha(to):
         raise BadInput("--to takes the new head in full: 40 lower-case hex digits")
     if read_through is not None and not roster.valid_iso(read_through):
-        raise BadInput("--read-through takes the comment's updatedAt, as the refusal printed it")
+        raise BadInput("--read-through takes the newest comment's updatedAt, the value the refusal ends with")
     with address.locked(records):
         _path, raw, data = _locked_copy(records, name, token)
     merge = data.get("merge")

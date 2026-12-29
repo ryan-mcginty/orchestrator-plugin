@@ -105,10 +105,39 @@ class MergeFactsTests(unittest.TestCase):
                                          reviews=[(1, "APPROVED", "2026-12-01T00:00:00Z", "r")]))
         self.assertEqual(got, {"head": fx.HEAD, "draft": False, "title": "t", "body": "b\r\n",
                                "comment": {"id": 9, "at": "2026-12-01T00:00:05Z", "login": "u"},
+                               "comments": [{"id": 9, "at": "2026-12-01T00:00:05Z", "login": "u"}],
+                               "more_comments": False,
                                "reviews": [{"id": 1, "state": "APPROVED", "at": "2026-12-01T00:00:00Z",
                                             "login": "r", "bot": False}]})
         query = " ".join(h.calls[0][1])
         self.assertIn("orderBy:{field:UPDATED_AT,direction:DESC}", query)
+        self.assertIn("comments(first:20,", query)
+        self.assertIn("direction:DESC}){pageInfo{hasNextPage} nodes{databaseId updatedAt author{login}}}", query)
+
+    def test_every_comment_of_the_page_newest_first(self):
+        got, _ = self.read(fx.merge_page(comments=[(10, "2026-12-01T00:00:09Z", "v"),
+                                                   (9, "2026-12-01T00:00:05Z", "u")]))
+        self.assertEqual(got["comments"], [{"id": 10, "at": "2026-12-01T00:00:09Z", "login": "v"},
+                                           {"id": 9, "at": "2026-12-01T00:00:05Z", "login": "u"}])
+        self.assertEqual(got["comment"], got["comments"][0])
+
+    def test_more_comments_is_the_comments_flag_not_the_reviews(self):
+        got, _ = self.read(fx.merge_page(more_comments=True))
+        self.assertTrue(got["more_comments"])
+        got, _ = self.read(fx.merge_page(has_next=True, cursor="C1"), fx.merge_page(more_comments=True))
+        self.assertFalse(got["more_comments"])
+
+    def test_the_first_page_s_comments_are_kept(self):
+        got, _ = self.read(
+            fx.merge_page(comments=[(9, "2026-12-01T00:00:05Z", "u")], has_next=True, cursor="C1"),
+            fx.merge_page(comments=[(10, "2026-12-01T00:00:09Z", "v")]))
+        self.assertEqual([c["id"] for c in got["comments"]], [9])
+
+    def test_comments_without_page_info_is_a_parse_fail(self):
+        page = fx.merge_page()
+        del page["data"]["repository"]["pullRequest"]["comments"]["pageInfo"]
+        with self.assertRaises(prwatch.ParseFail):
+            self.read(page)
 
     def test_a_bot_review_is_told_apart(self):
         got, _ = self.read(fx.merge_page(reviews=[(1, "APPROVED", "2026-12-01T00:00:00Z", "b"),
