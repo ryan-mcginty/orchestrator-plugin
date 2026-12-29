@@ -327,9 +327,10 @@ class TurnFailed(Stop):
     adds none, as for `RulesLost`: two sessions are live there, and a message to the old one is not the next step."""
 
 
-FAILED_REMEDY = ("fix what failed (a login, a limit), then send the seat one message asking it to take up what that turn left "
-                 "and end on its continuation path (a turn that ends elsewhere needs --accept-turn); in another "
-                 "permission mode that message is held until your partner approves it. No flag passes this state")
+FAILED_REMEDY = ("tell your partner what failed (a login, a limit). Once they have fixed it, send the seat one message asking "
+                 "it to take up what that turn left and end on its continuation path (a turn that ends elsewhere needs "
+                 "--accept-turn), and re-seat it only after that turn ended; in another permission mode the message is held "
+                 "until your partner approves it. No flag passes this state")
 
 
 class Judged(object):

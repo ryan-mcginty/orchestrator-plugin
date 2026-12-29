@@ -21,8 +21,8 @@ read-back, the close, the pane and the roster row in one process, and prints onl
 check:`, `launched:`, `banner:`, `model read-back:` (on a launcher that takes any model), `effort read-back:` (with `--effort`: the banner's ` with <level> effort` tail, printed and never a close, since a missing tail proves nothing), `landed:`, `permission mode:` (the mode the successor's footer shows, with a `WARNING` for any but bypass and auto; printed and never a close), `closed:`, `shown:`, `re-seated:` (and `redraw:` after `gate:` when the gate had to make the seat's terminal draw its screen again, `restored:` after `gate:` when a restored-session line was accepted, or before `closed:` when it first showed after the gate's reads; `held:` in the same two places when a message to the seat expired unread). Its docstring (`orch-seat-reseat -h`
 prints the flags) holds every step. Pass `--effort` with the level the core's seat-model rule chose for the next
 stretch; left out, no level is passed and the row's `effort=` is set to `-`. A row's `effort=` holds the level passed,
-not the banner's. Pass `--model` as a full id where you can: an alias can resolve to an older model, and one that has no
-auto mode starts in manual where bypass is turned off, so an unattended seat stalls at its first prompt.
+not the banner's. The model name follows the full-ID rule of `references/reseat.md` (step 2 there). One more reason for it: a
+model with no auto mode starts in manual where bypass is turned off, so an unattended seat stalls at its first prompt.
 
 | Exit | Meaning | What you do |
 | --- | --- | --- |
@@ -119,8 +119,10 @@ auto mode starts in manual where bypass is turned off, so an unattended seat sta
   turn is running). A preview that quotes the continuation path needs `--accept-turn`.
 - **A wake-up that failed on an API error** (an expired login, a limit) refuses with its name, and no flag passes it. The screen
   holds the background command's `⏺` line and an `∷ API Error: ...` block below the done line: the seat was told of a result and never
-  acted on it. Fix what failed, then send the seat one message asking it to take up what that turn left and end on its
-  continuation path (a turn that ends elsewhere needs `--accept-turn`); in another permission mode your partner must approve that message.
+  acted on it. Tell your partner what failed: a login or a limit is theirs to fix. Once they have, send the seat one message asking
+  it to take up what that turn left and end on its continuation path (a turn that ends elsewhere needs `--accept-turn`). This
+  message is the one exception to not messaging a seat in another permission mode (**A held message that expired**): ask your partner to approve it, and
+  re-seat only after the turn it starts has ended.
 - **A continuation path the terminal wrapped** needs no flag. A path longer than the pane is drawn over two or more rows; the gate joins the rows (up to four) when every row but the last fills the terminal's width exactly (the width of the input box's plain rule; a real capture, Claude Code 2.1.348 in a 120-column pane, shows a space-free path hard-wrapped at the width with each later row indented two spaces), the next row's leading spaces are cut, and the joined text is the continuation's own path. A path that breaks early, has a blank or other row between its rows, is the tail of a longer path, or sits in or under an echoed `❯` prompt block (the contiguous non-blank rows above it hold a `❯` row, however short the rows between) is refused (at the gate), whether the path is wrapped or on one row. For a one-row path the tail test also needs the last word of the full row above to hold a `/` (a long paragraph of prose ending at the last column is not a tail). Known gap: a blank row ends a prompt block, so an echoed prompt with a paragraph break above the path is not seen as one. It also applies to `orch-own-workspace`'s `by: screen` read and to the hand-over path's `/tasks`-hint check, which share the reading. The successor's landing check joins rows the same way (the echoed `❯ Read <path>` prompt is what it looks for).
 - **Prompt row text.** The read cannot tell the harness's suggested next prompt from a draft your partner is typing
   (both show as `❯ <text>`), so the command passes the row on the turn, never on its text. It prints the text on

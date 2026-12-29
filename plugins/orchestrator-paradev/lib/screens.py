@@ -596,6 +596,13 @@ def prompt_text(lines):
     return lines[k][1:] if k is not None else None
 
 
+def is_wrap_row(line, indent):
+    """True for a row (not blank) that can be the wrap of a harness block's text: indented exactly `indent`, and starting
+    with no glyph that opens a block of its own. The three block readers share it, so a new glyph is added once."""
+    text = line.lstrip()
+    return len(line) - len(text) == indent and text[0] not in STRUCTURE_GLYPHS + "∷›"
+
+
 def skip_harness(lines, i, end):
     """The index after any `HARNESS_IDLE_NOTICE` and `HARNESS_COPIED_NOTICE` lines at `i` and the blank lines around
     them. An idle notice whose first line ends ` —` is followed by its wrap: a line starting with the stable words
@@ -618,9 +625,7 @@ def skip_harness(lines, i, end):
         indent = len(lines[j]) - len(lines[j].lstrip())
         j += 1
         more = 0
-        while (j < end and more < IDLE_NOTICE_WRAP_MORE and not is_blank(lines[j])
-               and len(lines[j]) - len(lines[j].lstrip()) == indent
-               and lines[j].lstrip()[0] not in STRUCTURE_GLYPHS + "∷›"
+        while (j < end and more < IDLE_NOTICE_WRAP_MORE and not is_blank(lines[j]) and is_wrap_row(lines[j], indent)
                and not SPINNER_WIDE.match(lines[j]) and not is_tail_notice(lines[j])):
             j += 1
             more += 1
@@ -637,10 +642,9 @@ def joined_block(lines, i, end):
         return None, i
     text, j = lines[i].rstrip(), i + 1
     while j < end and not is_blank(lines[j]) and not is_tail_notice(lines[j]):
-        row = lines[j].strip()
-        if len(lines[j]) - len(lines[j].lstrip()) != 2 or row[0] in STRUCTURE_GLYPHS + "∷›" or j - i >= BLOCK_ROWS_MAX:
+        if not is_wrap_row(lines[j], 2) or j - i >= BLOCK_ROWS_MAX:
             return None, i
-        text += " " + row
+        text += " " + lines[j].strip()
         j += 1
     return text, j
 
@@ -690,8 +694,7 @@ def skip_idle_compaction(lines, i, end):
             cap = COMPACT_WRAP_MAX
         j += 1
         wrapped = 0
-        while (j < end and not is_blank(lines[j]) and len(lines[j]) - len(lines[j].lstrip()) == COMPACT_TEXT_COLUMN
-               and lines[j].lstrip()[0] not in STRUCTURE_GLYPHS + "∷›" and wrapped < cap
+        while (j < end and not is_blank(lines[j]) and is_wrap_row(lines[j], COMPACT_TEXT_COLUMN) and wrapped < cap
                and not NOTICE_LINE.match(lines[j])):
             j += 1
             wrapped += 1
