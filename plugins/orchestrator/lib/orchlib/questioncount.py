@@ -93,8 +93,10 @@ def read_policy(env):
 
 def records_root(env, policy=None):
     """The directory the footer scans: the policy's `records-root` (`~` and a leading `$HOME` expanded, a trailing
-    `/` dropped, symlinks resolved), else `$HOME/orch-records`. None when that directory does not exist. `policy` is
-    the dict `read_policy` returned, when the caller already read it."""
+    `/` dropped, symlinks resolved), else `$HOME/orch-records`. None when that directory does not exist, and when
+    `HOME`, the config dir or the expanded value is relative: it would resolve against the working folder, so any
+    project could hold the records root. `policy` is the dict `read_policy` returned, when the caller already read
+    it."""
     home = env.get("HOME") or os.path.expanduser("~")
     value = (read_policy(env) if policy is None else policy).get("records-root")
     if not value:
@@ -106,6 +108,8 @@ def records_root(env, policy=None):
             if value == prefix or value.startswith(prefix + "/"):
                 value = home + value[len(prefix):]
                 break
+    if not all(os.path.isabs(p) for p in (home, config.config_dir(env), value)):
+        return None
     root = os.path.realpath(value)  # also drops a trailing `/` and resolves a symlink
     return root if os.path.isdir(root) else None
 

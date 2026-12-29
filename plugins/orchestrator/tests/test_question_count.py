@@ -573,6 +573,27 @@ class RootTests(CountCase):
                 self.assertEqual(questioncount.records_root(self.env), os.path.realpath(self.root))
                 self.assertEqual(self.seg("s1"), want)
 
+    def test_a_relative_home_config_dir_or_value_is_no_root(self):
+        """A relative one resolves against the working folder, so whatever project a session stands in would name
+        itself a records root."""
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.tmp)
+        for folder in ("orch-records", "rel-home/orch-records", "rel-cfg"):
+            os.makedirs(os.path.join(self.tmp, folder))
+        self.policy(self.root)
+        self.assertEqual(questioncount.records_root(self.env), os.path.realpath(self.root))  # control
+        with open(os.path.join(self.tmp, "rel-cfg", "orchestrator-policy.md"), "w") as fh:
+            fh.write("- records-root: %s\n" % self.root)
+        for label, env in (("HOME", dict(self.env, HOME="rel-home")),
+                           ("config dir", dict(self.env, CLAUDE_CONFIG_DIR="rel-cfg"))):
+            with self.subTest(label):
+                self.assertIsNone(questioncount.records_root(env))
+        for value in ("orch-records", "./orch-records", "."):
+            with self.subTest(value=value):
+                self.policy(value)
+                self.assertIsNone(questioncount.records_root(self.env))
+
     def test_policy_table_parity_with_profilelines(self):
         for label, text, _expected in POLICY_SPELLINGS:
             if "records-root" not in text:

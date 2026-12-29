@@ -334,7 +334,7 @@ the skills fall back to conservative defaults: you merge, and nothing is pre-aut
 | `reseat-roster` | Whether the orchestrator may re-seat its own roster seats without asking each time |
 | `reseat-self` | Whether the orchestrator may re-seat itself at a boundary (off unless you say yes) |
 | `standing-authorisations` | Recurring outward-facing actions authorised in advance |
-| `records-root` | The directory holding each effort's records folder (created at `<root>/<domain>`); default `$HOME/orch-records` |
+| `records-root` | The directory holding each effort's records folder (created at `<root>/<domain>`), as an absolute path, `~` or `$HOME` (a relative one counts as none); default `$HOME/orch-records` |
 | `ask-mode` | How the orchestrator asks you: `auto` (default), `footer` or `form`; `/orch-ask-mode` switches it live per effort |
 | `model-tiers` | Your top, mid and cheapest models, each an alias or a full ID (default `opus`, `sonnet`, `haiku`) |
 | `effort-tiers` | The reasoning effort a seat is launched with for a deciding, an executing and a waiting stretch (no line: none is passed, and each seat runs at its own settings' level) |

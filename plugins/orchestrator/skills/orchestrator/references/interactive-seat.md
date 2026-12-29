@@ -119,7 +119,7 @@ orchestrator re-checks before it rests a decision on it.
 
 The stretch stops when every Dn is settled and every Sn has a result, the partner says "pause" or "done" (or opts out),
 the partner cancels, or a seam notice arrives. The seat then makes the file current and pipes its report to
-`orch-inbox write --file -` (with a path, `--file` reads only in the records folder or under the records root, where
+`orch-inbox write --file -` (with a path, `--file` reads only under the records root, where
 writing a draft may ask): an inbox
 item whose **first line is `cause: <all settled|done|pause|cancel|seam>`** (this departs from the Report contract's part
 order; the doorbell repeats it after the path, and the footer's permission mode is read before it: `orchestrated-seat`

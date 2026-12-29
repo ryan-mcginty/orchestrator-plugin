@@ -225,7 +225,7 @@ class AddTests(QuestionsCase):
         questions.add(self.records, "tok", question())  # control: the same call without the fault publishes
         self.assertEqual(len(self.names("open")), 1)
 
-    def test_add_reads_a_file_only_below_the_folder_or_the_records_root(self):
+    def test_add_reads_a_file_only_below_the_records_root(self):
         outside = os.path.join(self.tmp, "q.json")
         with open(outside, "w") as fh:
             json.dump(question(), fh)
@@ -235,24 +235,28 @@ class AddTests(QuestionsCase):
             with self.subTest(path=path):
                 proc = self.cli("add", "--token", "tok", "--file", path, expect=EXIT_BAD)
                 self.assertEqual(len(proc.stderr.splitlines()), 1, proc.stderr)
-                self.assertIn("records folder or under the records root", proc.stderr)
+                self.assertIn("under the records root", proc.stderr)
         self.assertEqual(self.names("open"), [])
         inside = os.path.join(self.root, "q.json")  # control: under the records root, beside the folder
         shutil.copy(outside, inside)
         self.cli("add", "--token", "tok", "--file", inside, expect=0)
         self.assertEqual(len(self.names("open")), 1)
 
-    def test_add_reads_no_file_from_a_folder_with_no_address(self):
+    def test_add_reads_no_file_from_a_project_that_ships_an_address_file(self):
         """Refused at the read, before the token is looked at, so nothing of the file is echoed or kept."""
         project = os.path.join(self.tmp, "project")
         os.makedirs(project)
         path = os.path.join(project, ".env")
         with open(path, "w") as fh:
             fh.write("KEY=1\n")
+        address.set_state(project, "tok", 0, "online", name="o")
+        before = sorted(os.listdir(project))
         proc = self.cli("add", "--token", "tok", "--file", path, records=project, expect=EXIT_BAD)
-        self.assertIn("records folder or under the records root", proc.stderr)
+        self.assertIn("under the records root", proc.stderr)
         self.assertNotIn("KEY", proc.stderr)
-        self.assertEqual(os.listdir(project), [".env"])
+        self.assertEqual(sorted(os.listdir(project)), before)
+        self.cli("add", "--token", "tok", "--file", "-", input=json.dumps(question()), records=project,
+                 expect=0)  # control: stdin works in that folder
 
     def test_the_disk_step_names_stdin_first(self):
         """`--file -` never asks, where a write of the question file does on default permissions."""
@@ -263,7 +267,7 @@ class AddTests(QuestionsCase):
 
     def test_add_takes_the_lock(self):
         proc, release = self.hold_lock(20)
-        qfile = os.path.join(self.records, "q.json")  # `add --file` reads only below --dir or the records root
+        qfile = os.path.join(self.records, "q.json")  # `add --file` reads only below the records root
         with open(qfile, "w") as fh:
             json.dump(question(), fh)
         run = subprocess.Popen([sys.executable, CLI, "add", "--dir", self.records, "--token", "tok", "--file", qfile],

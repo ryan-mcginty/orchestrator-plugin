@@ -301,7 +301,7 @@ class BootCase(BootHelpers):
         claimed = self.run_cmd([sys.executable, INBOX, "claim", item, "--dir", self.dir, "--token", tok]).stdout.strip()
         self.assertTrue(claimed)
         # an answered question
-        qfile = os.path.join(self.dir, "q.json")  # `add --file` reads only below --dir or the records root
+        qfile = os.path.join(self.dir, "q.json")  # `add --file` reads only below the records root
         with open(qfile, "w") as fh:
             json.dump(question(), fh)
         qpath = self.run_cmd([sys.executable, QUESTIONS, "add", "--dir", self.dir, "--token", tok, "--file", qfile]).stdout.strip()

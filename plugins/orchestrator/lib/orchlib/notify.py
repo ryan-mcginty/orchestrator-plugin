@@ -91,8 +91,8 @@ def _header(own_name, own_dir, own_scanned, addr):
     if own_scanned:
         reply = "Reply: orch-notify send --to %s --dir <your records> --token <yours> --about <file>" % own_name
     else:
-        # `--file` reads only below that folder or the reader's records root, so the line says where the file goes
-        reply = "Reply: orch-inbox write --dir %s --from %s --file <a file in that folder, or - for stdin>" % (
+        # `--file <path>` reads only below the reader's records root, so a reply to any other folder goes by stdin
+        reply = "Reply: orch-inbox write --dir %s --from %s --file - (the reply on stdin)" % (
             own_dir, peer_label(own_name))
     sent = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     return "\n".join(["# Peer finding from effort %s" % own_name, "Sender: %s (records %s)" % (sender, where),

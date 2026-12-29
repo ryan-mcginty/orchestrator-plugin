@@ -55,17 +55,16 @@ its mode: to tighten one, or the files already in a records folder, run `chmod -
 warning, the close-guard log and the workspace mark's retry lock are skipped there. A lock or log file that is itself a link is refused: the command prints one line naming the path (`a symlink is refused`) and exits with its failure code, and a hook carries on. `orch-check-in` writes its `check-in/` state through the folder it opened, so a `check-in` folder or a `log` that is a link is one line back, never written through.
 
 **What a command reads.** `orch-inbox write --file <path>` and `orch-questions add --file <path>` read a file only when
-it lies, once symlinks are resolved, under the records root or in the `--dir` folder, and `--dir` counts only when it is
-itself under the records root or a session went online in it (its `ORCHESTRATOR` file parses and carries a token). `/`,
-`$HOME`, the config dir and a folder above one are never such a root, whatever `--dir` or the policy names. The file must also be a regular file of yours with one link (not a link to
-a file elsewhere, a hard link, a FIFO or a folder); anything else is exit 2 with one line, and `--file -` reads stdin as before. Both run
-without a prompt and put what they read where an orchestrator reads it, which is why no file is copied into a records
-folder from outside it and the records root. Naming a project folder as `--dir` therefore copies none of its files,
-unless the project holds such an `ORCHESTRATOR` file, which a repo can ship and anyone who can write there can create;
-nor is a permission rule on one file inside a records folder or under the records root honoured, since the copy has
-another name. The copy goes to the `inbox/` or `questions/` of the folder `--dir` names, whichever it is, so a `--dir`
-that others can read shows them what is copied. In a records folder outside the records root, `--file <path>` works from
-the first `orch-boot` on, and `--file -` always.
+it lies, once symlinks are resolved, under the records root: the `records-root` of the policy in the session's own
+config dir, else `~/orch-records`. `--dir` widens nothing, so a records folder outside that root, and a session whose
+config dir has a policy that names another root or none, pipe the text in with `--file -`. `/`, `$HOME`, the config dir
+and a folder above one are never the records root, and there is none when `HOME`, the config dir or `records-root` is
+relative (the footer and the other readers of the root then find none either). The file must also be a regular file of
+yours with one link (not a link to a file elsewhere, a hard link, a FIFO or a folder); anything else is exit 2 with one
+line, and `--file -` reads stdin. Both commands run without a prompt and put what they read where an orchestrator reads
+it, which is why neither copies a file from outside the records root. A permission rule on one file under the records
+root is not honoured, since the copy has another name. The copy goes to the `inbox/` or `questions/` of the folder
+`--dir` names, whichever it is, so a `--dir` that others can read shows them what is copied.
 `orch-skill-diff` reads nothing through a symlink or a hard link: a linked `skills` folder, any link below it, and a `*.md` that
 is not a regular file with one link, is one `skipped` line. A file of another user's, or a file or folder it cannot read,
 ends it with one `FAIL cannot read` line and exit 1, so a plugin cache another account owns is not compared. What the other version holds below that link is not listed as added or

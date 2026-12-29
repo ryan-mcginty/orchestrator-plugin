@@ -159,28 +159,16 @@ def check_seat(seat):
 
 
 def report_roots(records, env):
-    """The resolved folders a report file may be read from: the records root, and `records` when it is a records folder,
-    neither of them too broad (`config.allow_roots`). `records` is the caller's `--dir`, which may name any folder, so it
-    counts only when it lies below that records root or holds an address (`_holds_address`): a project folder does not,
-    and a file the project denies is not copied to a name none of its rules match. The test stops an ordinary folder,
-    not a prepared one: whoever can write in a folder, or a repo that ships the file, can give it an address. A temp
-    folder is a root only the same way (it holds other sessions' and other programs' files)."""
+    """The resolved folders a report file may be read from: the records root (the policy's, else `~/orch-records`)
+    unless it is too broad (`config.allow_roots`), and before it `records` when that lies below it. `records` is the
+    caller's `--dir`, which may name any folder, so nothing a folder holds makes it a root: a file the project denies
+    is not copied to a name none of its rules match. `records` comes first because the owner test walks every folder
+    below the matched root, and an effort's folder in a shared root may be a teammate's."""
     from orchlib import config, questioncount
     top = config.allow_roots((questioncount.records_root(env),), env)
-    if any(config.resolved_inside(records, root) for root in top) or _holds_address(records):
+    if any(config.resolved_inside(records, root) for root in top):
         return config.allow_roots([records] + top, env)
     return top
-
-
-def _holds_address(records):
-    """Whether `records` holds an address file a session went online with: it parses and carries a token. A file only
-    called so does not count: on a case-insensitive volume a project's own `orchestrator` answers to the name, and
-    `address.parse` reads any one-line text as a tokenless address. An unreadable one is none, which only refuses more."""
-    try:
-        addr = address.read(records)
-    except (address.BadInput, OSError, ValueError):
-        return False
-    return addr is not None and not addr["legacy"]
 
 
 def read_report(path, records, env):
@@ -190,16 +178,19 @@ def read_report(path, records, env):
     (`~/.ssh/...`, a symlink or hard link to it, a FIFO) is address.BadInput naming the rule."""
     from orchlib import config
     real = os.path.realpath(path)
-    for root in report_roots(records, env):
+    roots = report_roots(records, env)
+    for root in roots:
         if real != root and config.resolved_inside(real, root):
             try:
                 return private.read_regular(real, root=root, own_only=True)
             except OSError as exc:
                 raise address.BadInput("--file %s: %s" % (path, exc.strerror or exc.__class__.__name__))
-    raise address.BadInput("--file must lie in the records folder or under the records root (a file of yours, not a "
-                           "link): %s; pipe it in with --file -, or write it there first (a --dir outside the records "
-                           "root is a records folder only once a session went online in it: its ORCHESTRATOR file)"
-                           % path)
+    if not roots:
+        raise address.BadInput("--file %s is not read: there is no records root (the policy's records-root, else "
+                               "~/orch-records; a missing, relative or too broad one is none); pipe it in with --file -"
+                               % path)
+    raise address.BadInput("--file must lie under the records root %s (a file of yours, not a link): %s; pipe it in "
+                           "with --file -" % (roots[-1], path))
 
 
 def write_item(records, seat, data, log=None):
