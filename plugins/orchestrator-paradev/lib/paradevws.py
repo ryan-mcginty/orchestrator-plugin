@@ -45,7 +45,7 @@ def run(cmd, timeout=60):
 def entries(timeout=60):
     proc = run(["superset", "workspaces", "list", "--local", "--json"], timeout=timeout)
     if proc.returncode != 0:
-        raise Stop(EXIT_FAILED, "superset workspaces list failed: %s" % (proc.stderr.strip() or proc.returncode),
+        raise Stop(EXIT_FAILED, "superset workspaces list failed: %s" % failure_text(proc.stderr, proc.returncode),
                    transient=True)
     try:
         listing = json.loads(proc.stdout)
@@ -102,12 +102,21 @@ def printable_line(raw, limit):
     return text if len(text) <= limit else text[:limit - 3] + "..."
 
 
+def failure_text(text, fallback, limit=FAILURE_LIMIT, last_line=False):
+    """A child's error text as one printable line (`printable_line`): all of it, or its last line. `fallback` when it
+    says nothing."""
+    said = text.strip() if isinstance(text, str) else ""
+    if last_line and said:
+        said = said.splitlines()[-1]
+    return printable_line(said, limit) or fallback
+
+
 def json_of(cmd, what, timeout=60):
     proc = run(cmd, timeout=timeout)
     if proc.returncode != 0:
         # stderr first; a CLI that reports its error as JSON on stdout leaves stderr empty, and the reader still needs it
         said = proc.stderr.strip() or proc.stdout.strip()
-        raise Stop(EXIT_FAILED, "%s failed: %s" % (what, printable_line(said, FAILURE_LIMIT) or proc.returncode),
+        raise Stop(EXIT_FAILED, "%s failed: %s" % (what, failure_text(said, proc.returncode)),
                    full=" ".join(said.split()))
     try:
         return json.loads(proc.stdout)

@@ -859,7 +859,7 @@ def check_token(call, records, token, what="closes through the guard"):
     orchestrator <what>). Returns the address fields."""
     proc = call(["orch-inbox", "address", "get", "--dir", records, "--token", token])
     if proc.returncode != 0:
-        raise Stop(EXIT_REFUSED, "cannot read the address: %s" % (proc.stderr.strip() or proc.returncode))
+        raise Stop(EXIT_REFUSED, "cannot read the address: %s" % paradevws.failure_text(proc.stderr, proc.returncode))
     addr = paradevws.address_fields(proc.stdout)
     if addr.get("legacy") == "true" or addr.get("holder") != "yes":
         raise Stop(EXIT_REFUSED, "the gate: --token does not hold the address (epoch %s): only the orchestrator "
@@ -899,7 +899,8 @@ def close_terminal(call, workspace, tid, pane):
         cmd = pane_cmd(workspace, pane) if pane else terminal_cmd(workspace, tid)
         proc = call(cmd)
         if proc.returncode != 0:
-            return CloseFailure("%s failed: %s" % (" ".join(cmd[1:3]), (proc.stderr or "").strip() or proc.returncode))
+            return CloseFailure("%s failed: %s" % (" ".join(cmd[1:3]),
+                                                 paradevws.failure_text(proc.stderr, proc.returncode)))
         if not pane:
             try:
                 status = json.loads(proc.stdout).get("status")
@@ -930,7 +931,8 @@ def cleanup_panes(call, workspace, predecessor, closed_pane, say):
             if tid == predecessor:
                 proc = call(pane_cmd(workspace, pane))
                 say("closed: dead pane %s -> %s%s" % (pane, tid, "" if proc.returncode == 0 else
-                                                     " FAILED (%s): report it" % (proc.stderr or "").strip()))
+                                                     " FAILED (%s): report it"
+                                                     % paradevws.failure_text(proc.stderr, "")))
             else:
                 say("dead pane %s -> %s: report it" % (pane, tid))
     return listing
@@ -956,7 +958,7 @@ def clear_tags_cmd(wid):
 def archive_failure(proc, wid):
     """None when an archive's output shows `wid` deleted and nothing failed, else why not."""
     if proc.returncode != 0:
-        return "workspaces archive failed: %s" % ((proc.stderr or "").strip() or proc.returncode)
+        return "workspaces archive failed: %s" % paradevws.failure_text(proc.stderr, proc.returncode)
     try:
         out = json.loads(proc.stdout)
     except ValueError:

@@ -307,9 +307,10 @@ jobs:
   # `concurrency` keeps releases one at a time without cancelling a running one. A release waiting for approval may
   # hold the group, so an older waiting release is rejected before a newer one can ask.
   #
-  # RELEASE_DRY_RUN (a variable of the environment; `true` turns it on): the job does everything a release does, but the
-  # push only asks the remote (`git push --dry-run`) and no GitHub Release is made, so nothing moves. It proves the sign-in
-  # and the fast-forward, not that the rulesets admit the App: a dry-run push never reaches them.
+  # RELEASE_DRY_RUN (a variable of the environment: unset or empty, `false` or `true`; any other value fails the job at
+  # its check step): with `true` the job does everything a release does, but the push only asks the remote
+  # (`git push --dry-run`) and no GitHub Release is made, so nothing moves. It proves the sign-in and the
+  # fast-forward, not that the rulesets admit the App: a dry-run push never reaches them.
   release:
     needs: [changes, unit-linux, unit-macos, lane-linux, lane-macos, leak, acceptance, plan]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork && needs.plan.outputs.bump != ''
@@ -333,6 +334,7 @@ jobs:
           RELEASE_BUMP: ${{ needs.plan.outputs.bump }}
           RELEASE_VERSION: ${{ needs.plan.outputs.version }}
           RELEASE_NOTES: ${{ needs.plan.outputs.notes }}
+          RELEASE_DRY_RUN: ${{ vars.RELEASE_DRY_RUN }}
         run: |
           set -eu
           python3 -I tools/release_push.py check --remote origin --sha "$GITHUB_SHA"

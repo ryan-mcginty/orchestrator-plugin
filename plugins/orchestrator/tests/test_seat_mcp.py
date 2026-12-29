@@ -266,6 +266,19 @@ class SetTests(Base):
         self.assertEqual(self.row()["mcp-on"], "playwright")
         self.assertIn("left on: playwright (turned on in this seat)", lines)
 
+    def test_a_rerun_says_when_the_file_denies_what_the_seat_turned_on(self):
+        self.policy()
+        self.set()
+        self.on("playwright")
+        data = self.read_settings()
+        data["deniedMcpServers"].append({"serverName": "playwright"})  # the person's own entry
+        self.write_settings(data)
+        lines = self.set()
+        self.assertIn("note: the row records playwright as turned on, but the file denies it", lines)
+        self.assertFalse([l for l in lines if l.startswith("left on:")], lines)
+        self.assertEqual(denied(self.wt), ["railway-mcp-server", "playwright"])
+        self.assertEqual((self.row()["mcp-on"], self.row()["mcp-off"]), ("playwright", "railway-mcp-server!"))
+
     def test_mcp_since_is_never_moved(self):
         self.policy()
         self.set()

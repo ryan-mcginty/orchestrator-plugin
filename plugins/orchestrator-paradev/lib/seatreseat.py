@@ -185,8 +185,8 @@ def seat_row(ctx):
     """The seat's row from `orch-roster show`, its values decoded; Stop 2 when there is none."""
     proc = ctx.call(["orch-roster", "--dir", ctx.records, "show"], failed=EXIT_BAD)
     if proc.returncode != 0:
-        why = (proc.stderr or proc.stdout or "").strip().splitlines()
-        raise Stop(EXIT_BAD, "orch-roster show failed: %s" % (why[-1] if why else proc.returncode))
+        raise Stop(EXIT_BAD, "orch-roster show failed: %s"
+                   % paradevws.failure_text(proc.stderr or proc.stdout, proc.returncode, last_line=True))
     for line in proc.stdout.splitlines():
         kind, _, rest = line.partition(" ")
         if kind != "seat":
@@ -246,7 +246,7 @@ def check_lint(ctx):
     proc = ctx.call(["orch-continuation-lint", "--kind", "seat", ctx.continuation])
     lines = [l for l in (proc.stdout or "").splitlines() if l.strip()]
     if proc.returncode != 0:
-        problems = [l for l in lines[1:] if not l.startswith("WARN")] or [(proc.stderr or "").strip() or "no output"]
+        problems = [l for l in lines[1:] if not l.startswith("WARN")] or [paradevws.failure_text(proc.stderr, "no output")]
         raise Stop(EXIT_REFUSED, "the gate: the continuation does not lint clean (%d problem%s; the first: %s). Run "
                                  "orch-continuation-lint --kind seat %s for the rest"
                    % (len(problems), "" if len(problems) == 1 else "s", problems[0], ctx.continuation))
@@ -751,7 +751,7 @@ def read_back(ctx):
         close_failed_launch(ctx, "read-back failed: %s" % stop)
     if proc.returncode != 0:
         close_failed_launch(ctx, "read-back failed: no Claude Code banner on %s within %ss (%s)" % (
-            ctx.successor, opts.banner_timeout, (proc.stderr or "").strip() or proc.returncode))
+            ctx.successor, opts.banner_timeout, paradevws.failure_text(proc.stderr, proc.returncode)))
     deadline = time.monotonic() + opts.landed_timeout
     shown = mode = None
     model = not ctx.model_readback  # judged already when the launcher checked it
@@ -826,7 +826,7 @@ def judged(ctx, tid):
     """None when the shared judge allows closing `tid` in the seat's workspace, else the refusal."""
     proc = ctx.call(["orch-roster", "--dir", ctx.records, "show"])
     if proc.returncode != 0:
-        return "the roster could not be read for the close guard: %s" % ((proc.stderr or "").strip() or proc.returncode)
+        return "the roster could not be read for the close guard: %s" % paradevws.failure_text(proc.stderr, proc.returncode)
     owned = closeguard.owned(closeguard.parse_roster(proc.stdout), {})
     listing = paradevws.panes_listing(ctx.workspace)
     live = closeguard.Live(paradevws.sessions(ctx.workspace).keys(), closeguard.listed_panes(listing))
@@ -937,7 +937,7 @@ def show(ctx, listing):
                     late = " (the link may still have been delivered: look at the app before opening again)" \
                         if proc.returncode == 124 else ""
                     raise Stop(EXIT_FOLLOWUP, "workspaces open failed: %s%s" % (
-                        (proc.stderr or "").strip() or proc.returncode, late))
+                        paradevws.failure_text(proc.stderr, proc.returncode), late))
                 opened = True
                 out = None
                 for attempt in range(paradevws.OPEN_TRIES):
@@ -975,7 +975,7 @@ def show(ctx, listing):
         focus = paradevws.focus_cmd(ctx.workspace, pane)
         proc = ctx.call(focus, failed=EXIT_FOLLOWUP)
         if proc.returncode != 0:
-            raise Stop(EXIT_FOLLOWUP, "panes focus failed: %s" % ((proc.stderr or "").strip() or proc.returncode))
+            raise Stop(EXIT_FOLLOWUP, "panes focus failed: %s" % paradevws.failure_text(proc.stderr, proc.returncode))
     except Stop as stop:
         ran = ""
         if opened:
@@ -1126,7 +1126,7 @@ def reseat(ctx, gated, warns, check_line, read):
         restore_dispatched(ctx)
         raise Stop(EXIT_LAUNCH, "the launch failed (exit %d): %s. The seat's session %s is untouched. A launch that "
                                 "timed out may still have started one: look with %s" % (
-                                    proc.returncode, trimmed((proc.stderr or proc.stdout or "").strip(), 300),
+                                    proc.returncode, paradevws.failure_text(proc.stderr or proc.stdout, "", limit=300),
                                     ctx.predecessor, quoted(["superset", "terminals", "list", "--workspace",
                                                              ctx.workspace, "--local", "--json"])))
     verdict("launched: %s" % ctx.successor)

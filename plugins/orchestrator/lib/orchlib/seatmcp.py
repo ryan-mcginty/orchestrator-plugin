@@ -303,6 +303,9 @@ def _level(off, name, policy):
 
 # ------------------------------------------------------------------------------------------------- set
 
+_DENIED_AGAIN = "note: the row records %s as turned on, but the file denies it"
+
+
 def set_off(env, records, seat, path=None):
     """Write the policy's names into the seat folder's file and record them on the row; the lines to print.
 
@@ -332,7 +335,9 @@ def set_off(env, records, seat, path=None):
         out = [n for n, _ in off if n not in listed]
         add, theirs = [], []
         for name, ask in policy:
-            if name in on:
+            if name in on and name in f.denied:
+                lines.append(_DENIED_AGAIN % name)
+            elif name in on:
                 lines.append("left on: %s (turned on in this seat)" % name)
             elif name in dict(off):
                 keep = [(n, a or ask) if n == name else (n, a) for n, a in keep]
@@ -414,7 +419,7 @@ def show(env, records, seat, path=None):
         if name in dict(off) and name not in f.denied:
             lines.append("note: the row records %s as off, but the file does not deny it" % name)
         if name in on and name in f.denied:
-            lines.append("note: the row records %s as turned on, but the file denies it" % name)
+            lines.append(_DENIED_AGAIN % name)
     return lines
 
 

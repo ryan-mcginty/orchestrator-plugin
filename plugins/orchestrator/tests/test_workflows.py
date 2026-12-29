@@ -1088,6 +1088,21 @@ def mint_problems(release_lines):
     return out
 
 
+def dry_run_problems(release_lines):
+    """The steps that act on the dry-run variable get it, and the check of its value runs before the token exists."""
+    steps = step_blocks(release_lines)
+    out = []
+    for name, needle in (("check", PUSH_SCRIPT + " check"), ("push", PUSH_SCRIPT + " push"),
+                         ("Release", "gh release create")):
+        if "          RELEASE_DRY_RUN: ${{ vars.RELEASE_DRY_RUN }}" not in release_step(steps, needle):
+            out.append("the %s step lacks the dry-run variable" % name)
+    check = release_step(steps, PUSH_SCRIPT + " check")
+    mint = [st for st in steps if any("actions/create-github-app-token@" in l for l in st)]
+    if not (check and len(mint) == 1 and steps.index(check) < steps.index(mint[0])):
+        out.append("the check step is not before the mint")
+    return out
+
+
 def release_gate_problems(jobs):
     """The `plan` / `release` wiring: plan waits for every other job but release, reads only, names no environment and
     outputs the bump; release waits for plan too and runs only for a bump."""
@@ -1221,10 +1236,23 @@ class ReleaseJobTests(unittest.TestCase):
         self.assertEqual(step_script(["      - name: a", "        run: |", "          b", "", "          c", "        env:"]), "b\n\nc\n")
         self.assertEqual(step_script(["      - uses: a/b@c"]), "")
 
-    def test_the_push_and_the_github_release_get_the_dry_run_variable_through_env(self):
-        steps = step_blocks(self.release)
-        for needle in (PUSH_SCRIPT + " push", "gh release create"):
-            self.assertIn("          RELEASE_DRY_RUN: ${{ vars.RELEASE_DRY_RUN }}", release_step(steps, needle), needle)
+    def test_the_steps_that_act_on_the_dry_run_variable_get_it_through_env(self):
+        self.assertEqual(dry_run_problems(self.release), [])
+
+    def test_planted_dry_run_violations_are_caught(self):
+        text = "\n".join(self.release)
+        env = "          RELEASE_DRY_RUN: ${{ vars.RELEASE_DRY_RUN }}\n"
+        mint = "      - id: app-token\n"
+        plants = [(env, "", "check step lacks"),
+                  ("      - id: check\n", mint + "        uses: actions/create-github-app-token@x\n      - id: check\n",
+                   "not before the mint")]
+        for old, new, fragment in plants:
+            self.assertIn(old, text)
+            planted = text.replace(old, new, 1)
+            if fragment == "not before the mint":  # the real mint step goes, so the planted one is the only one
+                planted = planted.replace("uses: actions/create-github-app-token@f418", "uses: a/b@f418")
+            problems = dry_run_problems(planted.split("\n"))
+            self.assertTrue(any(fragment in p for p in problems), "%r not caught: %s" % (new, problems))
 
     def test_the_push_script_reads_the_names_the_workflow_sets(self):
         with open(os.path.join(REPO, "tools", "release_push.py")) as fh:

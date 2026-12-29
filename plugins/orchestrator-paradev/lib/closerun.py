@@ -78,7 +78,7 @@ def read_address(call, records, token, target, own_flag):
     `--token` holding it; an archive on a `closed` address and `--own` need none. Raises Refused."""
     proc = call(["orch-inbox", "address", "get", "--dir", records] + (["--token", token] if token else []))
     if proc.returncode != 0:
-        raise Refused("cannot read the address: %s" % ((proc.stderr or "").strip() or proc.returncode))
+        raise Refused("cannot read the address: %s" % paradevws.failure_text(proc.stderr, proc.returncode))
     addr = paradevws.address_fields(proc.stdout)
     state = addr.get("state")
     if state == "reseating":
@@ -101,8 +101,8 @@ def read_roster(call, records):
         return []
     proc = call(["orch-roster", "--dir", records, "show"])
     if proc.returncode != 0:
-        why = (proc.stderr or proc.stdout or "").strip().splitlines()
-        raise Refused("the roster file is not readable (%s)" % (why[-1] if why else proc.returncode))
+        raise Refused("the roster file is not readable (%s)"
+                      % paradevws.failure_text(proc.stderr or proc.stdout, proc.returncode, last_line=True))
     return closeguard.parse_roster(proc.stdout)
 
 
@@ -332,7 +332,7 @@ def act_close(call, target, live):
         if target.get("keep_terminal") or not tid:
             proc = call(closeguard.pane_cmd(wid, pid, bool(target.get("keep_terminal"))))
             if proc.returncode != 0:
-                raise Stop(EXIT_FAILED, "panes close failed: %s" % ((proc.stderr or "").strip() or proc.returncode))
+                raise Stop(EXIT_FAILED, "panes close failed: %s" % paradevws.failure_text(proc.stderr, proc.returncode))
             if not relist_pane_gone(wid, pid):
                 raise Stop(EXIT_NOT_CLOSED, "pane %s is still listed after the close" % pid)
             say("closed: pane %s (%s)" % (pid, "terminal kept" if tid else "no terminal"))
@@ -447,8 +447,8 @@ def act_archive(call, target, owned, live, rows, verdict):
     if own:  # the archive may end this session (an older CLI's did): the tags and the branch step come first
         proc = call(clear)
         if proc.returncode != 0:
-            raise Stop(EXIT_FAILED, "clearing the tags failed: %s: the archive was not run" % (
-                (proc.stderr or "").strip() or proc.returncode))
+            raise Stop(EXIT_FAILED, "clearing the tags failed: %s: the archive was not run"
+                       % paradevws.failure_text(proc.stderr, proc.returncode))
         say("tags cleared: %s" % wid)
         if session:
             say(BRANCH_NONE)
@@ -485,7 +485,7 @@ def act_archive(call, target, owned, live, rows, verdict):
         proc = call(clear)
         if proc.returncode != 0:
             raise Stop(EXIT_FAILED, "archived %s, but clearing its tags failed: %s: run %s" % (
-                wid, (proc.stderr or "").strip() or proc.returncode, quoted(clear)))
+                wid, paradevws.failure_text(proc.stderr, proc.returncode), quoted(clear)))
         say("tags cleared: %s" % wid)
     return 0
 

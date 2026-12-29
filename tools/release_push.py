@@ -93,7 +93,8 @@ def read_versions(root):
     out = {}
     for path in manifest_paths(root):
         with open(path, encoding="utf-8") as fh:
-            v = json.load(fh).get("version")
+            data = json.load(fh)
+        v = data.get("version") if isinstance(data, dict) else None
         out[os.path.relpath(path, root)] = v if isinstance(v, str) else ""
     return out
 
@@ -298,7 +299,18 @@ def moved_on(remote, root, sha):
     return True
 
 
+def dry_run():
+    """Whether RELEASE_DRY_RUN asks for a dry run. Only empty, `false` and `true` are read, so that a mistyped `true`
+    stops the job and never releases for real."""
+    value = os.environ.get("RELEASE_DRY_RUN", "")
+    if value not in ("", "false", "true"):
+        raise ReleaseError("RELEASE_DRY_RUN must be empty, `false` or `true`", 2)
+    return value == "true"
+
+
 def check_release(root, args):
+    # first: the stale path below returns early, and the GitHub Release step still runs after it
+    print("dry run: %s" % ("on" if dry_run() else "off"))
     if moved_on(args.remote, root, args.sha):
         emit_output("state", "stale")
         return 0
@@ -346,7 +358,7 @@ def push_release(root, args):
     if os.environ.get("GITHUB_ACTIONS") == "true":
         # the runner masks the token it minted, not this encoding of it
         print("::add-mask::" + basic_credential(token), flush=True)
-    dry = os.environ.get("RELEASE_DRY_RUN") == "true"
+    dry = dry_run()
     sha, version = args.sha, agreed_version(root)
     tag = "v" + version
     parent, tagged, head = (git(root, "rev-parse", "--verify", "-q", ref, check=False).stdout.strip()

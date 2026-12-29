@@ -4,8 +4,8 @@ A daemon is idle when no Nx command has talked to it for N minutes. Its own file
 workspace's Nx data folder logs every connection a client opens and closes, and `d/server-process.json` names its pid.
 Anything unreadable means "leave it running". The only signal is SIGTERM, once, and it is the last step after a second
 reading of everything (`stop`): a client that connects in between is the one case no check can exclude, and Nx handles
-it by starting a new daemon or, with a message in flight, by running without one until `nx reset` (docs/platform-notes.md
-§ Nx's daemon stop and reconnect).
+it by starting a new daemon or, with a message in flight, by running without one. A worktree Nx turns its daemon off in
+stays so until its `d/disabled` marker is deleted (docs/platform-notes.md § Nx's daemon stop and reconnect).
 
 `ps` and `lsof` are found on PATH, never by absolute path: the tests and a scratch run put a wrapper there.
 No option parsing and no `sys.exit` here: `bin/orch-nx-lane` parses the options and passes plain values.
@@ -13,10 +13,12 @@ No option parsing and no `sys.exit` here: `bin/orch-nx-lane` parses the options 
 from __future__ import annotations
 
 import collections
+import io
 import json
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -31,15 +33,19 @@ Daemon = collections.namedtuple("Daemon", "pid root idle keep size")
 
 DAEMON_ARGV = re.compile(r"/node_modules/nx/(dist/)?src/daemon/server/start\.js( |$)")
 LINE = re.compile(
-    r"^\[NX v[^\]]*Daemon Server\] - (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) - "
-    r"(?:(Closed|Established) a connection\. Number of open connections: (\d+)|(Started listening on:))",
+    r"^\[NX v[^\]\n]*Daemon Server\] - (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) - "
+    r"(?:(Closed|Established) a connection\. Number of open connections: (\d{1,9})|(Started listening on:))",
     re.M)
-CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]")
+SURROGATE = re.compile("[\ud800-\udfff]")  # a name's undecodable bytes; UTF-8 cannot write them
 ETIME = re.compile(r"^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d\d)$")
 MIN_MINUTES, MAX_MINUTES = 5, 1440
+WHOLE = re.compile(r"[0-9]+")  # ASCII only: str.isdigit() also takes digits int() refuses
+SETTING = re.compile(r"([0-9]+)(\.[0-9]+)?")  # the option's number as the hook passes it
 HOOK_DELAY = 20  # seconds: the hook starts a sweep before its Bash call runs; a call that works elsewhere shows itself
 LOG_LINES = 1000
 FIRST_READ, MAX_READ = 256 * 1024, 8 * 1024 * 1024
+PROCESS_CAP = 64 * 1024  # a real process file is a few hundred bytes
 LSOF_ARGS = ["lsof", "-b", "-w", "-a", "-d", "cwd", "-Fpn"]
 LSOF_TIMEOUT = 10
 
@@ -74,12 +80,35 @@ def last_use(text, now):
     return int((now - when).total_seconds() // 60), open_now
 
 
+def _open_regular(path):
+    """(binary file, its fstat) for a regular file, else OSError. A workspace names these paths, so the open must not
+    block on a FIFO, and nothing but a regular file is read."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        got = os.fstat(fd)
+        if not stat.S_ISREG(got.st_mode):
+            raise OSError("not a regular file")
+        return os.fdopen(fd, "rb"), got
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _read_capped(path, cap):
+    """The bytes of a regular file of at most `cap` bytes; None for a larger one; OSError when it cannot be read."""
+    fh, _got = _open_regular(path)
+    with fh:
+        data = fh.read(cap + 1)
+    return data if len(data) <= cap else None
+
+
 def read_log(path):
     """(text, size) of the log's end, reading further back in steps until a line of use is found; None when it cannot be
     read. `size` is `fstat` of the open file, taken before any read of its tail."""
     try:
-        with open(path, "rb") as fh:
-            size = os.fstat(fh.fileno()).st_size
+        fh, got = _open_regular(path)
+        with fh:
+            size = got.st_size
             step = FIRST_READ
             while True:
                 start = max(0, size - step)
@@ -100,9 +129,9 @@ def log_path(root):
 
 
 def clean(text):
-    """`text` with control characters (a newline, an escape) removed: a folder name is printed and logged, and a name
-    holding a newline must not read as a second line of output."""
-    return CONTROL.sub("", text)
+    """`text` with control characters (a newline, an escape) removed and surrogates replaced: a folder name is printed
+    and logged, a name holding a newline must not read as a second line of output, and every name must be writable."""
+    return SURROGATE.sub("?", CONTROL.sub("", text))
 
 
 def _inside(path, root):
@@ -115,8 +144,8 @@ def _inside(path, root):
 
 def _names_pid(root, pid):
     try:
-        with open(os.path.join(root, ".nx", "workspace-data", "d", "server-process.json"), "rb") as fh:
-            return json.loads(fh.read().decode("utf-8", "replace")).get("processId") == pid
+        data = _read_capped(os.path.join(root, ".nx", "workspace-data", "d", "server-process.json"), PROCESS_CAP)
+        return data is not None and json.loads(data.decode("utf-8", "replace")).get("processId") == pid
     except (OSError, ValueError, AttributeError):
         return False
 
@@ -127,7 +156,8 @@ def _runs_nx(argv):
 
 def judge(limit, now, rows, cwds, here=""):
     """One Daemon per daemon row. `rows` is {pid: (age minutes or None, argv)}, `cwds` {pid: folder}, `here` a folder
-    whose own workspace is kept. The rules apply in this order and the first that holds sets `keep`."""
+    whose own workspace is kept. A daemon whose judgement raises is kept: one workspace's files never end the run for
+    the others."""
     nx_rows = {pid: argv for pid, (_age, argv) in rows.items()
                if not DAEMON_ARGV.search(argv) and _runs_nx(argv)}
     unplaced = sorted(pid for pid in nx_rows if not cwds.get(pid))
@@ -136,39 +166,44 @@ def judge(limit, now, rows, cwds, here=""):
         age, argv = rows[pid]
         if not DAEMON_ARGV.search(argv):
             continue
-        if not cwds.get(pid):
-            out.append(Daemon(pid, "", None, "its folder cannot be read", None))
-            continue
-        root = os.path.realpath(cwds[pid])
-        if not _names_pid(root, pid):
-            out.append(Daemon(pid, root, None, "its process file does not name it", None))
-            continue
-        got = read_log(log_path(root))
-        idle = open_now = None
-        size = None
-        if got is not None:
-            size = got[1]
-            idle, open_now = last_use(got[0], now)
-        if idle is None:
-            out.append(Daemon(pid, root, None, "its log cannot be read", size))
-            continue
-        keep = ""
-        if open_now > 0:
-            keep = "a command is connected"
-        elif any(_inside(cwds[p], root) for p in nx_rows if cwds.get(p)):
-            keep = "Nx is running in the worktree"
-        elif unplaced:
-            keep = "Nx process %d cannot be placed" % unplaced[0]
-        elif _inside(here, root):
-            keep = "the session that started this sweep works here"
-        elif age is None:
-            keep = "its age cannot be read"
-        elif age < limit:
-            keep = "started %d min ago" % age
-        elif idle < limit:
-            keep = "used %d min ago" % idle
-        out.append(Daemon(pid, root, idle, keep, size))
+        try:
+            out.append(_judge_one(pid, age, limit, now, nx_rows, unplaced, cwds, here))
+        except Exception:  # anything unforeseen means "leave it running"
+            out.append(Daemon(pid, "", None, "it cannot be judged", None))
     return out
+
+
+def _judge_one(pid, age, limit, now, nx_rows, unplaced, cwds, here):
+    """The Daemon for one daemon row. The rules apply in this order and the first that holds sets `keep`."""
+    if not cwds.get(pid):
+        return Daemon(pid, "", None, "its folder cannot be read", None)
+    root = os.path.realpath(cwds[pid])
+    if not _names_pid(root, pid):
+        return Daemon(pid, root, None, "its process file does not name it", None)
+    got = read_log(log_path(root))
+    idle = open_now = None
+    size = None
+    if got is not None:
+        size = got[1]
+        idle, open_now = last_use(got[0], now)
+    if idle is None:
+        return Daemon(pid, root, None, "its log cannot be read", size)
+    keep = ""
+    if open_now > 0:
+        keep = "a command is connected"
+    elif any(_inside(cwds[p], root) for p in nx_rows if cwds.get(p)):
+        keep = "Nx is running in the worktree"
+    elif unplaced:
+        keep = "Nx process %d cannot be placed" % unplaced[0]
+    elif _inside(here, root):
+        keep = "the session that started this sweep works here"
+    elif age is None:
+        keep = "its age cannot be read"
+    elif age < limit:
+        keep = "started %d min ago" % age
+    elif idle < limit:
+        keep = "used %d min ago" % idle
+    return Daemon(pid, root, idle, keep, size)
 
 
 def _cwds_from_lsof(pids):
@@ -248,12 +283,19 @@ def stop(daemon, limit, now, probe=probe, here="", kill=os.kill):
 
 def _minutes(text):
     """A whole number from 5 to 1440, else None."""
-    if not text.isdigit() or not (MIN_MINUTES <= int(text) <= MAX_MINUTES):
+    if not WHOLE.fullmatch(text):
         return None
-    return int(text)
+    whole = text.lstrip("0")
+    if len(whole) > len(str(MAX_MINUTES)):  # int() refuses very long numbers on newer Pythons
+        return None
+    value = int(whole or "0")
+    return value if MIN_MINUTES <= value <= MAX_MINUTES else None
 
 
 def _bad_minutes(text):
+    text = clean(text)
+    if len(text) > 20:
+        text = text[:20] + "..."
     sys.stderr.write("orch-nx-lane: --idle-minutes needs a whole number from %d to %d, got '%s'\n"
                      % (MIN_MINUTES, MAX_MINUTES, text))
     return 2
@@ -286,13 +328,15 @@ def main_daemons(args):
 
 
 def _raw_minutes(text):
-    """The hook's raw setting as minutes clamped to 5..1440, or None for off (0 or less, or not a number)."""
-    text = text.strip()
-    if text.endswith(".0"):
-        text = text[:-2]
-    if not text.isdigit() or int(text) <= 0:
+    """The hook's raw setting as whole minutes: any value above 0 is rounded down and clamped to 5..1440. None for off
+    (0, or anything but digits with at most one fraction)."""
+    m = SETTING.fullmatch(text.strip())
+    if not m or not m.group(0).strip("0."):
         return None
-    return max(MIN_MINUTES, min(MAX_MINUTES, int(text)))
+    whole = m.group(1).lstrip("0")
+    if len(whole) > len(str(MAX_MINUTES)):  # int() refuses very long numbers on newer Pythons
+        return MAX_MINUTES
+    return max(MIN_MINUTES, min(MAX_MINUTES, int(whole or "0")))
 
 
 def _append_log(path, now, d):
@@ -303,10 +347,10 @@ def _append_log(path, now, d):
     tmp = None
     try:
         try:
-            with open(path, "r", encoding="utf-8", errors="replace") as fh:
-                lines = fh.readlines()
+            data = _read_capped(path, MAX_READ) or b""  # over the cap counts as empty
         except OSError:
-            lines = []
+            data = b""
+        lines = io.StringIO(data.decode("utf-8", "replace"), newline=None).readlines()
         lines = (lines + [line])[-LOG_LINES:]
         fd, tmp = tempfile.mkstemp(prefix=".nx-idle-stops.", dir=os.path.dirname(path) or ".")
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
