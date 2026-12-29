@@ -129,7 +129,7 @@ def _read_json(path):
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise BadInput("cannot read %s: %s" % (path, exc))
     if not isinstance(data, dict):
         raise BadInput("not a question file: %s" % path)

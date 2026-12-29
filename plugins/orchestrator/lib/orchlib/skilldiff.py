@@ -267,7 +267,7 @@ def resolve_new(old, config_dir):
         for entries in config.installed_plugins(config_dir).values():
             for entry in entries if isinstance(entries, list) else [entries]:
                 path = entry.get("installPath") if isinstance(entry, dict) else None
-                if path and os.path.realpath(os.path.dirname(path)) == plugin_dir and os.path.isdir(path):
+                if isinstance(path, str) and os.path.realpath(os.path.dirname(path)) == plugin_dir and os.path.isdir(path):
                     found.add(os.path.realpath(path))
     except (OSError, ValueError, AttributeError):
         found = set()
@@ -275,16 +275,21 @@ def resolve_new(old, config_dir):
         found.discard(old)  # an entry still on the old folder (another scope) is not the new version
     if len(found) > 1:
         raise ResolveError("installed_plugins.json names %d install paths beside %s: %s; pass both folders"
-                           % (len(found), old, ", ".join(sorted(os.path.basename(f) for f in found))))
+                           % (len(found), shown(old), ", ".join(sorted(shown(os.path.basename(f)) for f in found))))
     if not found:
-        siblings = [os.path.realpath(os.path.join(plugin_dir, d)) for d in sorted(os.listdir(plugin_dir))
+        try:
+            names = sorted(os.listdir(plugin_dir))
+        except OSError as exc:
+            raise ResolveError("cannot read %s: %s; pass both folders"
+                               % (shown(plugin_dir), exc.strerror or exc.__class__.__name__)) from None
+        siblings = [os.path.realpath(os.path.join(plugin_dir, d)) for d in names
                     if os.path.isdir(os.path.join(plugin_dir, d))
                     and not os.path.exists(os.path.join(plugin_dir, d, ".orphaned_at"))]
         if len(siblings) != 1:
             raise ResolveError("no install record names the new version beside %s and %d sibling folders lack "
-                               ".orphaned_at; pass both folders" % (old, len(siblings)))
+                               ".orphaned_at; pass both folders" % (shown(old), len(siblings)))
         found = set(siblings)
     new = found.pop()
     if new == old:
-        raise ResolveError("%s is already the installed version; nothing newer to compare with" % old)
+        raise ResolveError("%s is already the installed version; nothing newer to compare with" % shown(old))
     return new

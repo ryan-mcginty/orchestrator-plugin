@@ -54,10 +54,10 @@ marketplace served over smart HTTP, in a throwaway config dir: with the manifest
 install made at a SHA version is not stranded when the marketplace later carries `1.0.0` (the update is taken); a fresh
 install takes the marketplace's current content. The cache directory of an installed plugin is named by that version.
 `claude plugin validate --strict` fails on a missing `version` ("No version specified") and passes once it is set, so
-`--strict` is now a pass/fail gate: it exits 0 on all four plugins and the marketplace, and `tools/acceptance.sh` keeps
-one negative, a manifest copy without `version` that fails with that one line. Non-strict `validate` also exits 0 on
-every target. `validate` prints informational "plugin directory" notes (README, LICENSE, icon); those do not change the
-exit status.
+`--strict` is a pass/fail gate. 2.1.336 and 2.1.337 exit 1 on a plugin with a `bin/` folder (next paragraphs), so
+`tools/acceptance.sh` judges each strict run with `tools/strict-filter.sh`. One of its negative controls is a manifest
+copy without `version`, which fails with that one line. Non-strict `validate` exits 0 on every target. `validate`
+prints informational "plugin directory" notes (README, LICENSE, icon); those do not change the exit status.
 
 2026-12-03: Claude Code 2.1.336 adds a warning to `validate` for a plugin with a `bin/` folder (`orchestrator`,
 `orchestrator-nx`, `orchestrator-paradev`): "bin: claude.ai refuses a plugin with files in its bin/ folder, though
@@ -780,6 +780,13 @@ outside it (`settings.json` restored and diffed after).
 | Write there with the setting | denied, as is a Write inside the cwd: a headless run has no one to answer the edit prompt, so this shows nothing about the key. The key widens the working scope; it does not turn off the edit prompt |
 
 `orch-settings-merge add-directory` writes this key; `orc-settings` offers it for the records root (setup step 4b runs that skill).
+
+A listed folder loads nothing into a session: no skill, command, agent, `SessionStart` hook, `CLAUDE.md` or
+`.claude/rules` file planted in it, or one folder below it, also when the session reads a file beside them. `--add-dir`
+on the same folder loads the skill, command and agent, and neither the hook nor the instructions. Probed on Claude Code
+2.1.356, macOS, `claude -p` with `--setting-sources project` and the key passed with `--settings`, one run per case. Not
+covered: an interactive session, the key read from the user's `settings.json`,
+`CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, other versions, Linux.
 
 ## Writes into a listed folder (probed on 2.1.357)
 

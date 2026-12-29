@@ -88,7 +88,7 @@ def find(paths, base=None):
         try:
             with open(settings_path, encoding="utf-8") as fh:
                 settings = json.load(fh)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             continue
         for event, command, args in _hook_commands(settings):
             reason = None
@@ -112,7 +112,7 @@ def candidate_scripts(paths, base=None):
         try:
             with open(settings_path, encoding="utf-8") as fh:
                 settings = json.load(fh)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             continue
         for _event, command, args in _hook_commands(settings):
             named = " ".join([command] + [a for a in (args or []) if isinstance(a, str)])
