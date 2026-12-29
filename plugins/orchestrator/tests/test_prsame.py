@@ -265,7 +265,7 @@ class CannotJudge(SameCase):
         a, h, base = self.rebased()
         for code, out, text in ((0, "git version 2.37.1\n", "2.38 or later is needed (found 2.37.1)"),
                                 (127, "", "git is not available")):
-            self.cannot(a, h, base, text, run=lambda argv, **kw: subprocess.CompletedProcess(argv, code, out, ""))
+            self.cannot(a, h, base, text, run=lambda argv, code=code, out=out, **kw: subprocess.CompletedProcess(argv, code, out, ""))
 
     def test_a_timeout(self):
         a, h, base = self.rebased()
