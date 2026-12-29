@@ -137,8 +137,8 @@ def _reviews_stand(merge, reviews, author):
 
 
 def _comment_read(merge, comments, more, read_through):
-    """Every comment newer than the stored one must be named before --read-through can pass it. A passed value is
-    stored, so it must be the newest comment's own time: a later one would mark every comment up to it as read."""
+    """A refusal names every comment newer than the stored one, and --read-through passes them all by the newest one's
+    time. It is stored, so it must be that comment's own time: a later one would mark every comment up to it as read."""
     if not comments:
         if read_through is not None:
             raise CannotJudge("the PR has no comment: run again without --read-through")
