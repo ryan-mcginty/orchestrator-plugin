@@ -7,6 +7,7 @@ Domain names are the generic `own`, `a`, `a0`, `b`, `c`, `shut`, `st`.
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -155,8 +156,21 @@ class Send(NotifyCase):
         self.assertIn("note:", proc.stdout)
         body = self.read(os.path.join(self.c, "inbox", self.items(self.c)[0]))
         self.assertIn("(records %s)" % outside, body)
-        self.assertIn("Reply: orch-inbox write --dir %s --from peer-elsewhere --file <a file in that folder, or - for "
-                      "stdin>" % outside, body)
+        self.assertIn("Reply: orch-inbox write --dir %s --from peer-elsewhere --file - # the reply on stdin\n"
+                      % outside, body)
+
+    def test_the_reply_line_quotes_a_folder_a_shell_would_split(self):
+        outside = os.path.join(self.tmp, "else where;x")
+        os.makedirs(outside)
+        with open(os.path.join(outside, "ORCHESTRATOR"), "w", encoding="utf-8") as fh:
+            fh.write(addr_text("out-orch", ref="ref-out", token=TOKEN))
+        proc = self.send("--to", "c", dir=outside)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = self.read(os.path.join(self.c, "inbox", self.items(self.c)[0]))
+        line = next(l for l in body.splitlines() if l.startswith("Reply: "))
+        words = shlex.split(line[len("Reply: "):], comments=True)
+        self.assertEqual(words[:4], ["orch-inbox", "write", "--dir", outside])
+        self.assertEqual(words[-2:], ["--file", "-"])
 
     def test_doorbell_four_outcomes(self):
         self.domain("d_ref", addr_text("ref-orch", ref="r1"))

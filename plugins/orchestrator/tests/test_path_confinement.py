@@ -255,54 +255,55 @@ class ReadReportTests(Scratch):
         os.makedirs(records, exist_ok=True)
         address.set_state(records, token="t1", expected_epoch=0, state="online", name="orch-01")
 
-    def test_a_folder_with_no_address_outside_the_root_is_no_root(self):
-        """`--dir <a project>` would otherwise copy a file the project denies to a name no rule of it matches."""
+    def test_an_address_file_makes_no_root_outside_the_records_root(self):
+        """`--dir <a project>` would otherwise copy a file the project denies to a name no rule of it matches, and a
+        repo can ship the `ORCHESTRATOR` file, token and all."""
         project = os.path.join(self.tmp, "project")
         env_file = write(os.path.join(project, ".env"), "KEY=1\n")
+        self.online(project)
         message = self.refused(env_file, records=project)
-        self.assertIn("records folder or under the records root", message)
-        self.assertIn("ORCHESTRATOR", message)
+        self.assertIn("under the records root %s" % self.root, message)
         self.assertIn("--file -", message)
+        self.assertNotIn("ORCHESTRATOR", message)
         self.assertEqual(self.read(write(os.path.join(self.root, "r.md"), "r"), records=project), b"r")  # the root still is
-        self.online(project)  # control: the address file is the test
-        self.assertEqual(self.read(env_file, records=project), b"KEY=1\n")
-
-    def test_a_file_that_is_no_address_makes_no_root(self):
-        """A project's own file may be called `orchestrator`, which answers to that name on a case-insensitive volume."""
-        project = os.path.join(self.tmp, "project")
-        env_file = write(os.path.join(project, ".env"))
-        for text in ("", "exec python -m orchestrator\n", "image: foo\nreplicas: 3\n", "a\nb\n", "name\nstate: online\n"):
-            with self.subTest(text=text):
-                write(address.address_path(project), text)
-                self.refused(env_file, records=project)
-        with open(address.address_path(project), "wb") as fh:
-            fh.write(b"\xcf\xfa\xed\xfe\x00\xff")  # a program, not text
-        self.refused(env_file, records=project)
-        os.remove(address.address_path(project))
-        os.mkdir(address.address_path(project))
-        self.refused(env_file, records=project)
-
-    def test_an_address_does_not_lift_the_too_broad_test(self):
-        self.online(self.home)
-        self.refused(write(os.path.join(self.home, "notes.md")), records=self.home)
 
     def test_a_link_below_the_root_to_a_folder_outside_is_no_root(self):
         link = os.path.join(self.root, "linked")
         os.symlink(self.outside, link)
         self.refused(self.secret, records=link)
-        self.online(self.outside)  # control: a records folder reached through a link
-        self.assertEqual(self.read(self.secret, records=link), b"secret\n")
+        self.assertEqual(inbox.report_roots(link, self.env()), [self.root])
+        inner = os.path.join(self.root, "inner")  # control: a link that stays below the root is followed
+        os.symlink(self.records, inner)
+        self.assertEqual(inbox.report_roots(inner, self.env()), [self.records, self.root])
 
-    def test_a_records_folder_outside_the_root_is_a_root_of_its_own(self):
-        elsewhere = os.path.join(self.tmp, "elsewhere")
-        self.online(elsewhere)
-        self.assertEqual(self.read(write(os.path.join(elsewhere, "r.md"), "d"), records=elsewhere), b"d")
-        self.refused(write(os.path.join(elsewhere, "r.md")))  # control: not from another --dir
+    def test_the_records_folder_itself_is_not_owner_checked(self):
+        """In a shared records root a teammate may have made the effort's folder. It is a root of its own, so the walk
+        starts in it. The other account is simulated: its folder is refused wherever the walk opens it."""
+        report = write(os.path.join(self.records, "reports", "r.md"), "s")
+        opened = private._open_own_dir_at
 
-    def test_a_file_outside_both_is_refused(self):
+        def teammates(name, parent_fd, shown):
+            if shown == self.records:
+                raise OSError(errno.EPERM, "another user's folder is refused", shown)
+            return opened(name, parent_fd, shown)
+
+        with mock.patch.object(private, "_open_own_dir_at", teammates):
+            self.assertEqual(self.read(report), b"s")
+            other = os.path.join(self.root, "other")  # control: from another --dir the walk opens it
+            os.makedirs(other)
+            self.assertIn("another user's", self.refused(report, records=other))
+
+    def test_a_file_outside_the_root_is_refused(self):
         message = self.refused(self.secret)
-        self.assertIn("records folder or under the records root", message)
+        self.assertIn("under the records root %s" % self.root, message)
         self.refused(os.path.join(self.home, ".ssh-like"))
+
+    def test_with_no_records_root_the_refusal_says_so(self):
+        self.policy(os.path.join(self.tmp, "no-such-folder"))
+        message = self.refused(write(os.path.join(self.records, "r.md")))
+        self.assertIn("no records root", message)
+        self.assertIn("--file -", message)
+        self.assertNotIn("under the records root", message)
 
     def test_dotdot_that_climbs_out_is_refused(self):
         self.refused(os.path.join(self.records, "..", "..", "..", "outside", "secret.md"))
@@ -352,9 +353,9 @@ class ReadReportTests(Scratch):
         self.refused(in_home)  # records-root: ~ is no root
         self.refused(os.path.join(self.cfg, "orchestrator-policy.md"), records=self.cfg)
         report = write(os.path.join(self.records, "r.md"), "e")
-        self.refused(report)  # below a root that counts for nothing, a --dir needs its own address
-        self.online(self.records)
-        self.assertEqual(self.read(report), b"e")  # control: with one it still is
+        self.assertIn("no records root", self.refused(report))  # a root that counts for nothing holds no --dir either
+        self.policy(self.root)
+        self.assertEqual(self.read(report), b"e")  # control: below a root that counts, it is read
 
     def test_report_roots(self):
         self.assertEqual(inbox.report_roots(self.records, self.env()), [self.records, self.root])

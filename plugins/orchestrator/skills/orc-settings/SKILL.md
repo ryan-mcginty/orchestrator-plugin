@@ -113,7 +113,8 @@ A later run of this step offers the listing again: a person who took this way ou
 
 Resolve the root: the `records-root` answer setup just collected, when setup runs this, else the `records-root` line in
 the policy file, else `$HOME/orch-records`, as an absolute path (expand `$HOME`; never write a variable or `~`; symlinks
-are not resolved, and whether a listed symlink covers its target was not probed). Then
+are not resolved, and whether a listed symlink covers its target was not probed). A relative value is no records root
+to the plugin: ask for an absolute one, and do not complete it yourself. Then
 `orch-settings-merge plan add-directory <root>`. It refuses `/`, `$HOME`, the config folder (`$CLAUDE_CONFIG_DIR` and
 `~/.claude` both), any folder above them and any folder inside a config folder (exit 2), whichever way the path is spelled (as given, resolved, in
 another letter case, or under `/System/Volumes/Data` on macOS): such a listing would let every session read all of it,
@@ -184,13 +185,11 @@ Tell the person why it is shaped this way:
   `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given.
 - `inbox write --file <path>` and `questions add --file <path>` copy a file into the records folder, which step 1 lets
   every session read without asking. They read only a regular file of the account's own, with one link, once symlinks
-  are resolved, under the records root or in a `--dir` folder that lies under it or that a session went online in (its
-  `ORCHESTRATOR` file carries a token), and never count `/`, `$HOME`, the config dir or a folder above one as either. So
-  naming an ordinary project folder as `--dir` copies none of its files; `--file -` pipes in a report written elsewhere.
-  What this does not honour: a deny or ask rule on one file or folder inside a records folder or under the records root
-  (the copy has another name, which the rule does not match), and the same in a project that holds such an
-  `ORCHESTRATOR` file, which a repo can ship and a session that may write there can create. The copy goes to the
-  `inbox/` or `questions/` of the folder `--dir` names, whichever it is and whoever can read it.
+  are resolved, under the records root, which is never `/`, `$HOME`, the config dir or a folder above one. `--dir`
+  widens nothing, so naming a project folder as `--dir` copies none of its files; `--file -` pipes in a report written
+  elsewhere. What this does not honour: a deny or ask rule on one file or folder under the records root (the copy has
+  another name, which the rule does not match). The copy goes to the `inbox/` or `questions/` of the folder `--dir`
+  names, whichever it is and whoever can read it.
 - `skill-diff` prints the skills of two plugin folders it is given, and reads nothing through a symlink or a hard link,
   so a link planted in a version folder prints nothing from outside it, only a `skipped` line.
 - `prereqs --profile` runs `claude mcp list`, which starts the MCP servers already approved for that folder to check

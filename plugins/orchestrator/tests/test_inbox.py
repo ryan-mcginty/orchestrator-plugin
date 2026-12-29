@@ -38,11 +38,14 @@ class InboxCase(unittest.TestCase):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.config = envfix.isolate(self, self.tmp)
-        self.records = os.path.join(self.tmp, "records")
+        self.root = os.path.join(self.tmp, "root")
+        self.records = os.path.join(self.root, "effort")
         os.makedirs(self.records)
+        with open(os.path.join(self.config, "orchestrator-policy.md"), "w", encoding="utf-8") as fh:
+            fh.write("- records-root: %s\n" % self.root)
         self.inbox = os.path.join(self.records, "inbox")
         self.address = os.path.join(self.records, "ORCHESTRATOR")
-        self.report = os.path.join(self.records, "report.md")  # `write --file` reads only below --dir or the records root
+        self.report = os.path.join(self.records, "report.md")  # `write --file` reads only below the records root
         with open(self.report, "w", encoding="utf-8") as fh:
             fh.write("# Report\n\nOutcome: fixture.\n")
 
@@ -680,23 +683,37 @@ class ReviewFixTests(InboxCase):
         self.address_cli("set", "--token", "t1", "--epoch", "1", "--state", "online", expect=0)
         self.assertNotIn("handover_since", self.address_fields())
 
-    def test_write_reads_a_file_only_below_the_folder_or_the_records_root(self):
+    def test_write_reads_a_file_only_below_the_records_root(self):
         outside = os.path.join(self.tmp, "outside.md")
         with open(outside, "w") as fh:
             fh.write("not for the inbox\n")
         link = os.path.join(self.records, "link.md")
         os.symlink(outside, link)
-        self.cli("write", "--from", "seat-a", "--file", self.report, expect=2)  # no address yet: no records folder
-        self.go_online("t1", 0)
-        for path in (outside, link, os.path.join(self.records, "..", "outside.md")):
+        for path in (outside, link, os.path.join(self.records, "..", "..", "outside.md")):
             with self.subTest(path=path):
                 proc = self.cli("write", "--from", "seat-a", "--file", path, expect=2)
                 self.assertEqual(proc.stdout, "")
                 self.assertEqual(len(proc.stderr.splitlines()), 1, proc.stderr)
-                self.assertIn("records folder or under the records root", proc.stderr)
+                self.assertIn("under the records root", proc.stderr)
         self.assertEqual(self.published(), [])
-        self.write_item("seat-a")  # control: the report inside the folder publishes
+        self.write_item("seat-a")  # control: the report inside the root publishes
         self.assertEqual(len(self.published()), 1)
+
+    def test_write_copies_nothing_from_a_project_that_ships_an_address_file(self):
+        project = os.path.join(self.tmp, "project")
+        os.makedirs(project)
+        env_file = os.path.join(project, ".env")
+        with open(env_file, "w") as fh:
+            fh.write("KEY=1\n")
+        self.records = project
+        self.go_online("t1", 0)  # a real, tokened ORCHESTRATOR file
+        proc = self.cli("write", "--from", "seat-a", "--file", env_file, expect=2)
+        self.assertIn("--file -", proc.stderr)
+        self.assertNotIn("KEY", proc.stderr)
+        self.assertEqual(sorted(os.listdir(project)), [".env", "ORCHESTRATOR", "ORCHESTRATOR.lock"])
+        piped = subprocess.run([sys.executable, CLI, "write", "--dir", project, "--from", "seat-a", "--file", "-"],
+                               input="report\n", capture_output=True, text=True, timeout=30)
+        self.assertEqual(piped.returncode, 0, piped.stderr)  # control: stdin works in that folder
 
     def test_seat_name_with_a_trailing_newline_is_refused(self):
         for bad in ("seat-a\n", "seat-a\r\n", ""):

@@ -127,7 +127,7 @@ completed around it**.
    `orch-inbox write --dir <records> --from <your seat name> --file -`, with the report on stdin (a heredoc whose delimiter is quoted and is a
    random word you make up for this call (`<<'<word>'`), that no line of the report equals: a line equal to the delimiter ends the heredoc and the shell runs the rest;
    unquoted, the shell runs what the text holds in backticks) and exactly the `--from` your dispatch names,
-   on every report. `--file <report>` works too, for a file in that records folder or elsewhere under the records root
+   on every report. `--file <report>` works too, for a file under the records root
    and no other (exit 2), but writing it there first may ask. It prints the item's absolute path. The report went when
    `orch-inbox write` exited 0 and printed a path; a later claim may move the item, so never re-check the path and never
    retry a write that printed one. No path, or a non-zero exit: retry once, then write the report to a file of your own,
