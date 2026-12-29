@@ -94,7 +94,9 @@ pending output look written. Under each heading:
 **Before you rewrite State or Next step, snapshot them:** `orch-continuation-lint --archive <path> --by <you>` appends
 both to the history file (created beside the continuation, its title naming the file) and never touches the
 continuation; run twice with no change in between, the second appends nothing. It prints the line to keep in *State*,
-so a successor knows the file exists and not to read it at boot. A history file that starts `# Continuation` is
+so a successor knows the file exists and not to read it at boot. It works only on a continuation below the records
+root or the plugin data dir (*Where it goes*, below): for any other path it writes nothing, so move the continuation, and its
+history file, below one of the two and run it there. A history file that starts `# Continuation` is
 refused, not appended to: rename it aside, and `--archive` starts a new one. **Any other section is snapshotted by
 name:** `--archive <path> --section "Dead ends" [--section ...]` appends just those; "unchanged" is judged per section
 set, so alternating the two kinds of run never hides a change.
@@ -108,7 +110,11 @@ snapshot appends, and you rewrite.
 **The only-copy check:** before a directory or session goes away, ask what in it is the only copy. Copy it outside the
 workspace, verify the copy by count and checksum (not by timestamp), and only then say it is safe to remove.
 
-**Where it goes.** Use the path your orchestrator or your human named. With none, write it outside the worktree, at
+**Where it goes.** Use the path your orchestrator or your human named. It must lie below the records root (the
+policy's `records-root`, else `~/orch-records`) or the plugin data dir, or both the snapshot above and the resume pointer
+refuse it. A plugin loaded in place (this skill's own folder is not under `plugins/cache/`) has no data dir the snapshot
+can find: there, with no path named, use the records root in place of the data dir below. With none
+named, write it outside the worktree, at
 `${CLAUDE_PLUGIN_DATA}/continuations/<repo>-<branch>.md`, with every `/` in the branch written as `-` (`feat/foo` in
 `repo` is `repo-feat-foo.md`; a `/` names a missing directory) and the directory created first with `mkdir -p -m 700` (`-m` sets the last folder's mode;
 the continuation and its history hold session state), then `chmod 700` on it, since `-m` leaves an existing folder as it was. A

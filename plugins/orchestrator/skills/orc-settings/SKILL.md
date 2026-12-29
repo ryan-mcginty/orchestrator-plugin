@@ -184,7 +184,8 @@ Tell the person why it is shaped this way:
 - Some write or remove fixed-name files outside the working folders without the edit prompt, in the folder a flag names:
   `--data-dir` (pr-watch; mark and check-in only in the plugin's own data dir when they can find it, else they write
   but remove nothing in the folder named, `docs/reference.md` § Which sessions the hooks run in), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope), and
-  `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given.
+  `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given, only for a file below
+  the records root or the plugin data dir.
 - `inbox write --file <path>` and `questions add --file <path>` copy a file into the records folder, which step 1 lets
   every session read without asking. They read only a regular file of the account's own, with one link, once symlinks
   are resolved, under the records root, which is never `/`, `$HOME`, the config dir or a folder above one. `--dir`
@@ -192,6 +193,14 @@ Tell the person why it is shaped this way:
   elsewhere. What this does not honour: a deny or ask rule on one file or folder under the records root (the copy has
   another name, which the rule does not match). The copy goes to the `inbox/` or `questions/` of the folder `--dir`
   names, whichever it is and whoever can read it.
+- `continuation-lint --archive` copies sections of a file of the account's own, with one link, once symlinks are
+  resolved, below the records root or the plugin data dir. What this does not honour: a deny or ask rule on one file or
+  folder below either (the copy has another name), and the history file is written beside any such file, another
+  effort's included.
+- The plain `continuation-lint` reads any path, and prints path-shaped tokens that do not exist, the largest headings of
+  a file over its `--limit`, and whether a path exists.
+- `settings-merge plan write-policy <file>` (and `write-profile`, `write-profile-local`) and `prereqs --profile <file>`
+  print parts of the file named, whichever it is.
 - `skill-diff` prints the skills of two plugin folders it is given, and reads nothing through a symlink or a hard link,
   so a link planted in a version folder prints nothing from outside it, only a `skipped` line.
 - `prereqs --profile` runs `claude mcp list`, which starts the MCP servers already approved for that folder to check

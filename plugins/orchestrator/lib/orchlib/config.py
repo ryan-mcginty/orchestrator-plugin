@@ -206,6 +206,15 @@ def resolved_inside(path, folder):
     return real == top or real.startswith(top.rstrip(os.sep) + os.sep)
 
 
+def root_above(path, roots):
+    """The first of `roots` that `path` lies below once both are resolved, else None. A root is not below itself."""
+    real = os.path.realpath(path)
+    for root in roots:
+        if real != os.path.realpath(root) and resolved_inside(real, root):
+            return root
+    return None
+
+
 def allow_roots(folders, env):
     """`folders` resolved, in order and without repeats, as the folders `resolved_inside` may let a path into: an empty
     entry and any that is `/`, `$HOME`, the config dir or a folder above one (`too_broad_worktree`) is dropped, so a

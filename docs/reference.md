@@ -38,7 +38,8 @@ path: one that fails it (a pointer written by hand or by an older version) puts 
 asking for the current path. A path that passes is put alone on the last line, after a sentence saying that the whole
 line is the path, since a name made of ordinary words would read on as part of a sentence. `orch-resume-pointer` is not among the commands `orc-settings` pre-allows, nor are `orch-migrate keep`
 and `unkeep` (`orch-migrate list` is). Continuation files are written where the session is told to put them,
-by default outside the worktree under the plugin data directory, and are never committed.
+by default outside the worktree under the plugin data directory, and are never committed. `--archive` snapshots one
+only below the records root or that directory (**What a command reads**, further down).
 
 **File modes.** Everything the plugins create in the records folder and the data directory is created `0600` in
 `0700` folders, with an explicit mode at each write (never the process umask, which every child process would inherit).
@@ -66,6 +67,18 @@ line, and `--file -` reads stdin. Both commands run without a prompt and put wha
 it, which is why neither copies a file from outside the records root. A permission rule on one file under the records
 root is not honoured, since the copy has another name. The copy goes to the `inbox/` or `questions/` of the folder
 `--dir` names, whichever it is, so a `--dir` that others can read shows them what is copied.
+`orch-continuation-lint --archive` copies sections of a file into a history file beside it, so it works only on a file
+that lies, once symlinks are resolved, below the records root (as above) or the plugin data directory, which an
+installed copy finds from its own location: neither `--data-dir` nor `$CLAUDE_PLUGIN_DATA` names it, and a plugin loaded
+in place has none, so there only the records root counts. Any other path is exit 2 with one line and nothing written:
+move the continuation, and its history file, below one of the two and archive there. Every folder below that root, the
+continuation and the history file must be yours, and each file regular with one link, so a records root shared with
+another account refuses what that account made. The history file lands beside the resolved file. A permission rule on
+one file below either root is not honoured, since the copy has another name.
+The plain lint (no `--archive`) reads any path it is given, and prints parts of what it reads: a path-shaped token that
+does not exist, as `missing path:`; the largest `## ` headings of a file over its `--limit`; and whether a path exists.
+`orch-settings-merge plan write-policy <file>` (and `write-profile`, `write-profile-local`) and
+`orch-prereqs --profile <file>` print parts of the file named, whichever it is, and copy none of it.
 `orch-skill-diff` reads nothing through a symlink or a hard link: a linked `skills` folder, any link below it, and a `*.md` that
 is not a regular file with one link, is one `skipped` line. A file of another user's, or a file or folder it cannot read,
 ends it with one `FAIL cannot read` line and exit 1, so a plugin cache another account owns is not compared. What the other version holds below that link is not listed as added or
