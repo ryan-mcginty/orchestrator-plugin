@@ -1,5 +1,5 @@
 """The Paradev preset prints a host command's error text as one clean line (`paradevws.failure_text`): one test of the
-helper and one site of each module that prints such text."""
+helper and one site of each module that calls it."""
 import os
 import subprocess
 import sys
