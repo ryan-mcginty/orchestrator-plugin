@@ -15,6 +15,8 @@ import struct
 import termios
 import time
 
+import paradevws
+
 HOLD = 0.1  # how long the smaller size stands; the shortest wait probed, and it drew the whole screen again
 DEVICE = re.compile(r"^(?:tty[A-Za-z0-9]+|pts/\d+)$")
 # Held back while the size is off by one, so a stopped run cannot leave it there. SIGTTOU is what a size change on the
@@ -38,7 +40,7 @@ def nudge(tty, rows, cols, sleep=time.sleep):
     resized the terminal meanwhile."""
     if not DEVICE.match(tty or ""):
         return "%r is not a tty name" % tty
-    if not all(isinstance(n, int) and not isinstance(n, bool) and 2 < n < 10000 for n in (rows, cols)):
+    if not all(paradevws.usable_size(n) for n in (rows, cols)):
         return "the read reported no usable size"
     try:
         fd = os.open("/dev/" + tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)

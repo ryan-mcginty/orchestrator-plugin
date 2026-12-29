@@ -252,12 +252,13 @@ class SetupFacts(object):
     from the host listing; `others`: "" when the strict search found this folder and no other naming the terminal,
     else why; `first` / `second`: the two `shellprocs.Sample`s, at least `SETUP_SAMPLE_GAP` apart, and `screen`: the
     terminal's screen text read after the second, all three PENDING until the judge asks for them (they are taken
-    last, right before the close). `listing` and `attached` are read again after the screen, since that read can move the
-    terminal's `createdAt`. `siblings`: (folder, createdAt in epoch ms or None) of every other workspace of the host
-    listing, whose shells the samples may leave out (`shellprocs.own_members`)."""
+    last, right before the close). `cols`: the terminal width that read gave. `listing` and `attached` are read again
+    after the screen, since that read can move the terminal's `createdAt`. `siblings`: (folder, createdAt in epoch ms or
+    None) of every other workspace of the host listing, whose shells the samples may leave out
+    (`shellprocs.own_members`)."""
 
     def __init__(self, listing=None, attached=None, created=None, worktree=None, others=None, first=PENDING,
-                 second=PENDING, screen=PENDING, siblings=()):
+                 second=PENDING, screen=PENDING, siblings=(), cols=None):
         self.siblings = siblings
         self.listing = listing
         self.attached = attached
@@ -267,6 +268,7 @@ class SetupFacts(object):
         self.first = first
         self.second = second
         self.screen = screen
+        self.cols = cols
 
 
 class Own(object):
@@ -623,28 +625,82 @@ def setup_terminal_of(owned_, wid, terminals):
     return None
 
 
-def setup_screen_reason(text):
+def _ends_at_prompt(lines, redraw_hidden=False):
+    """Whether `lines` (none blank, each right-stripped) end at the prompt the setup command was typed after
+    (`setup_screen_reason`). `redraw_hidden`: the redrawn prompt cannot be told apart in `lines`, so only the first
+    form passes."""
+    if len(lines) < 2 or not lines[-1]:
+        return False
+    first, last = lines[0], lines[-1]
+    if first.startswith(last) and len(last) < len(first):
+        return True
+    if redraw_hidden:
+        return False
+    # The prompt is read from the first redrawn line, never from the last, so unsent text after a later prompt
+    # (`p$ sudo`, where an earlier `p$ sudo cp a b` ran) is not taken for it.
+    redrawn = next((line for line in lines[1:-1] if line.endswith(first)), None)
+    return redrawn is not None and redrawn[:-len(first)].rstrip() == last
+
+
+def _joined_ends_at_prompt(rows, cols):
+    """`_ends_at_prompt` over the lines a terminal `cols` wide wrapped into `rows`: a row exactly that long is read
+    as continuing in the next."""
+    rows = [row.rstrip("\r") for row in rows]
+    shown = [row for row in rows if row.strip()]
+    if not shown or len(shown[-1]) == cols:
+        return False  # nothing shows where the last line ends
+    joined, parts = [], []
+    for row in rows:
+        parts.append(row)
+        if len(row) != cols:
+            joined.append(parts)
+            parts = []
+    if parts:
+        joined.append(parts)
+    joined = [parts for parts in joined if "".join(parts).strip()]
+    lines = ["".join(parts).rstrip() for parts in joined]
+    return _ends_at_prompt(lines, _redraw_hidden(joined))
+
+
+def _redraw_hidden(joined):
+    """Whether a row end inside a joined line, before any line that ends with the first line as a whole, closes a text
+    that ends with it: that row may be the whole redraw, joined to the output after it. `joined`: the rows of each
+    line."""
+    if not joined:
+        return False
+    first = "".join(joined[0]).rstrip()
+    for parts in joined[1:-1]:
+        if any("".join(parts[:end]).rstrip().endswith(first) for end in range(1, len(parts))):
+            return True
+        if "".join(parts).rstrip().endswith(first):
+            break
+    return False
+
+
+def setup_screen_reason(text, cols=None):
     """None when the screen ends at the prompt the setup command was typed after: its last non-blank line,
     right-stripped, is a non-empty proper prefix of its first (the host typed the command after that prompt). Or, when a
     host typed the command before the shell drew its prompt, so the tty echoed it bare as the first line and the shell
     drew it again behind the prompt: the first later line that ends with the first line is the last line followed
-    by exactly the first line (the prompt, then the command, nothing else). Text typed at the prompt and not sent, output still
-    being written, or a screen the command line scrolled off: why not. A partial line that happens to be a prefix of the
-    setup command passes; it is all that is lost. The host wraps long lines at the terminal's width (`rows` and `cols`
-    come with the read; `seat-reseat.md`'s capture shows a hard wrap), so a long command wraps at a different column
-    behind a prompt and the second form refuses it: the safe direction, and no unwrapping is done."""
+    by exactly the first line (the prompt, then the command, nothing else). Text typed at the prompt and not sent, output
+    still being written, or a screen the command line scrolled off: why not. A partial line that happens to be a prefix
+    of the setup command passes, also across a wrap; it is all that is lost on a screen that is not joined.
+
+    The rows are judged as they are. When that refuses and `cols`, the width the read gave, is usable, they are judged
+    again with each row exactly `cols` long joined to the next, because the terminal wraps a longer line into such rows
+    and an idle prompt wider than the terminal would otherwise never pass. The read has no mark of a wrap, so a row that
+    fills the width and really ends a line is joined too: text typed after a command line or a bare echo that fills its
+    row can then pass when it matches what followed that line the first time, and so can output still being written.
+    What still refuses: a wrapped line with a row the host returns shorter than `cols` (a double-width character at the
+    edge, trailing blanks cut); a full-width output row right above a wrapped prompt; a last row as wide as the terminal
+    (a prompt whose trailing blank is the last column included); and a command line or bare echo that fills its rows
+    exactly, with nothing to show where it ends."""
     if not isinstance(text, str):
         return "its screen could not be read"
-    lines = [line.rstrip() for line in text.split("\n") if line.strip()]
-    if len(lines) >= 2 and lines[-1]:
-        first, last = lines[0], lines[-1]
-        if first.startswith(last) and len(last) < len(first):
-            return None
-        # The prompt is read from the first redrawn line, never from the last, so unsent text after a later prompt
-        # (`p$ sudo`, where an earlier `p$ sudo cp a b` ran) is not taken for it.
-        redrawn = next((line for line in lines[1:-1] if line.endswith(first)), None)
-        if redrawn is not None and redrawn[:-len(first)].rstrip() == last:
-            return None
+    rows = text.split("\n")
+    lines = [row.rstrip() for row in rows if row.strip()]
+    if _ends_at_prompt(lines) or (paradevws.usable_size(cols) and _joined_ends_at_prompt(rows, cols)):
+        return None
     return "its screen does not end at the prompt its setup command was typed after (last line: %s)" % (
         terminal_title(lines[-1] if lines else ""))
 
@@ -742,7 +798,8 @@ def _setup_rule(tid, wid, owned_, live):
         shells.append(shell)
     if facts.first.at is None or facts.second.at is None or facts.second.at - facts.first.at < SETUP_SAMPLE_GAP:
         return "the two process samples were not %.0f s apart" % SETUP_SAMPLE_GAP
-    return same_setup_shell(shells[0], shells[1], facts, entry["created"]) or setup_screen_reason(facts.screen)
+    return same_setup_shell(shells[0], shells[1], facts, entry["created"]) or setup_screen_reason(
+        facts.screen, facts.cols)
 
 
 def _archive_setup(wid, tid, tag, owned_, live):
