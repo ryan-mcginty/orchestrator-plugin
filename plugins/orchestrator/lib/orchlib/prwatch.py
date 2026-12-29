@@ -197,7 +197,7 @@ MERGE_QUERY = (
     "pullRequest(number:$n){headRefOid isDraft title body "
     "comments(first:1,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{databaseId updatedAt author{login}}} "
     "reviews(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{databaseId state updatedAt "
-    "author{login}}}}}}")
+    "author{__typename login}}}}}}")
 THREADS_QUERY = (
     "query($owner:String!,$repo:String!,$n:Int!,$after:String!){repository(owner:$owner,name:$repo){"
     "pullRequest(number:$n){headRefOid reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} "
@@ -280,7 +280,7 @@ def _dedupe(contexts):
     """One context per key. The newest by `ts` picks the run (a tie keeps the later node), so a superseded run collapses.
     When the winner has a `suite` (an Actions run), every context of its key in that suite is a sibling leg of one run
     (same-named jobs), and the survivor takes the reduced state: any pending leg is pending, else any red leg is red.
-    Its `outcome` is the weakest of the legs', by `_WEAKEST`.
+    Its `outcome` is the weakest of the legs', by `_WEAKEST`, and `passed` says whether any leg succeeded.
     A key that is part red and part pending reads pending until the pending leg settles, so arming in that window
     acknowledges nothing for it. A sibling leg that is required makes the check required. Survivors keep the order they
     were listed in."""
@@ -297,6 +297,7 @@ def _dedupe(contexts):
         if i in keep:
             group = legs.get((c["key"], c["suite"]), [c])
             out.append(dict(c, state=max((g["state"] for g in group), key=_WORST.index),
+                            passed=any(g["outcome"] == "success" for g in group),
                             outcome=max((g["outcome"] for g in group), key=_WEAKEST.index),
                             required=any(g["required"] for g in group)))
     return out
@@ -312,7 +313,7 @@ def _checks(contexts):
                 "all_failing": states.count("red"), "all_red": [c["name"] for c in ordered if c["state"] == "red"],
                 "all_pend": [c["name"] for c in ordered if c["state"] == "pend"],
                 "all_names": sorted((c["name"], c["state"]) for c in contexts),
-                "all_outcomes": sorted([c["key"], c["outcome"]] for c in contexts)}
+                "all_outcomes": sorted([c["key"], c["outcome"], c["passed"]] for c in contexts)}
     if not contexts:
         return dict({"kind": "none", "total": 0, "passing": 0, "pending": 0, "failing": 0, "red": [], "red_keys": []},
                     **all_part)
@@ -384,9 +385,15 @@ def _login(node, path):
     return None if author is None else need(author, "login", path + ".author")
 
 
+def _is_bot(node, path):
+    author = need(node, "author", path)
+    return author is not None and need(author, "__typename", path + ".author") == "Bot"
+
+
 def merge_facts(repo, n, run, env=None):
     """What a merge question is about beyond the core read: the head, `draft`, `title`, `body`, the comment edited or
-    written last (`comment`: id, at, login; or None) and every submitted review (`reviews`: id, state, at, login)."""
+    written last (`comment`: id, at, login; or None) and every submitted review (`reviews`: id, state, at, login,
+    `bot`: whether the author is a Bot; a deleted author is not one)."""
     after, reviews, out = "", [], None
     for _page in range(MAX_PAGES):
         pr = _pull_request(_graphql(repo, n, run, env, MERGE_QUERY, (("after", after),)))
@@ -407,7 +414,7 @@ def merge_facts(repo, n, run, env=None):
             at = p + ".reviews.nodes"
             if need(r, "state", at) != "PENDING":
                 reviews.append({"id": need(r, "databaseId", at), "state": r["state"], "at": need(r, "updatedAt", at),
-                                "login": _login(r, at)})
+                                "login": _login(r, at), "bot": _is_bot(r, at)})
         more, after = _page_info(conn, p + ".reviews")
         if not more:
             return out

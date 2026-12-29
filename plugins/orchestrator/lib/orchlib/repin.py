@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import copy
 import os
-import re
 import subprocess
 import time
 
@@ -24,7 +23,6 @@ CannotJudge = mergeask.CannotJudge
 SETTLE = 60
 POLICY_KEY, POLICY_ON = "question-survives", "identical-rebase"
 TRAIL = "same change, rebased:"
-_SHA = re.compile(r"[0-9a-f]{40}")
 _GREEN = ("success", "neutral", "skipped")
 
 
@@ -32,16 +30,12 @@ class Final(Exception):
     """A final no: the change differs, a check is red or missing, or something about the PR changed."""
 
 
-def _is_sha(value):
-    return isinstance(value, str) and _SHA.fullmatch(value) is not None
-
-
 def _valid_merge(merge):
     if not isinstance(merge, dict):
         return False
     commented, reviews, number = merge.get("commented"), merge.get("reviews"), merge.get("pr")
     return (repoid.valid_owner_repo(merge.get("repo")) and type(number) is int and number > 0
-            and all(_is_sha(merge.get(k)) for k in ("head", "title", "body"))
+            and all(prsame.is_sha(merge.get(k)) for k in ("head", "title", "body"))
             and isinstance(merge.get("base"), str) and bool(merge["base"])
             and (commented is None or (isinstance(commented, str) and roster.valid_iso(commented)))
             and isinstance(reviews, list)
@@ -51,13 +45,10 @@ def _valid_merge(merge):
 
 def _policy_text(path):
     """The file's text, or None when there is none. One that exists and cannot be read refuses: it may say off."""
-    try:
-        with open(path, encoding="utf-8") as fh:
-            return fh.read()
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError):
+    text, ok = config.read_optional(path)
+    if not ok:
         raise Refused("%s is off: %s cannot be read" % (POLICY_KEY, path))
+    return text
 
 
 def require_policy(env, repo):
@@ -121,6 +112,8 @@ def _read(merge, to, read_through, run, env, sleep):
     if core["checks"].get("src") != "rollup":
         raise CannotJudge("this token cannot read check runs: a re-pin needs them")
     _reviews_stand(merge, facts["reviews"], core["author"])
+    if any(r["state"] == "APPROVED" and not r["bot"] for r in facts["reviews"]):
+        raise Final("a human approval exists: its count in the question would no longer be true")
     _comment_read(merge, facts["comment"], read_through)
     return {"base_tip": core["base_tip"], "unresolved": core["unresolved"],
             "title": facts["title"], "body": facts["body"], "comment": facts["comment"],
@@ -164,8 +157,10 @@ def _comment_read(merge, comment, read_through):
 
 
 def _check_rule(approved, outcomes):
-    """The new head's checks (`[key, outcome]` rows) against the approved head's."""
-    new = {tuple(k): o for k, o in outcomes}
+    """The new head's checks (`[key, outcome, passed]` rows) against the approved head's. A key that reads skipped
+    but had a passing leg needs a passing leg again: its outcome cannot read success while a leg is still skipped."""
+    new = {tuple(k): o for k, o, _ in outcomes}
+    passed = {tuple(k): p for k, _, p in outcomes}
     red = sorted(k for k, o in new.items() if o == "red")
     if red:
         raise Final("a check on the new head is red: %s" % prwatch.clean(red[0][-1]))
@@ -173,10 +168,12 @@ def _check_rule(approved, outcomes):
         raise CannotJudge("checks on the new head are still pending")
     if not new:
         raise Final("the new head has no checks")
-    for key, was in sorted((tuple(k), o) for k, o in approved):
-        if was == "skipped":
-            continue
+    for key, was, had_passed in sorted((tuple(k), o, p) for k, o, p in approved):
         now = new.get(key)
+        if was == "skipped":
+            if had_passed and not passed.get(key):
+                raise Final("check %s is %s on the new head" % (prwatch.clean(key[-1]), now or "missing"))
+            continue
         if now != "success" and not (was == "neutral" and now == "neutral"):
             raise Final("check %s is %s on the new head" % (prwatch.clean(key[-1]), now or "missing"))
 
@@ -201,7 +198,7 @@ def repin(records, qid, token, to, clone, read_through=None, check=False, run=su
     """Re-pin question `qid` to the head `to`; return the line that says what was done. `check` writes nothing."""
     name = questions._name(qid)
     env = os.environ if env is None else env
-    if not _is_sha(to):
+    if not prsame.is_sha(to):
         raise BadInput("--to takes the new head in full: 40 lower-case hex digits")
     if read_through is not None and not roster.valid_iso(read_through):
         raise BadInput("--read-through takes the comment's updatedAt, as the refusal printed it")
@@ -215,7 +212,7 @@ def repin(records, qid, token, to, clone, read_through=None, check=False, run=su
         raise BadInput("%s is already pinned to it" % name)
     require_policy(env, merge["repo"])
 
-    progress("reading the PR twice: the second read takes about a minute")
+    progress("reading the PR twice: this takes about two minutes")
     first = _read(merge, to, read_through, run, env, sleep)
     started = clock()
     try:

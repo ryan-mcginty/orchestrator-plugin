@@ -267,6 +267,15 @@ class CannotJudge(SameCase):
                                 (127, "", "git is not available")):
             self.cannot(a, h, base, text, run=lambda argv, code=code, out=out, **kw: subprocess.CompletedProcess(argv, code, out, ""))
 
+    def test_the_git_version_from_a_folder_that_is_gone(self):
+        here, gone = os.getcwd(), tempfile.mkdtemp()
+        os.chdir(gone)
+        try:
+            os.rmdir(gone)
+            self.assertIsNotNone(prsame.git_version())
+        finally:
+            os.chdir(here)
+
     def test_a_timeout(self):
         a, h, base = self.rebased()
 

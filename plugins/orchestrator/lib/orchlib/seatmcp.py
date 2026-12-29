@@ -74,17 +74,6 @@ def parse_line(value):
     return out
 
 
-def _read(path):
-    """(text or None, ok): a missing file is ok (no line there); one that exists and cannot be read is not."""
-    try:
-        with open(path, encoding="utf-8") as fh:
-            return fh.read(), True
-    except FileNotFoundError:
-        return None, True
-    except (OSError, UnicodeDecodeError):
-        return None, False
-
-
 def _read_line(env, folder):
     """([(name, ask_first)], [notes], complete): `complete` is False when a file that may hold the line could not be
     read (the personal file of an ambiguous remote, or one that exists but cannot be opened), so an empty list is then
@@ -98,9 +87,9 @@ def _read_line(env, folder):
         notes.append("note: the repo has more than one remote, so the personal file was not read; only the global "
                      "policy's %s line applies" % KEY)
     else:
-        personal, ok = _read(personal_path)
+        personal, ok = config.read_optional(personal_path)
         complete = complete and ok
-    policy, ok = _read(config.policy_path(env))
+    policy, ok = config.read_optional(config.policy_path(env))
     complete = complete and ok
     choice = profilelines.policy_choice(policy, personal)
     return parse_line(choice.get(KEY, (None, None))[1]), notes, complete

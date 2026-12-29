@@ -52,7 +52,8 @@ class RefusalTests(unittest.TestCase):
         self.assertIsNone(refusal(context="unblocks the next slice"))
 
     def test_the_command_in_prose_and_backticks(self):
-        one = "Run `gh pr merge 7 --squash --match-head-commit %s`; titles %s and %s." % (HEAD, TD, BD)
+        one = 'Run `gh pr merge 7 --squash --match-head-commit %s --subject="$t" --body "$b"`; titles %s and %s.' % (
+            HEAD, TD, BD)
         self.assertIsNone(refusal(ask(one)))
 
     def refused(self, text, q=None, context=None, **kw):
@@ -85,6 +86,24 @@ class RefusalTests(unittest.TestCase):
                          ask(HANDOFF.replace("--squash", "--squash %s" % flag)))
         self.refused("--merge, --rebase or --auto",
                      ask(HANDOFF.replace('--body "$b"', '--subject "a; b" --auto')))
+
+    def test_another_head_or_digest_is_not_one_to_copy(self):
+        other = "f" * 40
+        got = refusal(ask(HANDOFF.replace(HEAD, other)))
+        self.assertIn("the head moved", got)
+        self.assertNotIn("write that", got)
+        got = refusal(ask(HANDOFF.replace(TD, "e" * 40)))
+        self.assertIn("changed since you read it", got)
+
+    def test_a_short_method_flag_or_one_behind_a_quoted_hash(self):
+        for flags in ("-r", "-m", "-dm", '--subject "#7 x" --auto'):
+            self.refused("--merge, --rebase or --auto",
+                         ask(HANDOFF.replace("--squash", "--squash %s" % flags)))
+        self.assertIsNone(refusal(ask(HANDOFF.replace("--squash", "--squash -d -tmerge"))))
+
+    def test_a_squash_message_left_to_the_repo(self):
+        for flag in ('--subject "$t (#N)" ', '--body "$b"'):
+            self.refused("--subject and --body", ask(HANDOFF.replace(flag, "")))
 
     def test_a_command_that_cannot_be_read(self):
         self.refused("cannot be read", ask(HANDOFF.replace('--body "$b"', "--body it's")))
@@ -134,7 +153,7 @@ class CaptureTests(unittest.TestCase):
                                "at 2026-12-01T00:00:03Z")
 
     def test_bad_values(self):
-        for value in ("", "o/r", "o/r#0", "o/r#x", "h/o/r#1", "-o/r#1", "o/..#1"):
+        for value in ("", "o/r", "o/r#0", "o/r#x", "h/o/r#1", "-o/r#1", "o/..#1", "o/r#" + "9" * 5000):
             with self.assertRaises(mergeask.BadInput, msg=value):
                 mergeask.capture(value, Handler())
 

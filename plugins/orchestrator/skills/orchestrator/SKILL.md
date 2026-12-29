@@ -123,7 +123,7 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
   policy): "Merge by hand" / "Hold" (not now), and none in which you merge.
   With the policy line `question-survives: identical-rebase`, the merge question goes to disk with `orch-questions add
   --merge <owner>/<repo>#<n>` before any form, and the form is built from the file. The command sits in the option
-  itself, with the full head and both digests; `add` names what it refuses, and when it says to file without
+  itself, with the full head, both digests, `--subject` and `--body`; `add` names what it refuses, and when it says to file without
   `--merge`, do.
 - **Readiness is per repo, and so is the question.** Verify each PR against its own repo's bar; the question and the
   merge command name the repo (`--repo` for `gh`). If one PR must merge first, the option your partner runs says so;
@@ -139,8 +139,9 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
 - **The exception: an identical rebase.** When the head of an open merge question's PR moves and the policy line is
   on, do not withdraw yet. Wait for the new head as for any (`orch-pr-watch <N> --head <new> --repo <owner>/<repo>
   --watch --until green --max-minutes <n>`, a harness background task), then run `orch-questions repin` in the
-  foreground, never in the background (a form may be up), with `--clone <a checkout of the PR's repo>`: the seat's
-  worktree, else the repo's main checkout. 0 keeps the question. 1 withdraws and asks again. 4 says what to do before
+  foreground, never in the background (a form may be up), with a Bash timeout of 600000 ms (it takes about two
+  minutes) and `--clone <a checkout of the PR's repo>`: the seat's worktree, else the repo's main checkout. A PR with a
+  human approval is asked again. 0 keeps the question. 1 withdraws and asks again. 4 says what to do before
   the next run; three runs at most, then withdraw and ask again. 2 or 3: fix what the line names, else withdraw and
   ask again. A watch that ends on a red check, a conflict, a closed PR or another head is a withdrawal without a run.
   Before `--read-through`, read the comment: one that bears on the merge is a re-ask. An answered question is never

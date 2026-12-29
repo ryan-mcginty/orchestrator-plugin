@@ -19,7 +19,7 @@ def outcomes(*contexts):
 
 
 def by_name(rows):
-    return {key[-1]: outcome for key, outcome in rows}
+    return {key[-1]: outcome for key, outcome, _ in rows}
 
 
 class OutcomeTests(unittest.TestCase):
@@ -44,10 +44,16 @@ class OutcomeTests(unittest.TestCase):
                                check_run("leg", conclusion=stronger, suite="S"))
                 self.assertEqual(by_name(got), {"leg": want[i]}, (weaker, stronger))
 
+    def test_a_row_says_whether_any_leg_passed(self):
+        for legs, want in ((("SUCCESS", "SKIPPED"), ["skipped", True]), (("SKIPPED", "SKIPPED"), ["skipped", False]),
+                           (("NEUTRAL", "FAILURE"), ["red", False])):
+            got = outcomes(*[check_run("leg", conclusion=c, suite="S") for c in legs])
+            self.assertEqual([row[1:] for row in got], [want], legs)
+
     def test_two_apps_sharing_a_name_stay_two_keys(self):
         got = outcomes(check_run("x", app="one", workflow=None),
                        check_run("x", app="two", workflow=None, conclusion="SKIPPED"))
-        self.assertEqual([(key[1], o) for key, o in got], [("one", "success"), ("two", "skipped")])
+        self.assertEqual([(key[1], o) for key, o, _ in got], [("one", "success"), ("two", "skipped")])
 
     def test_a_fallback_read_carries_all_outcomes(self):
         runs = fx.runs_pages(fx.run_obj(run_id=1))
@@ -100,9 +106,14 @@ class MergeFactsTests(unittest.TestCase):
         self.assertEqual(got, {"head": fx.HEAD, "draft": False, "title": "t", "body": "b\r\n",
                                "comment": {"id": 9, "at": "2026-12-01T00:00:05Z", "login": "u"},
                                "reviews": [{"id": 1, "state": "APPROVED", "at": "2026-12-01T00:00:00Z",
-                                            "login": "r"}]})
+                                            "login": "r", "bot": False}]})
         query = " ".join(h.calls[0][1])
         self.assertIn("orderBy:{field:UPDATED_AT,direction:DESC}", query)
+
+    def test_a_bot_review_is_told_apart(self):
+        got, _ = self.read(fx.merge_page(reviews=[(1, "APPROVED", "2026-12-01T00:00:00Z", "b"),
+                                                  (2, "APPROVED", "2026-12-01T00:00:00Z", None)], bots=("b",)))
+        self.assertEqual([r["bot"] for r in got["reviews"]], [True, False])
 
     def test_no_comment_and_a_deleted_author(self):
         got, _ = self.read(fx.merge_page(reviews=[(1, "COMMENTED", "2026-12-01T00:00:00Z", None)]))

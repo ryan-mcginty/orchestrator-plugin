@@ -53,9 +53,14 @@ def offline_env(env, home):
             "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ATTR_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
 
 
+def is_sha(value):
+    """Whether `value` is a commit id in full: 40 lower-case hex."""
+    return isinstance(value, str) and _SHA.fullmatch(value) is not None
+
+
 def git_version(run=subprocess.run, env=None):
     """(major, minor, text) of the `git` on PATH, or None when there is none or it does not say."""
-    proc = repoid.run_git(os.getcwd(), ["--version"], run, env=env)
+    proc = repoid.run_git(os.sep, ["--version"], run, env=env)  # any folder that exists: the caller's may be gone
     found = _VERSION.search(proc.stdout or "") if proc.returncode == 0 else None
     if not found:
         return None

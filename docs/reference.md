@@ -199,12 +199,16 @@ it; `off`, any other value or no line is off, and a policy file that exists and 
 
 `orch-questions add --merge <owner>/<repo>#<n>` files a merge question and stores what it read of the PR: the head, the
 base branch, digests of the title and body, the newest comment's time and the reviews. It refuses a question it could not
-move later: the pinned `--squash` command must sit in an option description with the full head and both digests.
+move later: the pinned `--squash` command must sit in an option description with the full head, both digests,
+`--subject` and `--body`.
 
 `orch-questions repin <id> --dir <records> --token <t> --to <sha> [--clone <path>] [--read-through <updatedAt>]
 [--check]` moves an open one to the PR's new head when that head is the approved change on a newer base, its checks
 pass and nothing else about the PR changed. Only the commit changes, and the context gains a line that names both heads.
-It reads the PR twice, about a minute apart. An answered question is never moved, and squash merges only are covered.
+It reads the PR twice, at least a minute apart, and takes about two minutes. A PR with a human approval is never moved
+(a bot's approval does not count), since the question's count of approvals would no longer be true. A new comment must
+be named with `--read-through`, and the author's own new reviews do not count as a change. An answered question is
+never moved, and squash merges only are covered.
 
 | Exit | Meaning |
 | --- | --- |

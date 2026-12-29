@@ -14,11 +14,14 @@ from . import address, prwatch, repoid, shellsplit
 
 BadInput = address.BadInput
 
-_VALUE = re.compile(r"([^#]+)#([0-9]+)")
+_VALUE = re.compile(r"([^#]+)#([0-9]{1,9})")
 _FLAG = "--match-head-commit"
 _PINNED = re.compile(_FLAG + r"(?:[ \t]*=[ \t]*|[ \t]+)?[\"']?([^\s\"'`;|&()]*)")
 _HEX = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{7,39}(?![0-9A-Fa-f])")
 _OTHER_METHODS = ("--merge", "--rebase", "--auto")
+_MESSAGE = ("--subject", "--body")
+_VALUE_FLAGS = "AbFtR"  # gh pr merge's short flags that take a value: what follows one in a cluster is that value
+_FULL = re.compile(r"[0-9a-f]{40}")
 
 
 class CannotJudge(Exception):
@@ -91,6 +94,29 @@ def _pieces(line):
     yield begin, len(line)
 
 
+def _uncommented(piece):
+    """`piece` up to the `#` that starts a comment: one that begins a word outside quotes."""
+    scan = shellsplit.QuoteScan(piece)
+    for i, c in enumerate(piece):
+        if c == "#" and (i == 0 or piece[i - 1] in " \t") and scan.at(i) is None:
+            return piece[:i]
+    return piece
+
+
+def _other_method(word):
+    """Whether this word of a `gh pr merge` asks for anything but a squash done now."""
+    if word.split("=", 1)[0] in _OTHER_METHODS:
+        return True
+    if not re.match(r"-[A-Za-z]", word):
+        return False
+    for letter in word[1:]:
+        if letter in _VALUE_FLAGS:
+            return False
+        if letter in "mr":
+            return True
+    return False
+
+
 def _command_at(text, pos):
     """The words of the command that holds text[pos], comments dropped; None when it cannot be read as one. It is read
     from the first `gh ` on its line (else from the last backtick before it), so prose before it opens no quote."""
@@ -102,11 +128,7 @@ def _command_at(text, pos):
     line, at = line[skipped:], at - skipped
     for begin, stop in _pieces(line):
         if begin <= at < stop:
-            words = shellsplit.tokens(line[begin:stop])
-            if words is None:
-                return None
-            cut = next((i for i, w in enumerate(words) if w.startswith("#")), len(words))
-            return words[:cut]
+            return shellsplit.tokens(_uncommented(line[begin:stop]))
     return None
 
 
@@ -132,17 +154,23 @@ def refusal(question, context, merge):
             return "the head is in the question in upper case: write it in lower case"
     if any(head in text for text in short):
         return "the full head is in the question text, header or a label: keep it to the option descriptions"
-    pinned = False
+    pinned = unworded = False
     for text in (t.replace("\\\n", " ") for t in every):
         for found in re.finditer(re.escape(_FLAG), text):
             value = _PINNED.match(text, found.start())
             if value is None or value.group(1) != head:
+                if value is not None and _FULL.fullmatch(value.group(1)):
+                    return ("%s is followed by something other than the full head of the PR as it is now: the head "
+                            "moved since that command was written, so read the PR's readiness again before you ask"
+                            % _FLAG)
                 return "%s is followed by something other than the full head %s: write that" % (_FLAG, head)
             words = _command_at(text, found.start())
             if words is None:
                 return "the command with %s cannot be read as one command: put it on a line of its own" % _FLAG
-            if any(w.split("=", 1)[0] in _OTHER_METHODS for w in words):
+            if any(_other_method(w) for w in words):
                 return "a merge command uses --merge, --rebase or --auto: a re-pin covers a plain --squash only"
+            given = {w.split("=", 1)[0] for w in words}
+            unworded = unworded or ("merge" in words and not given.issuperset(_MESSAGE))
     for text in (d.replace("\\\n", " ") for d in descriptions):
         for found in re.finditer(re.escape(_FLAG), text):
             words = _command_at(text, found.start())
@@ -150,7 +178,11 @@ def refusal(question, context, merge):
     if not pinned:
         return ("no option description holds `%s %s` with --squash in the same command: put the command in the "
                 "option (not in a script on disk), or file without --merge" % (_FLAG, head))
+    if unworded:
+        return ("a merge command lacks --subject and --body: give both, so the squash takes the message the digests "
+                "cover and not the repository's setting")
     for name in ("title", "body"):
         if not any(re.search(r"(?<![0-9a-f])%s(?![0-9a-f])" % merge[name], d) for d in descriptions):
-            return "the options do not hold the %s digest %s in full: write it" % (name, merge[name])
+            return ("the options do not hold the %s digest %s in full: if yours differs, the %s changed since you "
+                    "read it, so read it again before you ask" % (name, merge[name], name))
     return None

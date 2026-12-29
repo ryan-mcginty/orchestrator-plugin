@@ -245,6 +245,17 @@ def policy_path(env):
     return os.path.join(config_dir(env), POLICY_NAME)
 
 
+def read_optional(path):
+    """(text or None, ok): a missing file is ok (it holds nothing); one that exists and cannot be read is not."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read(), True
+    except FileNotFoundError:
+        return None, True
+    except (OSError, ValueError):
+        return None, False
+
+
 def global_config_path(env):
     """Claude Code's global config file: $CLAUDE_CONFIG_DIR/.claude.json when that variable is set, else
     ~/.claude.json. Both readers of the legacy autoCompactEnabled key use this one rule."""

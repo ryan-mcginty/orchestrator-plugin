@@ -26,7 +26,7 @@
   repin <id|path> --dir <records> --token <t> --to <sha> [--clone <path>] [--read-through <updatedAt>] [--check]
                                             move an open merge question (filed with --merge) to the PR's new head,
                                             when that head is the approved change on a newer base, its checks pass
-                                            and nothing else about the PR changed. Takes about a minute; fetches into
+                                            and nothing else about the PR changed. Takes about two minutes; fetches into
                                             the clone (default: the current folder). --check writes nothing
   acted <id|path> --dir <records> --token <t>
   withdraw <id|path> --dir <records> --reason <text> (--token <t> | --orphan)

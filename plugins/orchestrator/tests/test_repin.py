@@ -24,7 +24,7 @@ LATER = "2026-12-02T00:00:00Z"
 
 
 def ask(head):
-    command = "gh pr merge 7 --repo %s --squash --match-head-commit %s; pins %s %s" % (
+    command = 'gh pr merge 7 --repo %s --squash --match-head-commit %s --subject "$t" --body "$b"; pins %s %s' % (
         REPO, head, mergeask.digest(TITLE), mergeask.digest(BODY))
     return {"question": "Merge the change now?", "header": "Merge", "multiSelect": False,
             "options": [{"label": "Merge it", "description": command}, {"label": "Wait", "description": "later"}]}
@@ -182,6 +182,17 @@ class Checks(RepinCase):
                 ([], [check_run("u", conclusion="FAILURE"), check_run("v", "QUEUED", None)], "red")):
             self.refused(repin.Final, text, self.case(approved, on_head))
 
+    def test_a_check_with_a_skipped_leg_beside_a_passed_one(self):
+        def legs(*conclusions):
+            return [check_run("u", conclusion=c, suite="S") for c in conclusions]
+
+        both = legs("SUCCESS", "SKIPPED")
+        self.repin(self.case(both, both), check=True)
+        self.repin(self.case(legs("SKIPPED", "SKIPPED"), legs("SKIPPED")), check=True)
+        self.repin(self.case(legs("SKIPPED"), [check_run("v")]), check=True)
+        for on_head, text in (([check_run("v")], "is missing"), (legs("SKIPPED", "SKIPPED"), "is skipped")):
+            self.refused(repin.Final, text, self.case(both, on_head))
+
     def test_pending(self):
         for on_head in ([check_run("u", "IN_PROGRESS", None)], [check_run("v", "QUEUED", None)]):
             self.refused(repin.CannotJudge, "pending", self.case([check_run("u")], on_head))
@@ -216,6 +227,16 @@ class Facts(RepinCase):
             with self.subTest(text):
                 self.refused(kind, text, self.script([self.pr(**core_kw)], [self.facts(**facts_kw)]))
 
+    def test_a_human_approval(self):
+        for login in ("r", None):
+            path = self.file(self.a, reviews=[[3, "APPROVED", AT]])
+            with self.assertRaises(repin.Final) as cm:
+                self.repin(self.script(merges=[self.facts(reviews=[(3, "APPROVED", AT, login)])]), path=path)
+            self.assertIn("a human approval exists", str(cm.exception))
+        path = self.file(self.a, reviews=[[3, "APPROVED", AT]])
+        self.repin(self.script(merges=[self.facts(reviews=[(3, "APPROVED", AT, "b")], bots=("b",))]), path=path,
+                   check=True)
+
     def test_the_same_change_verdicts(self):
         other = self.commit([self.base], {"f.txt": "other\n"})
         self.refused(repin.Final, "tree", self.script([self.pr(headRefOid=other)], [self.facts(other)]), to=other)
@@ -225,7 +246,8 @@ class Facts(RepinCase):
 
     def test_a_stored_review(self):
         path = self.file(self.a, reviews=[[3, "APPROVED", AT]])
-        self.repin(self.script(merges=[self.facts(reviews=[(3, "APPROVED", AT, "r")])]), path=path, check=True)
+        self.repin(self.script(merges=[self.facts(reviews=[(3, "APPROVED", AT, "r")], bots=("r",))]), path=path,
+                   check=True)
         for reviews, text in (([(3, "DISMISSED", AT, "r")], "new or changed"), ([], "review 3 of the question is gone"),
                               ([(3, "APPROVED", LATER, None)], "new or changed")):
             with self.assertRaises(repin.Final) as cm:
@@ -428,7 +450,7 @@ class Cli(RepinCase):
         args = ("--token", "tok", "--to", self.h)
         script = self.script([self.pr(state="CLOSED")])
         self.assertIn("withdraw and ask again", self.cli(script, *args, expect=1))
-        self.assertIn("about a minute", self.cli(script, *args, expect=1))
+        self.assertIn("about two minutes", self.cli(script, *args, expect=1))
         self.cli(script, "--token", "tok", "--to", "abc", expect=2)
         self.cli(script, "--token", "no", "--to", self.h, expect=3)
         self.cli({"core": [{"_fail": {"rc": 1, "stderr": "boom"}}]}, *args, expect=4)
