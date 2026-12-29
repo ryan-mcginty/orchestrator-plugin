@@ -977,6 +977,17 @@ class ArchiveRootTests(LintCase):
         self.assertNotIn("loaded in place", proc.stderr)
 
 
+    def test_a_relative_path_from_a_removed_folder_is_one_line(self):
+        gone = os.path.join(self.tmp, "gone")
+        os.mkdir(gone)
+        # the child removes the folder it stands in, then runs the command there
+        code = "import os, sys; os.chdir(sys.argv[1]); os.rmdir(sys.argv[1]); os.execv(sys.executable, [sys.executable] + sys.argv[2:])"
+        argv = [sys.executable, "-c", code, gone, CLI, "--archive", "c.md"]
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=30, env=self.env)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assert_one_line(proc)
+        self.assertIn("works only below", proc.stderr)
+
     def test_snapshot_itself_refuses_a_file_below_no_root(self):
         self.write(self.TEXT)
         now = datetime.datetime.now(datetime.timezone.utc)

@@ -185,12 +185,13 @@ def archived_summary(sizes):
 
 def below_root(path, roots):
     """`(resolved path, root)` when `path`, once resolved, lies below one of `roots` (resolved folders, as
-    `config.allow_roots` returns them), else None. A root is not below itself."""
-    real = os.path.realpath(path)
-    for root in roots:
-        if real != root and config.resolved_inside(real, root):
-            return real, root
-    return None
+    `config.allow_roots` returns them), else None; also None for a relative path when the working folder is gone."""
+    try:
+        real = os.path.realpath(path)
+    except OSError:
+        return None
+    root = config.root_above(real, roots)
+    return None if root is None else (real, root)
 
 
 def snapshot(path, by, now, roots, sections=None):

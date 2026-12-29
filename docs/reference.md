@@ -77,8 +77,8 @@ another account refuses what that account made. The history file lands beside th
 one file below either root is not honoured, since the copy has another name.
 The plain lint (no `--archive`) reads any path it is given, and prints parts of what it reads: a path-shaped token that
 does not exist, as `missing path:`; the largest `## ` headings of a file over its `--limit`; and whether a path exists.
-`orch-settings-merge plan write-policy <file>` and `orch-prereqs --profile <file>` print parts of any file the flag
-names, and copy none of it.
+`orch-settings-merge plan write-policy <file>` (and `write-profile`, `write-profile-local`) and
+`orch-prereqs --profile <file>` print parts of the file named, whichever it is, and copy none of it.
 `orch-skill-diff` reads nothing through a symlink or a hard link: a linked `skills` folder, any link below it, and a `*.md` that
 is not a regular file with one link, is one `skipped` line. A file of another user's, or a file or folder it cannot read,
 ends it with one `FAIL cannot read` line and exit 1, so a plugin cache another account owns is not compared. What the other version holds below that link is not listed as added or

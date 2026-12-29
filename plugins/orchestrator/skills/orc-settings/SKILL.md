@@ -199,7 +199,8 @@ Tell the person why it is shaped this way:
   effort's included.
 - The plain `continuation-lint` reads any path, and prints path-shaped tokens that do not exist, the largest headings of
   a file over its `--limit`, and whether a path exists.
-- `settings-merge plan write-policy <file>` and `prereqs --profile <file>` print parts of any file the flag names.
+- `settings-merge plan write-policy <file>` (and `write-profile`, `write-profile-local`) and `prereqs --profile <file>`
+  print parts of the file named, whichever it is.
 - `skill-diff` prints the skills of two plugin folders it is given, and reads nothing through a symlink or a hard link,
   so a link planted in a version folder prints nothing from outside it, only a `skipped` line.
 - `prereqs --profile` runs `claude mcp list`, which starts the MCP servers already approved for that folder to check

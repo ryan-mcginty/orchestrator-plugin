@@ -179,12 +179,12 @@ def read_report(path, records, env):
     from orchlib import config
     real = os.path.realpath(path)
     roots = report_roots(records, env)
-    for root in roots:
-        if real != root and config.resolved_inside(real, root):
-            try:
-                return private.read_regular(real, root=root, own_only=True)
-            except OSError as exc:
-                raise address.BadInput("--file %s: %s" % (path, exc.strerror or exc.__class__.__name__))
+    root = config.root_above(real, roots)
+    if root is not None:
+        try:
+            return private.read_regular(real, root=root, own_only=True)
+        except OSError as exc:
+            raise address.BadInput("--file %s: %s" % (path, exc.strerror or exc.__class__.__name__))
     if not roots:
         raise address.BadInput("--file %s is not read: there is no records root (the policy's records-root, else "
                                "~/orch-records; a missing, relative or too broad one is none); pipe it in with --file -"

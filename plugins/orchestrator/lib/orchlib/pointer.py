@@ -138,8 +138,7 @@ def allowed_target(target, env, data_dir):
     real = os.path.realpath(target)
     if HIDDEN.search(real):
         return None
-    return real if any(real != root and config.resolved_inside(real, root)
-                       for root in target_roots(env, data_dir)) else None
+    return real if config.root_above(real, target_roots(env, data_dir)) else None
 
 
 def check_set(cwd, target, env, data_dir, here):

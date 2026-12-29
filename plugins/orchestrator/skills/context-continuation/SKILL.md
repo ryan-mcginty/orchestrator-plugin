@@ -112,7 +112,8 @@ workspace, verify the copy by count and checksum (not by timestamp), and only th
 
 **Where it goes.** Use the path your orchestrator or your human named. It must lie below the records root (the
 policy's `records-root`, else `~/orch-records`) or the plugin data dir, or both the snapshot above and the resume pointer
-refuse it; a plugin loaded in place has no data dir the snapshot can find, so there use the records root. With none
+refuse it. A plugin loaded in place (this skill's own folder is not under `plugins/cache/`) has no data dir the snapshot
+can find: there, with no path named, use the records root in place of the data dir below. With none
 named, write it outside the worktree, at
 `${CLAUDE_PLUGIN_DATA}/continuations/<repo>-<branch>.md`, with every `/` in the branch written as `-` (`feat/foo` in
 `repo` is `repo-feat-foo.md`; a `/` names a missing directory) and the directory created first with `mkdir -p -m 700` (`-m` sets the last folder's mode;
