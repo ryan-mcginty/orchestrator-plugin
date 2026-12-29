@@ -5,16 +5,18 @@ import os
 import subprocess
 import sys
 
-KINDS = ("core", "lite", "bare", "ctx", "threads", "activity", "reviews", "runs", "jobs", "status", "rules", "branch",
+KINDS = ("core", "lite", "bare", "merge", "ctx", "threads", "activity", "reviews", "runs", "jobs", "status", "rules", "branch",
          "app", "other")
 
 
 def classify(argv):
-    """The kind of a call. GraphQL: the core query by what it reads of the head's checks (`core` every context, `lite`
+    """The kind of a call. GraphQL: the core query by what it reads of the head's checks (`core` every context, `merge` the merge facts, `lite`
     the rollup's state and count, `bare` none), a contexts page, a threads page. REST: the fallback's Actions,
     status, rules, branch and app reads, the branch activity, the reviews."""
     text = " ".join(argv)
     if "graphql" in argv:
+        if "isDraft title body" in text:
+            return "merge"
         if "object(oid" in text:
             return "ctx"
         if "reviewThreads(first:100,after" in text:

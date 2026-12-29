@@ -35,6 +35,20 @@ def status_state(state):
     return "red" if s in STATUS_RED else "pass" if s == "SUCCESS" else "pend"
 
 
+def check_outcome(conclusion):
+    """`check_state` without folding the passes together: success, neutral, skipped, red or pend."""
+    c = (conclusion or "").upper()
+    return c.lower() if c in PASSING else check_state(c)
+
+
+def status_outcome(state):
+    """A commit status's state as an outcome: success, red or pend."""
+    return OUTCOME_OF_STATE[status_state(state)]
+
+
+OUTCOME_OF_STATE = {"pass": "success", "red": "red", "pend": "pend"}
+
+
 def ts(started, state):
     """Sort key of a run's age. A queued run has no start time yet and is the newest; a settled run with no start time (one
     cancelled before it started) is the oldest, so it can't outrank the run that replaced it."""
@@ -89,7 +103,7 @@ def _run_state(run):
 
 def _run_context(run):
     state = _run_state(run)
-    return {"name": run["name"], "state": state, "required": False,
+    return {"name": run["name"], "state": state, "outcome": OUTCOME_OF_STATE[state], "required": False,
             "key": ("run", ACTIONS_SLUG, "id:%s" % run["workflow_id"], run["event"], run["name"] + RUN_SUFFIX),
             "ts": ts(run["run_started_at"], state), "suite": run["check_suite_id"]}
 
@@ -122,8 +136,9 @@ def run_contexts(runs_pages, jobs_by_run):
             for key in ("name", "status", "conclusion", "started_at"):
                 _field(j, key, "jobs.jobs")
             state = "pend" if j["status"] != "completed" else check_state(j["conclusion"])
+            outcome = "pend" if state == "pend" else check_outcome(j["conclusion"])
             pending = pending or state == "pend"
-            out.append({"name": j["name"], "state": state, "required": False,
+            out.append({"name": j["name"], "state": state, "outcome": outcome, "required": False,
                         "key": ("run", ACTIONS_SLUG, wf, run["event"], j["name"]),
                         "ts": ts(j["started_at"], state), "suite": run["check_suite_id"]})
         if not jobs:
@@ -132,7 +147,7 @@ def run_contexts(runs_pages, jobs_by_run):
             if not replaced:
                 out.append(_run_context(run))
         elif run["status"] != "completed" and not pending:
-            out.append(dict(_run_context(run), state="pend", ts="9999"))
+            out.append(dict(_run_context(run), state="pend", outcome="pend", ts="9999"))
     return out
 
 
@@ -148,7 +163,8 @@ def status_contexts(status_body):
         for key in ("context", "state", "created_at"):
             _field(s, key, "status.statuses")
         state = status_state(s["state"])
-        out.append({"name": s["context"], "state": state, "required": False, "key": ("status", s["context"]),
+        out.append({"name": s["context"], "state": state, "outcome": status_outcome(s["state"]), "required": False,
+                    "key": ("status", s["context"]),
                     "ts": ts(s["created_at"], state), "suite": None})
     return out
 
@@ -188,8 +204,8 @@ def mark_required(contexts, required, actions_id):
             unseen.append(name)
         else:
             missing.append(name)
-            out.append({"name": name, "state": "pend", "required": True, "key": ("missing", name), "ts": "9999",
-                        "suite": None})
+            out.append({"name": name, "state": "pend", "outcome": "pend", "required": True, "key": ("missing", name),
+                        "ts": "9999", "suite": None})
     return out, sorted(set(missing)), sorted(set(unseen))
 
 

@@ -192,6 +192,12 @@ CONTEXTS_QUERY = (
     "query($owner:String!,$repo:String!,$oid:GitObjectID!,$n:Int!,$after:String!){repository(owner:$owner,name:$repo){"
     "object(oid:$oid){... on Commit{statusCheckRollup{contexts(first:100,after:$after){totalCount "
     "pageInfo{hasNextPage endCursor} " + _NODE + "}}}}}}")
+MERGE_QUERY = (
+    "query($owner:String!,$repo:String!,$n:Int!,$after:String!){repository(owner:$owner,name:$repo){"
+    "pullRequest(number:$n){headRefOid isDraft title body "
+    "comments(first:1,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{databaseId updatedAt author{login}}} "
+    "reviews(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{databaseId state updatedAt "
+    "author{login}}}}}}")
 THREADS_QUERY = (
     "query($owner:String!,$repo:String!,$n:Int!,$after:String!){repository(owner:$owner,name:$repo){"
     "pullRequest(number:$n){headRefOid reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} "
@@ -249,14 +255,16 @@ def _context(node, path):
             wf = need(run, "workflow", run_path)
             wid, wname = need(wf, "databaseId", run_path + ".workflow"), need(wf, "name", run_path + ".workflow")
             workflow = "id:%s" % wid if wid is not None else "name:%s" % wname  # the id is nullable, the name is not
-        return {"name": node["name"], "state": state, "required": bool(node["isRequired"]),
+        return {"name": node["name"], "state": state, "outcome": runsread.check_outcome(node["conclusion"]),
+                "required": bool(node["isRequired"]),
                 "key": ("run", app, workflow, event, node["name"]), "ts": _ts(node["startedAt"], state),
                 "suite": sid}
     if typename == "StatusContext":
         for key in ("context", "state", "isRequired", "createdAt"):
             need(node, key, path)
         state = runsread.status_state(node["state"])
-        return {"name": node["context"], "state": state, "required": bool(node["isRequired"]),
+        return {"name": node["context"], "state": state, "outcome": runsread.status_outcome(node["state"]),
+                "required": bool(node["isRequired"]),
                 "key": ("status", node["context"]), "ts": _ts(node["createdAt"], state), "suite": None}
     raise ParseFail("%s.__typename=%s" % (path, typename))
 
@@ -265,12 +273,14 @@ _ts = runsread.ts
 
 
 _WORST = ("pass", "red", "pend")
+_WEAKEST = ("success", "neutral", "skipped", "red", "pend")  # later is weaker
 
 
 def _dedupe(contexts):
     """One context per key. The newest by `ts` picks the run (a tie keeps the later node), so a superseded run collapses.
     When the winner has a `suite` (an Actions run), every context of its key in that suite is a sibling leg of one run
     (same-named jobs), and the survivor takes the reduced state: any pending leg is pending, else any red leg is red.
+    Its `outcome` is the weakest of the legs', by `_WEAKEST`.
     A key that is part red and part pending reads pending until the pending leg settles, so arming in that window
     acknowledges nothing for it. A sibling leg that is required makes the check required. Survivors keep the order they
     were listed in."""
@@ -287,6 +297,7 @@ def _dedupe(contexts):
         if i in keep:
             group = legs.get((c["key"], c["suite"]), [c])
             out.append(dict(c, state=max((g["state"] for g in group), key=_WORST.index),
+                            outcome=max((g["outcome"] for g in group), key=_WEAKEST.index),
                             required=any(g["required"] for g in group)))
     return out
 
@@ -300,7 +311,8 @@ def _checks(contexts):
     all_part = {"all_total": len(contexts), "all_passing": states.count("pass"), "all_pending": states.count("pend"),
                 "all_failing": states.count("red"), "all_red": [c["name"] for c in ordered if c["state"] == "red"],
                 "all_pend": [c["name"] for c in ordered if c["state"] == "pend"],
-                "all_names": sorted((c["name"], c["state"]) for c in contexts)}
+                "all_names": sorted((c["name"], c["state"]) for c in contexts),
+                "all_outcomes": sorted([c["key"], c["outcome"]] for c in contexts)}
     if not contexts:
         return dict({"kind": "none", "total": 0, "passing": 0, "pending": 0, "failing": 0, "red": [], "red_keys": []},
                     **all_part)
@@ -323,6 +335,83 @@ def _rollup_fields(roll):
         return 0, None
     return need(need(roll, "contexts", "statusCheckRollup"), "totalCount", "statusCheckRollup.contexts"), \
         need(roll, "state", "statusCheckRollup")
+
+
+def _commit_object(repo, n, oid, after, run, env):
+    """The commit `oid` with its rollup's contexts after the cursor `after`, or None when GitHub serves no such commit."""
+    body = _graphql(repo, n, run, env, CONTEXTS_QUERY, (("oid", oid), ("after", after)))
+    return need(need(need(body, "data", ""), "repository", "data"), "object", "data.repository")
+
+
+def _all_contexts(repo, n, oid, conn, path, run, env):
+    """The contexts of `conn` (one page of `oid`'s, at `path`) and of its later pages. A commit gone between pages is a
+    `_Moved`."""
+    contexts = [_context(x, path + ".nodes") for x in need(conn, "nodes", path)]
+    more, cursor = _page_info(conn, path)
+    pages = 1
+    while more:
+        if pages >= MAX_PAGES:
+            raise ParseFail("more than 1000 contexts")
+        obj = _commit_object(repo, n, oid, cursor, run, env)
+        if obj is None:
+            raise _Moved()
+        conn = need(need(obj, "statusCheckRollup", "object"), "contexts", "object.statusCheckRollup")
+        contexts += [_context(x, "contexts.nodes") for x in need(conn, "nodes", "contexts")]
+        more, cursor = _page_info(conn, "contexts")
+        pages += 1
+    return contexts
+
+
+def contexts_of(repo, n, oid, run, env=None):
+    """`_checks`'s `all_outcomes` of any commit, the PR's head or not (`n` is what `isRequired` is asked against)."""
+    gone = "commit %s is not served" % oid[:7]
+    obj = _commit_object(repo, n, oid, "", run, env)
+    if obj is None:
+        raise ParseFail(gone)
+    roll = need(obj, "statusCheckRollup", "object")
+    if roll is None:
+        return []
+    conn = need(roll, "contexts", "object.statusCheckRollup")
+    try:
+        contexts = _all_contexts(repo, n, oid, conn, "contexts", run, env)
+    except _Moved:
+        raise ParseFail(gone)
+    return _checks(contexts)["all_outcomes"]
+
+
+def _login(node, path):
+    author = need(node, "author", path)
+    return None if author is None else need(author, "login", path + ".author")
+
+
+def merge_facts(repo, n, run, env=None):
+    """What a merge question is about beyond the core read: the head, `draft`, `title`, `body`, the comment edited or
+    written last (`comment`: id, at, login; or None) and every submitted review (`reviews`: id, state, at, login)."""
+    after, reviews, out = "", [], None
+    for _page in range(MAX_PAGES):
+        pr = _pull_request(_graphql(repo, n, run, env, MERGE_QUERY, (("after", after),)))
+        p = "pullRequest"
+        if out is None:
+            for key in ("headRefOid", "isDraft", "title", "body"):
+                need(pr, key, p)
+            if not isinstance(pr["title"], str) or not isinstance(pr["body"], str):
+                raise ParseFail("pullRequest.title or body")
+            newest = None
+            for c in need(need(pr, "comments", p), "nodes", p + ".comments"):
+                at = p + ".comments.nodes"
+                newest = {"id": need(c, "databaseId", at), "at": need(c, "updatedAt", at), "login": _login(c, at)}
+            out = {"head": pr["headRefOid"], "draft": bool(pr["isDraft"]), "title": pr["title"], "body": pr["body"],
+                   "comment": newest, "reviews": reviews}
+        conn = need(pr, "reviews", p)
+        for r in need(conn, "nodes", p + ".reviews"):
+            at = p + ".reviews.nodes"
+            if need(r, "state", at) != "PENDING":
+                reviews.append({"id": need(r, "databaseId", at), "state": r["state"], "at": need(r, "updatedAt", at),
+                                "login": _login(r, at)})
+        more, after = _page_info(conn, p + ".reviews")
+        if not more:
+            return out
+    raise ParseFail("more than 1000 reviews")
 
 
 def _read_once(repo, n, run, env, with_queue, mode="full"):
@@ -357,21 +446,7 @@ def _read_once(repo, n, run, env, with_queue, mode="full"):
     rollup_count, rollup_state = (None, None) if mode == "bare" else _rollup_fields(roll)
     if mode == "full" and roll is not None:
         conn = need(roll, "contexts", p + ".statusCheckRollup")
-        path = p + ".statusCheckRollup.contexts"
-        contexts += [_context(x, path + ".nodes") for x in need(conn, "nodes", path)]
-        more, cursor = _page_info(conn, path)
-        pages = 1
-        while more:
-            if pages >= MAX_PAGES:
-                raise ParseFail("more than 1000 contexts")
-            nxt = _graphql(repo, n, run, env, CONTEXTS_QUERY, (("oid", head), ("after", cursor)))
-            obj = need(need(need(nxt, "data", ""), "repository", "data"), "object", "data.repository")
-            if obj is None:
-                raise _Moved()
-            conn = need(need(obj, "statusCheckRollup", "object"), "contexts", "object.statusCheckRollup")
-            contexts += [_context(x, "contexts.nodes") for x in need(conn, "nodes", "contexts")]
-            more, cursor = _page_info(conn, "contexts")
-            pages += 1
+        contexts = _all_contexts(repo, n, head, conn, p + ".statusCheckRollup.contexts", run, env)
     # threads
     unresolved = 0
     conn = pr["reviewThreads"]
