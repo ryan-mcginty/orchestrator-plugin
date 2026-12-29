@@ -27,6 +27,8 @@ import os
 import re
 import time
 
+import paradevws
+
 PS_COLUMNS = "pid=,ppid=,pgid=,tpgid=,stat=,tty=,time=,lstart=,comm="
 PS_CMD = ["env", "LC_ALL=C", "TZ=UTC", "ps", "-A", "-o", PS_COLUMNS]
 ARGS_CMD = ["env", "LC_ALL=C", "ps", "-A", "-ww", "-o", "pid=,args="]  # -ww: a long path must not cut the script name off
@@ -268,7 +270,7 @@ def read_table(call, cmd):
     at = time.monotonic()
     proc = call(cmd)
     if proc.returncode != 0:
-        return None, 0, clean((proc.stderr or "").strip()) or "ps exited %s" % proc.returncode, at
+        return None, 0, paradevws.failure_text(proc.stderr, "ps exited %s" % proc.returncode), at
     procs, bad = parse_ps(proc.stdout)
     return procs, bad, None, at
 

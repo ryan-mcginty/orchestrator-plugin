@@ -3049,6 +3049,23 @@ class HeldMessageTests(SeatReseatCase):
         self.assertIn("Held peer message", proc.stderr)
 
 
+class ApiErrorTextLengthTests(unittest.TestCase):
+    """The rows the refusal quotes are another session's screen: each quoted text is cut, the match is on the whole."""
+
+    def why(self, *rows):
+        return screens.api_error_reason(list(rows), 0, len(rows))
+
+    def test_a_long_block_and_a_long_error_row_print_at_most_402_characters_each(self):
+        block = [screens.BACKGROUND_HEAD + "x" * 60] + ["  " + "y" * 90] * 11
+        error = screens.API_ERROR_HEAD + "z" * 2000
+        for rows, state, quoted in ((block + ["", error], screens.WAKE_FAILED, 2), ([error], screens.TURN_FAILED, 1)):
+            with self.subTest(state):
+                got = self.why(*rows)
+                self.assertTrue(got.startswith(state + ": "), got)
+                self.assertLessEqual(len(got), len(state) + len(": , then ") + 402 * quoted)
+                self.assertNotIn("\n", got)
+
+
 # A wake-up that failed: the background command that woke the session, then the error (shortened in the report it is from).
 WOKE = '⏺ Background command "Watch the ready PR until it merges or something changes" failed with exit code 20'
 API_ERROR = ("∷ API Error: Could not load AWS credentials · Token is expired. To refresh this SSO session run '...'",
