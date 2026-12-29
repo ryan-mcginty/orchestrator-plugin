@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.14.3 (2026-12-29)
+
+### Fixes
+
+- report an unlistable plugin folder and reject hidden characters ([7ab099f](https://github.com/ryan-mcginty/orchestrator-plugin/commit/7ab099fe1df212b57cab2e95c64138071fffa5e5))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.14.2...v3.14.3
+
 ## 3.14.2 (2026-12-29)
 
 ### Fixes
