@@ -13,7 +13,7 @@ import re
 import subprocess
 import tempfile
 
-from . import address, repoid
+from . import address, private, repoid
 
 SAME, DIFFERS, CANNOT = "same", "differs", "cannot-judge"
 GIT_FLOOR = (2, 38)  # merge-tree --write-tree
@@ -213,8 +213,7 @@ def same_change(clone, repo, a, h, base_sha, run=subprocess.run, env=None, norma
         with tempfile.TemporaryDirectory(prefix="orch-same-") as tmp:
             offline = _Git(tmp, offline_env(env, tmp), _OFFLINE_FLAGS, run, False)
             offline.out("making the comparison repo", "init", "-q", "--bare", "--template=")
-            with open(os.path.join(tmp, "objects", "info", "alternates"), "w") as fh:
-                fh.write(objects + "\n")
+            private.write_new(os.path.join(tmp, "objects", "info", "alternates"), os.fsencode(objects + "\n"))
             _compare(offline, a, h, base_sha)
     except _Verdict as out:
         return out.verdict, out.reason
