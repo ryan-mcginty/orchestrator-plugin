@@ -90,7 +90,7 @@ that `failed` is empty (exit 6 otherwise), and clears the tags only when the add
 `worktree:` line: `gone <path>`, or `kept <path>: the host archive leaves the folder on disk until the host deletes the
 workspace` (CLI 2.0.19). A kept folder is not an error: removing it sooner deletes what the host would keep for 15
 days, so it is your partner's call, never a step you add. Then, once `orch-close` printed `archived:` (a refused or failed archive leaves the workspace in place, so its row stays
-as it is; joined with `;` the retire would run anyway), run `orch-roster retire --dir <records> <name> archived=<iso>`, which keeps the workspace id in the file's `retired` row; copy it to the history file under its own `##` heading when the record is trimmed (`orchestrator` § *Writing the record*): an
+as it is; joined with `;` the retire would run anyway; after a refusal that the workspace is not listed on this machine the row also stays, and you ask your partner, since only the machine that holds the workspace can close it), run `orch-roster retire --dir <records> <name> archived=<iso>`, which keeps the workspace id in the file's `retired` row; copy it to the history file under its own `##` heading when the record is trimmed (`orchestrator` § *Writing the record*): an
 effort's close-out finds archived workspaces only by those ids. The archive keeps the branch on purpose, and `orch-close` deletes it for you afterwards when that is safe: the folder
 is gone and every commit on it is on a remote ref, after it fetched the branch's remote (a push URL the branch tracks is
 mapped to the remote that names the same repository; a remote git does not know keeps the branch) and the head of the

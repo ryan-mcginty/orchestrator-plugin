@@ -428,6 +428,14 @@ CREATED = 1_799_990_000_000  # the launch workspace's host createdAt, epoch ms
 LAUNCH_ROW = "retired-terminal terminal=%s of=s1 workspace=%s launched=%s" % (T_LAUNCH, WS_LAUNCH, iso(NOW - 7200))
 
 
+class UnlistedArchiveTests(unittest.TestCase):
+    def test_an_unlisted_workspace_offers_no_raw_command_own_or_not(self):
+        for own in (False, True):
+            v = JUDGE(archive_target("ws-gone", own=own), make_owned(), make_live(workspaces=workspaces()), make_own())
+            self.assertFalse(v.allowed)
+            self.assertEqual((v.reason, v.partner), (closeguard.unlisted_reason("ws-gone"), []))
+
+
 class LaunchedArchiveTests(unittest.TestCase):
     """The launch route of an online archive: a workspace on no roster row that only this folder's launch rows name.
     Each fixture passes every condition but the one a test names, so a refusal is for that condition (the reason is

@@ -303,8 +303,12 @@ def gather(call, records, target, args, env_terminal, env_workspace, session_id,
         return (closeguard.Live(workspaces=workspaces, dirty=dirty, live_terminals=terminals, live_chats=chats,
                                 chats_unread=unread, launch=launch, setup=setup),
                 closeguard.Own(env_terminal, env_workspace))
-    sessions = paradevws.sessions(wid)
-    listing = paradevws.panes_listing(wid)
+    try:
+        sessions = paradevws.sessions(wid)
+        listing = paradevws.panes_listing(wid)
+    except Stop as stop:
+        refuse_unlisted(wid, stop)
+        raise
     live = closeguard.Live(sessions.keys(), closeguard.listed_panes(listing))
     tid = target["id"] if target["kind"] == "terminal" else (live.panes.get(target["id"]) or {}).get("terminalId")
     classes = {}
@@ -317,6 +321,17 @@ def gather(call, records, target, args, env_terminal, env_workspace, session_id,
     if tid and tid in owned.launches:
         live.elsewhere[tid] = elsewhere(call, records, tid)
     return live, closeguard.Own(env_terminal, env_workspace, classes)
+
+
+def refuse_unlisted(wid, stop):
+    """Refused when `stop`, a failed listing of `wid`'s terminals or panes, comes from a workspace this machine does not
+    list; returns when it is listed or the workspace listing cannot be read, so `stop` stands. Read on a failure only."""
+    try:
+        listed = live_workspaces()
+    except Stop:
+        return
+    if wid not in listed:
+        raise Refused("%s; %s" % (closeguard.unlisted_reason(wid), flat(stop)), [])
 
 
 def relist_pane_gone(wid, pid):

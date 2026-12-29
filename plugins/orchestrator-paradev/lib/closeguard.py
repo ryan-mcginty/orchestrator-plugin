@@ -430,11 +430,17 @@ def _bound_to_caller(owned_, own):
     return None
 
 
+def unlisted_reason(wid):
+    """Why a close of a workspace the host listing lacks is refused. It never says there is nothing to close: a missing
+    row does not prove that."""
+    return "workspace %s is not listed on this machine (it may be on another machine, or archived)" % wid
+
+
 def _archive(wid, target, owned_, live, own):
     closed = owned_.state == "closed"
     entry = live.workspaces.get(wid)
     if entry is None:
-        return _no("workspace %s is not in the live workspace listing" % wid)
+        return Verdict(False, unlisted_reason(wid), partner=[])  # the raw command cannot work here either
     if target.get("own"):
         if not own.workspace or wid != own.workspace:
             return _no("--own names %s, not your own workspace ($SUPERSET_WORKSPACE_ID %s)" % (wid, own.workspace or "unset"))

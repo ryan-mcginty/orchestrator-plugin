@@ -5,6 +5,7 @@ workspaces, terminals and panes in `state.json`; `panes close` ends the pane's t
 `terminals close` disposes one, `workspaces archive` reports `deleted`/`failed`, `workspaces update --clear-tags` clears
 the tags. `STUB_FAIL=<op>` makes an operation exit 1; `STUB_DISPOSE=<status>` changes what `terminals close` reports;
 `STUB_ARCHIVE=failed` makes the archive report a failure; `STUB_BAD_JSON=<op>` prints garbage for an operation.
+`terminals list` and `panes list` of a workspace the state does not hold exit 1 with the real CLI's text.
 `STUB_TOUCH_ON_CLOSE=<path>` makes a pane or terminal close write that file; `STUB_SPAWN_ON_CLOSE=<tid>@<wid>` makes it
 start a terminal there. A workspace or terminal row carries the
 host's `createdAt` only when the state gives it one.
@@ -54,6 +55,12 @@ STUB = textwrap.dedent(r'''
     def save(state):
         with open(os.path.join(d, "state.json"), "w") as fh:
             json.dump(state, fh)
+    def unlisted(state, hint):  # the real CLI exits 1 for a workspace this machine does not list
+        wid = opt("--workspace")
+        if wid not in [w["id"] for w in state["workspaces"]]:
+            sys.stderr.write("Error: Workspace not found%s\n" % (" on host host-1: %s\nHint: list the workspaces" % wid
+                                                                if hint else ""))
+            sys.exit(1)
     op = " ".join(args[:2])
     if os.environ.get("STUB_FAIL") == op:
         sys.stderr.write(os.environ.get("STUB_FAIL_TEXT", "error: %s failed\n" % op))
@@ -74,6 +81,7 @@ STUB = textwrap.dedent(r'''
     if op == "workspaces list":
         print(json.dumps([w for w in st["workspaces"] if w["id"] not in st["archived"]]))
     elif op == "terminals list":
+        unlisted(st, True)
         wid = opt("--workspace")
         print(json.dumps({"sessions": [dict(v, terminalId=k) for k, v in st["terminals"].items()
                                        if v.get("workspace", wid) == wid]}))
@@ -81,6 +89,7 @@ STUB = textwrap.dedent(r'''
             st.update(st.pop("late"))
             save(st)
     elif op == "panes list":
+        unlisted(st, False)
         panes = [{"id": p["id"], "kind": p.get("kind", "terminal"), "terminalId": p.get("terminalId")} for p in st["panes"]]
         print(json.dumps({"activeTabId": None, "tabs": [{"id": "tab-1", "panes": panes}], "sidebar": {"tabs": []}}))
     elif op == "panes close":
@@ -333,6 +342,54 @@ class TerminalCloseTests(CloseCase):
             self.assertNoTraceback(proc)
 
 
+class UnlistedWorkspaceTests(CloseCase):
+    """A close names a workspace this machine does not list: a refusal with no `partner:` line, since the raw command
+    cannot work here."""
+    TEXT = "refused: workspace ws-gone is not listed on this machine (it may be on another machine, or archived)"
+
+    def refused(self, *args, **kw):
+        proc = self.close(*args, **kw)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn(self.TEXT, proc.stdout)
+        self.assertNotIn("partner:", proc.stdout)
+        self.assertEqual(self.mutating(), [])
+        self.assertNoTraceback(proc)
+        return proc
+
+    def test_an_archive(self):
+        self.refused("--archive", "ws-gone")
+
+    def test_an_own_archive(self):
+        self.refused("--archive", "ws-gone", "--own")
+
+    def test_a_terminal_close_and_a_pane_close_end_with_what_the_host_said(self):
+        for target in (["--terminal", T_SEAT], ["--pane", "pane-seat"]):
+            with self.subTest(target[0]):
+                proc = self.refused("--workspace", "ws-gone", *target)
+                self.assertIn("superset terminals list failed: Error: Workspace not found on host", proc.stdout)
+
+    def test_a_listed_workspace_whose_terminal_or_pane_listing_fails_keeps_the_failure(self):
+        for op in ("terminals list", "panes list"):
+            with self.subTest(op):
+                proc = self.close("--workspace", WS_SEAT, "--terminal", T_SEAT, env=dict(self.env, STUB_FAIL=op))
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn("superset %s failed" % op, proc.stderr)
+                self.assertEqual(self.mutating(), [])
+
+    def test_an_unreadable_workspace_listing_keeps_the_first_failure(self):
+        self.state["fail"] = ["terminals list", "workspaces list"]
+        self.save_state()
+        proc = self.close("--workspace", "ws-gone", "--terminal", T_SEAT)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("superset terminals list failed", proc.stderr)
+        self.assertNotIn("workspaces list", proc.stderr + proc.stdout)
+
+    def test_a_close_that_lists_reads_no_workspace_listing(self):
+        proc = self.close("--workspace", WS_SEAT, "--terminal", T_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn(["workspaces", "list"], [c[:2] for c in self.calls()])
+
+
 class ArchiveTests(CloseCase):
     def setUp(self):
         super().setUp()
@@ -386,7 +443,7 @@ class ArchiveTests(CloseCase):
         self.assertEqual(self.close("--archive", WS_SEAT).returncode, 0)
         proc = self.close("--archive", WS_SEAT)
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
-        self.assertIn("not in the live workspace listing", proc.stdout)
+        self.assertIn("workspace %s is not listed on this machine" % WS_SEAT, proc.stdout)
 
     def test_a_mistyped_workspace_is_refused_without_listing_its_terminals(self):
         proc = self.close("--archive", "ws-typo")
