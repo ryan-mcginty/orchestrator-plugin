@@ -87,6 +87,8 @@ import re
 import time
 import unicodedata
 
+import paradevws
+
 RULE_CHARS = set("─  ")
 # The input box's TOP rule can carry the session's title inline (a named or branched session): a run of `─`, one space,
 # the title (`<title> (Branch)`), one space, and a closing run of `─`, as wide as the bottom rule (REAL capture, v2.1.348:
@@ -795,12 +797,14 @@ API_ERROR_HEAD = "∷ API Error: "
 BACKGROUND_HEAD = '⏺ Background command "'
 WAKE_FAILED = "the last wake-up failed on an API error and its result was not acted on"
 TURN_FAILED = "the last turn failed on an API error"
+QUOTE_LIMIT = 200
 
 
 def api_error_reason(lines, i, end):
     """Why the unrecognised lines from `i` to `end` are a turn that failed on an API error, or None when no line there
     starts one. WAKE_FAILED only for the captured shape (the background command's block, blank rows, the error's block,
-    then only tail notices), where nothing else was drawn; an error anywhere else is TURN_FAILED."""
+    then only tail notices), where nothing else was drawn; an error anywhere else is TURN_FAILED. The rows are matched
+    whole and quoted cut: they are another session's screen, and the refusal is one line."""
     first = next((k for k in range(i, end) if lines[k].startswith(API_ERROR_HEAD)), None)
     if first is None:
         return None
@@ -809,8 +813,9 @@ def api_error_reason(lines, i, end):
     if woke is not None and woke.startswith(BACKGROUND_HEAD) and all(is_blank(l) for l in lines[j:first]):
         rest = joined_block(lines, first, end)[1]
         if rest > first and all(is_blank(l) or is_tail_notice(l) for l in lines[rest:end]):
-            return "%s: %r, then %r" % (WAKE_FAILED, woke, error)
-    return "%s: %r" % (TURN_FAILED, error)
+            return "%s: %r, then %r" % (WAKE_FAILED, paradevws.printable_line(woke, QUOTE_LIMIT),
+                                        paradevws.printable_line(error, QUOTE_LIMIT))
+    return "%s: %r" % (TURN_FAILED, paradevws.printable_line(error, QUOTE_LIMIT))
 
 
 def message_after_last_turn(lines, end):

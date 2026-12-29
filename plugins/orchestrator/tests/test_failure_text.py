@@ -19,6 +19,7 @@ import ownworkspace
 import paradevws
 import seatreseat
 import selfreseat
+import shellprocs
 import workspacemark
 
 # two lines with an escape and a bell, the shape a host CLI can print
@@ -128,6 +129,12 @@ class Sites(unittest.TestCase):
         with mock.patch.object(selfreseat, "run", call):
             self.assertEqual(self.raised(paradevws.Stop, selfreseat.address_get, "/r"),
                              "cannot read the address: " + WHOLE)
+
+    def test_shellprocs_failed_ps(self):
+        self.assertEqual(shellprocs.read_table(call, ["ps"])[2], WHOLE)
+        self.assertEqual(shellprocs.read_table(lambda *a: done(3, stderr=" \n"), ["ps"])[2], "ps exited 3")
+        self.assertEqual(len(shellprocs.read_table(lambda *a: done(stderr="x\n" * 2000), ["ps"])[2]),
+                         paradevws.FAILURE_LIMIT)
 
     def test_seatreseat_roster_and_lint(self):
         ctx = mock.Mock(records="/r", continuation="/c", call=call)

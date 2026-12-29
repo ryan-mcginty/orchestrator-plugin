@@ -82,7 +82,9 @@ never closable), then does the three steps below itself:
 
 Exit 0 is done and re-listed; 1 a `superset` call failed; 2 bad input; 3 refused; 6 the close ran and the re-list
 disagrees (look before any retry). A refusal prints `refused: <the failed condition>` and `partner: ! <the raw
-command>`: that line is for your partner to type at your prompt, never yours to run. The other two forms: `orch-close
+command>`: that line is for your partner to type at your prompt, never yours to run. A refusal that the workspace is not
+listed on this machine has no `partner:` line: `references/archive.md` says what to do with the roster row.
+The other two forms: `orch-close
 --dir <records> [--token <yours>] --archive <workspace id>` (a clean worktree on a roster row, or any tagged workspace
 once the address is `closed`; no token needed then; a session workspace's folder also holds nothing beyond the
 host's empty first commit, `references/archive.md` § A session workspace; while `online`, no live terminal or chat session in the workspace:

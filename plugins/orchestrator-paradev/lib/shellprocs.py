@@ -7,11 +7,13 @@ shell is found by host facts, never by `$SUPERSET_TERMINAL_ID`: the pool is ever
 (`s` in `stat`) on a real tty and started within the create gap of the stamp the caller passes, machine-wide, before any
 cwd or name filter. Exactly one may be in it, and that one must run a shell whose cwd is inside the workspace's
 worktree. A second pool member (the seat's shell still up, another create in the same seconds) refuses rather than
-guesses.
+guesses, with one exception on the archive: a shell of another workspace the host lists, created in the same seconds,
+is left out (`own_members`).
 
 Probe: ONE `ps -A -o pid=,ppid=,pgid=,tpgid=,stat=,tty=,time=,lstart=,comm=` under `LC_ALL=C TZ=UTC` (the zone and
 locale `lstart` is read in), then for the one candidate its cwd (`/proc/<pid>/cwd` on Linux, else one `lsof`) and the
-holders of its tty device (one `lsof -t`). A probe that fails, a `ps` that lacks the caller's own pid or leaves a row
+holders of its tty device (one `lsof -t`); with several members and siblings to leave out, first the cwd of every one
+(one call). A probe that fails, a `ps` that lacks the caller's own pid or leaves a row
 unparsed, a cwd or a holder list that cannot be read: each is a refusal reason, never a healthy default. A copy across
 plugins of the core's `procs.py` probe pattern, which a preset may not import.
 
@@ -24,6 +26,8 @@ import calendar
 import os
 import re
 import time
+
+import paradevws
 
 PS_COLUMNS = "pid=,ppid=,pgid=,tpgid=,stat=,tty=,time=,lstart=,comm="
 PS_CMD = ["env", "LC_ALL=C", "TZ=UTC", "ps", "-A", "-o", PS_COLUMNS]
@@ -81,10 +85,28 @@ def in_window(start, created_ms, gap_ms):
 def pool(procs, created_ms, gap_ms, skip_agents=False):
     """Every session leader on a real tty that started in the window, machine-wide, before any cwd or name filter.
     `skip_agents` leaves out one whose tty holds a Claude process: while a seat's session is live, its own shell started in
-    the same second as the setup shell, in the same folder."""
+    the same second as the setup shell, in the same folder. Which of the pool is then judged is `own_members`'s."""
     agents = set(p.tty for p in procs if is_agent(p.comm)) if skip_agents else ()
     return [p for p in procs if "s" in p.stat and p.tty not in NO_TTY and p.tty not in agents
             and in_window(p.start, created_ms, gap_ms)]
+
+
+def own_members(found, cwds, worktree, siblings, gap_ms):
+    """(the members of the pool `found` that are judged, how many were left out). `siblings`: (folder, createdAt in epoch
+    ms) of every other workspace the host lists. One is left out only when its cwd in `cwds` was read, is not inside
+    `worktree`, is inside a sibling's folder, and it started within `gap_ms` of that sibling's own `createdAt`. Anything
+    unread keeps it in."""
+    def of_a_sibling(proc):
+        cwd = cwds.get(proc.pid)
+        if not cwd or not worktree:
+            return False
+        if inside(cwd, worktree):  # first: a sibling's folder may hold this worktree, or be held by it
+            return False
+        return any(inside(cwd, folder) and created is not None and in_window(proc.start, created, gap_ms)
+                   for folder, created in siblings)
+
+    stay = [p for p in found if not of_a_sibling(p)]
+    return stay, len(found) - len(stay)
 
 
 def command_name(comm):
@@ -114,11 +136,13 @@ class Sample(object):
     candidate's cwd and the pids holding its tty device, None when unread or when there was not exactly one; `at`: the
     monotonic time the `ps` ran, so the judge can check two samples' spacing; `skip_agents`: the pool rule the candidate
     was chosen by, kept here so the judge applies the same one; `daemons`: the pids of the pty daemons (`daemon_pids`),
-    None when not asked for or not readable."""
+    None when not asked for or not readable; `cwds`: {pid: cwd} of the pool members, read only when there were several
+    and siblings to leave out. "Exactly one" is then of the members `own_members` keeps."""
 
     def __init__(self, error=None, procs=(), unparsed=0, own_seen=False, cwd=None, holders=None, at=None,
-                 skip_agents=False, daemons=None):
+                 skip_agents=False, daemons=None, cwds=None):
         self.at = at
+        self.cwds = cwds or {}
         self.skip_agents = skip_agents
         self.error = error
         self.procs = list(procs)
@@ -147,9 +171,10 @@ def daemon_reason(sample, shell):
     return None
 
 
-def idle_reason(sample, created_ms, gap_ms, worktree, anchor="the terminal"):
+def idle_reason(sample, created_ms, gap_ms, worktree, anchor="the terminal", siblings=()):
     """(the shell's Proc, None) when `sample` shows exactly one idle shell for a terminal created at `created_ms` in
-    `worktree`, else (None, why not). `anchor` names what `created_ms` is the stamp of."""
+    `worktree`, else (None, why not). `anchor` names what `created_ms` is the stamp of; `siblings` as in
+    `own_members`."""
     if sample is None:
         return None, "the process table was not read"
     if sample.error:
@@ -158,11 +183,15 @@ def idle_reason(sample, created_ms, gap_ms, worktree, anchor="the terminal"):
         return None, "the process table does not list this command's own process, so it does not show every process"
     if sample.unparsed:
         return None, "%d row%s of the process table did not parse" % (sample.unparsed, "" if sample.unparsed == 1 else "s")
-    found = pool(sample.procs, created_ms, gap_ms, sample.skip_agents)
+    found, left = own_members(pool(sample.procs, created_ms, gap_ms, sample.skip_agents), sample.cwds, worktree,
+                              siblings, gap_ms)
     if len(found) != 1:
-        return None, ("%d session-leading processes on a tty started within %d s of %s (%s): exactly one, "
-                      "its shell, may be" % (len(found), gap_ms // 1000, anchor,
-                                             ", ".join("%d %s" % (p.pid, p.comm) for p in found) or "none"))
+        why = ("%d session-leading processes on a tty started within %d s of %s (%s): exactly one, "
+               "its shell, may be" % (len(found), gap_ms // 1000, anchor,
+                                      ", ".join("%d %s" % (p.pid, p.comm) for p in found) or "none"))
+        if left:
+            why += "; %d more run in workspaces created in the same seconds and were left out" % left
+        return None, why
     shell = found[0]
     if sample.cwd is None:
         return None, "the cwd of process %d could not be read" % shell.pid
@@ -241,7 +270,7 @@ def read_table(call, cmd):
     at = time.monotonic()
     proc = call(cmd)
     if proc.returncode != 0:
-        return None, 0, clean((proc.stderr or "").strip()) or "ps exited %s" % proc.returncode, at
+        return None, 0, paradevws.failure_text(proc.stderr, "ps exited %s" % proc.returncode), at
     procs, bad = parse_ps(proc.stdout)
     return procs, bad, None, at
 
@@ -261,10 +290,11 @@ def daemon_pids(call, own_pid, procs):
     return sorted(set(int(row.group(1)) for row in rows if DAEMON.search(row.group(2))) - mention)
 
 
-def take(call, created_ms, gap_ms, own_pid=None, proc_dir="/proc", skip_agents=False, daemons=False):
-    """One Sample: the `ps` run, and for exactly one pool member its cwd and its tty's holders, with `daemons` the pty
-    daemons too. `call(cmd)` runs a command and returns a CompletedProcess; `proc_dir` is where Linux keeps `/proc`;
-    `skip_agents` as in `pool`."""
+def take(call, created_ms, gap_ms, own_pid=None, proc_dir="/proc", skip_agents=False, daemons=False, worktree=None,
+         siblings=()):
+    """One Sample: the `ps` run, and for exactly one judged pool member its cwd and its tty's holders, with `daemons` the
+    pty daemons too. `call(cmd)` runs a command and returns a CompletedProcess; `proc_dir` is where Linux keeps `/proc`;
+    `skip_agents` as in `pool`; `worktree` and `siblings` as in `own_members`."""
     own_pid = os.getpid() if own_pid is None else own_pid
     procs, bad, error, at = read_table(call, PS_CMD)
     if error:
@@ -272,8 +302,14 @@ def take(call, created_ms, gap_ms, own_pid=None, proc_dir="/proc", skip_agents=F
     sample = Sample(procs=procs, unparsed=bad, own_seen=any(p.pid == own_pid for p in procs), at=at,
                     skip_agents=skip_agents)
     found = pool(procs, created_ms, gap_ms, skip_agents)
+    cwds = None
+    if len(found) > 1 and siblings:
+        cwds = sample.cwds = _cwds_of(call, [p.pid for p in found], proc_dir)
+        found = own_members(found, cwds, worktree, siblings, gap_ms)[0]
     if len(found) == 1:
-        sample.cwd = _cwds_of(call, [found[0].pid], proc_dir).get(found[0].pid)
+        if cwds is None:
+            cwds = _cwds_of(call, [found[0].pid], proc_dir)
+        sample.cwd = cwds.get(found[0].pid)
         sample.holders = _holders_of(call, found[0].tty)
         if daemons:
             sample.daemons = daemon_pids(call, own_pid, procs)

@@ -13,7 +13,8 @@ A close needs --token holding the address at `online`; an archive needs it too w
 address. `--continuation`, `--session` and `--own-terminal` are the arguments `orch-own-workspace` takes: the printed
 `close:` lines carry them, so the same classification holds. A refusal prints `refused: <the failed condition>` and
 `partner: ! <the raw command>` (the partner types it in this pane; a `!` command is the override), exit 3. `--dry-run`
-prints the verdict and acts on nothing. A hand-written roster row is trusted: the guard stops a mistaken id, not a
+prints the verdict and acts on nothing. A refusal can come without a `partner:` line: a workspace this machine does not
+list (it may be on another machine, or archived) gets none, since the raw command cannot work here. A hand-written roster row is trusted: the guard stops a mistaken id, not a
 hostile agent.
 
 An archive is refused while a terminal the workspace lists is live and the address is `online`: the refusal names each

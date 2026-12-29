@@ -45,7 +45,9 @@ archive itself on an older CLI:
      by itself a sign of use: the app opens a tab on the setup terminal when your partner opens the workspace;
    - two process samples at least a second apart each find exactly one shell, started within 5 s of the workspace's own
      `createdAt` (so the create started it), in the
-     worktree, holding its tty's foreground, with no child and nothing else on its tty, and the same shell with
+     worktree (the only shells left out of that count are those of a workspace created in the same seconds: one whose
+     working folder was read, is outside this worktree and inside that workspace's, and that started within 5 s of that
+     workspace's `createdAt`), holding its tty's foreground, with no child and nothing else on its tty, and the same shell with
      unchanged CPU time in both: a setup script, or anything started from that shell, still running refuses. When the
      terminal's `createdAt` is over 5 s after the workspace's, the shell must also be a child of the one pty daemon on the
      machine, the same daemon in both: the host starts a new shell under the same id when it lost the first, so the start
@@ -58,7 +60,10 @@ archive itself on an older CLI:
 
    What it cannot see: a key typed, or the terminal opened in the app, between that last listing and the close, a command that already finished in that
    shell (its output and the shell's own state go with the terminal; files it wrote stay in the worktree, which the
-   work check reads), and a process that left the shell's session and tty. A row with no `setup_terminal=` (written
+   work check reads), and a process that left the shell's session and tty. A setup shell that moved into a workspace
+  created in the same seconds, left a background job there, and left in this worktree another idle shell from those
+  seconds that the host no longer lists is left out, so that other shell is judged and the setup terminal is closed with
+  its job. A row with no `setup_terminal=` (written
    before this field, or by a create that listed no setup terminal) keeps the refusal. On a `closed` address the
    terminal is not closed: it is one more `terminal: live` line (§ Closing out the effort). `orch-close --terminal`
    on it refuses and names the archive.
@@ -85,7 +90,7 @@ that `failed` is empty (exit 6 otherwise), and clears the tags only when the add
 `worktree:` line: `gone <path>`, or `kept <path>: the host archive leaves the folder on disk until the host deletes the
 workspace` (CLI 2.0.19). A kept folder is not an error: removing it sooner deletes what the host would keep for 15
 days, so it is your partner's call, never a step you add. Then, once `orch-close` printed `archived:` (a refused or failed archive leaves the workspace in place, so its row stays
-as it is; joined with `;` the retire would run anyway), run `orch-roster retire --dir <records> <name> archived=<iso>`, which keeps the workspace id in the file's `retired` row; copy it to the history file under its own `##` heading when the record is trimmed (`orchestrator` § *Writing the record*): an
+as it is, except after a not-listed refusal; joined with `;` the retire would run anyway), run `orch-roster retire --dir <records> <name> archived=<iso>`, which keeps the workspace id in the file's `retired` row; copy it to the history file under its own `##` heading when the record is trimmed (`orchestrator` § *Writing the record*): an
 effort's close-out finds archived workspaces only by those ids. The archive keeps the branch on purpose, and `orch-close` deletes it for you afterwards when that is safe: the folder
 is gone and every commit on it is on a remote ref, after it fetched the branch's remote (a push URL the branch tracks is
 mapped to the remote that names the same repository; a remote git does not know keeps the branch) and the head of the
@@ -97,6 +102,12 @@ line, `branch: deleted <name>` or `branch: kept <name>: <why>` (commits on no re
 worktree, no such branch, the remote could not be fetched); a kept branch is not an error. `--keep-branch` opts out.
 An interactive seat's branch holds only its base commit, so the same check deletes it once the folder is gone; it needs
 no exception.
+
+After a refusal that the workspace is not listed on this machine, run `superset workspaces list --local --archived
+--json` and look for the id. There: it is already archived, so retire the row with `archived=` set to that entry's
+`archivedAt` (epoch milliseconds, written as ISO UTC). Not there: the row stays and you ask your partner, since only the
+machine that holds the workspace can close it; if they say it was archived elsewhere, retire the row with the time of
+their answer.
 
 ## A session workspace
 
