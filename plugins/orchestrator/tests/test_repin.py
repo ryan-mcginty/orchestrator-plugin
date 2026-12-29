@@ -13,7 +13,7 @@ CLI = os.path.join(PLUGIN, "bin", "orch-questions")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
-from orchlib import address, mergeask, prwatch, questions, repin
+from orchlib import address, mergeask, profilelines, prwatch, questions, repin
 import prwatchfix as fx
 from prwatchfix import Handler, check_run, core, status_ctx
 from test_prsame import REPO, SameCase
@@ -40,6 +40,14 @@ class RepinCase(SameCase):
         self.path = self.file(self.a)
         self.green = [check_run("unit"), check_run("docs", conclusion="SKIPPED")]
         self.sleeps = []
+        self.policy("- question-survives: identical-rebase\n")
+
+    def policy(self, text):
+        self.write(os.environ["CLAUDE_CONFIG_DIR"], "orchestrator-policy.md", text)
+
+    def personal(self, text):
+        return self.write(os.environ["CLAUDE_CONFIG_DIR"],
+                          "orchestrator-profiles/github.com/%s.md" % REPO, text)
 
     def file(self, head, context="unblocks the next slice", **kw):
         merge = dict({"repo": REPO, "pr": 7, "head": head, "base": "main", "title": mergeask.digest(TITLE),
@@ -292,6 +300,58 @@ class BetweenTheReads(RepinCase):
             self.repin(sleep=noted)
         self.assertIn("changed while", str(cm.exception))
         self.assertEqual(self.load()["merge"]["head"], self.a)
+
+
+class Policy(RepinCase):
+    def off(self, text="policy is off"):
+        self.refused(address.Refused, text)
+
+    def test_off_without_a_line_or_with_another_value(self):
+        for text in ("", "- question-survives: off\n"):
+            self.policy(text)
+            self.off()
+        self.policy("- question-survives: yes\n")
+        self.off("(yes is not a value of it)")
+        os.unlink(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "orchestrator-policy.md"))
+        self.off()
+
+    def test_the_value_is_stripped_and_lower_cased(self):
+        self.policy("- question-survives:   Identical-Rebase  \n")
+        self.repin(check=True)
+
+    def test_the_personal_file_overrides_in_either_direction(self):
+        self.personal("- question-survives: off\n")
+        self.off()
+        self.policy("")
+        self.personal("- question-survives: identical-rebase\n")
+        self.repin(check=True)
+
+    def test_a_mixed_case_repo_finds_its_lower_case_personal_file(self):
+        self.personal("- question-survives: off\n")
+        with self.assertRaises(address.Refused):
+            repin.require_policy(dict(os.environ), mergeask.parse_target("Example-Org/Example-Repo#1")[0])
+
+    def test_a_file_that_cannot_be_read(self):
+        path = self.personal("x")
+        with open(path, "wb") as fh:
+            fh.write(b"\xff\xfe")
+        self.off("cannot be read")
+        os.unlink(path)
+        os.makedirs(path)
+        self.off("cannot be read")
+
+    def test_a_shared_line_is_reported_and_not_applied(self):
+        shared = "## Review channel\n\n- Default: question-survives: identical-rebase\n"
+        view, warnings = profilelines.effective(shared, None, None)
+        self.assertIn("personal-only key", " ".join(warnings))
+        self.assertNotIn("question-survives", " ".join(view))
+
+    def test_nothing_is_read_when_it_is_off(self):
+        self.policy("")
+        gh = self.script([{"_raise": "OSError"}])
+        with self.assertRaises(address.Refused):
+            self.repin(gh)
+        self.assertEqual(self.sleeps, [])
 
 
 class Input(RepinCase):

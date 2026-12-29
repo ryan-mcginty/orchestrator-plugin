@@ -16,12 +16,13 @@ import re
 import subprocess
 import time
 
-from . import address, mergeask, private, prsame, prwatch, questions, repoid, roster
+from . import address, config, mergeask, private, profilelines, prsame, prwatch, questions, repoid, roster
 
 BadInput = address.BadInput
 Refused = address.Refused
 CannotJudge = mergeask.CannotJudge
 SETTLE = 60
+POLICY_KEY, POLICY_ON = "question-survives", "identical-rebase"
 TRAIL = "same change, rebased:"
 _SHA = re.compile(r"[0-9a-f]{40}")
 _GREEN = ("success", "neutral", "skipped")
@@ -46,6 +47,30 @@ def _valid_merge(merge):
             and isinstance(reviews, list)
             and all(isinstance(r, list) and len(r) == 3 and type(r[0]) is int and isinstance(r[1], str)
                     and isinstance(r[2], str) for r in reviews))
+
+
+def _policy_text(path):
+    """The file's text, or None when there is none. One that exists and cannot be read refuses: it may say off."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        raise Refused("%s is off: %s cannot be read" % (POLICY_KEY, path))
+
+
+def require_policy(env, repo):
+    """Raise Refused unless the person's `question-survives` line for `repo` (`<owner>/<repo>`) says to re-pin: the
+    global policy, or the repo's personal file over it."""
+    owner, name = repo.split("/", 1)
+    personal = repoid.profile_path_of_key(env, {"host": "github.com", "owner": owner, "repo": name})
+    choice = profilelines.policy_choice(_policy_text(config.policy_path(env)), _policy_text(personal))
+    value = choice.get(POLICY_KEY, (None, "off"))[1].strip().lower()
+    if value != POLICY_ON:
+        unknown = "" if value == "off" else " (%s is not a value of it)" % prwatch.clean(value)
+        raise Refused("the %s policy is off%s: ask again, or set `- %s: %s`" % (POLICY_KEY, unknown, POLICY_KEY,
+                                                                               POLICY_ON))
 
 
 def _locked_copy(records, name, token):
@@ -180,6 +205,7 @@ def repin(records, qid, token, to, clone, read_through=None, check=False, run=su
     old = merge["head"]
     if to == old:
         raise BadInput("%s is already pinned to it" % name)
+    require_policy(env, merge["repo"])
 
     progress("reading the PR twice: the second read takes about a minute")
     first = _read(merge, to, read_through, run, env, sleep)
