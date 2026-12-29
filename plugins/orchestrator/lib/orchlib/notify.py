@@ -9,6 +9,7 @@ import os
 import re
 import shlex
 import time
+import unicodedata
 
 from orchlib import address, inbox, questioncount, scope, sessionstate
 
@@ -85,18 +86,27 @@ def _why(exc):
     return " ".join(str(exc).split()) or exc.__class__.__name__
 
 
+def _breaks_header(text):
+    """True when `text` holds a control character or a line or paragraph separator. `pointer.HIDDEN` also matches an
+    emoji's joiners and variation selectors, and `str.isprintable` is false for a joiner."""
+    return any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in text)
+
+
 def _header(own_name, own_dir, own_scanned, addr):
     sender = addr["name"] + (" [%s]" % addr["ref"] if addr["ref"] else "")
     where = own_name if own_scanned else own_dir
     if own_scanned:
-        reply = "Reply: orch-notify send --to %s --dir <your records> --token <yours> --about <file>" % own_name
+        reply = ["Reply: orch-notify send --to %s --dir <your records> --token <yours> --about <file>"
+                 % shlex.quote(own_name)]
     else:
-        # `--file <path>` reads only below the reader's records root, so a reply to any other folder goes by stdin
-        reply = "Reply: orch-inbox write --dir %s --from %s --file - # the reply on stdin" % (
-            shlex.quote(own_dir), peer_label(own_name))
+        # `--file <path>` reads only below the reader's records root, so a reply to any other folder goes by stdin.
+        # Nothing follows `--file -`: a heredoc appended behind a comment never opens, and the body runs as commands
+        reply = ["Reply: orch-inbox write --dir %s --from %s --file -" % (shlex.quote(own_dir), peer_label(own_name)),
+                 "The reply goes in on stdin: quote a heredoc's delimiter, <<'<word>', and make the word a random one "
+                 "you make up for this call, that no line of the reply equals."]
     sent = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     return "\n".join(["# Peer finding from effort %s" % own_name, "Sender: %s (records %s)" % (sender, where),
-                      "Sent: %s" % sent, reply, SENDER_NOTE, "", ""])
+                      "Sent: %s" % sent] + reply + [SENDER_NOTE, "", ""])
 
 
 # What a `check:` line asks of the sender. Not "find the name in ListAgents": it can still show a pre-clear name
@@ -194,6 +204,10 @@ def send(own_dir, token, about, to, all_, root_arg, env, out, data_dir=None):
         raise address.BadInput("--about is empty: %s" % about)
     own = find_own(domains, own_dir)
     own_name = own.name if own else os.path.basename(own_dir.rstrip(os.sep))
+    bad = next((v for v in (own_name, own_dir) if _breaks_header(v)), None)  # they go into the header or printed lines
+    if bad is not None:
+        raise address.BadInput("the sender's folder name or path holds a line break or control character, rename it: %s"
+                               % ascii(bad))
     if own is None:
         out("note: %s is not a domain under %s; nothing is excluded by path, the header carries its path"
             % (own_dir, root))

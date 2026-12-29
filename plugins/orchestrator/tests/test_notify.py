@@ -156,8 +156,9 @@ class Send(NotifyCase):
         self.assertIn("note:", proc.stdout)
         body = self.read(os.path.join(self.c, "inbox", self.items(self.c)[0]))
         self.assertIn("(records %s)" % outside, body)
-        self.assertIn("Reply: orch-inbox write --dir %s --from peer-elsewhere --file - # the reply on stdin\n"
-                      % outside, body)
+        self.assertIn("\nReply: orch-inbox write --dir %s --from peer-elsewhere --file -\n"
+                      "The reply goes in on stdin: quote a heredoc's delimiter, <<'<word>', and make the word a random "
+                      "one you make up for this call, that no line of the reply equals.\n" % outside, body)
 
     def test_the_reply_line_quotes_a_folder_a_shell_would_split(self):
         outside = os.path.join(self.tmp, "else where;x")
@@ -168,9 +169,81 @@ class Send(NotifyCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         body = self.read(os.path.join(self.c, "inbox", self.items(self.c)[0]))
         line = next(l for l in body.splitlines() if l.startswith("Reply: "))
-        words = shlex.split(line[len("Reply: "):], comments=True)
+        words = shlex.split(line[len("Reply: "):], comments=False)
         self.assertEqual(words[:4], ["orch-inbox", "write", "--dir", outside])
         self.assertEqual(words[-2:], ["--file", "-"])
+        self.assertTrue(line.endswith(" --file -"), line)
+
+    def outside_sender(self, *parts):
+        path = os.path.join(self.tmp, *parts)
+        os.makedirs(path)
+        with open(os.path.join(path, "ORCHESTRATOR"), "w", encoding="utf-8") as fh:
+            fh.write(addr_text("out-orch", ref="ref-out", token=TOKEN))
+        return path
+
+    def reply_line(self, receiver):
+        body = self.read(os.path.join(receiver, "inbox", self.items(receiver)[0]))
+        return next(l for l in body.splitlines() if l.startswith("Reply: "))
+
+    def test_a_heredoc_appended_to_the_reply_line_runs_nothing_from_the_body(self):
+        proc = self.send("--to", "c", dir=self.outside_sender("else where"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        command = self.reply_line(self.c)[len("Reply: "):]
+        stub_dir = os.path.join(self.tmp, "stub")
+        os.makedirs(stub_dir)
+        received = os.path.join(self.tmp, "received")
+        marker = os.path.join(self.tmp, "marker")
+        stub = os.path.join(stub_dir, "orch-inbox")
+        with open(stub, "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\ncat > %s\n" % shlex.quote(received))
+        os.chmod(stub, 0o700)
+        body = "touch %s\n" % shlex.quote(marker)
+        script = "%s <<'word7f3a'\n%sword7f3a\n" % (command, body)
+        env = dict(self.env, PATH=stub_dir + os.pathsep + self.env["PATH"])
+        subprocess.run(["sh", "-c", script], env=env, cwd=self.tmp, stdin=subprocess.DEVNULL, capture_output=True,
+                       timeout=60)
+        self.assertFalse(os.path.exists(marker), "a line of the reply body ran as a command")
+        self.assertEqual(self.read(received), body)
+
+    def test_the_scanned_reply_line_quotes_a_name_a_shell_would_split(self):
+        name = "own x;y"
+        path = self.domain(name, addr_text("x-orch", ref="ref-x", token=TOKEN))
+        proc = self.send("--to", "a", dir=path)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        words = shlex.split(self.reply_line(self.a)[len("Reply: "):], comments=False)
+        self.assertEqual(words[words.index("--to") + 1], name)
+
+    def assert_sender_refused(self, proc, raw):
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertEqual(len(proc.stderr.splitlines()), 1, repr(proc.stderr))
+        self.assertIn("line break or control character", proc.stderr)
+        self.assertNotIn(raw, proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.no_writes_anywhere()
+
+    def test_a_sender_name_that_would_break_the_header_is_refused(self):
+        for char in ("\n", "\r", "\x1b", "\x85", "\u2028", "\u2029"):
+            with self.subTest(char=repr(char)):
+                name = "out%sside" % char
+                self.assert_sender_refused(self.send("--to", "a", dir=self.outside_sender(name)), name)
+
+    def test_a_sender_path_that_would_break_the_header_is_refused(self):  # the folder's own name is clean
+        path = self.outside_sender("up\nper", "clean")
+        proc = self.send("--to", "a", dir=path)
+        self.assert_sender_refused(proc, "up\nper")
+        self.assertIn("up\\nper", proc.stderr)  # the folder to rename is the parent, so the message shows it
+
+    def test_a_scanned_sender_name_is_refused_through_a_clean_symlink(self):  # the path given is clean, the name is not
+        name = "sc\nanned"
+        link = os.path.join(self.tmp, "clean-link")
+        os.symlink(self.domain(name, addr_text("s-orch", ref="ref-s", token=TOKEN)), link)
+        self.assert_sender_refused(self.send("--to", "a", dir=link), name)
+
+    def test_a_sender_name_with_an_emoji_and_a_space_sends(self):  # the control: a joiner and a variation selector
+        name = "my \U0001f469\u200d\U0001f4bb\u2764\ufe0f effort"
+        proc = self.send("--to", "a", dir=self.outside_sender(name))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(len(self.items(self.a)), 1)
 
     def test_doorbell_four_outcomes(self):
         self.domain("d_ref", addr_text("ref-orch", ref="r1"))

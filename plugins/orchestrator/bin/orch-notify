@@ -40,7 +40,8 @@ The `send` line names only efforts that are not closed, score above 0 and at lea
 
 Exit codes for `send`: 0 every receiver written; 1 some skipped (closed, or no address under --all), none failed: not
 a failure, so never chain `orch-notify` with `&&`; 2 refused before any write (unknown domain, your own domain in --to,
---about missing or empty, no records root, a --data-dir that is not a directory, bad flags); 3 the token is not the holder's, or your address is reseating
+--about missing or empty, no records root, a --data-dir that is not a directory, a line break or control character in your
+records folder's name or path, bad flags); 3 the token is not the holder's, or your address is reseating
 or closed; 4 some receiver failed (`failed <domain>: <why>`; the last row is the `retry:` command). `match` and
 `scope`: 0 done, 2 bad input.
 
