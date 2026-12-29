@@ -2,6 +2,15 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.14.5 (2026-12-29)
+
+### Fixes
+
+- read a report file only from below the records root ([fecd330](https://github.com/ryan-mcginty/orchestrator-plugin/commit/fecd330ccb26ccb3e9665d6c546bc53e78268b6e))
+- make the reply line of a peer finding safe to copy ([d64998c](https://github.com/ryan-mcginty/orchestrator-plugin/commit/d64998c50a5cca11ca225fd9eeb518e8240928c5))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.14.4...v3.14.5
+
 ## 3.14.4 (2026-12-29)
 
 ### Fixes
