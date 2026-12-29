@@ -2,13 +2,18 @@
 """orch-questions: questions for the partner, on disk, and the footer's count of them.
 
   add --dir <records> --token <t> --file <json|-> [--blocking] [--context <text>]
+      [--merge <owner>/<repo>#<n>]
                                             record one question (the form's own shape: question, header, options,
                                             multiSelect true only for a pick list); prints the path, and on stderr its next steps (the
                                             notify step when it blocks or the footer is not seen). The holder only.
                                             Exit 2 when the text names an absolute path that is not found, one that
                                             runs straight into the closing `?`, or a `~` or `$VAR` path, and when
                                             the file is not a regular file of yours, with one link, under the records
-                                            root once symlinks are resolved; `--file -` reads stdin
+                                            root once symlinks are resolved; `--file -` reads stdin.
+                                            --merge: a merge question; the PR is read through gh and stored, so
+                                            `repin` can move it to a rebased head. Exit 2 unless its options hold
+                                            the pinned --squash command and both digests; exit 4 when the PR cannot
+                                            be read
   list --dir <records>                      open questions oldest first, then `answered` rows (act on them, then
                                             `acted`) and `orphan-withdrawn` rows (say what was taken, then `acted`)
   list --dir <records> --count              one integer: how many open questions, by the footer's own name scan (an
@@ -52,7 +57,7 @@
                                             written)
 
 Exit codes: 0 done; 2 bad input; 3 refused (a token that isn't the holder's, a state that forbids it, a question
-that isn't where the command needs it).
+that isn't where the command needs it); 4 cannot judge (`add --merge` could not read the PR).
 """
 import sys
 
@@ -82,10 +87,11 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, bootrows, cliargs, inbox, questioncount, questions
+from orchlib import address, bootrows, cliargs, inbox, mergeask, questioncount, questions
 
 EXIT_BAD = 2
 EXIT_REFUSED = 3
+EXIT_CANNOT = 4
 
 
 def cmd_add(args):
@@ -99,8 +105,11 @@ def cmd_add(args):
         question = json.loads(text)
     except ValueError as exc:
         raise address.BadInput("the question file is not JSON: %s" % exc)
-    path = questions.add(records, args.token, question, blocking=args.blocking, context=args.context)
+    merge, newest = mergeask.capture(args.merge) if args.merge is not None else (None, None)
+    path = questions.add(records, args.token, question, blocking=args.blocking, context=args.context, merge=merge)
     print(path)
+    if newest:
+        sys.stderr.write(newest + "\n")
     reaches, why = questions.footer_reaches(records)
     if not reaches:
         sys.stderr.write("footer: will NOT show this (%s)\n" % why)
@@ -217,6 +226,7 @@ def parser():
     p.add_argument("--token", required=True)
     p.add_argument("--file", required=True)
     p.add_argument("--blocking", action="store_true")
+    p.add_argument("--merge", help="<owner>/<repo>#<number>: the PR this merge question is about")
     no_notify_arg(p)
     p.add_argument("--context", help="what each answer unblocks, with pointers (a successor reads this)")
     p = add("list", cmd_list, needs_dir=False)
@@ -272,6 +282,9 @@ def main(argv):
         if step:
             sys.stderr.write(step + "\n")
         return EXIT_REFUSED
+    except mergeask.CannotJudge as exc:
+        sys.stderr.write("orch-questions: cannot judge: %s\n" % exc)
+        return EXIT_CANNOT
     except (address.BadInput, OSError) as exc:
         sys.stderr.write("orch-questions: %s\n" % exc)
         return EXIT_BAD
