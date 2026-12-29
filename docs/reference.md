@@ -192,6 +192,32 @@ These are read-only lookups and record keepers, not hooks. None sends anything o
 
 An older core keeps `closed_session` and `prev_session` as unknown keys, so its reopen or hand-over leaves a stale id.
 
+### Keeping a merge question over an identical rebase
+
+Off unless the policy says `- question-survives: identical-rebase` (the global policy, or the repo's personal file over
+it; `off`, any other value or no line is off, and a policy file that exists and cannot be read is off).
+
+`orch-questions add --merge <owner>/<repo>#<n>` files a merge question and stores what it read of the PR: the head, the
+base branch, digests of the title and body, the newest comment's time and the reviews. It refuses a question it could not
+move later: the pinned `--squash` command must sit in an option description with the full head and both digests.
+
+`orch-questions repin <id> --dir <records> --token <t> --to <sha> [--clone <path>] [--read-through <updatedAt>]
+[--check]` moves an open one to the PR's new head when that head is the approved change on a newer base, its checks
+pass and nothing else about the PR changed. Only the commit changes, and the context gains a line that names both heads.
+It reads the PR twice, about a minute apart. An answered question is never moved, and squash merges only are covered.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Moved (with `--check`: would be) |
+| 1 | A final no: the change differs, a check is red or missing, or the PR or a review changed. Withdraw and ask again |
+| 2 | Bad input |
+| 3 | Refused: not the holder, not open, no valid merge field, the policy off, or the file changed during the run |
+| 4 | Cannot judge yet: a check pending, the two reads differ, a comment to read, mergeability unknown, network or git. The question stays; run again |
+
+What it reads: GitHub through `gh`, the clone's remote for the repo through `git`, and a temporary folder for the
+comparison. It asks for no credential. It adds objects to the clone and moves no ref. It needs a token that can read
+check runs, and `git` 2.38 or later (`orch-prereqs` says which there is).
+
 ### The `orc-*` aliases
 
 Every `bin/orch-<x>` has a `bin/orc-<x>` beside it, a symlink to it (a guard checks that every pair exists and that

@@ -198,6 +198,8 @@ mergeable.
 
 - **Read the behind count** (`git rev-list --left-right --count origin/<default>...HEAD`; left must be 0) and rebase
   when it isn't.
+- **After a rebase of a PR already reported ready, report both full heads,** the old and the new: an open merge
+  question can move only to a head named in full.
 - **Some repos commit to the default branch on their own after a merge** (a release job that writes a version bump).
   Read `git log origin/<default>` for such commits following merges. In such a repo, before rebasing onto a sibling's
   fresh merge, wait for that merge's run to end (its commit landed, or it ended without one), then fetch and rebase:
@@ -423,7 +425,8 @@ gh api repos/<owner>/<repo>/pulls/<N>/reviews --paginate \
 # or a body edit after the question is caught here and nowhere else. <title digest> and <body digest> are the 40-hex
 # values computed at hand-off from the title and body read for the question: run the first two reads of the command
 # below, then print the digest of "$t" and of "$b" exactly as the command's two digest lines do. A mismatch merges nothing and exits
-# non-zero: re-ask.
+# non-zero: re-ask. Where a repo's own merge command bypasses the forge's rules, the checks of `orch-questions repin`
+# are the only gate on a head a question was moved to.
 t=$(gh pr view <N> --repo <owner>/<repo> --json title --jq .title) &&
   b=$(gh pr view <N> --repo <owner>/<repo> --json body --jq '.body // ""') &&
   dt=$(printf %s "$t" | git hash-object --stdin) &&
