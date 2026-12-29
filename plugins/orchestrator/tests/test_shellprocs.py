@@ -325,6 +325,62 @@ class TakeTests(unittest.TestCase):
         self.assertIn("2 session-leading", shellprocs.idle_reason(self.take(call), CREATED, GAP, "/wt/probe")[1])
 
 
+SIBLING = SHELL.replace("55090", "55190").replace("ttys045", "ttys046").replace("20:09:26", "20:09:28")
+SIBLINGS = (("/wt/sibling", CREATED + 2000),)
+
+
+class SiblingTests(unittest.TestCase):
+    """A shell of a workspace created in the same seconds is left out of the pool, and nothing else is."""
+
+    def members(self, *rows, cwds, worktree="/wt/probe", siblings=SIBLINGS):
+        procs, _ = shellprocs.parse_ps("\n".join((SHELL, SIBLING) + rows))
+        stay, left = shellprocs.own_members(shellprocs.pool(procs, CREATED, GAP), cwds, worktree, siblings, GAP)
+        return [p.pid for p in stay], left
+
+    CWDS = {55090: "/wt/probe", 55190: "/wt/sibling/src"}
+
+    def test_the_siblings_shell_is_left_out(self):
+        self.assertEqual(self.members(cwds=self.CWDS), ([55090], 1))
+
+    def test_an_unread_worktree_or_no_sibling_leaves_nothing_out(self):
+        self.assertEqual(self.members(cwds=self.CWDS, worktree=None), ([55090, 55190], 0))
+        self.assertEqual(self.members(cwds=self.CWDS, siblings=()), ([55090, 55190], 0))
+        self.assertEqual(self.members(cwds=self.CWDS, siblings=((None, CREATED),)), ([55090, 55190], 0))
+
+    def test_a_sibling_folder_around_or_inside_the_own_worktree_never_drops_an_own_shell(self):
+        around = (("/wt", CREATED),)
+        self.assertEqual(self.members(cwds={55090: "/wt/probe", 55190: "/wt/other"}, siblings=around), ([55090], 1))
+        within = (("/wt/probe/nested", CREATED),)
+        self.assertEqual(self.members(cwds={55090: "/wt/probe/nested/src", 55190: "/wt/probe"}, siblings=within),
+                         ([55090, 55190], 0))
+
+    def take(self, ps, cwd_text, daemons=False, siblings=SIBLINGS):
+        table = "\n".join([" 4242 python3 orch-close", "79262 node /a/pty-daemon.js"]) + "\n"
+        call = FakeCall({tuple(shellprocs.PS_CMD): (0, ps), tuple(shellprocs.ARGS_CMD): (0, table),
+                         ("lsof", "-b", "-w", "-a", "-p"): (0, cwd_text),
+                         ("lsof", "-w", "-t", "/dev/ttys045"): (0, "55090\n")})
+        s = shellprocs.take(call, CREATED, GAP, own_pid=OWN, proc_dir="/nonexistent-proc", daemons=daemons,
+                            worktree="/wt/probe", siblings=siblings)
+        return s, call
+
+    def test_take_reads_every_cwd_in_one_call_then_the_one_that_stays_as_a_single_member(self):
+        text = "p55090\nfcwd\nn/wt/probe\np55190\nfcwd\nn/wt/sibling\n"
+        s, call = self.take(ps_text(SHELL, SIBLING), text, daemons=True)
+        self.assertEqual([c[5] for c in call.cmds if c[:2] == ["lsof", "-b"]], ["55090,55190"])
+        self.assertEqual((s.cwd, s.holders, s.daemons), ("/wt/probe", {55090}, [79262]))
+        self.assertIsNone(shellprocs.idle_reason(s, CREATED, GAP, "/wt/probe", siblings=SIBLINGS)[1])
+        self.assertIn("2 session-leading", shellprocs.idle_reason(s, CREATED, GAP, "/wt/probe")[1])
+
+    def test_take_with_one_member_or_no_sibling_makes_todays_calls(self):
+        one = "p55090\nfcwd\nn/wt/probe\n"
+        _, with_siblings = self.take(ps_text(SHELL), one)
+        _, without = self.take(ps_text(SHELL), one, siblings=())
+        self.assertEqual(with_siblings.cmds, without.cmds)
+        s, call = self.take(ps_text(SHELL, SIBLING), one, siblings=())
+        self.assertEqual(len(call.cmds), 1)
+        self.assertEqual(s.cwds, {})
+
+
 class AgentTtyTests(unittest.TestCase):
     """`agent_tty`: the one Claude process with its cwd in the worktree and its tty's foreground; anything else is none."""
 

@@ -1028,6 +1028,88 @@ class SetupArchiveTests(unittest.TestCase):
         self.assertIn("orch-close --archive %s closes it" % WS_SEAT, v.reason)
 
 
+class SiblingSetupTests(unittest.TestCase):
+    """Two creates a few seconds apart: the sibling workspace's shell is in the pool too and is left out. Each refusal
+    is the allowed fixture with one fact changed."""
+
+    OTHER = "/p/ws-other"
+    CWDS = {55090: "/p/ws-seat", 56000: "/p/ws-other"}
+
+    def row(self, pid=56000, tty="ttys050", tpgid=None):
+        return "%5d    777 %5d %5d Ss+  %s    0:00.12 %s     /bin/zsh" % (
+            pid, pid, pid if tpgid is None else tpgid, tty, lstart(WS_CREATED + 2000))
+
+    def two(self, at, *extra, cwds=None, **over):
+        return setup_sample(at, self.row(), *extra, cwds=self.CWDS if cwds is None else cwds, **over)
+
+    def arch(self, siblings=None, moved=False, **over):
+        case = SetupArchiveTests("test_facts_not_gathered_refuse")
+        base = dict(first=self.two(10.0), second=self.two(11.2),
+                    siblings=((self.OTHER, WS_CREATED + 2000),) if siblings is None else siblings)
+        base.update(over)
+        return case.arch(facts=(case.moved if moved else case.facts)(**base))
+
+    def samples(self, *extra, **over):
+        return dict(first=self.two(10.0, *extra, **over), second=self.two(11.2, *extra, **over))
+
+    def allowed(self, **kw):
+        v = self.arch(**kw)
+        self.assertTrue(v.allowed, v.reason)
+
+    def refused(self, count, left, **kw):
+        v = self.arch(**kw)
+        self.assertFalse(v.allowed, v.reason)
+        self.assertIn(": %d session-leading processes on a tty started within 5 s of its workspace's create" % count,
+                      v.reason)
+        if left:
+            self.assertTrue(v.reason.split("; nothing was archived")[0].count(
+                "; %d more run in workspaces created in the same seconds and were left out" % left), v.reason)
+        else:
+            self.assertNotIn("left out", v.reason)
+
+    def test_the_siblings_shell_is_left_out(self):
+        self.allowed()
+
+    def test_an_unread_cwd_stays(self):
+        self.refused(2, 0, **self.samples(cwds={55090: "/p/ws-seat"}))
+
+    def test_a_cwd_in_no_listed_worktree_stays(self):
+        self.refused(2, 0, **self.samples(cwds={55090: "/p/ws-seat", 56000: "/p/nowhere"}))
+
+    def test_a_sibling_created_outside_the_window_keeps_its_shell(self):
+        self.refused(2, 0, siblings=((self.OTHER, WS_CREATED + 60000),))
+
+    def test_a_sibling_with_no_created_at_keeps_its_shell(self):
+        self.refused(2, 0, siblings=((self.OTHER, None),))
+
+    def test_a_second_shell_inside_the_own_worktree_refuses(self):
+        cwds = dict(self.CWDS)
+        cwds[57000] = "/p/ws-seat"
+        self.refused(2, 1, **self.samples(self.row(57000, "ttys051"), cwds=cwds))
+
+    def test_the_only_own_shell_moved_into_a_sibling_refuses(self):
+        self.refused(0, 2, **self.samples(cwds={55090: self.OTHER, 56000: self.OTHER}))
+
+    def test_a_busy_sibling_shell_is_left_out_like_an_idle_one(self):
+        child = "56100    56000 56100 56100 S+   ttys050    0:00.00 %s     /bin/sleep" % lstart(WS_CREATED + 9000)
+        rows = [r for r in setup_ps() if r.pid != 0]
+        busy = shellprocs.parse_ps(self.row(tpgid=56100) + "\n" + child)[0]
+        self.allowed(first=setup_sample(10.0, procs=rows + busy, cwds=self.CWDS),
+                     second=setup_sample(11.2, procs=rows + busy, cwds=self.CWDS))
+
+    def test_a_moved_stamp_still_asks_for_the_one_daemon(self):
+        self.allowed(moved=True)
+        v = self.arch(moved=True, **self.samples(daemons=[777, 888]))
+        self.assertFalse(v.allowed)
+        self.assertIn("2 pty daemons run", v.reason)
+
+    def test_a_sibling_shell_only_in_the_second_sample(self):
+        self.allowed(first=setup_sample(10.0))
+        v = self.arch(first=setup_sample(10.0), second=self.two(11.2, cwds={55090: "/p/ws-seat", 56000: "/p/nowhere"}))
+        self.assertFalse(v.allowed)
+        self.assertIn("the second process sample: 2 session-leading", v.reason)
+
+
 class SetupScreenTests(unittest.TestCase):
 
     def test_the_prompt_the_command_was_typed_after(self):

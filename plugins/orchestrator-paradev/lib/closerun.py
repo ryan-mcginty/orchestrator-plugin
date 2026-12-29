@@ -299,7 +299,7 @@ def gather(call, records, target, args, env_terminal, env_workspace, session_id,
             launch = launch_facts(call, records, wid, workspaces[wid], owned)
         tid = None if target.get("own") or owned.state == "closed" else closeguard.setup_terminal_of(owned, wid, terminals)
         if tid and wid in owned.workspaces:
-            setup = setup_facts(call, records, tid, workspaces[wid], listed)
+            setup = setup_facts(call, records, tid, wid, workspaces, listed)
         return (closeguard.Live(workspaces=workspaces, dirty=dirty, live_terminals=terminals, live_chats=chats,
                                 chats_unread=unread, launch=launch, setup=setup),
                 closeguard.Own(env_terminal, env_workspace))
@@ -657,12 +657,15 @@ def setup_others(call, records, tid):
     return ""
 
 
-def setup_facts(call, records, tid, entry, listed):
-    """The `closeguard.SetupFacts` of an online archive whose workspace lists `tid`, the setup terminal a row records.
-    `listed` is the terminal listing the gather already read; the samples and the screen stay PENDING."""
+def setup_facts(call, records, tid, wid, workspaces, listed):
+    """The `closeguard.SetupFacts` of an online archive of `wid`, which lists `tid`, the setup terminal a row records.
+    `workspaces` and `listed` are the listings the gather already read; the samples and the screen stay PENDING."""
+    entry = workspaces[wid]
+    siblings = tuple((e.get("path"), closeguard.parse_created(e.get("created")))
+                     for other, e in workspaces.items() if other != wid and isinstance(e.get("path"), str))
     return closeguard.SetupFacts(listing=closeguard.listed_terminals_of(listed), attached=closeguard.attached_of(listed),
                                  created=closeguard.parse_created(entry.get("created")), worktree=entry.get("path"),
-                                 others=setup_others(call, records, tid))
+                                 others=setup_others(call, records, tid), siblings=siblings)
 
 
 def verdict_terminal(live):
@@ -670,9 +673,10 @@ def verdict_terminal(live):
     return sorted(live.live_terminals)[0]
 
 
-def take_sample(call, created):
+def take_sample(call, facts):
     try:
-        return shellprocs.take(call, created, closeguard.CREATE_GAP_MS, daemons=True)
+        return shellprocs.take(call, facts.created, closeguard.CREATE_GAP_MS, daemons=True, worktree=facts.worktree,
+                               siblings=facts.siblings)
     except Stop as stop:
         return shellprocs.Sample(error=flat(stop), at=time.monotonic())
 
@@ -689,9 +693,9 @@ def setup_samples(call, facts, tid, wid, sleep=time.sleep):
     """Take the two process samples at least `SETUP_SAMPLE_GAP` apart, read the screen, then list the terminals again: on
     a host that restarted since the create, that read is the touch that stamps the terminal again, and `setup_changed`
     refuses any stamp but the judged one. A listing that fails is an unread one, which the judge refuses."""
-    facts.first = take_sample(call, facts.created)
+    facts.first = take_sample(call, facts)
     sleep(max(0.0, closeguard.SETUP_SAMPLE_GAP - (time.monotonic() - facts.first.at)) + 0.05)
-    facts.second = take_sample(call, facts.created)
+    facts.second = take_sample(call, facts)
     facts.screen = screen_text(wid, tid)
     try:
         listed = paradevws.terminals_list(wid)
@@ -711,7 +715,7 @@ def setup_changed(call, wid, tid, facts):
         if chats:
             return "%s is live now" % closeguard.chat_label(sorted(chats)[0], chats[sorted(chats)[0]])
         judged = closeguard.setup_shell_of(facts.second, facts, created)[0]
-        shell, why = closeguard.setup_shell_of(take_sample(call, facts.created), facts, created)
+        shell, why = closeguard.setup_shell_of(take_sample(call, facts), facts, created)
         why = why or closeguard.same_setup_shell(judged, shell, facts, created)
         if why:
             return why

@@ -45,7 +45,9 @@ archive itself on an older CLI:
      by itself a sign of use: the app opens a tab on the setup terminal when your partner opens the workspace;
    - two process samples at least a second apart each find exactly one shell, started within 5 s of the workspace's own
      `createdAt` (so the create started it), in the
-     worktree, holding its tty's foreground, with no child and nothing else on its tty, and the same shell with
+     worktree (the only shells left out of that count are those of a workspace created in the same seconds: one whose
+     working folder was read, is outside this worktree and inside that workspace's, and that started within 5 s of that
+     workspace's `createdAt`), holding its tty's foreground, with no child and nothing else on its tty, and the same shell with
      unchanged CPU time in both: a setup script, or anything started from that shell, still running refuses. When the
      terminal's `createdAt` is over 5 s after the workspace's, the shell must also be a child of the one pty daemon on the
      machine, the same daemon in both: the host starts a new shell under the same id when it lost the first, so the start
@@ -58,7 +60,10 @@ archive itself on an older CLI:
 
    What it cannot see: a key typed, or the terminal opened in the app, between that last listing and the close, a command that already finished in that
    shell (its output and the shell's own state go with the terminal; files it wrote stay in the worktree, which the
-   work check reads), and a process that left the shell's session and tty. A row with no `setup_terminal=` (written
+   work check reads), and a process that left the shell's session and tty. A setup shell that moved into a workspace
+  created in the same seconds, left a background job there, and left in this worktree another idle shell from those
+  seconds that the host no longer lists is left out, so that other shell is judged and the setup terminal is closed with
+  its job. A row with no `setup_terminal=` (written
    before this field, or by a create that listed no setup terminal) keeps the refusal. On a `closed` address the
    terminal is not closed: it is one more `terminal: live` line (§ Closing out the effort). `orch-close --terminal`
    on it refuses and names the archive.

@@ -1324,6 +1324,51 @@ class SetupArchiveTests(CloseCase):
         self.assertIn("run orch-close --archive %s again" % WS_SEAT, proc.stderr + proc.stdout)
         self.assertNotIn(["workspaces", "archive", WS_SEAT, "--local", "--json"], self.calls())
 
+    def beside_sibling(self):
+        """A second workspace created in the same seconds, whose setup shell is in the pool too: `alone` and `both` are
+        the `ps` rows without and with it."""
+        own = self.shell.pid
+        other = subprocess.Popen(["sleep", "300"], cwd=self.trees[WS_SWEPT])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        for w in self.state["workspaces"]:
+            if w["id"] == WS_SWEPT:
+                w["createdAt"] = "2026-12-21T20:09:28.000Z"
+        self.alone = list(self.state["ps"])
+        self.both = self.alone + ["%5d   900 %5d %5d Ss+  ttys046    0:00.12 Mon Dec 21 20:09:28 2026     /bin/zsh"
+                                  % (other.pid, other.pid, other.pid)]
+        self.state["lsof"]["-b -w -a -p %d,%d -d cwd -Fn" % (own, other.pid)] = "p%d\nfcwd\nn%s\np%d\nfcwd\nn%s\n" % (
+            own, self.trees[WS_SEAT], other.pid, self.trees[WS_SWEPT])
+        self.save_state()
+
+    def assertArchived(self, proc):
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("archived: %s" % WS_SEAT, proc.stdout.splitlines())
+
+    def test_the_siblings_shell_does_not_refuse_the_archive(self):
+        self.beside_sibling()
+        self.state["ps"] = self.both
+        self.save_state()
+        self.assertArchived(self.close("--archive", WS_SEAT))
+
+    def test_a_sibling_shell_that_shows_up_only_at_the_last_look_is_left_out(self):
+        self.beside_sibling()
+        self.state["late"] = {"ps": self.both}
+        self.save_state()
+        self.assertArchived(self.close("--archive", WS_SEAT))
+
+    def test_an_uncovered_shell_that_shows_up_only_at_the_last_look_stops_the_close(self):
+        self.beside_sibling()
+        for w in self.state["workspaces"]:
+            if w["id"] == WS_SWEPT:
+                del w["createdAt"]
+        self.state["late"] = {"ps": self.both}
+        self.save_state()
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("2 session-leading", proc.stderr)
+        self.assertEqual(self.mutating(), [])
+
     def test_a_row_without_setup_terminal_keeps_todays_refusal(self):
         self.core("orch-roster", "--dir", self.dir, "set", "seat-x", "setup_terminal=-")
         proc = self.close("--archive", WS_SEAT)

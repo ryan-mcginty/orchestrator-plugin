@@ -619,7 +619,8 @@ throwaway project with a setup script (one that ends in 3 s, one that runs 15 mi
   `/bin/sleep` (macOS hides it for platform binaries), and the terminal listing has no pid, so the shell is found by
   host facts: its start second against the workspace's `createdAt` and its working folder against the worktree. The
   seat's own shell starts in the same second with the same folder, so the two are told apart only once the seat's
-  terminal is closed.
+  terminal is closed. The setup shell of another workspace created in the same seconds is left out by its working folder
+  and that workspace's own `createdAt`: unit tests prove this, not a run on a live host.
 - **`attached` says whether something has the terminal on screen; a pane does not.** A `terminals attach` running in
   the background turned the setup terminal's `attached` to `true`, and ending it turned it back to `false`, with no
   pane in the workspace. Opening the workspace in the app made a tab for each terminal, the setup terminal's included,

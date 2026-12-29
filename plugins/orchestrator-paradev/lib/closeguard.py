@@ -253,10 +253,12 @@ class SetupFacts(object):
     else why; `first` / `second`: the two `shellprocs.Sample`s, at least `SETUP_SAMPLE_GAP` apart, and `screen`: the
     terminal's screen text read after the second, all three PENDING until the judge asks for them (they are taken
     last, right before the close). `listing` and `attached` are read again after the screen, since that read can move the
-    terminal's `createdAt`."""
+    terminal's `createdAt`. `siblings`: (folder, createdAt in epoch ms or None) of every other workspace of the host
+    listing, whose shells the samples may leave out (`shellprocs.own_members`)."""
 
     def __init__(self, listing=None, attached=None, created=None, worktree=None, others=None, first=PENDING,
-                 second=PENDING, screen=PENDING):
+                 second=PENDING, screen=PENDING, siblings=()):
+        self.siblings = siblings
         self.listing = listing
         self.attached = attached
         self.created = created
@@ -662,13 +664,16 @@ def setup_shell_of(sample, facts, listed):
     """(the idle shell the create started, None) from one sample, else (None, why not). It is matched by its own start
     against the workspace's `createdAt`. Once the terminal's own stamp `listed` moved, the id may hold a newer shell, so
     the match must also be the child of the one pty daemon (`shellprocs.daemon_reason`)."""
-    shell, why = shellprocs.idle_reason(sample, facts.created, CREATE_GAP_MS, facts.worktree, "its workspace's create")
+    shell, why = shellprocs.idle_reason(sample, facts.created, CREATE_GAP_MS, facts.worktree, "its workspace's create",
+                                        facts.siblings)
     if not stamp_moved(facts, listed):
         return shell, why
     if shell is not None:
         why = shellprocs.daemon_reason(sample, shell)
         return (None, why) if why else (shell, None)
-    if sample is not None and sample.procs and not shellprocs.pool(sample.procs, facts.created, CREATE_GAP_MS):
+    if sample is not None and sample.procs and not shellprocs.own_members(
+            shellprocs.pool(sample.procs, facts.created, CREATE_GAP_MS), sample.cwds, facts.worktree, facts.siblings,
+            CREATE_GAP_MS)[0]:
         why += ("; the host lists the terminal as created %.1f s after the workspace, so its shell was started again, or the "
                 "create started it more than %d s after the workspace" % (
                     (listed - facts.created) / 1000.0, CREATE_GAP_MS // 1000))
