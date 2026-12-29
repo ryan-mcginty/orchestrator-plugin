@@ -13,7 +13,7 @@ import re
 import subprocess
 import tempfile
 
-from . import repoid
+from . import address, repoid
 
 SAME, DIFFERS, CANNOT = "same", "differs", "cannot-judge"
 GIT_FLOOR = (2, 38)  # merge-tree --write-tree
@@ -30,8 +30,7 @@ _OFFLINE_FLAGS = ("core.attributesFile=/dev/null", "core.hooksPath=/dev/null", "
                   "protocol.allow=never")
 
 
-class BadInput(Exception):
-    """The caller's input cannot work, and a retry cannot fix it."""
+BadInput = address.BadInput  # the caller's input cannot work, and a retry cannot fix it
 
 
 class _Verdict(Exception):

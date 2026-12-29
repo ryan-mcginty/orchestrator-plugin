@@ -23,6 +23,11 @@
                                             more than one --choice only for a pick list (`multiSelect: true`);
                                             --none (a pick list only) records it answered with nothing picked;
                                             --other is not for a pick list: typed text goes in --notes
+  repin <id|path> --dir <records> --token <t> --to <sha> [--clone <path>] [--read-through <updatedAt>] [--check]
+                                            move an open merge question (filed with --merge) to the PR's new head,
+                                            when that head is the approved change on a newer base, its checks pass
+                                            and nothing else about the PR changed. Takes about a minute; fetches into
+                                            the clone (default: the current folder). --check writes nothing
   acted <id|path> --dir <records> --token <t>
   withdraw <id|path> --dir <records> --reason <text> (--token <t> | --orphan)
                                             --orphan is the partner's word for an orchestrator that is gone, allowed
@@ -56,8 +61,11 @@
                                             the sh lines that add the segment to a status-line script (printed, never
                                             written)
 
-Exit codes: 0 done; 2 bad input; 3 refused (a token that isn't the holder's, a state that forbids it, a question
-that isn't where the command needs it); 4 cannot judge (`add --merge` could not read the PR).
+Exit codes: 0 done (repin --check: would be); 1 repin's final no (the change differs, a check is red or missing, a
+PR fact or a review changed): withdraw and ask again; 2 bad input; 3 refused (a token that isn't the holder's, a state
+that forbids it, a question that isn't where the command needs it, no valid merge field); 4 cannot judge (`add --merge`
+could not read the PR; repin: a check pending, the two reads differ, a comment to read, mergeability unknown, network
+or git): the question stays, run again.
 """
 import sys
 
@@ -89,6 +97,7 @@ sys.path.insert(0, os.path.join(ROOT, "lib"))
 
 from orchlib import address, bootrows, cliargs, inbox, mergeask, questioncount, questions
 
+EXIT_NO = 1
 EXIT_BAD = 2
 EXIT_REFUSED = 3
 EXIT_CANNOT = 4
@@ -153,6 +162,22 @@ def cmd_answer(args):
     print(questions.answer(records, args.item, args.token, args.choice, notes=args.notes, other=args.other,
                            none=args.none))
     sys.stderr.write(questions.mark_step(records) + "\n")
+    return 0
+
+
+def cmd_repin(args):
+    from orchlib import repin
+
+    def progress(line):
+        sys.stderr.write(line + "\n")
+        sys.stderr.flush()
+
+    try:
+        print(repin.repin(cliargs.records_dir(args.dir), args.item, args.token, args.to, os.path.abspath(args.clone),
+                          read_through=args.read_through, check=args.check, progress=progress))
+    except repin.Final as exc:
+        sys.stderr.write("orch-questions: no: %s: withdraw and ask again\n" % exc)
+        return EXIT_NO
     return 0
 
 
@@ -254,6 +279,13 @@ def parser():
                                 help="a pick list answered with nothing picked (submitted with nothing ticked)")
             p.add_argument("--other", action="store_true", help="the choice is free text, not an option label")
             p.add_argument("--notes")
+    p = add("repin", cmd_repin)
+    p.add_argument("item")
+    p.add_argument("--token", required=True)
+    p.add_argument("--to", required=True, help="the PR's new head, in full")
+    p.add_argument("--clone", default=".", help="a checkout of the PR's repo (default: the current folder)")
+    p.add_argument("--read-through", help="the updatedAt of a comment you read, as the refusal printed it")
+    p.add_argument("--check", action="store_true", help="judge only: write nothing")
     p = add("how", cmd_how)
     p.add_argument("--blocking", action="store_true")
     no_notify_arg(p)
