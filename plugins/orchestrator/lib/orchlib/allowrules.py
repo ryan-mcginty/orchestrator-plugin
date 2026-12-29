@@ -55,13 +55,15 @@ PLUGIN_SAFE = (
 # `nx-lane sweep` is risky: it signals Nx daemons of other sessions' worktrees.
 PLUGIN_RISKY = ("boot", "cache-ttl", "seat-mcp", "close", "reseat", "seat-reseat", "lane run", "nx-lane run", "nx-lane sweep", "nx-lane filter", "settings-merge apply",
                 "inbox token", "inbox address set", "inbox waiting hook-sync", "questions withdraw", "questions mode",
-                "questions hook-sync", "notify send", "resume-pointer", "migrate keep", "migrate unkeep", "unmark",
+                "questions repin", "questions hook-sync", "notify send", "resume-pointer", "migrate keep", "migrate unkeep", "unmark",
                 "roster locate", *ROSTER_WRITES)
 # `unmark` switches a session's hooks off (the context-seam notice, the question hooks, the kill guard, the Paradev
 # close guard), so it asks. It is its own command, not a flag of the allowed `mark`: a rule cannot fence one flag,
 # since the shell hands `"--remove"` or `\--remove` to the parser as `--remove` while the rule text sees neither.
 # `roster locate` only reads, but its `--data-dir` reads a session state file in any folder and prints the terminal it
 # names; `orch-own-workspace` and `orch-close` run it as their own child, so no rule is needed and typing it asks.
+# `questions repin` moves what an answer will cover and fetches into a clone, so it asks. `questions add` stays allowed,
+# `--merge` included: it reads one PR through `gh`, as the allowed `pr-watch --repo` reads any repo.
 # `nx-lane filter` is the judge `orch-lane --filter nx` runs as its own child, never a command a Bash call types, so no
 # rule is offered for it and typing it asks.
 # `migrate keep` and `unkeep` write a record that ends or brings back a session-start notice. `resume-pointer set` tells the next session started by a /clear in that project, or below it when it is a repo's root, to read a file and

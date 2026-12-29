@@ -125,6 +125,21 @@ def threads_page(resolved, has_next=False, cursor=None, head=HEAD):
                                                            "nodes": [{"isResolved": r} for r in resolved]}})
 
 
+def merge_page(head=HEAD, title="a title", body="a body", draft=False, comments=(), reviews=(), has_next=False,
+               cursor=None, bots=("copilot-pull-request-reviewer",)):
+    """One answer of `merge_facts`'s query. `comments`: (id, updatedAt, login); `reviews`: (id, state, updatedAt, login);
+    a None login is a deleted author, a login in `bots` is a Bot."""
+    def who(login):
+        return None if login is None else {"login": login, "__typename": "Bot" if login in bots else "User"}
+
+    return envelope({"headRefOid": head, "isDraft": draft, "title": title, "body": body,
+                     "comments": {"nodes": [{"databaseId": i, "updatedAt": at, "author": who(login)}
+                                            for i, at, login in comments]},
+                     "reviews": {"pageInfo": {"hasNextPage": has_next, "endCursor": cursor},
+                                 "nodes": [{"databaseId": i, "state": state, "updatedAt": at, "author": who(login)}
+                                           for i, state, at, login in reviews]}})
+
+
 def review(rid, login="copilot-pull-request-reviewer[bot]", state="COMMENTED", commit=HEAD, at="2026-11-23T10:00:00Z",
            body="x" * 100, utype="Bot"):
     return {"id": rid, "user": None if login is None else {"login": login, "type": utype}, "state": state,

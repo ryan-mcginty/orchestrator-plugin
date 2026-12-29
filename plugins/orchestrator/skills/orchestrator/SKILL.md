@@ -121,10 +121,14 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
   merge can take a commit nobody reviewed. The options follow the policy's `merge` key. Delegated (b): "Orchestrator
   merges it (recommended)" (you run the pinned merge and verify) / "Merge by hand" / "Hold". Otherwise (a, or no
   policy): "Merge by hand" / "Hold" (not now), and none in which you merge.
+  With the policy line `question-survives: identical-rebase`, the merge question goes to disk with `orch-questions add
+  --merge <owner>/<repo>#<n>` before any form, and the form is built from the file. The command sits in the option
+  itself, with the full head, both digests, `--subject` and `--body`; `add` names what it refuses, and when it says to file without
+  `--merge`, do.
 - **Readiness is per repo, and so is the question.** Verify each PR against its own repo's bar; the question and the
   merge command name the repo (`--repo` for `gh`). If one PR must merge first, the option your partner runs says so;
   delegated, merge in that order. Either way, hand off a dependent PR only once the first reads merged.
-- **One head per question.** If the head moves or a readiness condition fails, withdraw it (`--reason` names the new
+- **One head per question.** If the head moves or a readiness condition fails (one exception, next), withdraw it (`--reason` names the new
   head or the condition; an `answered` one gets `acted` instead), re-read the bar, then ask again. Before acting on
   an answer compare the question's head with the PR's: a mismatch is a re-ask, never a re-pin. An explicit chat
   answer naming the PR at the current head is the answer: record it on the open question, act, `acted`; one given
@@ -132,6 +136,17 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
   command; only (b) runs the merge). A general or earlier-head "merge it" grants nothing for a later head. "Hold"
   and "Merge by hand" are answers: record them under *Carried to the partner* with the head, `acted`, and
   don't re-ask on that head. Post-merge verification withdraws a hand-off question still open for that PR.
+- **The exception: an identical rebase.** When the head of an open merge question's PR moves and the policy line is
+  on, do not withdraw yet. Wait for the new head as for any (`orch-pr-watch <N> --head <new> --repo <owner>/<repo>
+  --watch --until green --max-minutes <n>`, a harness background task), then run `orch-questions repin` in the
+  foreground, never in the background (a form may be up), with a Bash timeout of 600000 ms (it takes about two
+  minutes) and `--clone <a checkout of the PR's repo>`: the seat's worktree, else the repo's main checkout. A PR with a
+  human approval is asked again. 0 keeps the question. 1 withdraws and asks again. 4 says what to do before
+  the next run; three runs at most, then withdraw and ask again. 2 or 3: fix what the line names, else withdraw and
+  ask again. A watch that ends on a red check, a conflict, a closed PR or another head is a withdrawal without a run.
+  Before `--read-through`, read the comment: one that bears on the merge is a re-ask. An answered question is never
+  moved. After a re-pin the option's command is the one to run: a copy printed earlier names the old commit and
+  refuses.
 - **After a merge, verify rather than assume:** the PR reads merged, and each ticket it should close reads closed.
   Merge output can look like failure, and a malformed closing keyword silently leaves tickets open. Also read the default branch's CI
   run on the merge commit and on any commit that follows it on its own (a release commit), once each run has ended: a
@@ -281,7 +296,8 @@ them either stalls work or hands back what is yours.
   saying your partner must approve, answer, decide or do something: each names an open question's header from
   `orch-questions list` (a form question in this same reply is on disk too, filed by the hooks), or is cut. A
   question already open on disk is put up again only with the same question object (the hooks reuse its file); a
-  changed one is a new question: withdraw the old one. A sentence asking whether to proceed, whether the plan is
+  changed one is a new question: withdraw the old one (only `orch-questions repin` changes an open one, § Merging
+  and readiness). A sentence asking whether to proceed, whether the plan is
   good, or about anything already yours is cut, not asked. A turn-end hook logs a final sentence that looks like an
   ask no open question names; it does not change the turn.
 - **Re-check that each item is still open** before forming it: a list copied from memory or an old continuation goes

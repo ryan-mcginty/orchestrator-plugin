@@ -42,6 +42,11 @@ needs a plugin path writes `${CLAUDE_PLUGIN_ROOT}` in its Markdown body, which C
 - `${CLAUDE_PLUGIN_DATA}` is `<config dir>/plugins/data/<id>/` with `<id>` = plugin id with every non-alphanumeric,
   non-`_`, non-`-` character replaced by `-` (probed: `seam-probe-probe-mp` for `seam-probe@probe-mp`). It survives updates.
 
+## Git floor
+
+`orch-questions repin` needs `git` 2.38 or later: `merge-tree --write-tree --no-messages` is in that release's own
+documentation and not before it.
+
 ## Version
 
 The four plugins carry one shared `version` in each `plugin.json` (the marketplace entries carry none), and

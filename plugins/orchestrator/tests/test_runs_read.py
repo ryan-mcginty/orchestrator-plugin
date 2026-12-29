@@ -140,7 +140,8 @@ class StatusContexts(unittest.TestCase):
 
     def test_status_maps_like_the_rollup(self):
         got = runsread.status_contexts(status_body(rest_status("ci/x", "failure", "2026-12-01T00:00:09Z")))
-        self.assertEqual(got, [{"name": "ci/x", "state": "red", "required": False, "key": ("status", "ci/x"),
+        self.assertEqual(got, [{"name": "ci/x", "state": "red", "outcome": "red", "required": False,
+                                "key": ("status", "ci/x"),
                                 "ts": "2026-12-01T00:00:09Z", "suite": None}])
         rollup = prwatch._context(fx.status_ctx("ci/x", "FAILURE"), "n")
         self.assertEqual(got[0]["key"], rollup["key"])
@@ -161,7 +162,8 @@ class MarkRequired(unittest.TestCase):
     def test_required_actions_pinned_missing_is_pending_context(self):
         got, missing, unseen = runsread.mark_required(self.ctxs, required(("affected", ACTIONS_APP_ID)), ACTIONS_APP_ID)
         self.assertEqual((missing, unseen), (["affected"], []))
-        self.assertEqual(got[-1], {"name": "affected", "state": "pend", "required": True, "key": ("missing", "affected"),
+        self.assertEqual(got[-1], {"name": "affected", "state": "pend", "outcome": "pend", "required": True,
+                                   "key": ("missing", "affected"),
                                    "ts": "9999", "suite": None})
         k = prwatch._checks(got)
         self.assertEqual((k["kind"], k["pending"], k["all_pending"]), ("required", 1, 1))

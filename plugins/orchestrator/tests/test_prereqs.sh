@@ -222,5 +222,19 @@ OUT=$(GH_PROMPT_DISABLED='' PATH="$BINDIR" CLAUDE_CONFIG_DIR="$CFG" "$PY" "$BIN"
 check "the probe is authenticated" "$OUT" "ok gh authenticated"
 check "the probe's program, argv and prompt setting" "$(cat "$BINDIR/../gh.args" 2>&1)" "$BINDIR/gh|auth status|1"
 
+# 8. git: `repin` needs 2.38; an older or absent one is a note, and the exit stays 0.
+newcase gitnew
+fake git 'echo "git version 2.38.0"'
+run
+check "git new enough" "$OUT" "ok git 2.38.0"
+newcase gitold
+fake git 'echo "git version 2.37.9"'
+run
+check "git too old" "$OUT" "missing git 2.38 or later is needed by orch-questions repin (found 2.37.9)"
+check "git too old exit" "rc=$RC" "rc=0"
+newcase gitabsent
+run
+check "git absent" "$OUT" "missing git 2.38 or later is needed by orch-questions repin (found none)"
+
 echo "test_prereqs: $CASES checks, $FAILS failed"
 [ "$FAILS" -eq 0 ]

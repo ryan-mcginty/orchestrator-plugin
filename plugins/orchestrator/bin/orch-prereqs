@@ -3,7 +3,7 @@
 
 Print one line per prerequisite: `ok|missing|n/a <name> <hint>`. It installs nothing and exits 0 whatever is missing, so a
 missing tool is a line of output, never an error; only a bad flag exits 2 (one line on stderr). Checked: superset/paradev (on PATH, then logged in per its `auth whoami`;
-version shown), gh auth, the superpowers plugin, and, with --profile, each name in the profile's `## Required MCP servers` fenced ```text block (against `claude mcp list`) and each
+version shown), gh auth, git (2.38 or later, for `orch-questions repin`), the superpowers plugin, and, with --profile, each name in the profile's `## Required MCP servers` fenced ```text block (against `claude mcp list`) and each
 `<plugin>:<skill>` the profile's `## Role map` names (as `skill:<plugin>:<skill>`, against the installed plugins).
 A tool only a preset needs is `n/a` until that preset is installed, then `missing` if it is absent. A CLI that is
 present is always checked, so a logged-out one is `missing` whether or not its preset is installed.
@@ -28,6 +28,7 @@ def main(argv):
     plugins = prereqs.installed_plugins(env)
     prereqs.check_superset(env, plugins)
     prereqs.check_gh(env)
+    prereqs.check_git(env)
     prereqs.check_superpowers(plugins)
     if args.profile:
         prereqs.check_mcp(env, args.profile)

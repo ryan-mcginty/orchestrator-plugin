@@ -22,7 +22,7 @@ import os
 import re
 import time
 
-from orchlib import address, continuation, inbox, pluginskills, private
+from orchlib import address, continuation, inbox, mergeask, pluginskills, private
 from orchlib import questioncount
 from orchlib.questioncount import ID_RE, MODE_FILE, MODES, format_age, questions_dir
 
@@ -139,8 +139,8 @@ def _read_json(path):
 def _question_file(path):
     """A question file read as the one shape every reader may rely on, or `BadInput`. The id is the file name's stem
     by construction (`_publish_new` sets it), so a missing one is filled in from the name and one that differs, or is
-    not a string, is refused: a mismatch would let a form bind an id the name does not carry. `question`, `answer`
-    and `withdrawn` are objects when present; `null` reads as absent, as `bootrows` reads it. A refused file is an
+    not a string, is refused: a mismatch would let a form bind an id the name does not carry. `question`, `answer`,
+    `withdrawn` and `merge` are objects when present; `null` reads as absent, as `bootrows` reads it. A refused file is an
     `unreadable` row, and the writers (`_move`, `mark_notified`) refuse it too: repair or delete it by hand."""
     data = _read_json(path)
     stem = os.path.basename(path)[:-len(".json")]
@@ -148,7 +148,7 @@ def _question_file(path):
         data["id"] = stem
     elif data["id"] != stem:
         raise BadInput("id does not match the file name: %s" % path)
-    for field in ("question", "answer", "withdrawn"):
+    for field in ("question", "answer", "withdrawn", "merge"):
         if data.get(field) is not None and not isinstance(data[field], dict):
             raise BadInput("not a question file (%s is not an object): %s" % (field, path))
     return data
@@ -183,19 +183,26 @@ def _holder(records, token):
     return addr
 
 
-def add(records, token, question, blocking=False, context=None, now=None):
-    """Record one question; return the published path. The holder only (`require_holder`, under the lock)."""
+def add(records, token, question, blocking=False, context=None, now=None, merge=None):
+    """Record one question; return the published path. The holder only (`require_holder`, under the lock). `merge`
+    (`mergeask.capture`'s field) makes it a merge question, refused unless it could be re-pinned."""
     validate(question)
     problem = path_problem(question["question"])
     if problem:
         raise BadInput(problem)
     if context is not None and (not isinstance(context, str) or not context.strip()):
         raise BadInput("--context must be non-empty text")
+    if merge is not None:
+        problem = mergeask.refusal(question, context, merge)
+        if problem:
+            raise BadInput(problem)
     ts = _now(now)
     with address.locked(records):
         _holder(records, token)
         body = {"blocking": bool(blocking), "context": context, "created": _iso(ts), "notified_at": None,
                 "question": question}
+        if merge is not None:
+            body["merge"] = merge
         return _publish_new(records, body)
 
 
@@ -902,7 +909,12 @@ def record_form(records, session, call, items, answers, now=None):
                 row.update(status="not open", where=folder or "gone")
                 continue
             try:
-                mapped, why = map_reply(_question_file(fpath)["question"], answers.get(row["text"]), reached)
+                on_disk = _question_file(fpath)["question"]
+                if shape(on_disk) != shape(given):  # `repin` rewrites an open file: the form may show the old commit
+                    row.update(status="left open", why="the question on disk changed while the form was up: put it up "
+                               "again from the file")
+                    continue
+                mapped, why = map_reply(on_disk, answers.get(row["text"]), reached)
                 if mapped is None:
                     row.update(status="left open", why=why)
                     continue

@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 
-from . import config, ghrun, pluginskills
+from . import config, ghrun, pluginskills, prsame
 
 _SEAM = os.environ.get("ORCH_PREREQ_TIMEOUT", "").strip()  # a test seam; anything but whole seconds is ignored
 TIMEOUT = 90  # `claude mcp list` health-checks every server and can be slow
@@ -78,6 +78,15 @@ def check_gh(env, runner=subprocess.run):
         line("ok", "gh", "authenticated")
     else:
         line("missing", "gh", "not authenticated; run: gh auth login")
+
+
+def check_git(env, runner=subprocess.run):
+    found = prsame.git_version(runner, env)
+    if found is not None and found[:2] >= prsame.GIT_FLOOR:
+        line("ok", "git", found[2])
+        return
+    line("missing", "git", "%d.%d or later is needed by orch-questions repin (found %s)"
+         % (prsame.GIT_FLOOR + ("none" if found is None else found[2],)))
 
 
 def check_superpowers(plugins):

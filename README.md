@@ -290,8 +290,8 @@ the steps and "The repo profile entry" below). It changes nothing without a yes:
 backs the file up first, merges rather than overwrites, is idempotent and re-parses the result. A second run with the
 same answers reports "no change". It:
 
-1. checks prerequisites (`orch-prereqs`): `superset`/`paradev`, `gh` signed in, the `superpowers` plugin, and any MCP
-   servers a repo profile names. It installs nothing;
+1. checks prerequisites (`orch-prereqs`): `superset`/`paradev`, `gh` signed in, `git` 2.38 or later (for
+   `orch-questions repin`), the `superpowers` plugin, and any MCP servers a repo profile names. It installs nothing;
 2. finds a hand-installed context-seam hook in your settings and offers to retire it, so two warnings never fire. It
    then lists the hook scripts that stay on disk and moves nothing;
 3. states the auto-compact hold (the plugin no longer turns auto-compact off for every session) and, when your user
@@ -341,6 +341,7 @@ the skills fall back to conservative defaults: you merge, and nothing is pre-aut
 | `billing` | Subscription, per-token API or a cloud provider |
 | `cache-ttl` | Who chooses a seat's prompt-cache TTL: `ask` (no line: each write is shown to you first), `decide` (the orchestrator writes inside a closed list, asking for anything else) or `off` (never 1h) |
 | `seat-mcp-off` | The MCP servers a seat starts without, as `playwright, railway-mcp-server (ask first)` (no line: every seat starts every server it is configured with). A seat turns a plain one on itself with `orch-seat-mcp on`; an `(ask first)` one needs your recorded yes. A rule, not a lock |
+| `question-survives` | Whether a merge question that is still open may move to the PR's new commit after a rebase that changed nothing: `identical-rebase` or `off` (no line: off, and you are asked again). With it on, the orchestrator reads any new comment on the PR and judges whether it bears on the merge |
 | `attribution` | Which attribution lines go on commits and PR bodies (a repo's own rule overrides it) |
 
 An orchestrator booted before the update shows no mode row until it re-sets its address (the row needs the session id the address records); `/orch-ask`, the older name, still works in that pane, which has not loaded `/orch-ask-mode`.
