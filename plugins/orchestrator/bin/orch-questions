@@ -116,7 +116,7 @@ def cmd_list(args):
     if args.all:
         root = args.root or questioncount.records_root(os.environ)
         if not root or not os.path.isdir(root):
-            raise address.BadInput("no records root found: pass --root, or set the policy's records-root")
+            raise address.BadInput("no records root found: pass --root, or set the policy's records-root to an absolute path")
         for dom in questioncount.scan(os.path.realpath(root)):
             if dom.open_names or dom.unreadable:
                 oldest = questioncount.format_age(now - dom.oldest_epoch) if dom.oldest_epoch else "?"

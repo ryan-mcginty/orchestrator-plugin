@@ -56,8 +56,9 @@ warning, the close-guard log and the workspace mark's retry lock are skipped the
 
 **What a command reads.** `orch-inbox write --file <path>` and `orch-questions add --file <path>` read a file only when
 it lies, once symlinks are resolved, under the records root: the `records-root` of the policy in the session's own
-config dir, else `~/orch-records`. `--dir` widens nothing, so a records folder outside that root, and a session whose
-config dir has a policy that names another root or none, pipe the text in with `--file -`. `/`, `$HOME`, the config dir
+config dir, else `~/orch-records`. `--dir` widens nothing. When the file is not under that root (a records folder
+elsewhere, or a session under a config dir whose policy names another root, or none while the folder is not under
+`~/orch-records`), pipe the text in with `--file -`. `/`, `$HOME`, the config dir
 and a folder above one are never the records root, and there is none when `HOME`, the config dir or `records-root` is
 relative (the footer and the other readers of the root then find none either). The file must also be a regular file of
 yours with one link (not a link to a file elsewhere, a hard link, a FIFO or a folder); anything else is exit 2 with one

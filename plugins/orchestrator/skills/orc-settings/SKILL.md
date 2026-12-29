@@ -113,7 +113,8 @@ A later run of this step offers the listing again: a person who took this way ou
 
 Resolve the root: the `records-root` answer setup just collected, when setup runs this, else the `records-root` line in
 the policy file, else `$HOME/orch-records`, as an absolute path (expand `$HOME`; never write a variable or `~`; symlinks
-are not resolved, and whether a listed symlink covers its target was not probed). Then
+are not resolved, and whether a listed symlink covers its target was not probed). A relative value is no records root
+to the plugin: ask for an absolute one, and do not complete it yourself. Then
 `orch-settings-merge plan add-directory <root>`. It refuses `/`, `$HOME`, the config folder (`$CLAUDE_CONFIG_DIR` and
 `~/.claude` both), any folder above them and any folder inside a config folder (exit 2), whichever way the path is spelled (as given, resolved, in
 another letter case, or under `/System/Volumes/Data` on macOS): such a listing would let every session read all of it,

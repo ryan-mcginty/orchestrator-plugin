@@ -55,7 +55,7 @@ def peer_label(domain_name):
 def resolve_root(root_arg, env):
     root = os.path.realpath(root_arg) if root_arg else questioncount.records_root(env)
     if not root or not os.path.isdir(root):
-        raise address.BadInput("no records root found: pass --root, or set the policy's records-root")
+        raise address.BadInput("no records root found: pass --root, or set the policy's records-root to an absolute path")
     return root
 
 
@@ -92,8 +92,8 @@ def _header(own_name, own_dir, own_scanned, addr):
         reply = "Reply: orch-notify send --to %s --dir <your records> --token <yours> --about <file>" % own_name
     else:
         # `--file <path>` reads only below the reader's records root, so a reply to any other folder goes by stdin
-        reply = "Reply: orch-inbox write --dir %s --from %s --file - (the reply on stdin)" % (
-            own_dir, peer_label(own_name))
+        reply = "Reply: orch-inbox write --dir %s --from %s --file - # the reply on stdin" % (
+            shlex.quote(own_dir), peer_label(own_name))
     sent = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     return "\n".join(["# Peer finding from effort %s" % own_name, "Sender: %s (records %s)" % (sender, where),
                       "Sent: %s" % sent, reply, SENDER_NOTE, "", ""])
