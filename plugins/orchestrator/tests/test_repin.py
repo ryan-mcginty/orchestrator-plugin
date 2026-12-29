@@ -21,6 +21,7 @@ from test_prsame import REPO, SameCase
 TITLE, BODY = "feat: a thing", "the body\r\n"
 AT = "2026-12-01T00:00:00Z"
 LATER = "2026-12-02T00:00:00Z"
+MIDDLE = "2026-12-01T12:00:00Z"
 
 
 def ask(head):
@@ -263,6 +264,55 @@ class Facts(RepinCase):
         self.repin(script, read_through=LATER)
         self.assertEqual(self.load()["merge"]["commented"], LATER)
 
+    def two_new(self, *more):
+        return self.script(merges=[self.facts(comments=list(more) + [(10, LATER, "b"), (9, MIDDLE, "a")])])
+
+    def test_every_new_comment_is_named(self):
+        script = self.two_new()
+        got = self.refused(repin.CannotJudge, "--read-through " + LATER, script)
+        self.assertIn("comment 10 by b, updated %s" % LATER, got)
+        self.assertIn("comment 9 by a, updated %s" % MIDDLE, got)
+        self.assertTrue(got.endswith("--read-through " + LATER), got)
+        self.repin(script, read_through=LATER)
+        self.assertEqual(self.load()["merge"]["commented"], LATER)
+
+    def test_a_comment_read_before_is_not_named(self):
+        path = self.file(self.a, commented=MIDDLE)
+        with self.assertRaises(repin.CannotJudge) as cm:
+            self.repin(self.two_new(), path=path)
+        self.assertIn("comment 10 by b", str(cm.exception))
+        self.assertNotIn("comment 9 ", str(cm.exception))
+
+    def test_a_third_comment_after_the_first_refusal(self):
+        self.refused(repin.CannotJudge, "--read-through " + LATER, self.two_new())
+        newer = "2026-12-03T00:00:00Z"
+        got = self.refused(repin.CannotJudge, "--read-through " + newer, self.two_new((11, newer, "c")),
+                           read_through=LATER)
+        for ident in ("comment 11 by c", "comment 10 by b", "comment 9 by a"):
+            self.assertIn(ident, got)
+
+    def page(self, times, **kw):
+        rows = [(100 + i, at, "u") for i, at in enumerate(times)]
+        return self.script(merges=[self.facts(comments=rows, **kw)])
+
+    def test_too_many_new_to_name(self):
+        times = ["2026-12-02T00:00:%02dZ" % s for s in range(19, -1, -1)]
+        for read_through in (None, times[0]):
+            got = self.refused(repin.Final, "too many to name", self.page(times, more_comments=True),
+                               read_through=read_through)
+            self.assertIn("the 20 newest comments are all new", got)
+
+    def test_a_full_page_with_an_old_comment_is_not_final(self):
+        times = ["2026-12-02T00:00:%02dZ" % s for s in range(19, 0, -1)] + [AT]
+        path = self.file(self.a, commented=AT)
+        self.repin(self.page(times, more_comments=True), path=path, read_through=times[0], check=True)
+
+    def test_a_full_page_with_nothing_behind_is_named(self):
+        times = ["2026-12-02T00:00:%02dZ" % s for s in range(19, -1, -1)]
+        got = self.refused(repin.CannotJudge, "--read-through " + times[0], self.page(times))
+        for i in range(20):
+            self.assertIn("comment %d by u" % (100 + i), got)
+
     def test_a_comment_no_later_than_the_stored_one(self):
         path = self.file(self.a, commented=LATER)
         for at in (LATER, AT):
@@ -294,6 +344,11 @@ class StoredCommentTime(RepinCase):
 
 
 class BetweenTheReads(RepinCase):
+    def test_a_comment_in_the_newest_one_s_second(self):
+        script = self.script(merges=[self.facts(comments=[(9, LATER, "u")]),
+                                     self.facts(comments=[(9, LATER, "u"), (8, LATER, "v")])])
+        self.refused(repin.CannotJudge, "between the two reads (comments)", script, read_through=LATER)
+
     def two(self, core_kw=None, facts_kw=None):
         first = self.pr()
         cores = [first, first, self.pr(**(core_kw or {}))]

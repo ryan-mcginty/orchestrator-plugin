@@ -199,24 +199,27 @@ it; `off`, any other value or no line is off, and a policy file that exists and 
 
 `orch-questions add --merge <owner>/<repo>#<n>` files a merge question and stores what it read of the PR: the head, the
 base branch, digests of the title and body, the newest comment's time and the reviews. It refuses a question it could not
-move later: the pinned `--squash` command must sit in an option description with the full head, both digests,
-`--subject` and `--body`.
+move later: the pinned `--squash` command must sit in an option description with the full head and both digests. A
+command that has `merge` as a word of its own (as `gh pr merge` does) must also give `--subject` and `--body`, in the
+long form. Any other command (a repo's own script, a `gh` alias) is not asked for them: the digests do not cover the
+message it writes, and a re-pin compares trees and authors, not commit messages.
 
 `orch-questions repin <id> --dir <records> --token <t> --to <sha> [--clone <path>] [--read-through <updatedAt>]
 [--check]` moves an open one to the PR's new head when that head is the approved change on a newer base, its checks
 pass and nothing else about the PR changed. Only the commit changes, and the context gains a line that names both heads.
 It reads the PR twice, at least a minute apart, and takes about two minutes. A PR with a human approval is never moved
-(a bot's approval does not count), since the question's count of approvals would no longer be true. A new comment must
-be named with `--read-through`, and the author's own new reviews do not count as a change. An answered question is
-never moved, and squash merges only are covered.
+(a bot's approval does not count), since the question's count of approvals would no longer be true. A refusal for new
+comments names every one: read each, then pass the newest one's time with `--read-through`. When the 20 newest comments
+are all new and the PR has more, they are too many to name, and the exit is 1. The author's own new reviews do not count
+as a change. An answered question is never moved, and squash merges only are covered.
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | Moved (with `--check`: would be) |
-| 1 | A final no: the change differs, a check is red or missing, or the PR or a review changed. Withdraw and ask again |
+| 1 | A final no: the change differs, a check is red or missing, the PR or a review changed, or there are too many new comments to name. Withdraw and ask again |
 | 2 | Bad input |
 | 3 | Refused: not the holder, not open, no valid merge field, the policy off, or the file changed during the run |
-| 4 | Cannot judge yet: a check pending, the two reads differ, a comment to read, mergeability unknown, network or git. The question stays; run again |
+| 4 | Cannot judge yet: a check pending, the two reads differ, new comments to read, mergeability unknown, network or git. The question stays; run again |
 
 What it reads: GitHub through `gh`, the clone's remote for the repo through `git`, and a temporary folder for the
 comparison. It asks for no credential. It adds objects to the clone and moves no ref. It needs a token that can read

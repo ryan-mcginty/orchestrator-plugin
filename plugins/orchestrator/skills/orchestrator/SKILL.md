@@ -144,9 +144,10 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
   human approval is asked again. 0 keeps the question. 1 withdraws and asks again. 4 says what to do before
   the next run; three runs at most, then withdraw and ask again. 2 or 3: fix what the line names, else withdraw and
   ask again. A watch that ends on a red check, a conflict, a closed PR or another head is a withdrawal without a run.
-  Before `--read-through`, read the comment: one that bears on the merge is a re-ask. An answered question is never
-  moved. After a re-pin the option's command is the one to run: a copy printed earlier names the old commit and
-  refuses.
+  Before `--read-through`, read every comment the refusal names, and pass only a time this question's refusal printed;
+  one that bears on the merge is a re-ask. After an exit 1 for too many comments, read the new ones before asking again
+  (the re-ask stores the newest time). An answered question is never moved. After a re-pin the option's command is the
+  one to run: a copy printed earlier names the old commit and refuses.
 - **After a merge, verify rather than assume:** the PR reads merged, and each ticket it should close reads closed.
   Merge output can look like failure, and a malformed closing keyword silently leaves tickets open. Also read the default branch's CI
   run on the merge commit and on any commit that follows it on its own (a release commit), once each run has ended: a

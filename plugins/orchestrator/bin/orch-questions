@@ -284,7 +284,7 @@ def parser():
     p.add_argument("--token", required=True)
     p.add_argument("--to", required=True, help="the PR's new head, in full")
     p.add_argument("--clone", default=".", help="a checkout of the PR's repo (default: the current folder)")
-    p.add_argument("--read-through", help="the updatedAt of a comment you read, as the refusal printed it")
+    p.add_argument("--read-through", help="the newest comment's updatedAt, the value the refusal ends with")
     p.add_argument("--check", action="store_true", help="judge only: write nothing")
     p = add("how", cmd_how)
     p.add_argument("--blocking", action="store_true")

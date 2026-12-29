@@ -105,6 +105,10 @@ class RefusalTests(unittest.TestCase):
         for flag in ('--subject "$t (#N)" ', '--body "$b"'):
             self.refused("--subject and --body", ask(HANDOFF.replace(flag, "")))
 
+    def test_a_repo_s_own_script_is_not_asked_for_the_message(self):
+        command = "tools/land.sh 7 --squash --match-head-commit %s; titles %s %s" % (HEAD, TD, BD)
+        self.assertIsNone(refusal(ask(command)))
+
     def test_a_command_that_cannot_be_read(self):
         self.refused("cannot be read", ask(HANDOFF.replace('--body "$b"', "--body it's")))
 
@@ -151,6 +155,12 @@ class CaptureTests(unittest.TestCase):
                                                      [2, "APPROVED", "2026-12-01T00:00:02Z"]]))
         self.assertEqual(line, "merge: newest comment: 5 by bad_login_ at 2026-12-01T00:00:09Z; newest review: 1 by a "
                                "at 2026-12-01T00:00:03Z")
+
+    def test_the_newer_of_two_comments_is_stored(self):
+        h = Handler(script(comments=[(6, "2026-12-01T00:00:09Z", "b"), (5, "2026-12-01T00:00:01Z", "a")]))
+        merge, line = mergeask.capture(fx.REPO + "#7", h)
+        self.assertEqual(merge["commented"], "2026-12-01T00:00:09Z")
+        self.assertIn("newest comment: 6 by b", line)
 
     def test_bad_values(self):
         for value in ("", "o/r", "o/r#0", "o/r#x", "h/o/r#1", "-o/r#1", "o/..#1", "o/r#" + "9" * 5000):
