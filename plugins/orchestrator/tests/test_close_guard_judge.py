@@ -1235,6 +1235,24 @@ class SetupScreenTests(unittest.TestCase):
         text = "cp a b x\nlongprompt\n$ cp a b x\nout\nlongprompt\n$ sudo cp \na b x\nout\nlongprompt\n$ sudo"
         self.assertIsNotNone(closeguard.setup_screen_reason(text, 10))
 
+    def test_a_row_the_two_counts_disagree_on_is_not_joined(self):
+        line = "p$ sh ./e\u0301.sh"  # 13 characters in 12 columns: a combining mark takes no column
+        for typed in ("o", "ou"):  # "ou": the last row fills neither count, so only the join can refuse it
+            text = line + "\nout\n" + line + typed
+            self.assertIsNotNone(closeguard.setup_screen_reason(text, len(line)), typed)
+
+    def test_a_last_row_full_by_either_count_is_refused(self):
+        cmd = "cp abcdefgh xy"
+        for prompt, full in (("abcde$ ", False), ("abcdef\u6f22$ ", True), ("abcdefg\u0301$ ", True)):
+            text = "\n".join(("cp abcdefg", "h xy", prompt + cmd, "out", prompt))
+            self.assertEqual(closeguard.setup_screen_reason(text, 10) is not None, full, (prompt, full))
+
+    def test_a_wrapped_prompt_with_a_wide_character_is_refused(self):
+        prompt = "[u@h a-\u6f22-folder-name]$ "
+        row = prompt[:19]  # 20 columns, as the terminal wraps it
+        text = "\n".join((row, prompt[19:] + "sh ./s.sh", "done", row, prompt[19:]))
+        self.assertIsNotNone(closeguard.setup_screen_reason(text, 20))
+
     def test_a_width_outside_the_bound_is_not_used(self):
         text = screen(2, "abcde$x", "o", "abcde")
         self.assertIsNotNone(closeguard.setup_screen_reason(text, 2))

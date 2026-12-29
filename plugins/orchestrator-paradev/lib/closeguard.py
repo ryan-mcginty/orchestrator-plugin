@@ -17,6 +17,7 @@ import closeverbs
 import launcher
 import orcname
 import paradevws
+import screens
 import shellprocs
 from paradevws import Stop
 
@@ -643,16 +644,16 @@ def _ends_at_prompt(lines, redraw_hidden=False):
 
 
 def _joined_ends_at_prompt(rows, cols):
-    """`_ends_at_prompt` over the lines a terminal `cols` wide wrapped into `rows`: a row exactly that long is read
-    as continuing in the next."""
+    """`_ends_at_prompt` over the lines a terminal `cols` wide wrapped into `rows`: a row that fills the width, in
+    characters and in columns both, is read as continuing in the next."""
     rows = [row.rstrip("\r") for row in rows]
     shown = [row for row in rows if row.strip()]
-    if not shown or len(shown[-1]) == cols:
+    if not shown or cols in (len(shown[-1]), screens.display_width(shown[-1])):
         return False  # nothing shows where the last line ends
     joined, parts = [], []
     for row in rows:
         parts.append(row)
-        if len(row) != cols:
+        if not len(row) == screens.display_width(row) == cols:
             joined.append(parts)
             parts = []
     if parts:
@@ -687,13 +688,16 @@ def setup_screen_reason(text, cols=None):
     of the setup command passes, also across a wrap; it is all that is lost on a screen that is not joined.
 
     The rows are judged as they are. When that refuses and `cols`, the width the read gave, is usable, they are judged
-    again with each row exactly `cols` long joined to the next, because the terminal wraps a longer line into such rows
-    and an idle prompt wider than the terminal would otherwise never pass. The read has no mark of a wrap, so a row that
+    again with each full row joined to the next, because the terminal wraps a longer line into such rows and an idle
+    prompt wider than the terminal would otherwise never pass. A full row is one that is `cols` long in characters and
+    in columns both: a combining mark takes no column, so a row holding one can be `cols` characters and end its line.
+    The read has no mark of a wrap, so a row that
     fills the width and really ends a line is joined too: text typed after a command line or a bare echo that fills its
     row can then pass when it matches what followed that line the first time, and so can output still being written.
-    What still refuses: a wrapped line with a row the host returns shorter than `cols` (a double-width character at the
-    edge, trailing blanks cut); a full-width output row right above a wrapped prompt; a last row as wide as the terminal
-    (a prompt whose trailing blank is the last column included); and a command line or bare echo that fills its rows
+    What still refuses: a wrapped line with a double-width character or a combining mark anywhere in a wrapped row, or
+    a row the host returns shorter than `cols` (trailing blanks cut); a full-width output row right above a wrapped
+    prompt; a last row `cols` long in characters or in columns (a prompt whose trailing blank is the last column
+    included); and a command line or bare echo that fills its rows
     exactly, with nothing to show where it ends."""
     if not isinstance(text, str):
         return "its screen could not be read"
