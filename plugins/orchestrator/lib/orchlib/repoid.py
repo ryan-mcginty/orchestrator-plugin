@@ -21,14 +21,20 @@ SSH_TIMEOUT = 5
 _PROFILES_DIR = "orchestrator-profiles"
 
 
-def run_git(cwd, args, run=subprocess.run):
+def run_git(cwd, args, run=subprocess.run, env=None, timeout=None, new_session=False):
     """The completed `git -C <cwd> <args>` (text, no stdin, a timeout). A git that is missing or cannot start gives a
     result with returncode 127, and one that outlives the timeout gives 124 (the shell's conventions), so the caller
-    reads one thing, `returncode`, and a failure is never mistaken for a value."""
+    reads one thing, `returncode`, and a failure is never mistaken for a value. `env` replaces the environment,
+    `timeout` the default GIT_TIMEOUT, and `new_session` leaves git and what it starts no terminal to ask on."""
     argv = ["git", "-C", cwd] + list(args)
+    extra = {}
+    if env is not None:
+        extra["env"] = env
+    if new_session:
+        extra["start_new_session"] = True
     try:
         return run(argv, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL,
-                   timeout=GIT_TIMEOUT)
+                   timeout=GIT_TIMEOUT if timeout is None else timeout, **extra)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(argv, 124, stdout="", stderr="")
     except (OSError, subprocess.SubprocessError):
