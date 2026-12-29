@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.14.2 (2026-12-29)
+
+### Fixes
+
+- read dated, held and failed-wake screens at the re-seat gate, and print the successor's mode ([ceb5d79](https://github.com/ryan-mcginty/orchestrator-plugin/commit/ceb5d7984bd99dc1da0ca1de8bb5844b99c42bb6))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.14.1...v3.14.2
+
 ## 3.14.1 (2026-12-28)
 
 ### Fixes
