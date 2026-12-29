@@ -87,8 +87,8 @@ def _why(exc):
 
 
 def _breaks_header(text):
-    """True when `text` holds a control character or a line or paragraph separator. Narrower than `pointer.HIDDEN` and
-    `str.isprintable`, which also match the joiners and selectors an emoji is spelled with."""
+    """True when `text` holds a control character or a line or paragraph separator. `pointer.HIDDEN` also matches an
+    emoji's joiners and variation selectors, and `str.isprintable` is false for a joiner."""
     return any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in text)
 
 
@@ -204,9 +204,10 @@ def send(own_dir, token, about, to, all_, root_arg, env, out, data_dir=None):
         raise address.BadInput("--about is empty: %s" % about)
     own = find_own(domains, own_dir)
     own_name = own.name if own else os.path.basename(own_dir.rstrip(os.sep))
-    if _breaks_header(own_name) or _breaks_header(own_dir):  # both go into the header and the printed lines
-        raise address.BadInput("the sender's folder name or path holds a line break or control character: rename it "
-                               "(folder %s)" % _shown(own_name))
+    bad = next((v for v in (own_name, own_dir) if _breaks_header(v)), None)  # they go into the header or printed lines
+    if bad is not None:
+        raise address.BadInput("the sender's folder name or path holds a line break or control character, rename it: %s"
+                               % ascii(bad))
     if own is None:
         out("note: %s is not a domain under %s; nothing is excluded by path, the header carries its path"
             % (own_dir, root))

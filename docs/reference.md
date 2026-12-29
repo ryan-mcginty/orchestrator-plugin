@@ -150,7 +150,7 @@ also starts with `💬 ` (`paradev-adapter`'s `references/mark.md`).
 
 ### The one command that writes into other folders
 
-`orch-notify` is a command, not a hook. `orch-notify send` writes an inbox item into the records folder of each other effort it is told to reach, under the records root. It sends no message and nothing over the network. Beside the writes it reads, for each receiver whose address is online, the plugin data dir's session-state file of the session that address names (`sessions/<id>.json`), to say when the doorbell's name may be from before a restart; `orch-notify match` and `scope` only read. `send` refuses, before any write (exit 2), a sender whose records folder name or path holds a line break or control character, since both go into the finding's header.
+`orch-notify` is a command, not a hook. `orch-notify send` writes an inbox item into the records folder of each other effort it is told to reach, under the records root. It sends no message and nothing over the network. Beside the writes it reads, for each receiver whose address is online, the plugin data dir's session-state file of the session that address names (`sessions/<id>.json`), to say when the doorbell's name may be from before a restart; `orch-notify match` and `scope` only read. `send` refuses, before any write (exit 2), a sender whose records folder name or path holds a line break or control character, since they go into the finding's header or the lines `send` prints.
 
 ### The seat's prompt-cache TTL
 

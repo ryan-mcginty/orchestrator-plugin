@@ -229,7 +229,9 @@ class Send(NotifyCase):
 
     def test_a_sender_path_that_would_break_the_header_is_refused(self):  # the folder's own name is clean
         path = self.outside_sender("up\nper", "clean")
-        self.assert_sender_refused(self.send("--to", "a", dir=path), "up\nper")
+        proc = self.send("--to", "a", dir=path)
+        self.assert_sender_refused(proc, "up\nper")
+        self.assertIn("up\\nper", proc.stderr)  # the folder to rename is the parent, so the message shows it
 
     def test_a_scanned_sender_name_is_refused_through_a_clean_symlink(self):  # the path given is clean, the name is not
         name = "sc\nanned"
