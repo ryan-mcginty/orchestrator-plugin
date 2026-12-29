@@ -60,7 +60,8 @@ copy, confirm a clean tree, archive the workspace, delete the branch once the ar
 - **Every fact has one home.** Cite a seat's report by its path and never restate it (`orchestrator` § Anti-patterns).
   **[practice]** State goes in the continuation, rulings in ruling files, evidence in a reports folder.
 - **Rewrite the continuation at each seam,** snapshotting the old State and Next step into a history file first
-  and reading that file only on demand (`orchestrator` § Writing the record; `context-continuation` § What a continuation
+  and reading that file only on demand (the snapshot, `orch-continuation-lint --archive`, works below the records root
+  or the plugin data directory; `orchestrator` § Writing the record; `context-continuation` § What a continuation
   holds).
 - **Decide where a seat is cleared when you size the slice,** with a scope cap on the dispatch, so a clear is planned and
   not lucky (`orchestrator` § Planning the clear).

@@ -1,10 +1,12 @@
 """Tests for orch-continuation-lint: required headings per kind, non-empty sections, and absolute paths that exist."""
+import datetime
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
@@ -30,14 +32,27 @@ class LintCase(unittest.TestCase):
         os.makedirs(os.path.dirname(self.real))
         with open(self.real, "w", encoding="utf-8") as fh:
             fh.write("ok\n")
-        self.cont = os.path.join(self.tmp, "CONTINUATION.md")
+        # HOME and the config dir are in the temp folder, so no command here reads this machine's policy; the
+        # continuation is below that HOME's records root, where `--archive` works.
+        home = os.path.join(self.tmp, "home")
+        self.env = {"PATH": os.environ.get("PATH", ""), "HOME": home,
+                    "CLAUDE_CONFIG_DIR": os.path.join(home, ".claude")}
+        self.records = os.path.join(home, "orch-records")
+        self.folder = os.path.join(self.records, "effort")
+        os.makedirs(self.folder)
+        self.cont = os.path.join(self.folder, "CONTINUATION.md")
 
     def write(self, text):
         with open(self.cont, "w", encoding="utf-8") as fh:
             fh.write(text)
 
     def run_cli(self, *args):
-        return subprocess.run([sys.executable, CLI] + list(args), capture_output=True, text=True, timeout=30)
+        return subprocess.run([sys.executable, CLI] + list(args), capture_output=True, text=True, timeout=30,
+                              env=self.env)
+
+    def snap(self, **kwargs):
+        now = datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc)
+        return continuation.snapshot(self.cont, "w", now, (self.records,), **kwargs)
 
 
 class TemplateTests(LintCase):
@@ -194,7 +209,14 @@ class RosterFileTests(LintCase):
         self.roster_cont("orchestrator name=o\nbogus row\n")
         proc = self.run_cli(self.cont, "--kind", "orchestrator")
         self.assertEqual(proc.returncode, 1)
-        self.assertIn("Roster file: roster line 2:", proc.stdout)
+        self.assertIn("\nRoster file: does not parse; run orch-roster check --dir <its folder>\n", proc.stdout)
+
+    def test_lint_roster_file_error_holds_no_text_of_the_file(self):
+        self.roster_cont("API_KEY=sk-live-123456\n")
+        proc = self.run_cli(self.cont, "--kind", "orchestrator")
+        self.assertEqual(proc.returncode, 1)
+        self.assertNotIn("sk-live", proc.stdout + proc.stderr)
+        self.assertNotIn("API_KEY", proc.stdout + proc.stderr)
 
     def test_lint_old_roster_section_still_ok(self):
         self.roster_cont(None, line=False)
@@ -448,7 +470,7 @@ class ArchiveTests(LintCase):
         self.write(self.two())
         proc = self.archive("--by", "seat-a")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        hist = os.path.join(self.tmp, "CONTINUATION-history.md")
+        hist = os.path.join(self.folder, "CONTINUATION-history.md")
         self.assertTrue(os.path.exists(hist))
         text = self.hist()
         self.assertTrue(text.startswith("# History: CONTINUATION.md\n"), text)
@@ -597,8 +619,8 @@ class ArchiveTests(LintCase):
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             self.skipTest("root ignores directory modes")
         self.write(self.two())
-        os.chmod(self.tmp, 0o555)
-        self.addCleanup(os.chmod, self.tmp, 0o755)
+        os.chmod(self.folder, 0o555)
+        self.addCleanup(os.chmod, self.folder, 0o755)
         proc = self.archive()
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertIn("cannot write the history file", proc.stdout)
@@ -607,12 +629,12 @@ class ArchiveTests(LintCase):
     def test_archive_prints_an_absolute_history_path_for_a_relative_argument(self):
         self.write(self.two())
         proc = subprocess.run([sys.executable, CLI, "--archive", "CONTINUATION.md"], capture_output=True, text=True,
-                              cwd=self.tmp, timeout=30)
+                              cwd=self.folder, env=self.env, timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        hist = os.path.join(self.tmp, "CONTINUATION-history.md")
+        hist = os.path.join(self.folder, "CONTINUATION-history.md")
         self.assertIn("keep in State: Past stretches: %s (" % hist, proc.stdout)
         again = subprocess.run([sys.executable, CLI, "--archive", "CONTINUATION.md"], capture_output=True, text=True,
-                               cwd=self.tmp, timeout=30)
+                               cwd=self.folder, env=self.env, timeout=30)
         self.assertIn("unchanged since the last snapshot: %s" % hist, again.stdout)
 
     def test_a_hand_appended_section_after_the_last_snapshot_keeps_it_unchanged(self):
@@ -662,10 +684,8 @@ class ArchiveTests(LintCase):
         self.assertIn("hand note\n\n## Snapshot ", self.hist())
 
     def test_snapshot_function_returns_history_status_and_sizes(self):
-        import datetime
         self.write(self.two())
-        now = datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc)
-        hist, status, sizes = continuation.snapshot(self.cont, "w", now)
+        hist, status, sizes = self.snap()
         self.assertEqual((hist, status), (continuation.history_path(self.cont), "archived"))
         self.assertEqual([h for h, _ in sizes], ["State", "Next step"])
         self.assertTrue(all(n > 0 for _, n in sizes))
@@ -813,13 +833,167 @@ class ArchiveSectionTests(LintCase):
         self.assertEqual(self.archive("--section", "Next step").returncode, 2)
 
     def test_snapshot_function_returns_sizes_per_section(self):
-        import datetime
         self.make()
-        now = datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc)
-        hist, status, sizes = continuation.snapshot(self.cont, "w", now, sections=("Dead ends",))
+        hist, status, sizes = self.snap(sections=("Dead ends",))
         self.assertEqual((hist, status), (continuation.history_path(self.cont), "archived"))
         self.assertEqual([h for h, _ in sizes], ["Dead ends"])
         self.assertGreater(sizes[0][1], 0)
+
+
+class ArchiveRootTests(LintCase):
+    """`--archive` copies only a file below the records root or the plugin data dir, into a history file beside it."""
+
+    TEXT = "# Notes\n\n## Database\n\npassword: hunter2\n"
+
+    def project_file(self, name="secret.md"):
+        folder = os.path.join(self.tmp, "project")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(self.TEXT)
+        return path
+
+    def archive(self, path, cli=CLI, env=None):
+        return subprocess.run([sys.executable, cli, "--archive", path, "--section", "Database"], capture_output=True,
+                              text=True, timeout=30, env=env or self.env)
+
+    def assert_refused(self, proc, path, code=2):
+        self.assertEqual(proc.returncode, code, proc.stdout + proc.stderr)
+        out = proc.stdout + proc.stderr
+        self.assertNotIn("hunter2", out)
+        self.assertNotIn("Traceback", out)
+        self.assertFalse(os.path.exists(continuation.history_path(path)), out)
+
+    def assert_one_line(self, proc):
+        self.assertEqual((proc.stdout, proc.stderr.count("\n")), ("", 1), proc.stdout + proc.stderr)
+
+    def cached(self):
+        """A copy of the plugin laid out as an installed one: `(its lint, its data dir)`."""
+        cache = os.path.join(self.env["CLAUDE_CONFIG_DIR"], "plugins", "cache", "m", "orchestrator", "1.0.0")
+        for part in ("bin", "lib"):
+            shutil.copytree(os.path.join(PLUGIN, part), os.path.join(cache, part),
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        data = os.path.join(self.env["CLAUDE_CONFIG_DIR"], "plugins", "data", "orchestrator-m")
+        return os.path.join(cache, "bin", "orch-continuation-lint"), data
+
+    def test_a_file_outside_both_roots_is_refused(self):
+        path = self.project_file()
+        proc = self.archive(path)
+        self.assert_refused(proc, path)
+        self.assert_one_line(proc)
+        self.assertIn(self.records, proc.stderr)
+        self.assertIn("move the continuation", proc.stderr)
+        self.assertIn("loaded in place", proc.stderr)
+
+    def test_claude_plugin_data_makes_no_root(self):
+        path = self.project_file()
+        for cli in (CLI, self.cached()[0]):
+            env = dict(self.env, CLAUDE_PLUGIN_DATA=os.path.dirname(path))
+            self.assert_refused(self.archive(path, cli, env), path)
+
+    def test_the_refusal_is_the_same_for_a_path_that_does_not_exist(self):
+        folder = os.path.dirname(self.project_file())
+        for path in (os.path.join(folder, "gone.md"), folder):
+            proc = self.archive(path)
+            self.assert_refused(proc, path)
+            self.assertIn("works only below", proc.stderr)
+
+    def test_the_root_itself_is_not_below_the_root(self):
+        self.assert_refused(self.archive(self.records), self.records)
+
+    def test_no_root_at_all_has_its_own_line(self):
+        path = self.project_file()
+        shutil.rmtree(self.records)
+        proc = self.archive(path)
+        self.assert_refused(proc, path)
+        self.assert_one_line(proc)
+        self.assertIn("no records root", proc.stderr)
+
+    def test_a_symlink_in_the_records_folder_to_a_file_outside_is_refused(self):
+        target = self.project_file()
+        link = os.path.join(self.folder, "link.md")
+        os.symlink(target, link)
+        self.assert_refused(self.archive(link), link)
+        self.assertFalse(os.path.exists(continuation.history_path(target)))
+
+    def test_a_hard_link_in_the_records_folder_is_refused(self):
+        link = os.path.join(self.folder, "hard.md")
+        os.link(self.project_file(), link)
+        proc = self.archive(link)
+        self.assert_refused(proc, link, code=1)
+        self.assertIn("another hard link", proc.stdout)
+
+    def test_a_hard_linked_history_file_is_left_alone(self):
+        self.write(self.TEXT)
+        other = self.project_file("other.md")
+        os.link(other, continuation.history_path(self.cont))
+        proc = self.archive(self.cont)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("another hard link", proc.stdout)
+        with open(other, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), self.TEXT)
+
+    def test_a_history_file_that_is_a_symlink_or_a_fifo_is_refused(self):
+        self.write(self.TEXT)
+        hist = continuation.history_path(self.cont)
+        other = self.project_file("other.md")
+        for make in (lambda: os.symlink(other, hist), lambda: os.mkfifo(hist)):
+            make()
+            proc = self.archive(self.cont)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)
+            os.unlink(hist)
+        with open(other, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), self.TEXT)
+
+    def test_a_link_inside_the_root_puts_the_history_beside_the_resolved_file(self):
+        self.write(self.TEXT)
+        link = os.path.join(self.records, "in.md")
+        os.symlink(self.cont, link)
+        proc = self.archive(link)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(continuation.history_path(self.cont), proc.stdout)
+        self.assertFalse(os.path.exists(continuation.history_path(link)))
+
+    def test_a_file_directly_in_the_records_root_is_archived(self):
+        path = os.path.join(self.records, "c.md")
+        shutil.copy(self.project_file(), path)
+        self.assertEqual(self.archive(path).returncode, 0)
+        self.assertTrue(os.path.exists(continuation.history_path(path)))
+
+    def test_a_continuation_in_the_data_dir_of_an_installed_plugin_is_archived(self):
+        cli, data = self.cached()
+        path = os.path.join(data, "continuations", "repo-main.md")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(self.TEXT)
+        proc = self.archive(path, cli)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(os.path.exists(continuation.history_path(path)))
+        other = self.project_file()
+        proc = self.archive(other, cli)
+        self.assert_refused(proc, other)
+        self.assertIn(data, proc.stderr)
+        self.assertNotIn("loaded in place", proc.stderr)
+
+
+    def test_snapshot_itself_refuses_a_file_below_no_root(self):
+        self.write(self.TEXT)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        with self.assertRaisesRegex(continuation.SnapshotError, "not below"):
+            continuation.snapshot(self.cont, "w", now, (), sections=("Database",))
+        self.assertFalse(os.path.exists(continuation.history_path(self.cont)))
+
+    def test_another_accounts_folder_or_file_is_refused(self):
+        self.write(self.TEXT)
+        direct = os.path.join(self.records, "c.md")
+        shutil.copy(self.cont, direct)
+        with mock.patch("os.getuid", return_value=os.getuid() + 1):
+            for path, what in ((self.cont, "another user's folder"), (direct, "another user's file")):
+                self.cont = path
+                with self.assertRaisesRegex(continuation.SnapshotError, what):
+                    self.snap(sections=("Database",))
+                self.assertFalse(os.path.exists(continuation.history_path(path)))
 
 
 class BudgetHintTests(unittest.TestCase):

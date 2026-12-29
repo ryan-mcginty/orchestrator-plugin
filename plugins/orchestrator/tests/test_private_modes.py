@@ -113,7 +113,8 @@ class Modes(unittest.TestCase):
         cont = os.path.join(self.root, "CONTINUATION.md")
         with open(cont, "w", encoding="utf-8") as fh:
             fh.write(continuation.template("seat"))
-        hist, status, _ = continuation.snapshot(cont, "seat-a", datetime.datetime.now(datetime.timezone.utc))
+        hist, status, _ = continuation.snapshot(cont, "seat-a", datetime.datetime.now(datetime.timezone.utc),
+                                                (os.path.realpath(self.root),))
         self.assertEqual(status, "archived")
         self.assertEqual(mode(hist), 0o600)
 

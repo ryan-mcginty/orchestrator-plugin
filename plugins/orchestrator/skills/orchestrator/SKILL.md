@@ -1165,7 +1165,7 @@ orchestrator`, which adds a *Roster* (the file's path plus the domain) and your 
 when the window is nearly full.
 
 At each seam, snapshot before you rewrite: `orch-continuation-lint --archive <path> --by <you>` appends *State* and
-*Next step* to the history file beside it (a section that has outgrown the file's budget: `--section "<heading>"`, as `context-continuation` says); then rewrite them as what is true now. The snapshot does not touch the
+*Next step* to the history file beside it (for a continuation below the records root or the plugin data dir; a section that has outgrown the file's budget: `--section "<heading>"`, as `context-continuation` says); then rewrite them as what is true now. The snapshot does not touch the
 roster. Copy each `retired` row whose workspace is archived into the history file under its own heading at the
 end (`## Retired seats (<date>)`: a `##` heading keeps the next snapshot's "unchanged" check working), then
 `orch-roster purge <name>` (exit 3 while a `pr` row names it; never by hand); a seat whose workspace may still exist stays. The history file is read on demand, never at boot.

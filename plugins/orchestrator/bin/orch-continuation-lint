@@ -17,6 +17,10 @@ problem must not do that.
 .md>-history.md` beside the file, under a dated heading naming --by, and never modifies the continuation: run it before
 rewriting those sections as what is true now. A run with no change since the last snapshot of the same sections appends
 nothing. The history file is read on demand, not at boot.
+
+--archive works only on a file that resolves below the records root or the plugin data dir, which an installed copy
+finds from its own location (never --data-dir or $CLAUDE_PLUGIN_DATA); any other path is one line on stderr and exit 2.
+The history file lands beside the resolved file.
 """
 import datetime
 import os
@@ -25,7 +29,22 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import cliargs, continuation
+from orchlib import cliargs, continuation, pointer
+
+
+def archive_refusal(path):
+    """Why `--archive` will not work on `path`, as one line, else None; and the roots it may work below."""
+    data_dir = pointer.derive_data_dir(os.path.realpath(__file__), os.environ)
+    roots = pointer.target_roots(os.environ, data_dir)
+    if continuation.below_root(path, roots):
+        return None, roots
+    in_place = "" if data_dir else " (this plugin is loaded in place, so its data dir cannot be found)"
+    if not roots:
+        return ("--archive: there is no records root and no plugin data dir%s: create the records folder "
+                "(~/orch-records, or the policy's records-root), move the continuation and its history file below it "
+                "and archive there: %s" % (in_place, path)), roots
+    return ("--archive works only below %s%s: move the continuation (and its history file) below one and archive "
+            "there: %s" % (" or ".join(roots), in_place, path)), roots
 
 
 def main(argv):
@@ -64,6 +83,10 @@ def main(argv):
         return 0
     if not args.path:
         parser.error("a path is required (or --print-template)")
+    if args.archive:  # before any test of the path: the refusal is the same whether or not it exists
+        refusal, roots = archive_refusal(args.path)
+        if refusal:
+            parser.error(refusal)
     if os.path.isdir(args.path):
         print("FAIL %s\nnot a file: %s" % (args.path, args.path))
         return 1
@@ -73,7 +96,7 @@ def main(argv):
     if args.archive:
         try:
             hist, status, sizes = continuation.snapshot(
-                args.path, args.by, datetime.datetime.now(datetime.timezone.utc),
+                args.path, args.by, datetime.datetime.now(datetime.timezone.utc), roots,
                 sections=tuple(args.section) if args.section else None)
         except continuation.UnknownSection as err:
             parser.error(str(err))

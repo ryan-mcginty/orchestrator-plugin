@@ -183,6 +183,25 @@ def tighten_own_dir(path, keep_shared=False):
         os.close(fd)
 
 
+def open_folder_below(folder, root):
+    """An fd on `folder`, which is `root` or lies below it: `root` itself is followed when it is a link, and every folder
+    below it is opened by `open_own_dir`."""
+    if folder == root:
+        return os.open(root, os.O_RDONLY | DIRECTORY)
+    return open_own_dir(folder, root=root)
+
+
+def check_regular(fd, path, own_only=False):
+    """`OSError` unless `fd`, opened at `path`, is a regular file, and with `own_only` this user's file with one link."""
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError(errno.EINVAL, "not a regular file", path)
+    if own_only and info.st_uid != os.getuid():
+        raise OSError(errno.EPERM, "another user's file is refused", path)
+    if own_only and info.st_nlink != 1:
+        raise OSError(errno.EMLINK, "a file with another hard link is refused", path)
+
+
 def read_regular(path, root=None, own_only=False):
     """The bytes of the regular file `path`, read through an fd. `path` itself is never followed when it is a symlink
     (`OSError(ELOOP, "a symlink is refused")`), and anything but a regular file is `OSError(EINVAL, "not a regular
@@ -194,12 +213,7 @@ def read_regular(path, root=None, own_only=False):
     same file under a second name, so a file elsewhere linked into an allowed folder would pass every other check. The
     two have their own errno, so a caller that skips a link does not skip a whole folder of another user's."""
     folder, name = os.path.split(path)
-    if root is None:
-        dir_fd = None
-    elif folder == root:
-        dir_fd = os.open(root, os.O_RDONLY | DIRECTORY)
-    else:
-        dir_fd = open_own_dir(folder, root=root)
+    dir_fd = None if root is None else open_folder_below(folder, root)
     try:
         try:
             fd = os.open(name if dir_fd is not None else path, os.O_RDONLY | os.O_NONBLOCK | NOFOLLOW, dir_fd=dir_fd)
@@ -211,13 +225,7 @@ def read_regular(path, root=None, own_only=False):
         if dir_fd is not None:
             os.close(dir_fd)
     try:  # checked on the fd before it is wrapped: `os.fdopen` on a folder fails with its own EISDIR first
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
-            raise OSError(errno.EINVAL, "not a regular file", path)
-        if own_only and info.st_uid != os.getuid():
-            raise OSError(errno.EPERM, "another user's file is refused", path)
-        if own_only and info.st_nlink != 1:
-            raise OSError(errno.EMLINK, "a file with another hard link is refused", path)
+        check_regular(fd, path, own_only)
     except BaseException:
         os.close(fd)
         raise
@@ -225,10 +233,12 @@ def read_regular(path, root=None, own_only=False):
         return fh.read()
 
 
-def open_append(path, dir_fd=None):
+def open_append(path, dir_fd=None, read=False):
     """An fd for appending to `path` (a name in the folder `dir_fd` when given), created 0600 when absent; an existing
-    file keeps its mode. A symlink is refused."""
-    return _link_refused(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600, dir_fd)
+    file keeps its mode. A symlink is refused. With `read` the fd reads too, and `O_NONBLOCK` keeps a FIFO from holding
+    the open, so a caller can check what it got before it uses it."""
+    access = os.O_RDWR | os.O_NONBLOCK if read else os.O_WRONLY
+    return _link_refused(path, access | os.O_APPEND | os.O_CREAT, 0o600, dir_fd)
 
 
 def open_lock(path):

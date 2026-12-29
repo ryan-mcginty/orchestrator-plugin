@@ -11,7 +11,7 @@ import json
 import os
 import re
 
-from orchlib import private
+from orchlib import config, private
 
 # Bytes. These two sections rot into a diary fastest, so each has its own limit; the whole file has one too.
 SECTION_LIMITS = {"State": 8192, "Next step": 3072}
@@ -19,7 +19,7 @@ FILE_LIMIT = 32768
 
 # (heading, what goes under it). Order is the template's order.
 SEAT_SECTIONS = [
-    ("State", "What is true now, each identifier re-derivable and stamped (branch, head SHA, PR, paths, and any access or permission claim: principal, resource, read-only command, when, plus a positive control for a no-access claim; an unstamped one is written as unverified) with when it was last read. Say what moves on its own. Past stretches are in this file's name plus `-history.md` beside it: read on demand, not at boot."),
+    ("State", "What is true now, each identifier re-derivable and stamped (branch, head SHA, PR, paths, and any access or permission claim: principal, resource, read-only command, when, plus a positive control for a no-access claim; an unstamped one is written as unverified) with when it was last read. Say what moves on its own. Past stretches are in this file's name plus `-history.md` beside it (`--archive` writes it, only for a file below the records root or the plugin data dir): read on demand, not at boot."),
     ("Next step", "The stop point, the next step, and the model TIER the next stretch needs, with the reason (about the work). Not an ID. A seat's successor runs orch-mark first."),
     ("Done and proven", "What is finished, with the evidence for each item: what the next stretch must not redo. A merged slice's entries go to the history file (`--archive --section`) before you prune them."),
     ("Blocked", "What is blocked, on what, and who owns the unblock. Write None if nothing is."),
@@ -183,10 +183,24 @@ def archived_summary(sizes):
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
-def snapshot(path, by, now, sections=None):
+def below_root(path, roots):
+    """`(resolved path, root)` when `path`, once resolved, lies below one of `roots` (resolved folders, as
+    `config.allow_roots` returns them), else None. A root is not below itself."""
+    real = os.path.realpath(path)
+    for root in roots:
+        if real != root and config.resolved_inside(real, root):
+            return real, root
+    return None
+
+
+def snapshot(path, by, now, roots, sections=None):
     """Append the named sections (None: State and Next step) to the continuation's history file. Returns
     (history_file, status, sizes); status is "archived" or "unchanged" and sizes is a list of (heading, bytes) per name
     given. The continuation is only read.
+
+    `path` must be `below_root` one of `roots`, and the history file lands beside the resolved file. Every folder below
+    that root, the continuation and the history file must be this user's, the two files regular with one link: the
+    command runs with no prompt and copies what it reads to a second name.
 
     The block starts with a blank line and a `## Snapshot <UTC> by <by>` heading, then every matching section of each
     name as `### <its own heading text>` plus its body verbatim, and ends with its LAST line `<!-- sha256:<hex> -->`
@@ -199,9 +213,12 @@ def snapshot(path, by, now, sections=None):
     named = sections is not None
     names = tuple(dict.fromkeys(n.strip() for n in sections)) if named else _SNAPSHOT_KEYS
     ident = tuple(dict.fromkeys(n.lower() for n in names))  # identity ignores case, as heading matching does
+    found = below_root(path, roots)
+    if found is None:
+        raise SnapshotError("not below the records root or the plugin data dir")
+    path, root = found
     try:
-        with open(path, "rb") as fh:
-            text = fh.read().decode("utf-8")
+        text = private.read_regular(path, root=root, own_only=True).decode("utf-8")
     except UnicodeDecodeError as err:
         raise SnapshotError("not valid UTF-8: %s" % err)
     except OSError as err:
@@ -219,31 +236,40 @@ def snapshot(path, by, now, sections=None):
     sizes = [(key, sum(len(b.encode("utf-8")) for _, b in hit)) for key, hit in zip(names, chosen)]
     marker = "" if ident == _DEFAULT_SET else "<!-- sections: %s -->\n" % json.dumps(list(ident))
     hist = history_path(path)
-    existing = None
-    if os.path.exists(hist):
-        try:
-            with open(hist, "rb") as fh:
-                # replace: a crash that tore the last append inside a multibyte character must not wedge every later run
-                existing = fh.read().decode("utf-8", "replace")
-        except OSError as err:
-            raise SnapshotError("cannot read the history file %s: %s" % (hist, err))
-        if existing.startswith("# Continuation"):
-            raise SnapshotError("%s looks like a continuation, not a history file; not appending. Move it aside (rename it), "
-                                "then run --archive again: it starts a new history file" % hist)
-        same = [b for h, b in section_bodies(existing) if h.startswith("Snapshot ") and _snapshot_set(b) == ident]
-        if same and same[-1].rstrip().split("\n")[-1] == trailer:
-            return hist, "unchanged", sizes
-    stamp = now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    block = "\n## Snapshot %s by %s\n\n" % (stamp, by or "unknown")
-    for heading, body in flat:
-        block += "### %s\n%s\n" % (heading, body)
-    block += marker + trailer + "\n"
-    if existing is None:
-        block = "# History: %s\n%s" % (os.path.basename(path), block)
-    elif not existing.endswith("\n"):
-        block = "\n" + block
+    folder, name = os.path.split(hist)
+    # One fd, opened through the folder's fd, is checked, read and appended to: a name swapped in between is not followed.
     try:
-        with os.fdopen(private.open_append(hist), "ab") as fh:
+        dir_fd = private.open_folder_below(folder, root)
+        try:
+            fd = private.open_append(name, dir_fd=dir_fd, read=True)
+        finally:
+            os.close(dir_fd)
+        try:
+            private.check_regular(fd, hist, own_only=True)
+            fh = os.fdopen(fd, "a+b")
+        except BaseException:
+            os.close(fd)
+            raise
+        with fh:
+            fh.seek(0)
+            # replace: a crash that tore the last append inside a multibyte character must not wedge every later run
+            existing = fh.read().decode("utf-8", "replace")
+            if existing.startswith("# Continuation"):
+                raise SnapshotError("%s looks like a continuation, not a history file; not appending. Move it aside "
+                                    "(rename it), then run --archive again: it starts a new history file" % hist)
+            same = [b for h, b in section_bodies(existing)
+                    if h.startswith("Snapshot ") and _snapshot_set(b) == ident]
+            if same and same[-1].rstrip().split("\n")[-1] == trailer:
+                return hist, "unchanged", sizes
+            stamp = now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            block = "\n## Snapshot %s by %s\n\n" % (stamp, by or "unknown")
+            for heading, body in flat:
+                block += "### %s\n%s\n" % (heading, body)
+            block += marker + trailer + "\n"
+            if not existing:
+                block = "# History: %s\n%s" % (os.path.basename(path), block)
+            elif not existing.endswith("\n"):
+                block = "\n" + block
             fh.write(block.encode("utf-8"))
             fh.flush()
             os.fsync(fh.fileno())
@@ -257,7 +283,8 @@ _ROSTER_FILE = re.compile(r"^- Roster file:\s*`?([^`\s]+)`?\s*$", re.M)
 
 def _roster_file_problems(bodies):
     """Parse the file a `- Roster file: <absolute path>` line in the Roster section names; none when the line is absent
-    (an older continuation) or the path is not absolute (the path check owns that)."""
+    (an older continuation) or the path is not absolute (the path check owns that). The line is fixed: the parser's error
+    quotes the file, and the command, which runs with no prompt, takes the file's name from the continuation."""
     from orchlib import roster
     out = []
     for _, body in matching_sections(bodies, "Roster"):
@@ -268,8 +295,8 @@ def _roster_file_problems(bodies):
             try:
                 with open(path, encoding="utf-8") as fh:
                     roster.parse(fh.read())
-            except roster.RosterError as exc:
-                out.append("Roster file: %s" % exc)
+            except roster.RosterError:
+                out.append("Roster file: does not parse; run orch-roster check --dir <its folder>")
             except (OSError, UnicodeDecodeError):
                 pass  # a missing file is already a `missing path:` problem
     return out
