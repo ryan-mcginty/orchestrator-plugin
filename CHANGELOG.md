@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.14.4 (2026-12-29)
+
+### Fixes
+
+- check the daemon files, the release dry-run switch and printed host errors ([31a575a](https://github.com/ryan-mcginty/orchestrator-plugin/commit/31a575a0b8cc96966db3e623744cf359e27deddc))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.14.3...v3.14.4
+
 ## 3.14.3 (2026-12-29)
 
 ### Fixes
