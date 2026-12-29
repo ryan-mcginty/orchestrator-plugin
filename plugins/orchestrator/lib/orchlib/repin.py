@@ -144,15 +144,23 @@ def _reviews_stand(merge, reviews, author):
 
 
 def _comment_read(merge, comment, read_through):
+    """A passed --read-through is stored, so it must be the newest comment's own time: a later one would mark every
+    comment up to it as read."""
     if comment is None:
+        if read_through is not None:
+            raise CannotJudge("the PR has no comment: run again without --read-through")
         return
     at = comment["at"]
     if not isinstance(at, str) or not roster.valid_iso(at):
         raise CannotJudge("a comment's time cannot be read")
-    if (merge["commented"] is None or at > merge["commented"]) and at != read_through:
-        raise CannotJudge("comment %s by %s, updated %s, is new: read it; if it does not bear on the merge, run again "
-                          "with --read-through %s"
-                          % (prwatch.clean(comment["id"]), prwatch.clean(comment["login"] or "-"), at, at))
+    if at == read_through:
+        return
+    new = merge["commented"] is None or at > merge["commented"]
+    if new or read_through is not None:
+        raise CannotJudge("comment %s by %s, updated %s, %s: read it; if it does not bear on the merge, run again with "
+                          "--read-through %s"
+                          % (prwatch.clean(comment["id"]), prwatch.clean(comment["login"] or "-"), at,
+                             "is new" if new else "is the newest and --read-through does not name it", at))
 
 
 def _check_rule(approved, outcomes):

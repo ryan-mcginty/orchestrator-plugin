@@ -247,6 +247,23 @@ class Facts(RepinCase):
             self.repin(self.script(merges=[self.facts(comments=[(9, at, "u")])]), path=path, check=True)
 
 
+class ReadThrough(RepinCase):
+    def test_a_value_later_than_the_newest_comment_with_nothing_new(self):
+        path = self.file(self.a, commented=AT)
+        script = self.script(merges=[self.facts(comments=[(9, AT, "u")])])
+        with self.assertRaises(repin.CannotJudge) as cm:
+            self.repin(script, path=path, read_through=LATER)
+        self.assertIn("comment 9 by u, updated %s" % AT, str(cm.exception))
+        self.assertEqual(self.load(path)["merge"]["commented"], AT)
+
+    def test_a_value_on_a_pr_with_no_comment(self):
+        self.refused(repin.CannotJudge, "the PR has no comment", read_through=LATER)
+
+    def test_the_second_read_is_compared_too(self):
+        script = self.script(merges=[self.facts(comments=[(9, LATER, "u")]), self.facts()])
+        self.refused(repin.CannotJudge, "the PR has no comment", script, read_through=LATER)
+
+
 class StoredCommentTime(RepinCase):
     def test_it_stays_without_read_through(self):
         path = self.file(self.a, commented=LATER)
