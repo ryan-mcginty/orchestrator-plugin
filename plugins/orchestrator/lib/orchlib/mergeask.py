@@ -10,7 +10,7 @@ import hashlib
 import re
 import subprocess
 
-from . import address, prwatch, repoid, shellsplit
+from . import address, prsame, prwatch, repoid, shellsplit
 
 BadInput = address.BadInput
 
@@ -21,7 +21,6 @@ _HEX = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{7,39}(?![0-9A-Fa-f])")
 _OTHER_METHODS = ("--merge", "--rebase", "--auto")
 _MESSAGE = ("--subject", "--body")
 _VALUE_FLAGS = "AbFtR"  # gh pr merge's short flags that take a value: what follows one in a cluster is that value
-_FULL = re.compile(r"[0-9a-f]{40}")
 
 
 class CannotJudge(Exception):
@@ -159,7 +158,7 @@ def refusal(question, context, merge):
         for found in re.finditer(re.escape(_FLAG), text):
             value = _PINNED.match(text, found.start())
             if value is None or value.group(1) != head:
-                if value is not None and _FULL.fullmatch(value.group(1)):
+                if value is not None and prsame.is_sha(value.group(1)):
                     return ("%s is followed by something other than the full head of the PR as it is now: the head "
                             "moved since that command was written, so read the PR's readiness again before you ask"
                             % _FLAG)

@@ -477,8 +477,7 @@ def _read_once(repo, n, run, env, with_queue, mode="full"):
         body = need(c, "body", p + ".comments.nodes")
         auth = need(c, "author", p + ".comments.nodes")
         login = None if auth is None else need(auth, "login", p + ".comments.nodes.author")
-        typename = None if auth is None else need(auth, "__typename", p + ".comments.nodes.author")
-        comments.append({"id": cid, "bot": typename == "Bot", "slash": (body or "").lstrip().startswith("/"),
+        comments.append({"id": cid, "bot": _is_bot(c, p + ".comments.nodes"), "slash": (body or "").lstrip().startswith("/"),
                          "login": login})
     requests = []
     for e in need(pr["rr"], "nodes", p + ".rr"):
