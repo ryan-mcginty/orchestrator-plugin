@@ -18,14 +18,15 @@ orch-seat-reseat --dir <records> --seat <roster name> --model <a model name the 
 
 Give the Bash call a timeout above the run's budget (600000 ms). The command holds the gate, the launch, the
 read-back, the close, the pane and the roster row in one process, and prints only verdict lines: `gate:`, `model
-check:`, `launched:`, `banner:`, `model read-back:` (on a launcher that takes any model), `effort read-back:` (with `--effort`: the banner's ` with <level> effort` tail, printed and never a close, since a missing tail proves nothing), `landed:`, `closed:`, `shown:`, `re-seated:` (and `redraw:` after `gate:` when the gate had to make the seat's terminal draw its screen again, `restored:` after `gate:` when a restored-session line was accepted, or before `closed:` when it first showed after the gate's reads). Its docstring (`orch-seat-reseat -h`
+check:`, `launched:`, `banner:`, `model read-back:` (on a launcher that takes any model), `effort read-back:` (with `--effort`: the banner's ` with <level> effort` tail, printed and never a close, since a missing tail proves nothing), `landed:`, `permission mode:` (the mode the successor's footer shows, with a `WARNING` for any but bypass and auto; printed and never a close), `closed:`, `shown:`, `re-seated:` (and `redraw:` after `gate:` when the gate had to make the seat's terminal draw its screen again, `restored:` after `gate:` when a restored-session line was accepted, or before `closed:` when it first showed after the gate's reads; `held:` in the same two places when a message to the seat expired unread). Its docstring (`orch-seat-reseat -h`
 prints the flags) holds every step. Pass `--effort` with the level the core's seat-model rule chose for the next
 stretch; left out, no level is passed and the row's `effort=` is set to `-`. A row's `effort=` holds the level passed,
-not the banner's.
+not the banner's. The model name follows the full-ID rule of `references/reseat.md` (step 2 there). One more reason for it: a
+model with no auto mode starts in manual where bypass is turned off, so an unattended seat stalls at its first prompt.
 
 | Exit | Meaning | What you do |
 | --- | --- | --- |
-| 0 | re-seated: the successor is live, shown and on the row; the seat's old session is closed | Check the `banner:` line names the model you passed (a mismatch retires the row, as `references/create.md` step 6 says); a `model read-back: recognised; ... shares no word with --model` line is that check left to you; when a `restored:` line says the session "was restarted during the re-seat", read the successor's screen first; tell your partner in one line: the new terminal, the model, the continuation path, and the prompt row the `gate:` line printed |
+| 0 | re-seated: the successor is live, shown and on the row; the seat's old session is closed | Check the `banner:` line names the model you passed (a mismatch retires the row, as `references/create.md` step 6 says); a `model read-back: recognised; ... shares no word with --model` line is that check left to you; when a `restored:` line says the session "was restarted during the re-seat", read the successor's screen first; a `permission mode:` line with a `WARNING`, or one that says `not read`: tell your partner, since the seat may stall at a prompt nobody sees (you set no mode; `docs/guides/security-setup.md` § Permission modes); tell your partner in one line: the new terminal, the model, the continuation path, and the prompt row the `gate:` line printed |
 | 2 | bad input, or the launcher refuses the model: nothing done | Fix the input. A model check that started a session it could not close names it for your partner (one it closed goes on to the banner read-back). `--no-model-check` only as `orchestrator-reseat` § When to fire says |
 | 3 | the gate refused: nothing launched | Read the line. Hold and tell your partner; run again only once what it names has changed |
 | 4 | launched, and the read-back failed (on a launcher that takes any model, also: the banner says Claude Code does not recognise the model, or its model row could not be read before the prompt landed): the seat's session is untouched | The line says whether the failed launch was closed; if not, run the `orch-close` line it prints (with your token). The seat keeps its session |
@@ -88,18 +89,40 @@ not the banner's.
   wrap lines (reported, never captured), the `✘ Auto-update failed · Run claude doctor` notice (real capture, alone or
   joined to the other notices), and a resumed session's `∷ Copied to <address>. The original stays with the account that
   started it.` (real capture, after the session was copied to another Claude account; the address is the only part
-  that varies, so the line with any other text on it still refuses). The footer rule ignores only the status line's `⎇ <branch>` token and the questions footer's
+  that varies, so the line with any other text on it still refuses). The footer rule ignores only the status line's `⎇ <branch>` token, a
+  `▪ <name>` directly before it that is the same text as the whole branch or its whole last path part (`▪ fix-task ⎇ fix/fix-task`; a worktree
+  with any other name is read), and the questions footer's
   `hand-over stalled:` segment (other efforts' folder names), the segment only when it is whole in the core's grammar
   (one to three `<name> <age> (bound <N>m)` items, an optional `+<N> more`, a `·` or the line's end after it): a branch
-  or an effort named for a shell is idle, and every other shell, task or monitor word still refuses. A segment the pane
+  or an effort named for a shell is idle, and every other shell, task or monitor word still refuses, a repo or PR title that
+  holds one included; the refusal quotes the word. A segment the pane
   cut is read as text, so an effort named for a busy word refuses then: widen the pane and run again. A hint beside a joined notice row, a weekly-limit line or an effort line is
   refused until a capture backs it.
+- **A done line that carries a day** needs no flag. A seat left idle past midnight shows its last turn as `done Thursday 6:59 AM` or
+  `done Friday, Dec 18 at 3:52 PM` (one capture each); the gate reads both as the turn's end, however old, and any other
+  spelling (a 24-hour clock, a year, a short day name) refuses. `orch-own-workspace`'s `by: screen` path, which ties the turn to the hand-over by its clock, never
+  passes a line with a day.
 - **A titled top rule and a restored session's line** need no flag. The input box's top rule may carry the session's
   title inline (`──── <title> (Branch) ─`, a real capture); it counts when it is as wide as the plain bottom rule and
   its title holds no `❯`, `⏺`, `✻`, `⎿`, `※` or `esc to interrupt`; a titled bottom rule is refused. A title with an emoji or a joiner is measured per code point and may read as no box (no capture settles how the harness pads it), and the gate then refuses: hold and tell your partner, as for any exit 3 (focusing the pane does not help: the width mismatch is in the title, not the read). The one line
   `⏺ Background shell command didn't finish before the previous session ended` (a session resumed after an app restart; the
   sentence is from Claude Code's binary, its position a peer's report) is skipped right after the done line or the recap,
   once; any other `⏺` text there, the line twice or with extra words still refuses. When it is there the gate prints a `restored:` line after `gate: ok (...)` (a dry run too), and `orch-own-workspace` one under `by: screen` (a hand-over close accepts the line too, through the same reading, and prints none): the seat's session was resumed by a restart and a background shell command it had running was cut off, so check what that command was doing before you rely on the seat's last report. A line that is absent at the gate's two reads and present at the read just before the close prints a second `restored:` wording (before `closed:`): the seat's session restarted during the re-seat, so the `--no-seat-work` declaration did not hold, and the successor may have been restarted too: read its screen. The run still closes (the gate accepts the line it saw, and two live sessions cost more than the line); a line that shows between the gate's own two reads refuses.
+- **A held message that expired** needs no flag. A message from a session in another permission mode is held for your partner's
+  approval; unanswered, it is dropped, and the seat's screen keeps two blocks: `∷ Held peer message ... (1 held). ...` and `∷ A held
+  message was dropped because nobody answered in time. ...`. The gate accepts them only as that whole pair, once, in the captured
+  wording, right after the done line, the recap or the restored line, and prints a `held:` line: the seat never read that message, so send it to the
+  successor if it still matters. The held block alone is a message that still waits, and approving it starts a turn: it
+  refuses, so your partner answers it or it expires. **Do not message a seat in another permission mode right before you
+  re-seat it.** Also refused, and not cleared by running again: two or more messages held or expired, another reason for the hold, a message short enough
+  to be shown whole, a recap between or after the two blocks, and a block with a row that looks like a spinner (the gate then says a
+  turn is running). A preview that quotes the continuation path needs `--accept-turn`.
+- **A wake-up that failed on an API error** (an expired login, a limit) refuses with its name, and no flag passes it. The screen
+  holds the background command's `⏺` line and an `∷ API Error: ...` block below the done line: the seat was told of a result and never
+  acted on it. Tell your partner what failed: a login or a limit is theirs to fix. Once they have, send the seat one message asking
+  it to take up what that turn left and end on its continuation path (a turn that ends elsewhere needs `--accept-turn`). This
+  message is the one exception to not messaging a seat in another permission mode (**A held message that expired**): ask your partner to approve it, and
+  re-seat only after the turn it starts has ended.
 - **A continuation path the terminal wrapped** needs no flag. A path longer than the pane is drawn over two or more rows; the gate joins the rows (up to four) when every row but the last fills the terminal's width exactly (the width of the input box's plain rule; a real capture, Claude Code 2.1.348 in a 120-column pane, shows a space-free path hard-wrapped at the width with each later row indented two spaces), the next row's leading spaces are cut, and the joined text is the continuation's own path. A path that breaks early, has a blank or other row between its rows, is the tail of a longer path, or sits in or under an echoed `❯` prompt block (the contiguous non-blank rows above it hold a `❯` row, however short the rows between) is refused (at the gate), whether the path is wrapped or on one row. For a one-row path the tail test also needs the last word of the full row above to hold a `/` (a long paragraph of prose ending at the last column is not a tail). Known gap: a blank row ends a prompt block, so an echoed prompt with a paragraph break above the path is not seen as one. It also applies to `orch-own-workspace`'s `by: screen` read and to the hand-over path's `/tasks`-hint check, which share the reading. The successor's landing check joins rows the same way (the echoed `❯ Read <path>` prompt is what it looks for).
 - **Prompt row text.** The read cannot tell the harness's suggested next prompt from a draft your partner is typing
   (both show as `❯ <text>`), so the command passes the row on the turn, never on its text. It prints the text on

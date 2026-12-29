@@ -5,13 +5,17 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
 
     <the continuation path, alone on its line>
     <blank lines>
-    ONE `✻ <word> for <duration> · done <time>` line and nothing else on it
+    ONE `✻ <word> for <duration> · done <time>` line and nothing else on it (a day before the time, as Claude Code draws a
+     turn from an earlier day, is still the line, but never ties the turn to the hand-over: `window_reason`)
     <blank lines>
     [ONE recap block: `※ recap: <text>` and its word-wrap lines, if any]   <- Claude Code draws it once idle
     <blank lines>
     [ONE `⏺ Background shell command didn't finish before the previous session ended` line, first, right after the done
      line or the recap (a resumed session's own line; the sentence is from Claude Code's binary, its position a peer's
      report; after any other block it reads `other`)]
+    <blank lines>
+    [ONE expired held message, whole or not at all (`skip_expired_message`): the `∷ Held peer message ... (1 held). ...`
+     block, blank lines, then the `∷ A held message was dropped ...` line; a held block alone is a message that waits]
     <blank lines>
     [ONE feedback-survey block: `⏺ How is Claude doing this session?[ (optional)]` and, on the next line, its
      `<digit>: <Word>` options]                                            <- Claude Code's survey, one capture
@@ -25,8 +29,9 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
      `─`, the title, a closing run of `─`, as wide as the bottom rule; a titled line of another width is text)>
     ❯<prompt text, possibly empty>
     <bottom rule: always plain>
-    <footer lines, none naming a shell, a task or `to manage` outside its `⎇ <branch>` segment and the questions
-     footer's `hand-over stalled:` segment (a branch or an effort named `fix/shell-prompts` is not a shell); a line that is exactly `/tasks to see subagents`, with
+    <footer lines, none naming a shell, a task or `to manage` outside its `⎇ <branch>` segment, a `▪ <name>` segment that
+     repeats that branch (`names_dropped`) and the questions footer's `hand-over stalled:` segment (a branch, its worktree
+     or an effort named `fix/shell-prompts` is not a shell); a line that is exactly `/tasks to see subagents`, with
      no count, is not counted on the hand-over path once the done-line check holds, and keeps the footer busy on
      the strict path and the degraded box (the hint alone is backed by one report, not a capture)>
 
@@ -48,8 +53,8 @@ notices are known gaps: they read `other` until a real capture adds them; so do 
 no capture has, and a notice too wide for the terminal, which would wrap onto a second line (two notice lines read `other`) or be
 cut, in a way nobody has captured; the width is not checked against the rule line).
 A recap's wrap lines (a) follow with no blank between,
-(b) are indented as the recap line is, two columns in (the one real capture), or aligned to where its text starts, (c) do not start with `❯ ⏺ ✻ ⎿ ※` or look
-like a spinner, (d) keep the block's text within 400 characters plus 40 slack, and (e) are word-wrap proven: the
+(b) are indented as the recap line is, two columns in (the one real capture), or aligned to where its text starts, (c) do not start with `❯ ⏺ ✻ ⎿ ※`, a held
+message's head or a message's echo, or look like a spinner, (d) keep the block's text within 400 characters plus 40 slack, and (e) are word-wrap proven: the
 previous line plus a space plus the next line's first word would exceed the terminal width (the rule line's length).
 The survey block is accepted in exactly that slot (after the `✻` line or the recap, before the notice, its two lines
 adjacent) and matched by its stable parts; its real capture is `finished-survey-real.txt`. The same two lines
@@ -59,14 +64,15 @@ One real wrapped recap has been captured (indent 2, `finished-recap-wrapped-real
 What the screen proves: the LAST turn ended with the path. It does not prove no turn followed the hand-over, so
 `finished` also needs the hand-over window: the `done <time>` (local wall-clock, minute resolution) lies 0 to 5 whole
 minutes after the minute of `since` (the address's online stamp, epoch seconds), the turn, which lasted the
-`for <duration>`, began before `since`, and `since` is at most 12 hours old (the line has no date, so a turn a day later
-at the same clock minute would otherwise match). No `done` part, an invalid time, no `since`, or a UTC offset that changes within
+`for <duration>`, began before `since`, and `since` is at most 12 hours old (a line with no day does not say which one,
+so a turn a day later at the same clock minute would otherwise match). A line that carries a day never ties. No `done` part, an invalid time, no `since`, or a UTC offset that changes within
 an hour of `since` (daylight-saving change): `other`.
 
 A second, independent path closes a predecessor that DECLARED itself (`idle_tail`, `is_running_wide`; the caller,
 `orch-own-workspace`, holds the address conditions): everything above the input box is ignored and only the tail is
 judged: the last rule, a `❯` row right above it, a rule above that, and a short footer (at most FOOTER_MAX lines)
-that names no shell, task, monitor or selection (outside the `⎇ <branch>` token and the `hand-over stalled:` segment). A screen with no rule line at all but a bare `❯` row between blank lines (a read
+that names no shell, task, monitor or selection (outside the `⎇ <branch>` token, a `▪ <name>` that repeats it, and the
+`hand-over stalled:` segment). A screen with no rule line at all but a bare `❯` row between blank lines (a read
 that lost the rules) is `degraded_box`, which the hand-over path accepts only with corroboration (`Reader.hand_over`). On that path the bare
 `/tasks to see subagents` footer hint also needs the continuation path and the done line (`Reader.hint_reason`), so it
 needs --continuation. Whether the screen is idle is then proven by reading it twice.
@@ -92,8 +98,15 @@ RULE_CHARS = set("─  ")
 # columns the harness pads to: such a title reads as no box (a refusal, never an accept) until a capture settles it. A title is text the harness drew, never a structure glyph or a
 # spinner's `esc to interrupt`.
 TITLED_RULE = re.compile(r"^─{3,} (?P<title>[^\s─].*) ─+\s*$")
+# A turn from an earlier day carries the day before its clock time. Two forms are known, each from one capture (Claude Code
+# 2.1.358): `done Thursday 6:59 AM` and `done Friday, Dec 18 at 3:52 PM`. The format is not readable in the binary, so only
+# those two are matched, with the English names and a valid 12-hour clock (checked here, since the gate judges no time).
+# `day` says one was there: a caller that places the time on a date must refuse it (`window_reason`).
+_DONE_DAY = (r"(?P<day>(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day"
+             r"(?P<date>, (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?:[12]\d|3[01]|[1-9]))?)(?(date) at)"
+             r" (?=(?:1[0-2]|[1-9]):[0-5]\d [AP]M\s*$)")
 FINISHED_LINE = re.compile(r"^\s*✻ \S+ for (?P<dur>\d+[hms](?: \d+[hms]){0,2})"
-                           r"(?: · done (?P<time>(?P<h>\d{1,2}):(?P<m>\d{2})(?: ?(?P<ap>[AP]M))?))?\s*$")
+                           r"(?: · done (?:" + _DONE_DAY + r")?(?P<time>(?P<h>\d{1,2}):(?P<m>\d{2})(?: ?(?P<ap>[AP]M))?))?\s*$")
 DURATION_PART = re.compile(r"(\d+)([hms])")
 RECAP_LINE = re.compile(r"^(\s*)※ recap: \S")
 RECAP_PREFIX = "※ recap: "
@@ -170,7 +183,10 @@ SPINNER_WIDE = re.compile(r"^\s*[^\w\s] .{1,80}…")
 HARNESS_ECHO = re.compile(r"^\s*› Message from @\S")
 # Newer harness text ends the first line ` —` and wraps the rest (`it will get one automated status notice; ...`) onto
 # indented continuation lines (REPORTED, v2.1.346, never captured here; `skip_harness` reads the wrap).
-HARNESS_IDLE_NOTICE = re.compile(r"^\s*∷ .*asked to be told when this session is next idle(?P<dash>\s+—)?\s*$")
+# A held message's block quotes another session's text, which can hold the notice's words: a row that starts one is never
+# this notice.
+HELD_HEAD = "∷ Held peer message"
+HARNESS_IDLE_NOTICE = re.compile(r"^\s*(?!" + HELD_HEAD + r")∷ .*asked to be told when this session is next idle(?P<dash>\s+—)?\s*$")
 IDLE_NOTICE_WRAP = re.compile(r"^\s+it will get one automated status notice\b")
 IDLE_NOTICE_WRAP_MORE = 2
 # The notice a resumed session shows after it was copied to another Claude account
@@ -185,6 +201,20 @@ HARNESS_COPIED_NOTICE = re.compile(r"^∷ Copied to [^\s@]+@[^\s@]+\. The origin
 # before the `new task?` hint, over an idle box) is a peer's report, not a capture held here. Matched whole, on the glyph
 # and the sentence only: any other `⏺` text is the agent's.
 RESTORED_LINE = re.compile(r"^⏺ Background shell command didn't finish before the previous session ended\s*$")
+# A message from a session in another permission mode, held for the partner's approval, and the line that says it was dropped
+# unanswered. While it waits the block stands alone, and approving it starts a turn, so only the whole pair is read as the
+# harness's own (`skip_expired_message`). The wording is from ONE capture that reached us shortened, through an issue: the
+# address, the pid, the name, the preview and the two counts vary; `(1 held)`, the reason after it and every other word are
+# fixed, since no capture shows how the drop line reads for several held messages. Each is matched on its rows joined by a
+# space. The preview is another session's text: the match is anchored on the harness's own words after its closing `»`,
+# up to the end of the block.
+HELD_BLOCK = re.compile(HELD_HEAD + r" — from \S+ \[verified pid \d+\] \(peer claims name: [^)]*\); preview: «.*» "
+                        r"…\[\d+ lines, \d+ chars total — expand to review before approving\] — not delivered to Claude "
+                        r"\(1 held\)\. The sending session's permission mode class doesn't match this session's\. Review it "
+                        r"below, or set \"crossSessionInbound\" to \"accept\"\.")
+HELD_DROPPED = re.compile(r"∷ A held message was dropped because nobody answered in time\. To wait longer, change "
+                          r"\"Dialog expiry\" in /config\.")
+BLOCK_ROWS_MAX = 12  # the most rows `joined_block` joins
 MESSAGE_AFTER_TURN = "a message arrived after the last turn; its turn may not have started"
 
 
@@ -204,10 +234,13 @@ FOOTER_BUSY = re.compile(r"\bshells?\b|\btasks?\b|\bmonitors?\b|to" + _SP + "+ma
 # digit directly after it is let through: a status line's commits-behind count (`↓2`), a shape no cut of the tail leaves.
 FOOTER_ARROW = re.compile("↓(?![0-9])")
 # The status line's branch segment, `⎇ <branch>`: a branch name holds no space, and its words (`fix/shell-prompts`) are the
-# branch's, not a shell's. It and FOOTER_STALLED below are the only text dropped before FOOTER_BUSY reads a line, so
-# every other word, in any segment or order, still keeps the footer busy; a repo or PR-title segment is not dropped and
-# refuses.
+# branch's, not a shell's. It, FOOTER_WORKTREE and FOOTER_STALLED below are the only text dropped before FOOTER_BUSY reads
+# a line, so every other word, in any segment or order, still keeps the footer busy; a repo or PR-title segment is not
+# dropped and refuses.
 FOOTER_BRANCH = re.compile("⎇" + _SP + r"+\S+")
+# The status line's worktree segment, `▪ <name>`, with the branch segment directly after it (spaces only between). It is
+# dropped only when the row itself proves the name is the branch's (`names_dropped`).
+FOOTER_WORKTREE = re.compile("▪" + _SP + r"+(?P<name>\S+)(?=" + _SP + "+⎇" + _SP + r"+(?P<branch>\S+))")
 # The core's questions footer segment for other efforts' stalled hand-overs, in its own grammar
 # (`orchlib.questioncount.stalled_text`): `hand-over stalled: ` or `hand-overs stalled: `, then one to three items
 # `<name> <age> (bound <N>m)` joined by `, `, then an optional `, +<N> more`. A name is a folder name the core caps at 40
@@ -224,10 +257,22 @@ FOOTER_STALLED = re.compile(
     + "(?=" + _SP + "*(?:·|$))")
 
 
+def names_dropped(line):
+    """`line` without its `⎇ <branch>` segment and without a `▪ <name>` segment that repeats it: `<name>` is the whole
+    branch, or the branch's whole last path part (`▪ fix-task ⎇ fix/fix-task`). The branch is split at its last `/`, never
+    matched with a free prefix, so a name of several parts must be the whole branch. Any other name stays on the line."""
+    def repeated(found):
+        name, branch = found.group("name", "branch")
+        return "" if name in (branch, branch.rsplit("/", 1)[-1]) else found.group(0)
+
+    return FOOTER_BRANCH.sub("", FOOTER_WORKTREE.sub(repeated, line))
+
+
 def footer_busy(line):
-    """True when a footer line names a shell, a task, a monitor or `to manage` outside its branch segment and its
-    stalled hand-over segment."""
-    return bool(FOOTER_BUSY.search(FOOTER_STALLED.sub("", FOOTER_BRANCH.sub("", line))))
+    """The word by which a footer line names a shell, a task, a monitor or `to manage` outside its branch, its worktree
+    segment that repeats the branch, and its stalled hand-over segment; None when it names none."""
+    found = FOOTER_BUSY.search(FOOTER_STALLED.sub("", names_dropped(line)))
+    return found.group(0) if found else None
 
 
 # A selection or a dialog's footer: not the idle input box's.
@@ -308,6 +353,21 @@ def last_rule(lines):
         if is_rule(lines[i]):
             return i
     return None
+
+
+# The footer row that names the session's permission mode, whole: its glyph, one of the six labels Claude Code documents for
+# the status bar, ` on`, then the row's end, ` (` or ` ·` (docs/platform-notes.md § Sessions and the Superset CLI).
+MODE_ROW = re.compile(r"^\s*(?:⏵⏵|⏸)" + _SP + "(?P<mode>manual mode|accept edits|plan mode|auto mode|don't ask|bypass permissions)"
+                      " on(?=\\s*$|" + _SP + "+[·(])")
+
+
+def footer_mode(lines):
+    """The permission mode the rows after the last rule name (`auto mode`, `manual mode`, ...), or None: no rule, no mode
+    row, a cut one, a label not known, or two rows that differ. Only ever said to a person, never a reason to act."""
+    r = last_rule(lines)
+    rows = [] if r is None else [MODE_ROW.match(line) for line in lines[r + 1:]]
+    modes = {row.group("mode") for row in rows if row}
+    return modes.pop() if len(modes) == 1 else None
 
 
 def is_running(lines):
@@ -398,11 +458,12 @@ def footer_reason(lines, hint_ok=False, agents_ok=False):
         return "more than %d lines after the input box" % FOOTER_MAX
     if agents_ok:  # after `esc to interrupt` and the line count, which judged the unstripped lines
         footer = strip_agents_lines(footer)
-    if any(footer_busy(line) for line in footer):
-        return "the footer names a shell, task or monitor"
+    busy = next(filter(None, (footer_busy(line) for line in footer)), None)
+    if busy:  # the word alone, never its row: a status line can hold a private title
+        return 'the footer names a shell, task or monitor ("%s")' % busy
     if any(FOOTER_SELECTION.search(line) for line in footer):
         return "the footer is a selection's, not the input box's"
-    if any(FOOTER_ARROW.search(FOOTER_BRANCH.sub("", line)) for line in footer):
+    if any(FOOTER_ARROW.search(names_dropped(line)) for line in footer):
         return ("the footer holds a `↓`, the head of the agents tail `↓ to manage` (whole, cut or wrapped): a subagent "
                 "may be running")
     return None
@@ -500,9 +561,9 @@ AGENTS_TRACE = re.compile(r"←|\bagents?\b", re.IGNORECASE)
 
 
 def agents_trace(lines):
-    """True when a line of `lines` (a footer) holds any trace of the agents segment (`AGENTS_TRACE`) outside its
-    `⎇ <branch>` token, whose name is the partner's and may hold the word."""
-    return any(AGENTS_TRACE.search(FOOTER_BRANCH.sub("", line)) for line in lines)
+    """True when a line of `lines` (a footer) holds any trace of the agents segment (`AGENTS_TRACE`) outside the
+    names `names_dropped` drops, which are the partner's and may hold the word."""
+    return any(AGENTS_TRACE.search(names_dropped(line)) for line in lines)
 
 
 def degraded_box(lines, agents_ok=False):
@@ -535,6 +596,13 @@ def prompt_text(lines):
     return lines[k][1:] if k is not None else None
 
 
+def is_wrap_row(line, indent):
+    """True for a row (not blank) that can be the wrap of a harness block's text: indented exactly `indent`, and starting
+    with no glyph that opens a block of its own. The three block readers share it, so a new glyph is added once."""
+    text = line.lstrip()
+    return len(line) - len(text) == indent and text[0] not in STRUCTURE_GLYPHS + "∷›"
+
+
 def skip_harness(lines, i, end):
     """The index after any `HARNESS_IDLE_NOTICE` and `HARNESS_COPIED_NOTICE` lines at `i` and the blank lines around
     them. An idle notice whose first line ends ` —` is followed by its wrap: a line starting with the stable words
@@ -557,14 +625,42 @@ def skip_harness(lines, i, end):
         indent = len(lines[j]) - len(lines[j].lstrip())
         j += 1
         more = 0
-        while (j < end and more < IDLE_NOTICE_WRAP_MORE and not is_blank(lines[j])
-               and len(lines[j]) - len(lines[j].lstrip()) == indent
-               and lines[j].lstrip()[0] not in STRUCTURE_GLYPHS + "∷›"
+        while (j < end and more < IDLE_NOTICE_WRAP_MORE and not is_blank(lines[j]) and is_wrap_row(lines[j], indent)
                and not SPINNER_WIDE.match(lines[j]) and not is_tail_notice(lines[j])):
             j += 1
             more += 1
         i = j
     return i
+
+
+def joined_block(lines, i, end):
+    """(the block at `i` as one line, the index after it): its first row as drawn, then the wrapped rows, each
+    indented exactly two, up to a blank row or a tail notice (drawn directly under a block, as under a recap). (None, i)
+    when a row breaks that shape (another indent, a structure glyph, a `∷` or a `›` at its start) or the block is longer
+    than BLOCK_ROWS_MAX rows."""
+    if i >= end:
+        return None, i
+    text, j = lines[i].rstrip(), i + 1
+    while j < end and not is_blank(lines[j]) and not is_tail_notice(lines[j]):
+        if not is_wrap_row(lines[j], 2) or j - i >= BLOCK_ROWS_MAX:
+            return None, i
+        text += " " + lines[j].strip()
+        j += 1
+    return text, j
+
+
+def skip_expired_message(lines, i, end):
+    """The index after one held message that expired (`HELD_BLOCK`, blank rows, `HELD_DROPPED`, and what `skip_harness`
+    passes after it), else `i` unchanged, so the caller refuses anything short of the pair."""
+    text, j = joined_block(lines, i, end)
+    if text is None or not HELD_BLOCK.fullmatch(text):
+        return i
+    while j < end and is_blank(lines[j]):
+        j += 1
+    text, j = joined_block(lines, j, end)
+    if text is None or not HELD_DROPPED.fullmatch(text):
+        return i
+    return skip_harness(lines, j, end)
 
 
 # The block Claude Code draws when it compacts an idle session: `⎿ Referenced file <path>` lines (a long path wraps
@@ -598,8 +694,7 @@ def skip_idle_compaction(lines, i, end):
             cap = COMPACT_WRAP_MAX
         j += 1
         wrapped = 0
-        while (j < end and not is_blank(lines[j]) and len(lines[j]) - len(lines[j].lstrip()) == COMPACT_TEXT_COLUMN
-               and lines[j].lstrip()[0] not in STRUCTURE_GLYPHS + "∷›" and wrapped < cap
+        while (j < end and not is_blank(lines[j]) and is_wrap_row(lines[j], COMPACT_TEXT_COLUMN) and wrapped < cap
                and not NOTICE_LINE.match(lines[j])):
             j += 1
             wrapped += 1
@@ -619,8 +714,8 @@ def is_tail_notice(line):
 
 
 def skip_survey_and_notice(lines, i, end):
-    """The index after an optional restored-session line (`RESTORED_LINE`, first), an optional idle-compaction block
-    (`skip_idle_compaction`), the optional feedback-survey pair
+    """The index after an optional restored-session line (`RESTORED_LINE`, first), an optional expired held message
+    (`skip_expired_message`), an optional idle-compaction block (`skip_idle_compaction`), the optional feedback-survey pair
     and the optional notice line, usage-credits line and auto-compact hint line (each at most once, in any order) that may
     follow the done
     line (and a recap block), with the blank lines around them, and any number of `HARNESS_IDLE_NOTICE` lines between
@@ -631,6 +726,7 @@ def skip_survey_and_notice(lines, i, end):
     if i < end and RESTORED_LINE.match(lines[i]):  # at most once, first: directly after the done line or the recap
         i = skip_harness(lines, i + 1, end)
     i = skip_harness(lines, i, end)
+    i = skip_expired_message(lines, i, end)
     i = skip_idle_compaction(lines, i, end)
     if i + 1 < end and SURVEY_QUESTION.match(lines[i]) and SURVEY_OPTIONS.match(lines[i + 1]):
         i = skip_harness(lines, i + 2, end)
@@ -666,9 +762,9 @@ def done_line_reason(lines, paths, end, recap=False):
 
 def after_done(lines, d, end, recap=False):
     """None when the lines between the done line `lines[d]` and `end` are only blank lines, a recap block (with
-    `recap`), one restored-session line, one idle-compaction block, one feedback-survey pair, then one notice line, one usage-credits line and one auto-compact hint line in any order,
+    `recap`), one restored-session line, one expired held message, one idle-compaction block, one feedback-survey pair, then one notice line, one usage-credits line and one auto-compact hint line in any order,
     and wrapped idle-subscription notices between them: the lines Claude Code
-    draws on its own after a turn ends. Else why not."""
+    draws on its own after a turn ends. Else why not; a turn that failed on an API error is named (`api_error_reason`)."""
     i = d + 1
     while i < end and is_blank(lines[i]):
         i += 1
@@ -683,10 +779,38 @@ def after_done(lines, d, end, recap=False):
     if i != end and HARNESS_ECHO.match(lines[i]):
         return MESSAGE_AFTER_TURN
     if i != end:
+        failed = api_error_reason(lines, i, end)
+        if failed is not None:
+            return failed
         what = ("a recap block (not accepted on this path)" if RECAP_LINE.match(lines[i]) and not recap
                 else repr(lines[i].rstrip()))
         return "unrecognised line between the done line and the input box: %s" % what
     return None
+
+
+# A turn that failed on an API error: the harness prints the error and draws no done line for that turn. The text after the
+# prefix is free, so it is named in a refusal and never accepted. In the one captured state a background command's end woke
+# the session, and that turn failed.
+API_ERROR_HEAD = "∷ API Error: "
+BACKGROUND_HEAD = '⏺ Background command "'
+WAKE_FAILED = "the last wake-up failed on an API error and its result was not acted on"
+TURN_FAILED = "the last turn failed on an API error"
+
+
+def api_error_reason(lines, i, end):
+    """Why the unrecognised lines from `i` to `end` are a turn that failed on an API error, or None when no line there
+    starts one. WAKE_FAILED only for the captured shape (the background command's block, blank rows, the error's block,
+    then only tail notices), where nothing else was drawn; an error anywhere else is TURN_FAILED."""
+    first = next((k for k in range(i, end) if lines[k].startswith(API_ERROR_HEAD)), None)
+    if first is None:
+        return None
+    error = lines[first].rstrip()
+    woke, j = joined_block(lines, i, end)
+    if woke is not None and woke.startswith(BACKGROUND_HEAD) and all(is_blank(l) for l in lines[j:first]):
+        rest = joined_block(lines, first, end)[1]
+        if rest > first and all(is_blank(l) or is_tail_notice(l) for l in lines[rest:end]):
+            return "%s: %r, then %r" % (WAKE_FAILED, woke, error)
+    return "%s: %r" % (TURN_FAILED, error)
 
 
 def message_after_last_turn(lines, end):
@@ -728,11 +852,24 @@ RESTORED_LATE_NOTE = ("the seat's session was restarted during the re-seat (the 
                       "successor's screen: a restart may have idled it too" % RESTORED_CUT_OFF)
 
 
+HELD_LOST = "was held for approval and dropped unread; if it still matters, it must be sent again, to the successor"
+HELD_NOTE = "a message to this session " + HELD_LOST
+# Said when the pair first shows after the gate's reads.
+HELD_LATE_NOTE = "during the re-seat (the lines were not there at the gate) a message to the seat's session " + HELD_LOST
+
+
 def restored_seen(lines, top, recap=False):
     """True when a restored-session line (`RESTORED_LINE`) sits between the last turn's done line and `top`: the line
     `after_done` accepts, said aloud so a caller can name it."""
     d, _ = done_tail(lines, top, recap)
     return d is not None and any(RESTORED_LINE.match(l) for l in lines[d + 1:top])
+
+
+def held_seen(lines, top, recap=False):
+    """True when an expired held message sits between the last turn's done line and `top`. `done_tail` passes a held block
+    only in its whole pair, so its first row is enough here."""
+    d, _ = done_tail(lines, top, recap)
+    return d is not None and any(l.startswith(HELD_HEAD) for l in lines[d + 1:top])
 
 
 def continuation_paths(continuation):
@@ -909,15 +1046,19 @@ def local_clock(epoch):
 
 def window_reason(done, duration, since, now):
     """None when the `✻` line's `done` time (a FINISHED_LINE match) ties the last turn to the hand-over, else the
-    reason it does not. Pure: `since` and `now` are epoch seconds; the zone is the process's (`time.localtime`). The
-    line carries no date, so the clock time is placed on the date nearest `since`: a turn that ended a day later at the
-    same clock minute reads as in the window. A stamp older than MAX_STAMP_AGE is therefore too old to tie any turn to
+    reason it does not. Pure: `since` and `now` are epoch seconds; the zone is the process's (`time.localtime`). A
+    line that carries a day is refused: its turn is from an earlier day than the screen, and its clock alone, read as
+    today's, could fall in the window. A line with none is placed on the date nearest `since`: a turn that ended a day
+    later at the same clock minute reads as in the window. A stamp older than MAX_STAMP_AGE is therefore too old to tie any turn to
     the hand-over, and the closing happens soon after the hand-over in every flow that offers one."""
     if now - since > MAX_STAMP_AGE:
         return "the address's online stamp (%s local) is more than %d hours old: too old to tie a turn to it" % (
             local_clock(since), MAX_STAMP_AGE // 3600)
     if done.group("time") is None:
         return "no done time on the finished line"
+    if done.group("day"):
+        return ("the done line carries a day (%s): the last turn is not from today, so it is not tied to the hand-over"
+                % done.group("day"))
     hour, minute, ap = int(done.group("h")), int(done.group("m")), done.group("ap")
     if minute > 59 or (ap and not 1 <= hour <= 12) or (not ap and hour > 23):
         return "done time %s is not a valid clock time" % done.group("time")
@@ -962,6 +1103,7 @@ def recap_block_end(lines, i, end, width):
         stripped = line.lstrip()
         indent = len(line) - len(stripped)
         if (width <= 0 or indent not in (lead, lead + 2, lead + len(RECAP_PREFIX)) or stripped[0] in STRUCTURE_GLYPHS
+                or stripped.startswith(HELD_HEAD) or HARNESS_ECHO.match(line)  # a message that waits, never the recap's text
                 or SPINNER.match(line)
                 or len(lines[j - 1].rstrip()) + 1 + len(first_word(line)) <= width):
             return None

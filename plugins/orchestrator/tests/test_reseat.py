@@ -1517,14 +1517,15 @@ class LaunchAndReadBackTests(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, "", "")
         return subprocess.CompletedProcess(cmd, 0, self.addresses.pop(0), "")
 
-    def go(self):
+    def go(self, readback=True, no_model_check=False):
         class Args(object):
-            workspace, model, effort, no_model_check = "ws-1", "m-1", None, False
+            workspace, model, effort = "ws-1", "m-1", None
             launch_timeout = banner_timeout = online_timeout = 60
+        Args.no_model_check = no_model_check
         steps = {3: ["launch"], 4: ["banner", "<sessionId from agents create>"], 5: ["address"]}
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = selfreseat.launch_and_read_back(Args(), steps, 1, 1, 5, True, None)
+            code = selfreseat.launch_and_read_back(Args(), steps, 1, 1, 5, readback, None)
         return code, out.getvalue(), err.getvalue()
 
     def test_one_unrecognised_read_then_online_is_exit_7_and_closes_nothing(self):
@@ -1569,6 +1570,78 @@ class LaunchAndReadBackTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("handed over:", out)
         self.assertNotIn("an earlier read said", err)
+
+    RULE = "\u2500" * 60
+
+    def moded(self, screen, row):
+        return screen + [self.RULE, "\u276f ", self.RULE, row]
+
+    def modes(self, err):
+        return [l for l in err.splitlines() if l.startswith("orch-reseat: permission mode: ")]
+
+    def test_the_mode_is_said_once_and_changes_no_exit_code(self):
+        for row, says in (("  \u23f5\u23f5 auto mode on (shift+tab to cycle)", "auto mode"),
+                          ("  \u23f8 manual mode on", "manual mode: WARNING: "),
+                          ("", "not read (no mode row in the successor's footer)")):
+            for screen, code in ((self.RECOGNISED, 0), (self.UNREAD, 0), (self.UNRECOGNISED, EXIT_UNCONFIRMED)):
+                with self.subTest(row=row, code=code, screen=screen):
+                    self.screens, self.addresses = [self.moded(screen, row)], [self.ONLINE]
+                    got, out, err = self.go()
+                    self.assertEqual(got, code)
+                    self.assertEqual((self.screens, self.addresses, self.closed), ([], [], []))
+                    self.assertEqual(len(self.modes(err)), 1, err)
+                    self.assertTrue(self.modes(err)[0].startswith("orch-reseat: permission mode: " + says), err)
+
+    def test_the_mode_of_two_unrecognised_reads_then_online_is_said_once(self):
+        self.screens = [self.moded(self.UNRECOGNISED, "  \u23f5\u23f5 auto mode on")] * 2
+        self.addresses = [self.RESEATING, self.ONLINE]
+        code, out, err = self.go()
+        self.assertEqual(code, EXIT_UNCONFIRMED)
+        self.assertEqual(self.modes(err), ["orch-reseat: permission mode: auto mode"])
+
+    def test_the_newest_mode_over_the_reads_counts(self):
+        manual, auto = "  \u23f8 manual mode on", "  \u23f5\u23f5 auto mode on"
+        for later, says in ((self.moded(self.RECOGNISED, auto), "auto mode"),
+                            (self.RECOGNISED, "manual mode: WARNING"),
+                            ("fail", "manual mode: WARNING")):
+            with self.subTest(says=says, later=later):
+                self.screens, self.addresses = [self.moded(self.UNREAD, manual), later], [self.RESEATING, self.ONLINE]
+                code, out, err = self.go()
+                self.assertEqual(code, 0)
+                self.assertEqual(len(self.modes(err)), 1, err)
+                self.assertTrue(self.modes(err)[0].startswith("orch-reseat: permission mode: " + says), err)
+
+    def test_the_mode_is_said_of_a_successor_that_never_goes_online(self):
+        """The case the line is for: a successor that waits at its first prompt never takes the address over."""
+        said = []
+        self.addCleanup(setattr, selfreseat, "say", selfreseat.say)
+        selfreseat.say = said.append
+        self.screens, self.addresses = [self.moded(self.RECOGNISED, "  \u23f8 manual mode on")], [self.RESEATING]
+        clock = iter([0, 0, 0])  # the deadline, the model window, the first read inside it; then past both
+        selfreseat.time.time = lambda: next(clock, 10 ** 6)
+        with self.assertRaises(selfreseat.Stop) as caught:
+            self.go()
+        self.assertEqual(caught.exception.code, EXIT_READBACK)
+        self.assertEqual([l[:36] for l in said if l.startswith("permission mode: ")], ["permission mode: manual mode: WARNIN"])
+
+    def test_the_mode_is_said_when_the_read_window_ends_before_the_successor_is_online(self):
+        self.screens, self.addresses = [self.moded(self.UNREAD, "  \u23f8 manual mode on")], [self.RESEATING, self.ONLINE]
+        clock = iter([0, 0, 0, 0])  # the deadline, the window, the first read inside it, the deadline check; then past the window
+        selfreseat.time.time = lambda: next(clock, selfreseat.MODEL_READ_SECONDS + 1)
+        code, out, err = self.go()
+        self.assertEqual(code, 0)
+        self.assertIn("model read-back: not read", err)
+        self.assertEqual(len(self.modes(err)), 1, err)
+        self.assertIn("manual mode: WARNING", self.modes(err)[0])
+
+    def test_with_no_screen_read_the_line_says_so(self):
+        for skipped, why in ((True, "--no-model-check"), (False, "the launcher checked the model")):
+            with self.subTest(why):
+                self.addresses = [self.ONLINE]
+                code, out, err = self.go(readback=False, no_model_check=skipped)
+                self.assertEqual(code, 0)
+                self.assertEqual(self.modes(err), ["orch-reseat: permission mode: not read (no screen read on this run: %s): "
+                                                   "look at its screen" % why])
 
     def test_a_strike_standing_at_the_deadline_names_the_banner(self):
         self.screens = [self.UNRECOGNISED]

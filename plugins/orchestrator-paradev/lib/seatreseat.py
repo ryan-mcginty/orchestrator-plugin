@@ -322,10 +322,21 @@ class RulesLost(Stop):
     since its exit-6 line already names both close commands."""
 
 
+class TurnFailed(Stop):
+    """The last turn failed on an API error (`screens.api_error_reason`). `gate_judge` adds the remedy; the pre-close read
+    adds none, as for `RulesLost`: two sessions are live there, and a message to the old one is not the next step."""
+
+
+FAILED_REMEDY = ("tell your partner what failed (a login, a limit). Once they have fixed it, send the seat one message asking "
+                 "it to take up what that turn left and end on its continuation path (a turn that ends elsewhere needs "
+                 "--accept-turn), and re-seat it only after that turn ended; in another permission mode the message is held "
+                 "until your partner approves it. No flag passes this state")
+
+
 class Judged(object):
     """The gate's reading of one screen."""
 
-    def __init__(self, lines, top, row, done, turn, last, agents=(), restored=False, degraded=False):
+    def __init__(self, lines, top, row, done, turn, last, agents=(), restored=False, degraded=False, held=False):
         self.lines = lines
         self.top = top        # the input box's top rule; the bare `❯` row when `degraded`
         self.row = row        # the prompt row's text, stripped ('' when empty)
@@ -335,6 +346,7 @@ class Judged(object):
         self.agents = list(agents)  # the footer agents segments --accept-stopped-agents dropped
         self.restored = restored    # a restored-session line followed the turn: accepted, and said in the output
         self.degraded = degraded    # the rules were lost and --accept-rules-missing passed the read
+        self.held = held            # a held message that expired unread followed the turn: accepted, and said
 
 
 def judge(ctx, text, where):
@@ -366,7 +378,8 @@ def judge(ctx, text, where):
     done, why = screens.done_tail(lines, top, recap=True)
     last = screens.last_bullet(lines, top)
     if done is None:
-        raise Stop(EXIT_REFUSED, "the gate (%s): %s" % (where, why))
+        failed = why.startswith((screens.WAKE_FAILED, screens.TURN_FAILED))
+        raise (TurnFailed if failed else Stop)(EXIT_REFUSED, "the gate (%s): %s" % (where, why))
     if screens.done_line_reason(lines, ctx.paths, top, recap=True) is None:
         turn = "path"
     elif ctx.opts.accept_turn is not None:
@@ -377,7 +390,7 @@ def judge(ctx, text, where):
                    % (where, trimmed(last or "(no ⏺ line on the screen)", ROW_TEXT_MAX)))
     agents = screens.agents_segments(lines[top + 3:]) if agents_ok else []
     return Judged(lines, top, "" if screens.is_blank(row) else row.strip(), done, turn, last, agents,
-                  screens.restored_seen(lines, top, recap=True))
+                  screens.restored_seen(lines, top, recap=True), held=screens.held_seen(lines, top, recap=True))
 
 
 def judge_lost(ctx, lines, where):
@@ -419,7 +432,8 @@ def judge_lost(ctx, lines, where):
     done = screens.done_tail(lines, k, recap=True)[0]  # found: the path's done line holds, so it is the last one
     return Judged(lines, k, "", done, "path", screens.last_bullet(lines, k),
                   screens.agents_segments(footer) if agents_ok else [],
-                  restored=screens.restored_seen(lines, k, recap=True), degraded=True)
+                  restored=screens.restored_seen(lines, k, recap=True), degraded=True,
+                  held=screens.held_seen(lines, k, recap=True))
 
 
 def focus_hint(ctx):
@@ -494,13 +508,15 @@ def gate_judge(ctx, read, where):
     """(`judge` on a fresh read, when that read was taken). A read that lost the input box is first drawn again, once per
     run, and the redrawn read is the one judged. A refusal of a read that is still lost gets the remedy, whatever its
     reason: with no rule a cut footer row can read as a running turn. With --accept-rules-missing only the refusal that
-    names the lost rules gets it."""
+    names the lost rules gets it. A turn that failed on an API error gets its own (`FAILED_REMEDY`)."""
     text = read(ctx.predecessor)
     if ctx.redraw is None and screens.box_lost(screens.lines_of(text)):
         text = full_read(ctx, read) or text
     at = time.monotonic()
     try:
         return judge(ctx, text, where), at
+    except TurnFailed as stop:
+        raise Stop(EXIT_REFUSED, "%s; %s" % (stop, FAILED_REMEDY))
     except Stop as stop:
         if isinstance(stop, RulesLost) or (ctx.opts.accept_rules_missing is None
                                            and screens.box_lost(screens.lines_of(text))):
@@ -644,13 +660,15 @@ def gate_line(ctx, judged):
 
 
 def say_gate(ctx, judged):
-    """The gate's verdict line, then a `redraw:` line when the gate had the terminal draw its screen again to read it, and a
-    `restored:` line when the seat's session was resumed by a restart."""
+    """The gate's verdict line, then a `redraw:` line when the gate had the terminal draw its screen again to read it, a
+    `restored:` line when the seat's session was resumed by a restart, and a `held:` line when a message to it expired."""
     verdict(gate_line(ctx, judged))
     if ctx.redrawn:
         verdict("redraw: a read held no input box; %s" % ctx.redraw)
     if judged.restored:
         verdict("restored: %s" % screens.RESTORED_NOTE)
+    if judged.held:
+        verdict("held: %s" % screens.HELD_NOTE)
 
 
 # ---------------------------------------------------------------- launch and read back (exits 4, 5)
@@ -735,7 +753,7 @@ def read_back(ctx):
         close_failed_launch(ctx, "read-back failed: no Claude Code banner on %s within %ss (%s)" % (
             ctx.successor, opts.banner_timeout, (proc.stderr or "").strip() or proc.returncode))
     deadline = time.monotonic() + opts.landed_timeout
-    shown = None
+    shown = mode = None
     model = not ctx.model_readback  # judged already when the launcher checked it
     effort = opts.effort is None  # read back once, only when a level was passed
     while True:
@@ -755,6 +773,7 @@ def read_back(ctx):
             if line:
                 verdict(line)
                 effort = True
+        mode = screens.footer_mode(lines) or mode  # the newest read that shows one
         how = landed(ctx, lines)
         if how and not model:
             close_failed_launch(ctx, "read-back failed: the banner's model line could not be read on %s, so --model "
@@ -764,6 +783,7 @@ def read_back(ctx):
                 verdict("effort read-back: not read (the banner's model row was not read before the prompt landed): "
                         "--effort %s is unconfirmed" % opts.effort)
             verdict("landed: yes (%s)" % how)
+            verdict(launcher.mode_line(mode))
             return
         if time.monotonic() >= deadline:
             close_failed_launch(ctx, "read-back failed: the successor %s showed neither a running turn nor the "
@@ -1124,6 +1144,8 @@ def reseat(ctx, gated, warns, check_line, read):
     now = pre_close(ctx, gated, read)
     if now.restored and not gated.restored:
         verdict("restored: %s" % screens.RESTORED_LATE_NOTE)
+    if now.held and not gated.held:
+        verdict("held: %s" % screens.HELD_LATE_NOTE)
     try:
         saved = save_row(ctx, now)
     except OSError as exc:

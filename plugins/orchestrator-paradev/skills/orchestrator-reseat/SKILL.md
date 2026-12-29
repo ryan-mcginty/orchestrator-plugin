@@ -112,7 +112,9 @@ Pass `--effort` with your policy's `deciding` level when it has an `effort-tiers
 is deciding). Without the line, leave it out: the command carries your own session's level (`$CLAUDE_EFFORT`, which
 Claude Code sets in your shell) and says so in an `effort:` line, so the successor runs at yours. With `--effort` or a
 carried level, an `effort read-back:` line reports the banner's ` with <level> effort` tail where the model read-back
-reads the banner; it is never a close.
+reads the banner; it is never a close. A `permission mode:` line reports the mode the successor's footer showed on those
+same reads: on a `WARNING` (any mode but bypass and auto) or `not read`, tell your partner, since a successor nobody
+watches can stall at its first prompt. It is never a close, and you set no mode.
 
 Pass the model by a name the launcher accepts (the one the policy names: no provider or region prefix, so not the id your
 own session reports if that carries one), so the successor runs on the model the next stretch needs, never on whatever
@@ -198,7 +200,7 @@ needs no `paradev-adapter` text for it:
    session state and Claude Code's own session registry must agree), so a predecessor started by hand or resumed
    after a restart is found by its session id; a `note:` line says why when it is not located. A `finished` close has three independent paths, and its `by:` line says which. By
    `screen`: the predecessor's last turn began before your online stamp and ended within five minutes after it, while
-   the stamp is under 12 hours old, with the continuation path on its screen (a feedback survey line pair, an idle-compaction block, a resumed session's `Background shell command didn't finish before the previous session ended` line, which prints a `restored:` line under `by: screen`, or the right-aligned harness lines (a notice, the usage-credits line, the auto-compact hint, the wrapped idle-subscription notice), a resumed session's `∷ Copied to <address>. The original stays with the account that started it.` line, after the
+   the stamp is under 12 hours old, with the continuation path on its screen (a feedback survey line pair, an idle-compaction block, a resumed session's `Background shell command didn't finish before the previous session ended` line, which prints a `restored:` line under `by: screen`, a message to it that was held for approval and expired (the `∷ Held peer message` block and the `∷ A held message was dropped` line, both or neither), which prints a `held:` line there, or the right-aligned harness lines (a notice, the usage-credits line, the auto-compact hint, the wrapped idle-subscription notice), a resumed session's `∷ Copied to <address>. The original stays with the account that started it.` line, after the
    `✻` line is accepted; the input box's top rule may carry the session's title). By `hand-over`: the address's
    `prev_terminal` or the terminal its `prev_session` is located to names the predecessor (the Me line alone does
    not; after a hand-over started by hand, `handover_by: hand`, the `prev_terminal` counts only when it is the located
@@ -207,7 +209,7 @@ needs no `paradev-adapter` text for it:
    and its screen is not running and ends idle at the input box on two reads a few seconds apart; the text above the
    box is ignored. A read that lost the box's rules (a hidden terminal's buffer) still closes by `hand-over` when the pane
    listing reports the predecessor's agent `idle` before the first read and again after the second, two reads match, the
-   continuation path and its `done` line are on the screen with nothing after it but a resumed session's `Background shell command didn't finish before the previous session ended` line (this path prints no `restored:` line), an idle-compaction block, a survey pair, the `Copied to` line and the right-aligned harness lines above (a
+   continuation path and its `done` line are on the screen with nothing after it but a resumed session's `Background shell command didn't finish before the previous session ended` line (this path prints no `restored:` line), an expired held message (no `held:` line either), an idle-compaction block, a survey pair, the `Copied to` line and the right-aligned harness lines above (a
    recap block reads `other`), and the footer names no shell, task or monitor and never says `esc to interrupt`;
    otherwise its `hand-over:` line says `input box rules missing from the read`, and one run after the workspace is shown in the app
    with the pane in view may close it. An exit 4 or 5 predecessor is closed this way once you are online, which is what it was waiting

@@ -444,6 +444,14 @@ class OwnCase(unittest.TestCase):
         self.setUp_reset()
         self.assert_other_text(text.replace("(shift+tab to cycle)", "· 1 shell · ↓ to manage"))
 
+    def test_a_worktree_row_named_as_its_branch_is_finished_and_another_name_is_other(self):
+        row = "▪ fix-task  ⎇ fix/fix-task"
+        text = self.screen("finished.txt").replace("⎇ feat/example-branch · 191k/1M (19%) · Model X", row)
+        self.assertIn(row, text)
+        self.assert_class(text, "finished")
+        self.setUp_reset()
+        self.assert_other_text(text.replace("⎇ fix/fix-task", "⎇ fix/fix-item"))
+
     def test_the_failed_update_line_is_a_notice_on_the_hand_over_path(self):
         failed = "✘ Auto-update failed · Run claude doctor"
         for notice in (failed, self.NOTICE_TASK + " · " + failed):
@@ -1051,6 +1059,16 @@ class OwnCase(unittest.TestCase):
             self.assertFalse([l for l in block if l.strip().startswith("close:")], block)
         return block
 
+    def test_a_dated_done_line_is_other_though_its_clock_is_in_the_window(self):
+        """The day is another one, so the clock alone must not tie the turn to the hand-over. Control: the same clock with
+        no day is `finished`."""
+        self.assert_class(self.region_screen([], fin="✻ Worked for 2m 24s · done 6:39 AM"), "finished")
+        for day, at in (("Thursday", ""), ("Friday, Nov 27", " at")):
+            with self.subTest(day):
+                self.setUp_reset()
+                block = self.assert_class(self.region_screen([], fin="✻ Worked for 2m 24s · done %s%s 6:39 AM" % (day, at)), "other")
+                self.assertTrue(any("carries a day (%s)" % day in l for l in block), block)
+
     def test_update_notice_after_done_line_is_finished(self):
         """Capture 1's shape: `✻ ... done`, then the update notice alone, then the rule."""
         self.assert_class(self.screen("finished-update-notice.txt"), "finished")
@@ -1609,6 +1627,34 @@ class OwnCase(unittest.TestCase):
         self.assertTrue(block[0].endswith(": finished"), block)
         self.assertIn("  by: screen", block)
         self.assertEqual(len([l for l in block if l.startswith("  restored: ")]), 1, block)
+
+    def test_an_expired_held_message_is_finished_by_screen_and_named(self):
+        """The whole pair is the harness's own; the held block alone is a message that still waits."""
+        held = ["∷ Held peer message — from uds:/tmp/example.sock [verified pid 123] (peer claims name: orch-x); preview: «some",
+                "  text» …[6 lines, 1048 chars total — expand to review before approving] — not delivered to Claude (1",
+                "  held). The sending session's permission mode class doesn't match this session's. Review it below, or set "
+                "\"crossSessionInbound\" to \"accept\"."]
+        drop = "∷ A held message was dropped because nobody answered in time. To wait longer, change \"Dialog expiry\" in /config."
+        block = self.assert_class(self.region_screen([""] + held + ["", drop]), "finished")
+        self.assertEqual(len([l for l in block if l.startswith("  held: ")]), 1, block)
+        self.assertLess([i for i, l in enumerate(block) if l.startswith("  by: screen")][0],
+                        [i for i, l in enumerate(block) if l.startswith("  held: ")][0])
+        self.setUp_reset()
+        self.assert_class(self.region_screen([""] + held), "other")
+        self.setUp_reset()
+        block = self.assert_class(self.region_screen([]), "finished")
+        self.assertFalse([l for l in block if l.startswith("  held:")], block)
+
+    def test_a_failed_wake_up_is_other_and_never_says_to_message_it(self):
+        rows = ["", '⏺ Background command "Watch it" failed with exit code 20', "", "∷ API Error: Token is expired."]
+        block = self.assert_class(self.region_screen(rows), "other")
+        self.assertIn("  -> report it to your partner; never close it, never message it", block)
+        self.assertFalse([l for l in block if "send the" in l], block)
+        self.degraded_world(text=self.screen("finished-degraded-box.txt").replace("\n❯", "\n".join(rows) + "\n\n❯", 1))
+        block = self.pred_lines(self.out(self.hand()))
+        self.assertTrue(block[0].endswith(": other"), block)
+        self.assertTrue([l for l in block if "the last wake-up failed on an API error" in l], block)
+        self.assertFalse([l for l in block if "send the" in l], block)
 
     def test_a_session_without_the_restored_line_prints_no_restored_line(self):
         self.hand_world(reads={PREV: [self.screen("finished.txt")]})

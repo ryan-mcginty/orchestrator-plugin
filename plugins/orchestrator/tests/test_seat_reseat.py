@@ -1578,6 +1578,80 @@ class EffortTests(SeatReseatCase):
         self.assertEqual(self.row()["effort"], "-")
 
 
+BYPASS_ROW = "  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+
+
+class FooterModeTests(unittest.TestCase):
+    """`screens.footer_mode`: the mode the one mode row under the input box names, whole, or None."""
+
+    def mode(self, *footer):
+        return screens.footer_mode(["❯ ", RULE, "  ⎇ feat/demo · 45k/1M (4%) · Opus 5.5"] + list(footer))
+
+    def test_each_documented_label_reads(self):
+        for glyph, label in (("⏸", "manual mode"), ("⏵⏵", "accept edits"), ("⏸", "plan mode"), ("⏵⏵", "auto mode"),
+                             ("⏵⏵", "don't ask"), ("⏵⏵", "bypass permissions")):
+            for tail in ("", "   ", " (shift+tab to cycle)", " (shift+tab to cycle) · ← for agents", " · esc to interrupt",
+                         "\u00a0· ← for agents"):
+                with self.subTest(label=label, tail=tail):
+                    self.assertEqual(self.mode("  %s %s on%s" % (glyph, label, tail)), label)
+
+    def test_a_row_that_is_not_whole_or_not_known_reads_none(self):
+        """Planted: a mode is named only from a whole row in the known wording."""
+        for row in ("  ⏵⏵ auto mode o", "  ⏵⏵ auto mode", "  ⏵⏵ auto mode only", "  ⏵⏵ auto mode on…", "  ⏵⏵ turbo mode on",
+                    "  auto mode on", "  ⎇ x · ⏵⏵ auto mode on", "  ⏵⏵ auto mode disabled by settings", "  ⏵⏵ Auto mode on"):
+            with self.subTest(row):
+                self.assertIsNone(self.mode(row))
+        self.assertIsNone(self.mode())
+
+    def test_two_rows_that_differ_read_none(self):
+        self.assertIsNone(self.mode(BYPASS_ROW, "  ⏸ manual mode on"))
+        self.assertEqual(self.mode(BYPASS_ROW, BYPASS_ROW), "bypass permissions")
+
+    def test_only_rows_under_the_last_rule_count(self):
+        self.assertIsNone(screens.footer_mode([BYPASS_ROW, RULE, "❯ ", RULE, "  45k/1M"]))
+        self.assertIsNone(screens.footer_mode([BYPASS_ROW]))  # no rule: no footer to tell from the text above it
+        self.assertIsNone(screens.footer_mode([]))
+
+    def test_the_real_successor_screens_read(self):
+        for name in ("successor-model-opus-real.txt", "successor-model-unrecognised-real.txt"):
+            with self.subTest(name):
+                self.assertEqual(screens.footer_mode(screens.lines_of(screen_text(name, "/x"))), "bypass permissions")
+
+
+class PermissionModeTests(SeatReseatCase):
+    """The successor's permission mode, one line after `landed:`: said, never a failure, a close or an extra read."""
+
+    def run_with(self, *reads):
+        """A run whose successor shows `reads`, each (the mode row, where the prompt is): the line, the calls, the row."""
+        self.setUp()  # a full run replaces the row's terminal
+        self.world(succ=[successor_screen(self.cont, where).replace(BYPASS_ROW, row) for row, where in reads])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = proc.stdout.splitlines()
+        said = [l for l in out if l.startswith("permission mode: ")]
+        self.assertEqual(len(said), 1, out)
+        self.assertEqual(out.index(said[0]), out.index("landed: yes (path on screen)") + 1)
+        return said[0], self.ops(), {k: v for k, v in self.row().items() if k in ("terminal", "model", "effort", "successor", "session")}
+
+    def test_the_mode_is_said_and_changes_nothing_else(self):
+        bypass, ops, row = self.run_with((BYPASS_ROW, "landed"))
+        self.assertEqual(bypass, "permission mode: bypass permissions")
+        for shown, says in (("  ⏵⏵ auto mode on (shift+tab to cycle)", "permission mode: auto mode"),
+                            ("  ⏸ manual mode on · ← for agents", "permission mode: manual mode: WARNING: "),
+                            ("  ⏵⏵ turbo mode on", "permission mode: not read (no mode row in the successor's footer)")):
+            with self.subTest(shown):
+                line, ops_now, row_now = self.run_with((shown, "landed"))
+                self.assertTrue(line.startswith(says), line)
+                self.assertEqual("WARNING" in line, "manual" in line)
+                self.assertEqual(ops_now, ops)
+                self.assertEqual(row_now, row)
+
+    def test_the_newest_mode_over_the_reads_counts(self):
+        booting = ("  ⏸ manual mode on", "booting")
+        self.assertEqual(self.run_with(booting, ("  ⏵⏵ auto mode on", "landed"))[0], "permission mode: auto mode")
+        self.assertIn("manual mode: WARNING", self.run_with(booting, ("  ", "landed"))[0])  # the landing read shows no row
+
+
 class NonValidatingLauncherTests(SeatReseatCase):
     """CLI 2.0.20 takes any --model and starts a session with it (read in its help and launched, 2026-12-18;
     STUB_VERSION=2.0.20 plays it). The gate reads the version and never probes; the read-back judges the model in the
@@ -1816,6 +1890,41 @@ class ScreensFooterTests(unittest.TestCase):
             with self.subTest(row):
                 self.assertIn("shell, task or monitor", screens.footer_reason([row]))
 
+    def test_a_worktree_segment_that_repeats_the_branch_is_idle(self):
+        """`▪ <name>` directly before `⎇ <branch>`: the whole branch, or its whole last path part."""
+        for seg in ("▪ x-notify-task  ⎇ x-notify-task", "▪ fix-task ⎇ fix/fix-task", "▪ a/b-task ⎇ a/b-task",
+                    "▪ b-task ⎇ x/a/b-task", "▪\u00a0fix-shell\u00a0⎇\u00a0fix/fix-shell"):
+            with self.subTest(seg):
+                self.assertIsNone(screens.footer_reason(["● demo  " + seg + "  · 1k/1M (1%)"]))
+                self.assertIn("shell, task or monitor", screens.footer_reason(["● demo  " + seg + " · 1 shell"]))  # the control
+
+    def test_a_worktree_segment_that_is_not_the_branchs_own_name_refuses(self):
+        """Planted: every looser reading of "the same name" (a prefix, a suffix of a part, a middle part, several last
+        parts, a name with a space, the two segments apart) must keep the busy word."""
+        for row in ("▪ x-notify-task  ⎇ x-notify-item", "▪ task ⎇ task-two", "▪ task ⎇ fix/fix-task", "▪ task ⎇ task/x",
+                    "▪ fix-task ⎇ fix-task/x", "▪ a-task ⎇ x/a-task/b", "▪ a/b-task ⎇ x/a/b-task", "▪ 1 task ⎇ fix/task",
+                    "▪ 1 shell ⎇ shell", "▪ x-task", "▪ x-task · ⎇ x-task", "▪ fix-task ⎇ fix/fix-task-2",
+                    "▪ fix-task ⎇ fix/x-fix-task", "▪ x-task ⎇ x-task · 1 shell", "1 task ▪ x-task ⎇ x-task",
+                    "● task  ▪ x-task  ⎇ x-task"):
+            with self.subTest(row):
+                self.assertIn("shell, task or monitor", screens.footer_reason(["  " + row]) or "")
+
+    def test_a_worktree_segment_is_kept_when_it_is_the_branchs_first_part(self):
+        """No busy word is left once the branch is dropped, so the refusal cannot show this one: the text does."""
+        self.assertIn("▪ fix", screens.names_dropped("▪ fix ⎇ fix/fix-task"))
+        self.assertNotIn("fix", screens.names_dropped("▪ fix-task ⎇ fix/fix-task"))
+
+    def test_the_footer_refusal_names_the_word_and_never_the_row(self):
+        why = screens.footer_reason(["  PR 12 a private title · 2 Tasks"])
+        self.assertIn('names a shell, task or monitor ("Tasks")', why)
+        self.assertNotIn("title", why)
+
+    def test_a_repeated_worktree_name_holds_no_arrow_or_agents_trace(self):
+        self.assertIsNone(screens.footer_reason(["  ▪ x-↓-y ⎇ fix/x-↓-y"]))
+        self.assertIn("agents tail", screens.footer_reason(["  ▪ x-↓-y ⎇ fix/z"]))
+        self.assertFalse(screens.agents_trace(["  ▪ x-agent ⎇ fix/x-agent"]))
+        self.assertTrue(screens.agents_trace(["  ▪ x-agent ⎇ fix/z"]))
+
     def test_the_bare_agents_segment_passes_and_its_tail_refuses(self):
         """On a read with rules the bare `← <n> agent` (or `← 1 done`) names nothing busy, and the `↓ to manage` tail,
         which drew while a subagent ran, refuses: when the tail is drawn whole, and when only its `↓` head is left."""
@@ -1875,6 +1984,58 @@ class ScreensFooterTests(unittest.TestCase):
         self.assertFalse(screens.NOTICE_LINE.match(FAILED_NOTICE))  # no leading whitespace
 
 
+# The two dated forms, as captured on seats left idle past midnight (the clock and the day are the captures').
+DATED = ("Thursday 6:59 AM", "Friday, Dec 18 at 3:52 PM")
+DATED_NEAR = ("Thursday, 6:59 AM", "Friday, Dec 18 3:52 PM", "Dec 18 at 3:52 PM", "Friday, Dec 18, 2025 at 3:52 PM",
+              "Friday, Dec 32 at 3:52 PM", "Friday, Dec 0 at 3:52 PM", "Friday, December 18 at 3:52 PM", "Thu 6:59 AM",
+              "thursday 6:59 AM", "Thursday 6:59 am", "Thursday 18:59", "Thursday 6:59", "Friday, Dec 18 at 15:52",
+              "yesterday 6:59 AM", "Thursday", "Thursday at 6:59 AM", "Thursday 6:59 AM and more", "Thursday 99:99 AM",
+              "Thursday 13:05 PM", "Thursday 0:00 AM", "Thursday 6:60 AM", "Thursday Friday 6:59 AM")
+
+
+class DatedDoneLineTests(SeatReseatCase):
+    """A turn that ended on an earlier day: Claude Code puts the day before the clock time."""
+
+    def dated(self, when):
+        return self.screen("finished.txt").replace(DONE, "✻ Worked for 23s · done " + when)
+
+    def test_a_dated_done_line_passes_on_the_path_and_under_accept_turn(self):
+        for when in DATED:
+            with self.subTest(when):
+                self.assertEqual(self.dry(self.dated(when)).returncode, 0)
+                other = self.dated(when).replace(self.cont, "Halted as asked.")
+                self.assert_refused(self.dry(other), EXIT_REFUSED, "did not end on the continuation path")
+                proc = self.dry(other, "--accept-turn", "the halt")
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_an_unknown_line_after_a_dated_done_line_refuses(self):
+        for when in DATED:
+            with self.subTest(when):
+                text = self.dated(when).replace("done " + when, "done " + when + "\n\n⏺ drawn after the turn")
+                self.assert_refused(self.dry(text), EXIT_REFUSED, "drawn after the turn")
+
+    def test_a_near_miss_of_a_dated_done_line_is_no_done_line(self):
+        for when in DATED_NEAR:
+            with self.subTest(when):
+                self.assertIsNone(screens.FINISHED_LINE.match("✻ Worked for 23s · done " + when))
+        self.assert_refused(self.dry(self.dated(DATED_NEAR[0])), EXIT_REFUSED, "last turn's end is not on the screen")
+
+    def test_a_dated_match_keeps_the_clock_groups(self):
+        for when, want in zip(DATED, (("Thursday", "6:59 AM", "6", "59", "AM"),
+                                      ("Friday, Dec 18", "3:52 PM", "3", "52", "PM"))):
+            found = screens.FINISHED_LINE.match("✻ Worked for 23s · done " + when)
+            self.assertEqual(found.group("day", "time", "h", "m", "ap"), want)
+        self.assertIsNone(screens.FINISHED_LINE.match(DONE).group("day"))
+
+    def test_a_message_above_a_dated_done_line_is_answered_and_one_below_is_not(self):
+        echo = "› Message from @orch: go"
+        for when in DATED:
+            done = "✻ Worked for 23s · done " + when
+            with self.subTest(when):
+                self.assertFalse(screens.message_after_last_turn([echo, "", "⏺ ok", "", done, ""], 6))
+                self.assertTrue(screens.message_after_last_turn([done, "", echo, ""], 4))
+
+
 class ScreensRecapNoticeTests(unittest.TestCase):
     """A notice drawn directly under a recap ends the recap block; any other line there is a wrap line to judge."""
 
@@ -1911,6 +2072,15 @@ class ScreensParseGateTests(SeatReseatCase):
         self.assertEqual(self.dry(text).returncode, 0)
         busy = text.replace("(shift+tab to cycle)", "· 1 shell · ↓ to manage")
         self.assert_refused(self.dry(busy), EXIT_REFUSED, "shell, task or monitor")
+
+    def test_a_worktree_row_named_as_its_branch_passes_and_another_name_refuses(self):
+        """The row as captured (names replaced), and the same row with a worktree name of its own."""
+        row = "● demo  ▪ x-notify-task  ⎇ x-notify-task"
+        text = self.screen("finished.txt").replace("  " + BRANCH_ROW.strip(), row)
+        self.assertIn(row, text)
+        self.assertEqual(self.dry(text).returncode, 0)
+        self.assert_refused(self.dry(text.replace("⎇ x-notify-task", "⎇ x-notify-item")), EXIT_REFUSED,
+                            'shell, task or monitor ("task")')
 
     def test_the_failed_update_line_passes_alone_after_the_task_notice_and_under_a_recap(self):
         recap = ("※ recap: Goal: make a change land safely. A pull request is open, and the next action is waiting for a review of the\n"
@@ -2751,6 +2921,186 @@ class RestoredLineNamedTests(SeatReseatCase):
         proc = self.dry(self.after_done(RESTORED))
         self.assertIn("gate: ok (prompt row empty; the last turn ended on the continuation path; two reads match)",
                       proc.stdout)
+
+
+# A held cross-session message that expired, as reported from a capture (the socket, the pid, the name and the preview are
+# invented, the rest is the harness's wording and the terminal's wrap).
+HELD = ("∷ Held peer message — from uds:/tmp/example.sock [verified pid 123] (peer claims name: orch-x); preview: «some",
+        "  text» …[6 lines, 1048 chars total — expand to review before approving] — not delivered to Claude (1",
+        "  held). The sending session's permission mode class doesn't match this session's. Review it below, or set "
+        "\"crossSessionInbound\" to \"accept\".")
+DROPPED = ("∷ A held message was dropped because nobody answered in time. To wait longer, change \"Dialog expiry\" in /config.",)
+DROPPED_WRAPPED = ("∷ A held message was dropped because nobody answered in time. To wait longer,",
+                   "  change \"Dialog expiry\" in /config.")
+TWO_HELD = (HELD[0], HELD[1].replace("(1", "(2"), HELD[2])
+RECAP_ONE = "※ recap: did the thing"
+
+
+class HeldMessageTests(SeatReseatCase):
+    """A message held for approval that nobody answered: accepted only as the whole pair, the held block and the line that
+    says it was dropped. A held block alone still waits: approving it starts a turn."""
+
+    def held_lines(self, proc):
+        return [l for l in proc.stdout.splitlines() if l.startswith("held: ")]
+
+    def test_the_captured_pair_passes_and_is_named_once(self):
+        for rows in (HELD + ("",) + DROPPED, HELD + ("",) + DROPPED_WRAPPED, (RECAP_ONE, "") + HELD + ("",) + DROPPED,
+                     (RESTORED, "") + HELD + ("",) + DROPPED, HELD + ("",) + DROPPED + (RESTORED_HINT,),
+                     HELD + ("",) + DROPPED_WRAPPED + ("", RESTORED_HINT)):
+            with self.subTest(rows):
+                proc = self.dry(self.after_done(*rows))
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(len(self.held_lines(proc)), 1, proc.stdout)
+                self.assertNotIn("example.sock", proc.stdout)
+
+    def test_a_screen_without_the_pair_prints_no_held_line(self):
+        self.assertEqual(self.held_lines(self.dry(self.screen("finished.txt"))), [])
+
+    def test_a_held_message_that_still_waits_refuses(self):
+        """Planted: the one that matters. The block alone, and the block whose preview quotes the idle-subscription notice
+        with the wrap in the notice's place."""
+        quoting = ("∷ Held peer message — from uds:/tmp/example.sock [verified pid 123] (peer claims name: orch-x); preview: "
+                   "«A process asked to be told when this session is next idle —",
+                   "  it will get one automated status notice; x» …[6 lines, 1048 chars total — expand to review before",
+                   "  approving] — not delivered to Claude (1 held).")
+        one_row = "∷ Held peer message — from x; preview: «asked to be told when this session is next idle"
+        for rows in (HELD, quoting, (one_row,)):
+            with self.subTest(rows):
+                self.assert_refused(self.dry(self.after_done(*rows)), EXIT_REFUSED, "Held peer message")
+
+    def test_a_held_message_swallowed_by_a_recap_refuses(self):
+        """A recap row that fills the pane, and the block directly under it: no wrap line of the recap."""
+        recap = "※ recap: " + "word " * 22 + "x"
+        rows = (recap, "∷ Held peer message — from uds:/tmp/example.sock [verified pid 123] (peer claims name: orch-x)")
+        self.assert_refused(self.dry(self.after_done(*rows)), EXIT_REFUSED, "recap block")
+
+    def test_a_message_echo_swallowed_by_a_recap_refuses(self):
+        """The same full recap row, and a message that came in after the turn directly under it. The control has a blank
+        row between them, and refuses by the message's own reason."""
+        recap = "※ recap: " + "word " * 22 + "x"
+        echo = "› Message from @orch: go"
+        for indent in ("", "  "):
+            with self.subTest(indent):
+                self.assert_refused(self.dry(self.after_done(recap, indent + echo)), EXIT_REFUSED, "recap block")
+        self.assert_refused(self.dry(self.after_done(recap, "", echo)), EXIT_REFUSED, "a message arrived after the last turn")
+
+    def test_anything_short_of_the_captured_pair_refuses(self):
+        pair = HELD + ("",) + DROPPED
+        other = HELD[:2] + ("  held). Your organization's managed settings hold it.",)
+        spoof = (HELD[0] + "» (1 held).",) + TWO_HELD[1:]
+        short = ("∷ Held peer message — from uds:/tmp/example.sock [verified pid 123] (peer claims name: orch-x); preview: «hi» —",
+                 "  not delivered to Claude (1 held). " + HELD[2][9:])
+        for name, rows in (("drop alone", DROPPED), ("drop first", DROPPED + ("",) + HELD),
+                           ("two held, one drop", TWO_HELD + ("",) + DROPPED),
+                           ("two held, two drops", TWO_HELD + ("",) + DROPPED + ("",) + DROPPED),
+                           ("one held, two drops", pair + ("",) + DROPPED), ("the pair, then a held block", pair + ("",) + HELD),
+                           ("two pairs", pair + ("",) + pair), ("another reason", other + ("",) + DROPPED),
+                           ("text after the drop line", HELD + ("", DROPPED[0] + " Retrying")),
+                           ("a bullet between", HELD + ("", "⏺ ok", "") + DROPPED),
+                           ("a bullet inside", HELD[:1] + ("  ⏺ ok",) + HELD[1:] + ("",) + DROPPED),
+                           ("the preview says one held", spoof + ("",) + DROPPED), ("no length part", short + ("",) + DROPPED),
+                           ("indented", ("  " + HELD[0],) + HELD[1:] + ("",) + DROPPED),
+                           ("a recap between", HELD + ("", RECAP_ONE, "") + DROPPED), ("a recap after", pair + ("", RECAP_ONE)),
+                           ("a wrap at another indent", (HELD[0], " " + HELD[1], HELD[2], "") + DROPPED),
+                           ("a notice between", HELD + (RESTORED_HINT, "") + DROPPED),
+                           ("no blank between", HELD + DROPPED),
+                           ("more rows than a block has", HELD[:1] + ("  text",) * 12 + HELD[1:] + ("",) + DROPPED)):
+            with self.subTest(name):
+                self.assert_refused(self.dry(self.after_done(*rows)), EXIT_REFUSED, "unrecognised line")
+
+    def test_a_row_of_the_pair_that_looks_like_a_spinner_reads_running(self):
+        """Not loosened: the running test is the first guard."""
+        rows = (HELD[0], "  - item» …[6 lines, 1048 chars total — expand to review before approving] — not delivered to Claude (1",
+                HELD[2], "") + DROPPED
+        self.assert_refused(self.dry(self.after_done(*rows)), EXIT_REFUSED, "a turn is running")
+
+    def test_a_preview_that_quotes_the_continuation_path_needs_accept_turn(self):
+        rows = (HELD[0], "  %s and more» …[6 lines, 1048 chars total — expand to review before approving] — not" % self.cont,
+                "  delivered to Claude (1", HELD[2], "") + DROPPED
+        text = self.after_done(*rows)
+        self.assert_refused(self.dry(text), EXIT_REFUSED, "did not end on the continuation path")
+        proc = self.dry(text, "--accept-turn", "read it")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_a_pair_that_first_shows_before_the_close_is_named_there(self):
+        plain, held = self.screen("finished.txt"), self.after_done(*(HELD + ("",) + DROPPED))
+        self.world(pred=[plain, plain, held])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = proc.stdout.splitlines()
+        self.assertEqual(len(self.held_lines(proc)), 1, proc.stdout)
+        at = out.index(self.held_lines(proc)[0])
+        self.assertLess([i for i, l in enumerate(out) if l.startswith("landed: ")][0], at)
+        self.assertLess(at, [i for i, l in enumerate(out) if l.startswith("closed: ")][0])
+        self.assertIn("during the re-seat", out[at])
+
+    def test_a_pair_at_the_gate_is_named_there_only(self):
+        self.world(pred=[self.after_done(*(HELD + ("",) + DROPPED))] * 3)
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(len(self.held_lines(proc)), 1, proc.stdout)
+        self.assertTrue(proc.stdout.splitlines()[1].startswith("held: "), proc.stdout)
+
+    def test_a_held_block_that_first_shows_before_the_close_keeps_both_sessions(self):
+        plain = self.screen("finished.txt")
+        self.world(pred=[plain, plain, self.after_done(*HELD)])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stdout + proc.stderr)
+        self.assertIn("Held peer message", proc.stderr)
+
+
+# A wake-up that failed: the background command that woke the session, then the error (shortened in the report it is from).
+WOKE = '⏺ Background command "Watch the ready PR until it merges or something changes" failed with exit code 20'
+API_ERROR = ("∷ API Error: Could not load AWS credentials · Token is expired. To refresh this SSO session run '...'",
+             "  your AWS credentials and try again.")
+
+
+class FailedWakeTests(SeatReseatCase):
+    """A turn that failed on an API error draws no done line of its own. The gate names the state and its remedy, and no
+    flag passes it: the error's text is free, so nothing fixed would be matched."""
+
+    def refusal(self, *rows, flags=()):
+        proc = self.dry(self.after_done(*rows), *flags)
+        self.assert_refused(proc, EXIT_REFUSED)
+        return proc.stderr
+
+    def test_a_failed_wake_up_refuses_with_its_state_and_remedy(self):
+        for rows in ((WOKE, "") + API_ERROR, (WOKE, "") + API_ERROR + ("", RESTORED_HINT), (RECAP_ONE, "", WOKE, "") + API_ERROR,
+                     (WOKE[:60], "  " + WOKE[60:], "") + API_ERROR):
+            for flags in ((), ("--accept-turn", "why")):
+                with self.subTest(rows=rows, flags=flags):
+                    err = self.refusal(*rows, flags=flags)
+                    for words in ("the last wake-up failed on an API error and its result was not acted on", "Background command",
+                                  "Could not load AWS credentials", "send the seat one message", "No flag passes this"):
+                        self.assertIn(words, err)
+
+    def test_an_api_error_in_any_other_place_says_the_turn_failed(self):
+        for rows in (API_ERROR, (WOKE, "") + API_ERROR + ("", "⏺ I am looking into it"), ("⏺ On it.", "") + API_ERROR,
+                     (WOKE, "", "⏺ On it.", "") + API_ERROR, (WOKE,) + API_ERROR):
+            with self.subTest(rows):
+                err = self.refusal(*rows, flags=("--accept-turn", "why"))
+                self.assertIn("the last turn failed on an API error", err)
+                self.assertIn("send the seat one message", err)
+                self.assertNotIn("not acted on", err)
+
+    def test_a_background_row_with_no_api_error_keeps_the_plain_refusal(self):
+        for rows in ((WOKE,), (WOKE, "", "⏺ API Error: quoted by the agent"), (WOKE, "", "  ∷ API Error: indented")):
+            with self.subTest(rows):
+                err = self.refusal(*rows)
+                self.assertIn("unrecognised line", err)
+                self.assertNotIn("send the seat", err)
+
+    def test_a_message_after_the_turn_is_still_named_first(self):
+        self.assertIn(screens.MESSAGE_AFTER_TURN, self.refusal("› Message from @orch: go", "", *API_ERROR))
+
+    def test_a_wake_up_that_fails_before_the_close_keeps_both_sessions_and_gives_no_remedy(self):
+        """Two sessions are live there: a message to the old one is not the next step."""
+        plain = self.screen("finished.txt")
+        self.world(pred=[plain, plain, self.after_done(WOKE, "", *API_ERROR)])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stdout + proc.stderr)
+        self.assertIn("the last wake-up failed on an API error", proc.stderr)
+        self.assertNotIn("send the seat", proc.stderr)
 
 
 IDLE = {"id": "claude", "state": "idle"}
