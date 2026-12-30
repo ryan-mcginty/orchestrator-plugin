@@ -133,7 +133,8 @@ STUB = textwrap.dedent(r'''
             wid = opt("--workspace")
             print(json.dumps([c for c in st.get("chats", []) if c.get("workspace", wid) == wid]))
     elif op == "terminals read":
-        print(json.dumps({"text": st.get("screens", {}).get(opt("--terminal"), "")}))
+        print(json.dumps(dict({"text": st.get("screens", {}).get(opt("--terminal"), "")},
+                              **({"cols": st["cols"]} if "cols" in st else {}))))
         stamp = st.pop("restarted", None)  # the first touch after a host restart stamps the terminal again
         if stamp:
             st["terminals"][opt("--terminal")]["createdAt"] = stamp
@@ -1348,6 +1349,19 @@ class SetupArchiveTests(CloseCase):
         self.save_state()
         proc = self.close("--archive", WS_SEAT)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_a_wrapped_prompt_is_archived_at_the_width_the_read_gives(self):
+        rows = ["[u@h probe", "]$ sh ./se", "tup.sh", "done", "[u@h probe", "]$ "]
+        self.state["screens"] = {T_SETUP: "\n".join(rows)}
+        self.save_state()
+        self.assertRefused(self.close("--archive", WS_SEAT), "does not end at the prompt")
+        self.state["cols"] = 10
+        self.save_state()
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.mutating(), [
+            ["terminals", "close", "--workspace", WS_SEAT, "--local", "--terminal", T_SETUP, "--json"],
+            ["workspaces", "archive", WS_SEAT, "--local", "--json"]])
 
     def test_a_bare_echo_with_no_redrawn_prompt_is_refused(self):
         self.state["screens"] = {T_SETUP: "sh ./setup.sh\nsetup-done\n[u@h probe]$ "}

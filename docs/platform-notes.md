@@ -615,6 +615,8 @@ throwaway project with a setup script (one that ends in 3 s, one that runs 15 mi
   unavailable`), prints its usage and exits 1 with nothing on stdout, the same exit as "nobody has it open". While the script runs, `tpgid` is the script's
   group, with `sh` and `sleep` children on the same tty. The screen reads `<prompt> sh ./<setup script> ...` followed
   by the script's output and the same prompt again.
+- **A wrapped row is not marked.** In a capture of 2026-12-29 (CLI version not recorded) the first row of a
+  wrapped prompt read back as 120 characters at 120 columns, with no mark of the wrap.
 - **The terminal id cannot be read off the shell.** `ps -E` shows no environment for `/bin/zsh`, `/bin/sh` or
   `/bin/sleep` (macOS hides it for platform binaries), and the terminal listing has no pid, so the shell is found by
   host facts: its start second against the workspace's `createdAt` and its working folder against the worktree. The

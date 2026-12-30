@@ -696,14 +696,6 @@ def take_sample(call, facts):
         return shellprocs.Sample(error=flat(stop), at=time.monotonic())
 
 
-def screen_text(wid, tid):
-    """The text of the screen of `tid`, or None when it cannot be read."""
-    try:
-        return paradevws.read_text(wid, tid)
-    except Stop:
-        return None
-
-
 def setup_samples(call, facts, tid, wid, sleep=time.sleep):
     """Take the two process samples at least `SETUP_SAMPLE_GAP` apart, read the screen, then list the terminals again: on
     a host that restarted since the create, that read is the touch that stamps the terminal again, and `setup_changed`
@@ -711,7 +703,10 @@ def setup_samples(call, facts, tid, wid, sleep=time.sleep):
     facts.first = take_sample(call, facts)
     sleep(max(0.0, closeguard.SETUP_SAMPLE_GAP - (time.monotonic() - facts.first.at)) + 0.05)
     facts.second = take_sample(call, facts)
-    facts.screen = screen_text(wid, tid)
+    try:
+        facts.screen, _, facts.cols = paradevws.read_screen(wid, tid)
+    except Stop:
+        facts.screen, facts.cols = None, None
     try:
         listed = paradevws.terminals_list(wid)
     except Stop:

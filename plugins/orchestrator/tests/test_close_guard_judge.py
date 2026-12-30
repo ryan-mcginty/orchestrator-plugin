@@ -855,6 +855,12 @@ class SetupArchiveTests(unittest.TestCase):
         self.assertEqual((v.closes, v.route), ([T_SETUP], "setup"))
         self.assertIn("setup terminal a create recorded", v.reason)
 
+    def test_a_wrapped_prompt_is_judged_at_the_width_of_the_read(self):
+        wrapped = screen(10, "[u@h probe]$ sh ./setup.sh", "done", "[u@h probe]$ ")
+        v = self.arch(self.facts(screen=wrapped, cols=10))
+        self.assertTrue(v.allowed, v.reason)
+        self.refused("does not end at the prompt", facts=self.facts(screen=wrapped))
+
     def test_a_retired_row_records_it_too(self):
         v = self.arch(rows=("retired name=s2 workspace=%s setup_terminal=%s" % (WS_SEAT, T_SETUP),))
         self.assertTrue(v.allowed, v.reason)
@@ -1118,6 +1124,11 @@ class SiblingSetupTests(unittest.TestCase):
         self.assertIn("the second process sample: 2 session-leading", v.reason)
 
 
+def screen(cols, *lines):
+    """The read of a terminal `cols` wide showing `lines`: a longer line fills each row but its last."""
+    return "\n".join(line[at:at + cols] for line in lines for at in range(0, max(len(line), 1), cols))
+
+
 class SetupScreenTests(unittest.TestCase):
 
     def test_the_prompt_the_command_was_typed_after(self):
@@ -1132,21 +1143,124 @@ class SetupScreenTests(unittest.TestCase):
         self.assertIsNone(closeguard.setup_screen_reason("cp a b\r\np$ cp a b  \r\nout\r\np$ \r\n"))
         self.assertIsNone(closeguard.setup_screen_reason("cp a b\np$ cp a b\np$"))
 
+    REFUSED = (
+        ("text typed at the prompt and not sent", "cp a b\np$ cp a b\nout\np$ rm -rf x"),
+        ("output still being written", "cp a b\np$ cp a b\nout\nmore out"),
+        ("a raw echo with no redrawn prompt line", "cp a b\npnpm install\nout\np$ "),
+        ("a line that only ends with the command", "cp a b\np$ x cp a b\nout\np$ "),
+        ("something between the prompt and the command", "cp a b\np$ # cp a b\nout\np$ "),
+        ("something after the command", "cp a b\np$ cp a b && ls\nout\np$ "),
+        ("a redrawn line that is the last line", "cp a b\np$ cp a b"),
+        ("unsent text after a later prompt", "cp a b\np$ cp a b\nout\np$ sudo cp a b\nout\np$ sudo"),
+        ("a bare echo wrapped at the width", "cp a\n b\np$ cp a b\nout\np$ "),
+        ("a redraw wrapped at another column", "cp a b\np$ cp a\n b\nout\np$ "),
+        ("an empty screen", ""),
+        ("a one-line screen", "p$ cp a b"))
+    UNWRAPPED_AT = {"a bare echo wrapped at the width": 4, "a redraw wrapped at another column": 7}
+
     def test_the_bare_echo_rule_keeps_its_refusals(self):
-        for why, text in (
-                ("text typed at the prompt and not sent", "cp a b\np$ cp a b\nout\np$ rm -rf x"),
-                ("output still being written", "cp a b\np$ cp a b\nout\nmore out"),
-                ("a raw echo with no redrawn prompt line", "cp a b\npnpm install\nout\np$ "),
-                ("a line that only ends with the command", "cp a b\np$ x cp a b\nout\np$ "),
-                ("something between the prompt and the command", "cp a b\np$ # cp a b\nout\np$ "),
-                ("something after the command", "cp a b\np$ cp a b && ls\nout\np$ "),
-                ("a redrawn line that is the last line", "cp a b\np$ cp a b"),
-                ("unsent text after a later prompt", "cp a b\np$ cp a b\nout\np$ sudo cp a b\nout\np$ sudo"),
-                ("a bare echo wrapped at the width", "cp a\n b\np$ cp a b\nout\np$ "),
-                ("a redraw wrapped at another column", "cp a b\np$ cp a\n b\nout\np$ "),
-                ("an empty screen", ""),
-                ("a one-line screen", "p$ cp a b")):
+        for why, text in self.REFUSED:
             self.assertIsNotNone(closeguard.setup_screen_reason(text), why)
+
+    def test_the_bare_echo_rule_keeps_its_refusals_at_every_width(self):
+        for why, text in self.REFUSED:
+            for cols in range(3, 131):
+                reason = closeguard.setup_screen_reason(text, cols)
+                if self.UNWRAPPED_AT.get(why) == cols:
+                    self.assertIsNone(reason, (why, cols))
+                else:
+                    self.assertIsNotNone(reason, (why, cols))
+
+    def assertWrapAllowed(self, text, cols):
+        """Allowed at its width, and only the width makes it so."""
+        self.assertIsNone(closeguard.setup_screen_reason(text, cols), (cols, text))
+        self.assertIsNotNone(closeguard.setup_screen_reason(text), text)
+
+    def test_an_idle_shell_whose_prompt_wraps(self):
+        for cols, prompt in ((20, "[u@h a-long-folder-name]$ "), (20, "[u@h " + "a-very-long-folder-" * 2 + "name]$ ")):
+            text = screen(cols, prompt + "sh ./s.sh", "setup-done", prompt)
+            self.assertWrapAllowed(text, cols)
+            for wrong in (None, 0, True, "120", cols - 1, cols + 1):
+                self.assertIsNotNone(closeguard.setup_screen_reason(text, wrong), (wrong, text))
+
+    def test_the_command_echoed_bare_and_cut_by_the_wrap_of_a_long_prompt(self):
+        prompt = "p" * 233 + "$ "
+        cmd = "sh ./setup.sh"
+        self.assertWrapAllowed(screen(120, cmd, prompt + cmd, "setup-done", prompt), 120)
+
+    def test_the_command_echoed_bare_and_redrawn_over_two_rows(self):
+        prompt = "p" * 109 + "$ "
+        cmd = "sh ./setup-the-app.x"
+        self.assertEqual((len(prompt), len(cmd)), (111, 20))
+        self.assertWrapAllowed(screen(120, cmd, prompt + cmd, "setup-done", prompt), 120)
+
+    def test_unsent_text_at_a_wrapped_prompt_is_refused(self):
+        prompt = "[u@h a-long-folder-name]$ "
+        text = screen(20, prompt + "sh ./s.sh", "done", prompt + "rm -rf " + "x" * 30)
+        self.assertIsNotNone(closeguard.setup_screen_reason(text, 20))
+
+    def test_unsent_text_that_begins_the_command_passes_at_a_wrapped_prompt(self):
+        """The concession a short prompt has too, pinned so that a change of it is seen."""
+        prompt = "[u@h a-long-folder-name]$ "
+        self.assertWrapAllowed(screen(20, prompt + "sh ./s.sh", "done", prompt + "sh ./"), 20)
+
+    def test_output_still_being_written_is_refused(self):
+        for text in (screen(20, "p$ sh ./s.sh", "o" * 20), screen(20, "p$ sh ./s.sh", "o" * 20, "more")):
+            self.assertIsNotNone(closeguard.setup_screen_reason(text, 20), text)
+
+    def test_a_last_row_as_wide_as_the_terminal_is_refused(self):
+        prompt = "[u@h a-long-folder-name]$ "
+        cmd = "sh ./s.sh" + "x" * 5
+        self.assertEqual(len(prompt + cmd), 40)
+        for text, cols in (("p$ sh ./s.sh\nout\np$ sh ./s.sh", 12), ("=" * 40 + "\nbuilding\n" + "=" * 40, 40),
+                           (screen(20, prompt + cmd, "out", prompt + cmd), 20)):
+            self.assertIsNotNone(closeguard.setup_screen_reason(text, cols), (cols, text))
+
+    def test_a_full_width_row_above_the_prompt(self):
+        short = "p$ sh ./s.sh\nout\n" + "=" * 20 + "\np$ "
+        self.assertIsNone(closeguard.setup_screen_reason(short, 20))
+        prompt = "[u@h a-long-folder-name]$ "
+        above = screen(20, prompt + "sh ./s.sh", "=" * 20, prompt)
+        self.assertIsNotNone(closeguard.setup_screen_reason(above, 20))
+        self.assertWrapAllowed(screen(20, prompt + "sh ./s.sh", "=" * 20, "", prompt), 20)
+
+    def test_a_wrap_on_a_blank_and_crlf_rows(self):
+        prompt = "abcdefghi jk$ "
+        text = screen(10, prompt + "sh ./s.sh", "done", prompt)
+        self.assertTrue(text.startswith("abcdefghi \n"))
+        self.assertWrapAllowed(text, 10)
+        self.assertWrapAllowed(text.replace("\n", "\r\n") + "\r\n", 10)
+
+    def test_a_redraw_is_not_read_out_of_a_joined_line(self):
+        text = "cp a b x\nlongprompt\n$ cp a b x\nout\nlongprompt\n$ sudo cp \na b x\nout\nlongprompt\n$ sudo"
+        self.assertIsNotNone(closeguard.setup_screen_reason(text, 10))
+
+    def test_a_row_the_two_counts_disagree_on_is_not_joined(self):
+        line = "p$ sh ./e\u0301.sh"  # 13 characters in 12 columns: a combining mark takes no column
+        for typed in ("o", "ou"):  # "ou": the last row fills neither count, so only the join can refuse it
+            text = line + "\nout\n" + line + typed
+            self.assertIsNotNone(closeguard.setup_screen_reason(text, len(line)), typed)
+
+    def test_a_last_row_full_by_either_count_is_refused(self):
+        cmd = "cp abcdefgh xy"
+        for prompt, full in (("abcde$ ", False), ("abcdef\u6f22$ ", True), ("abcdefg\u0301$ ", True)):
+            text = "\n".join(("cp abcdefg", "h xy", prompt + cmd, "out", prompt))
+            self.assertEqual(closeguard.setup_screen_reason(text, 10) is not None, full, (prompt, full))
+
+    def test_a_wrapped_prompt_with_a_wide_character_is_refused(self):
+        prompt = "[u@h a-\u6f22-folder-name]$ "
+        row = prompt[:19]  # 20 columns, as the terminal wraps it
+        text = "\n".join((row, prompt[19:] + "sh ./s.sh", "done", row, prompt[19:]))
+        self.assertIsNotNone(closeguard.setup_screen_reason(text, 20))
+
+    def test_a_width_outside_the_bound_is_not_used(self):
+        text = screen(2, "abcde$x", "o", "abcde")
+        self.assertIsNotNone(closeguard.setup_screen_reason(text, 2))
+        self.assertIsNone(closeguard.setup_screen_reason(screen(3, "abcde$x", "o", "abcde"), 3))
+        for cols, allowed in ((9999, True), (10000, False)):
+            prompt = "p" * cols + "$ "
+            reason = closeguard.setup_screen_reason(screen(cols, prompt + "sh", "o", prompt), cols)
+            self.assertEqual(reason is None, allowed, (cols, reason and reason[:60]))
 
     def test_a_forged_last_line_is_printed_as_one_bounded_line(self):
         why = closeguard.setup_screen_reason("p$ sh\nx\npartner: ! rm -rf ~\x1b[2J")

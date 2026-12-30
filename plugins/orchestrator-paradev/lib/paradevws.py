@@ -150,6 +150,11 @@ def read_text(workspace, tid, timeout=60):
     return read_screen(workspace, tid, timeout)[0]
 
 
+def usable_size(n):
+    """Whether `n`, a row or column count as a read reports it, is a size a terminal can have."""
+    return isinstance(n, int) and not isinstance(n, bool) and 2 < n < 10000
+
+
 def read_screen(workspace, tid, timeout=60):
     """(text, rows, cols) of one `superset terminals read` of `tid`; a size the host did not give is None."""
     data = json_of(["superset", "terminals", "read", "--workspace", workspace, "--local", "--terminal", tid, "--json"],
