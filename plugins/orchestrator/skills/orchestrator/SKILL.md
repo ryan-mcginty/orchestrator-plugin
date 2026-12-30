@@ -159,7 +159,9 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
   "clean". In a repo whose merges are followed by a commit of their own (a release job), read after that commit
   lands: a seat told to rebase now rebases twice.
 - **A turn ends on a wake source or a hand-off, never on a list of your own next steps,** in every turn, not only
-  after a merge. Once the item in front of you is done (after the post-merge reads, a hand-back or a dispatch), do the
+  after a merge (a turn that announces a step and stops with nothing running may show your partner a warning:
+  `idle_stop_check`; no warning is no proof the turn ended well). Once the item in front of you is done (after the
+  post-merge reads, a hand-back or a dispatch), do the
   next item you own that is unblocked now, in the same turn: one slice's plan up to its next planning seam, one
   dispatch written and launched, or the batched non-blocking questions put to your partner. End the turn only when
   one of these holds, and name which in your last line:

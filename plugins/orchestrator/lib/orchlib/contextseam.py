@@ -83,6 +83,11 @@ def context_tokens(transcript_path):
         return None
 
 
+def marker_id(session):
+    """A session id as a marker file name starts with it: no separators, no `..`."""
+    return re.sub(r"[^A-Za-z0-9_-]", "_", session)
+
+
 def claim_marker(state_dir, name):
     """True if this call is the first to claim the marker (O_EXCL, so parallel tool calls emit one warning)."""
     if state_dir is None:
@@ -161,7 +166,7 @@ def run(payload, env, manifest, emit):
 
     transcript = payload.get("transcript_path")
     # The id becomes part of a marker file name, so keep it to a safe fragment (no separators, no "..").
-    session_id = re.sub(r"[^A-Za-z0-9_-]", "_", str(payload.get("session_id") or "unknown"))
+    session_id = marker_id(str(payload.get("session_id") or "unknown"))
     event = payload.get("hook_event_name") or "PostToolUse"
     cwd = payload.get("cwd") or os.getcwd()
 

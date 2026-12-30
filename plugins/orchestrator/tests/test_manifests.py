@@ -137,8 +137,9 @@ class ManifestTests(unittest.TestCase):
 
     def test_core_user_config(self):
         cfg = load(plugin_json("orchestrator"))["userConfig"]
-        self.assertEqual(sorted(cfg), ["autocompact_hold", "prose_ask_check", "seam_all_sessions", "seam_hard", "seam_soft",
-                                    "seam_warn_enabled"])
+        self.assertEqual(sorted(cfg), ["autocompact_hold", "idle_stop_check", "prose_ask_check", "seam_all_sessions",
+                                    "seam_hard", "seam_soft", "seam_warn_enabled"])
+        self.assertEqual((cfg["idle_stop_check"]["type"], cfg["idle_stop_check"]["default"]), ("string", "warn"))
         self.assertEqual((cfg["prose_ask_check"]["type"], cfg["prose_ask_check"]["default"]), ("boolean", True))
         self.assertEqual((cfg["seam_soft"]["type"], cfg["seam_soft"]["default"]), ("number", int(SOFT)))
         self.assertEqual((cfg["seam_hard"]["type"], cfg["seam_hard"]["default"]), ("number", int(HARD)))
@@ -155,7 +156,8 @@ class ManifestTests(unittest.TestCase):
             names = [d if isinstance(d, str) else d.get("name") for d in deps]
             self.assertIn("orchestrator", names, name)
             cfg = load(plugin_json(name)).get("userConfig", {})
-            self.assertFalse({"seam_soft", "seam_hard", "seam_warn_enabled", "prose_ask_check"} & set(cfg), name)
+            self.assertFalse({"seam_soft", "seam_hard", "seam_warn_enabled", "prose_ask_check",
+                              "idle_stop_check"} & set(cfg), name)
 
     def test_every_plugin_carries_the_same_semver_version(self):
         versions = {name: load(plugin_json(name)).get("version") for name in PLUGINS}
