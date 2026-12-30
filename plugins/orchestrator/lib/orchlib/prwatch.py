@@ -315,6 +315,7 @@ def _checks(contexts):
                 "all_failing": states.count("red"), "all_red": [c["name"] for c in ordered if c["state"] == "red"],
                 "all_pend": [c["name"] for c in ordered if c["state"] == "pend"],
                 "all_names": sorted((c["name"], c["state"]) for c in contexts),
+                "all_required": sorted({c["name"] for c in contexts if c["required"]}),
                 "all_outcomes": sorted([c["key"], c["outcome"], c["passed"]] for c in contexts)}
     if not contexts:
         return dict({"kind": "none", "total": 0, "passing": 0, "pending": 0, "failing": 0, "red": [], "red_keys": []},
@@ -711,11 +712,12 @@ def _shape(fn, *args):
         raise ParseFail("runs: " + exc.detail)
 
 
-def _required(repo, base, run, env):
-    """`branchrules.required_checks` of the base branch, or None when the token may not read its rules or the branch."""
+def _required(repo, base, run, env, max_age=None):
+    """`branchrules.required_checks` of the base branch plus `lock` (`branchrules.update_lock`), or None when the token
+    may not read its rules or the branch. A cached answer is reused while younger than `max_age` (RULES_TTL)."""
     key = (run, repo, base)
     hit = _RULES.get(key)
-    if hit is not None and time.monotonic() - hit[0] < RULES_TTL:
+    if hit is not None and time.monotonic() - hit[0] < (RULES_TTL if max_age is None else max_age):
         return hit[1]
     ref = quote(base, safe="")
     rules = _optional(["api", "--paginate", "--slurp", "repos/%s/rules/branches/%s" % (repo, ref)], run, env)
@@ -727,7 +729,7 @@ def _required(repo, base, run, env):
     flat = branchrules.flatten_pages(rules)
     if flat is None or not isinstance(branch, dict):
         raise ParseFail("runs: rules of %s" % base)
-    req = branchrules.required_checks(branch, flat)
+    req = dict(branchrules.required_checks(branch, flat), lock=branchrules.update_lock(flat))
     _RULES[key] = (time.monotonic(), req)
     return req
 
@@ -745,7 +747,28 @@ def _actions_id(run, env):
     return aid
 
 
-def runs_checks(repo, head, base_ref, rollup_count, rollup_state, run, env=None):
+def _blocked_alone(core):
+    """BLOCKED that no unresolved thread and no review reason explains."""
+    return (core["merge_state"] == "BLOCKED" and core["unresolved"] == 0
+            and core["review_decision"] not in ("REVIEW_REQUIRED", "CHANGES_REQUESTED"))
+
+
+def _lock_facts(repo, core, run, env, max_age):
+    """(lock, missing_required) of a rollup read: whether an `update` rule explains BLOCKED, and the required names with
+    no context that GitHub marks required (None when the required set is not known). A rules or branch read that fails
+    in any way gives (None, None), never an error: the wait then behaves as it does without them."""
+    try:
+        req = _required(repo, core["base_ref"], run, env, max_age)
+        if req is None:
+            return None, None
+        present = set(core["checks"]["all_required"])
+        missing = sorted({name for name, _app in req["checks"]} - present) if req["known"] else None
+        return req["lock"], missing
+    except Exception:  # noqa: B902  every failure means "not known"; the wait keeps its old result
+        return None, None
+
+
+def runs_checks(repo, head, base_ref, rollup_count, rollup_state, run, env=None, rules_age=None):
     """The checks of `head` read from Actions: `_checks` over its runs' latest jobs and its statuses, with the base
     branch's required checks matched (`runsread.mark_required`), plus `src` "runs", `invisible` (the rollup's count less
     what this read sees; "?" when the count is unknown), `unseen` and `missing` (required check names), and whether the
@@ -769,7 +792,7 @@ def runs_checks(repo, head, base_ref, rollup_count, rollup_state, run, env=None)
         jobs_by_run[r["id"]] = _JOBS[key]
     body = _optional(["api", "repos/%s/commits/%s/status?per_page=100" % (repo, head)], run, env)
     statuses = [] if body is None else _shape(runsread.status_contexts, body)
-    required = _required(repo, base_ref, run, env)
+    required = _required(repo, base_ref, run, env, rules_age)
     pinned = required is not None and any(app is not None for _name, app in required["checks"])
     actions_id = _actions_id(run, env) if pinned else None
     contexts = _shape(runsread.run_contexts, pages, jobs_by_run) + statuses
@@ -777,7 +800,7 @@ def runs_checks(repo, head, base_ref, rollup_count, rollup_state, run, env=None)
     contexts, missing, unseen = runsread.mark_required(contexts, required, actions_id)
     return dict(_checks(contexts), src="runs", invisible=runsread.invisible(rollup_count, seen), unseen=unseen,
                 missing=missing, required_known=bool(required and required["known"]), statuses_known=body is not None,
-                rollup_state=rollup_state)
+                rollup_state=rollup_state, lock=required["lock"] if required else None)
 
 
 def _verdict(core):
@@ -812,11 +835,12 @@ def _trust_mergeable(core, reread, sleep, spacing, cap, prior_age):
 
 
 def read_pr(repo, n, run, sleep=time.sleep, env=None, reviewer=None, prior_mergeable_age=None, spacing=None, cap=None,
-            queue_wait=None, checks_from="auto", since=None):
+            queue_wait=None, checks_from="auto", since=None, green_settle=None):
     """Every fact about the PR: the core read, the queue, trusted mergeability, when the head arrived, the review.
     `checks_from` "runs" skips the rollup and reads the checks from Actions (a seat comparing both reads); "auto" reads
     the rollup, and Actions only when the rollup is refused. Once refused, this read's re-reads skip the rollup.
-    `since` is `review_is_of_head`'s."""
+    `since` is `review_is_of_head`'s. `green_settle` is set for a CI wait only (its settle time): a BLOCKED that no
+    thread or review explains then also reads the base branch's rules (`lock`, `missing_required`), no older than it."""
     spacing = REREAD_SPACING if spacing is None else spacing
     cap = REREAD_CAP if cap is None else cap
     queue_wait = QUEUE_WAIT if queue_wait is None else queue_wait
@@ -843,13 +867,21 @@ def read_pr(repo, n, run, sleep=time.sleep, env=None, reviewer=None, prior_merge
             return core_read()[0]
         core, mergeable = _trust_mergeable(core, reread, sleep, spacing, cap, prior_mergeable_age)
         last = core["queue_last"] if mergeable != "-" else last
+    gate = green_settle is not None and _blocked_alone(core)
+    lock, missing_required = None, None
     if core["checks"] is None:
         core = dict(core, checks=runs_checks(repo, core["head"], core["base_ref"], core["rollup_count"],
-                                             core["rollup_state"], run, env))
+                                             core["rollup_state"], run, env, green_settle if gate else None))
+        k = core["checks"]
+        if gate:
+            lock, missing_required = k["lock"], k["missing"] if k["required_known"] else None
+    elif gate and core["checks"]["all_pending"] == 0 and core["checks"]["all_failing"] == 0:
+        lock, missing_required = _lock_facts(repo, core, run, env, green_settle)
     arrived = head_arrived(repo, core, run, env)
     rf = review_facts(repo, n, core, run, env, reviewer)
     out = dict(core)
     out.update({"mergeable_read": mergeable, "head_arrived": arrived, "review": rf,
+                "lock": lock, "missing_required": missing_required,
                 "of_head": review_is_of_head(core, rf, arrived, since),
                 "queue": {"entry": core["queue_entry"], "last": last["type"] if last else None,
                           "last_at": last["at"] if last else None, "left": left, "unknown": queue_unknown}})
@@ -1184,8 +1216,7 @@ def green_end(facts, ev, want_head, st, now, cfg):
         return ("CHECK", "red: %s" % _names(k["all_red"]))
     if k["all_total"] < cfg["min_checks"]:
         return None
-    blocked = (facts["merge_state"] == "BLOCKED" and facts["unresolved"] == 0
-               and facts["review_decision"] not in ("REVIEW_REQUIRED", "CHANGES_REQUESTED"))
+    blocked = _blocked_alone(facts)
     runs = _src(k) == "runs"
     if runs:
         inv = _invisible(k)
@@ -1194,16 +1225,31 @@ def green_end(facts, ev, want_head, st, now, cfg):
         needs = _vouch_needs(k)
         if needs:
             return _vouched_end(facts, k, st, now, cfg, needs, blocked)
+    missing = facts.get("missing_required")
+    locked = blocked and _lock_explains(facts)
     if not blocked:
         st["blocked_since"] = None
     else:
         st["blocked_since"] = now if st["blocked_since"] is None else st["blocked_since"]
-        if now - st["blocked_since"] < cfg["blocked_hold"]:
+        if not locked and now - st["blocked_since"] < cfg["blocked_hold"]:
             return None
+        if missing:
+            return ("TIMEOUT", "missing: %s" % _names(missing))
     detail = _green_detail(facts, k)
-    if blocked:
+    if locked:
+        detail += _lock_note(facts)
+    elif blocked:
         detail += " (BLOCKED with no red check, no unresolved thread: a required check may not have reported)"
     return ("GREEN", ("src=runs " if runs else "") + detail)
+
+
+def _lock_explains(facts):
+    """An `update` rule is why the PR reads BLOCKED: every required check is known and reported."""
+    return facts.get("lock") is True and facts.get("missing_required") == []
+
+
+def _lock_note(facts):
+    return " (an update rule on %s blocks every PR)" % clean(facts["base_ref"])
 
 
 def _green_detail(facts, k):
@@ -1215,10 +1261,13 @@ def _green_detail(facts, k):
 def _voucher(facts, k, blocked):
     """(name, holds now) of what can stand for the contexts a `src=runs` read cannot see. The rollup's own `state`
     covers every context, the invisible ones included, so it is the voucher whenever it reads; a BLOCKED that no review
-    or thread explains (a required check may not have reported) stops it. Only when the rollup is unreadable does
+    or thread explains (a required check may not have reported) stops it, unless an `update` rule explains it and no
+    required check is missing or unseen. A `missing` name still waits to the deadline here (it is a pending context),
+    where a rollup read ends after the hold: a runs read cannot tell a late job from an absent one as early. Only when the rollup is unreadable does
     `mergeStateStatus` vouch: CLEAN or HAS_HOOKS with trusted mergeability. UNSTABLE never does."""
     if k.get("rollup_state") is not None:
-        return "rollup", k["rollup_state"] == "SUCCESS" and not blocked
+        locked = _lock_explains(facts) and not k.get("unseen")
+        return "rollup", k["rollup_state"] == "SUCCESS" and (not blocked or locked)
     return "mss", facts["merge_state"] in ("CLEAN", "HAS_HOOKS") and facts["mergeable_read"] == "MERGEABLE"
 
 
@@ -1263,7 +1312,8 @@ def _vouched_end(facts, k, st, now, cfg, needs, blocked):
         st["unvouched_since"] = None
         st[since] = now if st[since] is None else st[since]
         if now - st[since] >= cfg["settle"]:
-            return ("GREEN", "src=runs vouched-by=%s %s" % (name, _green_detail(facts, k)))
+            note = _lock_note(facts) if blocked and _lock_explains(facts) else ""
+            return ("GREEN", "src=runs vouched-by=%s %s%s" % (name, _green_detail(facts, k), note))
         return None
     st[since] = None
     st["unvouched_since"] = now if st["unvouched_since"] is None else st["unvouched_since"]
@@ -1312,6 +1362,8 @@ def _green_timeout(facts, k, st, want_head, reads, min_checks):
         return "; ".join(parts)
     if st.get("unvouched_since") is not None:
         return "unvouched: " + _unvouched_reason(facts, k)
+    if st.get("blocked_since") is not None and facts.get("missing_required"):
+        return "missing: %s" % _names(facts["missing_required"])
     if st.get("blocked_since") is not None:
         return "mss=BLOCKED held (no red check, no unresolved thread)"
     if k["all_total"] < min_checks:

@@ -39,6 +39,20 @@ def classic_state(branch):
     return protection, protection.get("enabled") is True, protected is False or protection.get("enabled") is False
 
 
+# The rule types known to put no check on a PR. Any other (`workflows`, `code_scanning`, `required_deployments`,
+# `merge_queue`, a new one) may report late, so beside it a lock does not explain BLOCKED.
+_NO_CHECK_RULES = ("update", "deletion", "non_fast_forward", "creation", "pull_request", "required_status_checks",
+                   "required_linear_history", "commit_message_pattern", "commit_author_email_pattern",
+                   "committer_email_pattern", "branch_name_pattern")
+
+
+def update_lock(rules):
+    """True when an `update` rule is active (only a bypass actor may move the branch, so every PR on it reads BLOCKED)
+    and every active rule is of a type known to add no check."""
+    kinds = [r.get("type") if isinstance(r, dict) else None for r in rules]
+    return "update" in kinds and all(k in _NO_CHECK_RULES for k in kinds)
+
+
 def _app(value):
     """An app id, or None for "any app" (classic protection writes -1 for that; a bool is not an id)."""
     return value if isinstance(value, int) and not isinstance(value, bool) and value != -1 else None

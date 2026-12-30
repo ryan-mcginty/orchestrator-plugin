@@ -55,9 +55,13 @@ def cycle(ctx, arm_mode, reader, script_path, prior_age=None, prev_watch=None, s
     args, store = ctx.args, ctx.store
     now = clock()
     # Every state write is below this call: a `Stopped` raised from `sleep` inside it leaves the state file unchanged.
+    settle = hook("SETTLE")
+    green_settle = None
+    if args.until == "green":
+        green_settle = prwatch.SETTLE if settle is None else settle
     facts = prwatch.read_pr(ctx.repo, ctx.n, subprocess.run, sleep=sleep, reviewer=args.reviewer,
                             prior_mergeable_age=prior_age, spacing=hook("SPACING"), queue_wait=hook("QUEUE_WAIT"),
-                            checks_from=args.checks_from, since=args.since)
+                            checks_from=args.checks_from, since=args.since, green_settle=green_settle)
     state = store.load()
     ev = prwatch.evaluate(facts, ctx.head, state["baseline"], now)
     armed, note, refused = False, None, False
