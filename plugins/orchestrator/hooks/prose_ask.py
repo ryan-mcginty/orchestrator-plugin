@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import sys
 import time
 
@@ -48,11 +49,15 @@ def main():
         _line, warn = proseask.decide(os.environ, data, time.time(), data_dir, manifest)
         if warn:
             spoken = True
-            _say(warn)  # written and flushed before the next check starts: a timeout there cannot lose it
+            _say(warn)  # said before the next check starts, so nothing it does can take the line back
     except Exception:
         pass  # this check's failure must not stop the next one
     from orchlib import idlestop
 
+    # The second check must not run into the hook's timeout, which loses the output of the whole hook: at its own
+    # deadline the process ends itself (at least a second in, so a late start can still log `time`).
+    signal.signal(signal.SIGALRM, lambda *_: os._exit(0))
+    signal.setitimer(signal.ITIMER_REAL, max(idlestop.DEADLINE_SECONDS - (time.monotonic() - STARTED), 1.0))
     warn = idlestop.decide(os.environ, data, time.time(), data_dir, manifest, spoken,
                            lambda: idlestop.DEADLINE_SECONDS - (time.monotonic() - STARTED))
     if warn:

@@ -9,14 +9,12 @@ Run by the prose-ask hook's process, after its own check, under a deadline from 
 """
 from __future__ import annotations
 
-import calendar
 import json
 import os
 import re
-import time
 import uuid
 
-from orchlib import config, procs, proseask, sessionstate
+from orchlib import config, contextseam, procs, proseask, prwatchstate, sessionstate
 
 OPTION_VAR = "CLAUDE_PLUGIN_OPTION_IDLE_STOP_CHECK"
 MODES = ("warn", "log", "off")
@@ -24,9 +22,6 @@ LOG_NAME = "idle-stop.jsonl"
 DEADLINE_SECONDS = 15.0  # from the hook process's start; the hook's own timeout is 20 s
 NEEDED_SECONDS = 4.0
 PS_TIMEOUT = 3.0
-MAX_UNIT = 200
-WARN_UNIT = 120
-MAX_TEXT = 20000
 FRESH_STATE_SECONDS = 60  # a seat messaged in this turn may not have written `turn: open` yet
 NEW_ROW_SECONDS = 15 * 60  # a row with no session state yet: a seat still starting
 
@@ -77,7 +72,7 @@ def _offers(unit):
 def announced(text):
     """The first sentence of the last paragraph that announces an own next step, or None. A negated sentence, one that
     offers or asks, and one with a condition on either side of the announcement do not count."""
-    for unit in proseask.units(last_paragraph(text[-MAX_TEXT:])):
+    for unit in proseask.units(last_paragraph(text[-proseask.MAX_TEXT:])):
         if (FUTURE.search(unit) and not proseask.NEG.search(unit) and not CONDITIONAL.search(unit)
                 and not _offers(unit)):
             return unit
@@ -85,7 +80,7 @@ def announced(text):
 
 
 def _ends_in_path(text):
-    lines = [ln.strip().strip("`*") for ln in text[-MAX_TEXT:].split("\n") if ln.strip()]
+    lines = [ln.strip().strip("`*") for ln in text[-proseask.MAX_TEXT:].split("\n") if ln.strip()]
     return bool(lines) and lines[-1].startswith("/") and "/" in lines[-1][1:]
 
 
@@ -106,8 +101,7 @@ def _seam(data_dir, session, text):
     handing over, not stalling. A marker folder that cannot be listed counts as a notice."""
     if _ends_in_path(text):
         return True
-    safe = re.sub(r"[^A-Za-z0-9_-]", "_", session)  # as contextseam names its markers
-    marker = re.compile(re.escape(safe) + r"\.(?:soft|[0-9]+|hard\.[0-9]+)")
+    marker = re.compile(re.escape(contextseam.marker_id(session)) + r"\.(?:soft|[0-9]+|hard\.[0-9]+)")
     try:
         names = os.listdir(os.path.join(data_dir, "seam"))
     except FileNotFoundError:
@@ -133,33 +127,45 @@ def _questions(records, data_dir, session):
 def _in_flight(state, snap, now):
     from orchlib import checkin
 
-    if state.get("event") == "end":
+    if not _present(state, snap):
         return False
-    busy = (state.get("turn") == "open"
+    return (state.get("turn") == "open"
             or any(config.count_or_none(state.get(key)) for key in ("background_tasks", "session_crons"))
             or checkin.activity_of(state, now)["kind"] == "working?")
-    return busy and procs.proc_state(snap, state.get("pid"), state.get("pid_start")) != "gone"
+
+
+def _present(state, snap):
+    """Whether the state's session may still be there: not ended, and its process not known to be gone."""
+    return (state.get("event") != "end"
+            and procs.proc_state(snap, state.get("pid"), state.get("pid_start")) != "gone")
+
+
+def _just_started(state, now):
+    """A session start under a minute old: a seat that has not written `turn: open` yet. A closed turn and an end never
+    count by age: a seat's own stop is fresh right after it woke the orchestrator."""
+    at = prwatchstate.epoch_or_none(state.get("at"))
+    return (state.get("event") in sessionstate.START_EVENTS.values()
+            and at is not None and now - at < FRESH_STATE_SECONDS)
 
 
 def _may_wake(row, records, states, snap, now):
     """Whether this live seat row may still wake the orchestrator."""
-    from orchlib import checkin, prwatchstate, seatwait
+    from orchlib import checkin, seatwait
 
-    entry = seatwait.read(records, row.get("from"))
-    if entry is not None and (entry[0] == "waiting" or entry[1].get("mode") == "every-turn"):
-        return True
     chosen, kind, _n = checkin.choose(states, row, snap)
     if kind == "none":
         dispatched = prwatchstate.epoch_or_none(row.get("dispatched")) if row.get("dispatched") else None
         return dispatched is not None and now - dispatched < NEW_ROW_SECONDS
-    for state in [chosen] if kind == "ok" else checkin.candidates(states, row):
-        at = prwatchstate.epoch_or_none(state.get("at"))
-        if (at is not None and now - at < FRESH_STATE_SECONDS) or _in_flight(state, snap, now):
+    entry = seatwait.read(records, row.get("from"))
+    if entry is not None and (entry[0] == "waiting" or entry[1].get("mode") == "every-turn"):
+        # a person at that seat can still set it going
+        if any(_present(state, snap) for state in checkin.candidates(states, row)):
             return True
-    return False
+    return any(_just_started(state, now) or _in_flight(state, snap, now)
+               for state in ([chosen] if kind == "ok" else checkin.candidates(states, row)))
 
 
-def _seats(records, data_dir, now, run_ps):
+def _seats(records, data_dir, session, now, run_ps):
     """`seats` when a live roster row may wake the orchestrator, `roster` or `ps` when that cannot be told, else
     None."""
     from orchlib import roster
@@ -172,7 +178,8 @@ def _seats(records, data_dir, now, run_ps):
     if not snap.ps_ok:
         return "ps"
     rows = parsed.seats if parsed is not None else []
-    states = sessionstate.load_all(data_dir)[0] if rows else []
+    # the orchestrator's own state is no seat's, though a row placed by worktree alone would claim it
+    states = [s for s in sessionstate.load_all(data_dir)[0] if s.get("session") != session] if rows else []
     return "seats" if any(_may_wake(row, records, states, snap, now) for row in rows) else None
 
 
@@ -182,39 +189,19 @@ def stopped_by(payload, records, data_dir, now, run_ps=procs.ps_snapshot):
     return (_tasks(payload)
             or ("seam" if _seam(data_dir, session, text) else None)
             or _questions(records, data_dir, session)
-            or _seats(records, data_dir, now, run_ps))
+            or _seats(records, data_dir, session, now, run_ps))
 
 
 def warning(unit):
     """The one line the human sees: the sentence, then what was read and no more."""
     return ('Idle-stop check: "%s" announces a step, but this session has no background task or timer, and no seat on '
-            "its roster was seen working, so it may stay stopped until you type." % proseask._cut(unit, WARN_UNIT))
+            "its roster was seen working, so it may stay stopped until you type." % proseask._cut(unit, proseask.WARN_UNIT))
 
 
 # --- the log ---------------------------------------------------------------------------------------------------------
 
 def _path(data_dir):
     return os.path.join(data_dir, proseask.LOG_DIR, LOG_NAME)
-
-
-def _write(data_dir, line):
-    """Append one line beside the prose-ask log, under its lock: a dropped line is cheaper than a stalled turn end."""
-    directory = os.path.join(data_dir, proseask.LOG_DIR)
-    if not sessionstate.safe_dir(directory):
-        return
-    with proseask._locked(directory) as held:
-        if held:
-            proseask._append(directory, line, LOG_NAME)
-
-
-def prune_log(data_dir, now):
-    path = _path(data_dir)
-    directory = os.path.dirname(path)
-    if not proseask._due(path, now) or not sessionstate.safe_dir(directory):
-        return
-    with proseask._locked(directory) as held:
-        if held:
-            proseask._prune_locked(path, now)
 
 
 def settle(data_dir, session, now):
@@ -233,11 +220,13 @@ def settle(data_dir, session, now):
                 return
             if line.get("stopped") != "warned":
                 continue
-            began = calendar.timegm(time.strptime(line["t"], "%Y-%m-%dT%H:%M:%SZ"))
-        except (ValueError, TypeError, KeyError, AttributeError):
+        except (ValueError, TypeError, AttributeError):
             continue
-        _write(data_dir, {"t": proseask._iso(now), "session": session, "outcome_of": line.get("id"),
-                          "seconds": int(now - began)})
+        began = prwatchstate.epoch_or_none(line.get("t"))
+        if began is None:
+            continue
+        proseask.log_fire(data_dir, {"t": proseask._iso(now), "session": session, "outcome_of": line.get("id"),
+                                     "seconds": int(now - began)}, now, LOG_NAME)
         return
 
 
@@ -258,7 +247,7 @@ def decide(env, payload, now, data_dir, manifest_path, spoken, left, run_ps=proc
     if records is None:
         return None
     try:
-        prune_log(data_dir, now)
+        proseask.prune_log(data_dir, now, LOG_NAME)
         settle(data_dir, session, now)
     except (OSError, ValueError):
         pass  # a log that cannot be pruned or settled must not stop the check
@@ -277,8 +266,9 @@ def decide(env, payload, now, data_dir, manifest_path, spoken, left, run_ps=proc
     if stopped is None:
         stopped = "prose-ask" if spoken else "log-only" if setting == "log" else "warned"
     try:
-        _write(data_dir, {"t": proseask._iso(now), "id": uuid.uuid4().hex[:12], "session": session,
-                          "unit": proseask._cut(unit, MAX_UNIT), "stopped": stopped})
+        proseask.log_fire(data_dir, {"t": proseask._iso(now), "id": uuid.uuid4().hex[:12], "session": session,
+                                     "unit": proseask._cut(unit, proseask.MAX_UNIT), "stopped": stopped},
+                          now, LOG_NAME)
     except (OSError, ValueError):
         pass  # the facts were read: a log that cannot be written keeps the warning
     return warning(unit) if stopped == "warned" else None

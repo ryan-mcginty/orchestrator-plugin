@@ -281,9 +281,19 @@ class SeatTests(Case):
         self.seat_state(pid=100, pid_start=PID_START, transcript_path=transcript)
         self.assertMuted("seats")
 
-    def test_a_state_written_under_a_minute_ago(self):
-        self.seat_state(at=iso(NOW - 59), pid=999, pid_start=PID_START)
-        self.assertMuted("seats")
+    def test_a_session_start_under_a_minute_old(self):
+        for event in sessionstate.START_EVENTS.values():
+            self.seat_state(event=event, at=iso(NOW - 5), pid=100, pid_start=PID_START)
+            self.assertIsNone(self.decide(), event)
+        self.assertEqual(self.stopped(), ["seats"] * len(sessionstate.START_EVENTS))
+        self.seat_state(event="start", at=iso(NOW - 61), pid=100, pid_start=PID_START)
+        self.assertIsNotNone(self.decide())
+
+    def test_a_closed_turn_or_an_end_never_counts_by_age(self):
+        self.started(NOW - 30)  # the seat's stop is written after the orchestrator's prompt
+        for event in ("stop", "stop-failure", "end"):
+            self.seat_state(event=event, at=iso(NOW - 5), pid=100, pid_start=PID_START)
+            self.assertIsNotNone(self.decide(), event)
 
     def test_an_ambiguous_row_with_one_live_candidate(self):
         work = os.path.join(self.tmp, "work")
@@ -301,15 +311,41 @@ class SeatTests(Case):
         self.roster("seat name=seat-a from=seat-a terminal=t-1")
         self.assertIsNotNone(self.decide())
 
-    def test_a_waiting_seat_and_an_every_turn_seat(self):
+    def entry(self, mode, state="idle"):
+        seatwait.register(self.records, "seat-a", SEAT_SESSION, mode)
+        if state == "waiting":
+            seatwait.move(self.records, "seat-a", "waiting")
+
+    def test_a_waiting_seat_and_an_every_turn_seat_that_may_still_be_there(self):
         for mode, state in (("ask", "waiting"), ("every-turn", "idle")):
-            seatwait.register(self.records, "seat-a", SEAT_SESSION, mode)
-            if state == "waiting":
-                seatwait.move(self.records, "seat-a", "waiting")
-            self.assertIsNone(self.decide(), mode)
-        self.assertEqual(self.stopped(), ["seats"] * 2)
-        seatwait.register(self.records, "seat-a", SEAT_SESSION, "ask")  # idle: the control
+            self.entry(mode, state)
+            for pid in ({"pid": 100, "pid_start": PID_START}, {}):  # alive, and unknown
+                self.seat_state(**pid)
+                self.assertIsNone(self.decide(), (mode, pid))
+        self.assertEqual(self.stopped(), ["seats"] * 4)
+        self.entry("ask")  # idle and asked: the control
         self.assertIsNotNone(self.decide())
+
+    def test_an_entry_of_a_seat_that_ended_or_is_gone_does_not_count(self):
+        for mode, state in (("ask", "waiting"), ("every-turn", "idle")):
+            self.entry(mode, state)
+            self.seat_state(event="end", pid=100, pid_start=PID_START)
+            self.assertIsNotNone(self.decide(), (mode, "ended"))
+            self.seat_state(pid=999, pid_start=PID_START)
+            self.assertIsNotNone(self.decide(), (mode, "gone"))
+
+    def test_an_entry_with_no_candidate_session_keeps_the_fifteen_minutes(self):
+        self.entry("every-turn")
+        self.assertWarns()
+        self.roster(self.seat_row(dispatched=NOW - 5 * 60))
+        self.assertIsNone(self.decide())
+
+    def test_the_orchestrators_own_session_is_not_a_seat(self):
+        work = os.path.join(self.tmp, "work")
+        os.makedirs(os.path.join(work, ".git"))
+        self.roster("seat name=seat-a from=seat-a worktree=%s dispatched=%s" % (work, iso(NOW - 7200)))
+        self.state(SESSION, cwd=work, turn="open", pid=100, pid_start=PID_START, prompt_at=iso(NOW - 30))
+        self.assertWarns()
 
     def test_a_retired_row_does_not_count(self):
         self.roster("retired name=seat-a from=seat-a terminal=t-1")

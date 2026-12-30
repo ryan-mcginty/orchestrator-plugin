@@ -3,8 +3,8 @@ exit 0 and no `decision` on every path."""
 import json
 import os
 import shutil
-import subprocess
 import sys
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -101,14 +101,13 @@ class SecondCheckFailsTests(Case):
         hook = self.copy("raise SystemExit(7)")
         self.assertIn("Prose-ask check", self.said(stop(BOTH), env=dict(self.env, CLAUDE_PLUGIN_ROOT=""), hook=hook))
 
-    def test_it_hanging_past_the_hooks_timeout_keeps_the_first_line(self):
+    def test_it_hanging_ends_itself_and_keeps_the_first_line(self):
         self.judge("ASK")
-        hook = self.copy("import time; time.sleep(60)")
-        env = dict(self.env, CLAUDE_PLUGIN_ROOT="")
-        with self.assertRaises(subprocess.TimeoutExpired) as caught:
-            subprocess.run([sys.executable, hook], input=json.dumps(stop(BOTH)).encode(), capture_output=True,
-                           timeout=8, env=env)
-        self.assertIn(b"Prose-ask check", caught.exception.stdout or b"")
+        # a hang is the thing under test, so it is planted as a sleep: nothing signals that a check is stuck
+        hook = self.copy("import time; time.sleep(60)\n\n\nDEADLINE_SECONDS = 3")
+        began = time.monotonic()
+        self.assertIn("Prose-ask check", self.said(stop(BOTH), env=dict(self.env, CLAUDE_PLUGIN_ROOT=""), hook=hook))
+        self.assertLess(time.monotonic() - began, 15)
 
     def test_the_first_check_raising_does_not_stop_the_second(self):
         root = os.path.join(self.tmp, "plugin")

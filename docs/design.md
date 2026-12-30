@@ -217,8 +217,8 @@ sentence (cut to 120 characters) and saying it is not in `/orch-questions`. Noth
 block, no continuation. Its own failure exits 0 and prints nothing.
 
 - **Scope:** only the session an `online` address names (`here_records`); a seat, a subagent, a plain session and a
-  `reseating` orchestrator are outside it. The `prose_ask_check` option (default on) turns the whole hook off; with it
-  off nothing runs, so old lines stay until the file is deleted.
+  `reseating` orchestrator are outside it. The `prose_ask_check` option (default on) turns this check off (the
+  idle-stop check below has its own); with it off old lines stay until the file is deleted.
 - **The gate:** the unnamed-ask gate with the any-question family (`Bq`): an ask sentence that no open question names
   by id, header, content overlap or its generic forms. Measured on a replay of real turns it nominates about 18% of
   orchestrator Stops and holds 18 of 19 known incidents. A turn it does not nominate costs no call and no line.
@@ -260,11 +260,16 @@ partner types. The core skill's turn-end rule forbids it; the same hook process 
   waiting or reporting), with no negation, offer, question or condition on either side. Then facts, each of which stops
   the warning: any background task or timer, a context-seam notice or a last line that is a path, a question open or
   filed this turn, and a live roster seat that may wake the orchestrator. What cannot be read counts against warning.
-- **Independent and bounded:** the prose-ask line is written and flushed first, and then this check only logs. It has a
-  deadline of 15 seconds from the process's start and reads `ps` alone, for at most 3 seconds.
+- **Independent and bounded:** the prose-ask line is said first, and then this check only logs. It has a deadline of
+  15 seconds from the process's start, at which the process ends itself, before the hook's 20 second timeout; it reads
+  `ps` alone, for at most 3 seconds.
+- **Which seat may wake it:** an open turn, a task or timer at its last stop, or a moving transcript; a waiting or
+  `every-turn` seat whose session has neither ended nor lost its process; a session start under a minute old (a closed
+  turn never counts by age); a row with no session state under 15 minutes from `dispatched=`.
 - **Limits:** a stall while any background task runs is not seen (that task ends and wakes the session; the log counts
-  those turns). A partner who is away sees the line only on return. A seat messaged in the same turn may not read as
-  working yet; a state written in the last minute counts as working.
+  those turns). A task that is listed but no longer running is unknown, so it mutes too (the log's `tasks-unknown`
+  lines count them). A partner who is away sees the line only on return. A seat messaged in the same turn may not read
+  as working yet. A step that depends on something named in an earlier sentence reads as unconditional.
 
 ## `orchestrator-setup` (decided behaviour)
 

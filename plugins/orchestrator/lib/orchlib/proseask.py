@@ -383,11 +383,11 @@ def _prune_locked(path, now):
             pass
 
 
-def prune_log(data_dir, now):
+def prune_log(data_dir, now, name=LOG_NAME):
     """Drop log lines older than 14 days (a line with no valid `t` counts as old). Costs one file open and one line
     read when nothing is due."""
     directory = os.path.join(data_dir, LOG_DIR)
-    path = os.path.join(directory, LOG_NAME)
+    path = os.path.join(directory, name)
     if not _due(path, now) or not sessionstate.safe_dir(directory):
         return
     with _locked(directory) as held:
@@ -406,7 +406,7 @@ def _append(directory, line, name=LOG_NAME):
         os.close(fd)
 
 
-def log_fire(data_dir, line, now):
+def log_fire(data_dir, line, now, name=LOG_NAME):
     """Append `line` to the fire log and say whether it was written: the directory 0700 (a symlink or another user's
     directory is refused), the file 0600 on every write, the append one `write` under the lock. The prune is
     `prune_log`'s, run before this."""
@@ -415,7 +415,7 @@ def log_fire(data_dir, line, now):
         return False
     with _locked(directory) as held:
         if held:
-            _append(directory, line)
+            _append(directory, line, name)
         return held
 
 
