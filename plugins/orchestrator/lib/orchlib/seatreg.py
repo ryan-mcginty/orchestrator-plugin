@@ -125,6 +125,21 @@ def sync(env, payload, data_dir=None, now=None):
     return seatwait.apply(found, payload, seathook.cron_hashes(payload, data_dir), now) if found else []
 
 
+# What the waiting mark means, said where a seat reads it: the help of `waiting on|off` and the line after `on`.
+WAITING_HELP = {
+    "on": ("`waiting on` tells the human that you ask them a question only they can answer at this terminal (a ruling "
+           "from your orchestrator goes by inbox item and doorbell instead); `orch-inbox waiting off` clears it."),
+    "off": "Clear the mark that tells the human you ask them a question only they can answer at this terminal.",
+}
+
+
+def waiting_lines(what, seat):
+    """The stdout lines of `waiting on|off` once it has set the entry."""
+    if what == "on":
+        return ["waiting: %s" % seat, WAITING_HELP["on"]]
+    return ["idle: %s" % seat]
+
+
 def waiting_session(what, seat, env):
     """The session an `orch-inbox waiting on|off` acts for ($CLAUDE_CODE_SESSION_ID); address.BadInput without a
     usable `--from` or outside a session."""
