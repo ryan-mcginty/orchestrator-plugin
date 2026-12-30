@@ -172,28 +172,47 @@ def _lsof_cwds(run):
     return parse_lsof(out)
 
 
+def _ps_text(run, timeout):
+    """The raw `ps` listing, or None when it failed or ran past `timeout` seconds."""
+    env = dict(os.environ)
+    env.update(PS_ENV)
+    try:
+        proc = run(_PS_ARGS, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+                   timeout=timeout)
+        return _decode(proc.stdout) if proc.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _trusted(procs, skipped, own_pid):
+    """The control: `ps` works only if it lists this process and most rows parsed."""
+    return skipped <= _MAX_SKIPPED and any(p["pid"] == own_pid for p in procs)
+
+
+def ps_snapshot(timeout, run=subprocess.run, own_pid=None):
+    """`snapshot` without the cwd probe: one `ps`, at most `timeout` seconds. For a caller on a deadline that only asks
+    `proc_state`."""
+    text = _ps_text(run, timeout)
+    if text is None:
+        return Snapshot([], False, False)
+    procs, skipped = _parse_ps(text, {})
+    return Snapshot(procs, False, _trusted(procs, skipped, os.getpid() if own_pid is None else own_pid))
+
+
 def snapshot(run=subprocess.run, proc_root="/proc", own_pid=None):
     """Probe every process once. Never None: a failed probe is `cwd_ok` / `ps_ok` False. `ps` runs first (it is the
     control and the list of live pids); the cwd probe follows and a cwd is applied only to a pid `ps` listed."""
     if own_pid is None:
         own_pid = os.getpid()
-    env = dict(os.environ)
-    env.update(PS_ENV)
     procs = []
     ps_ok = False
-    try:
-        proc = run(_PS_ARGS, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
-                   timeout=_TIMEOUT)
-        text = _decode(proc.stdout) if proc.returncode == 0 else None
-    except (OSError, ValueError, subprocess.SubprocessError):
-        text = None
+    text = _ps_text(run, _TIMEOUT)
     cwds = _proc_cwds(proc_root)
     if cwds is None:
         cwds = _lsof_cwds(run)
     if text is not None:
         procs, skipped = _parse_ps(text, cwds or {})
-        # the control: `ps` works only if it lists this process and most rows parsed
-        ps_ok = skipped <= _MAX_SKIPPED and any(p["pid"] == own_pid for p in procs)
+        ps_ok = _trusted(procs, skipped, own_pid)
     return Snapshot(procs, cwds is not None, ps_ok)
 
 

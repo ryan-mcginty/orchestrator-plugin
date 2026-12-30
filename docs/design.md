@@ -247,6 +247,25 @@ block, no continuation. Its own failure exits 0 and prints nothing.
   file supplies (a failed call logs `error`); the gate misses what it misses, and the judge only sees what the gate nominates. "Filed this turn"
   (gates `B2`, `B2q`) is a question file stamped in the turn; for a turn that began with no prompt it is unreliable.
 
+## The idle-stop check (decided behaviour)
+
+An orchestrator that says it will start something and ends its turn with nothing running stays stopped until the
+partner types. The core skill's turn-end rule forbids it; the same hook process as the prose-ask check
+(`hooks/prose_ask.py`, after that check; `orchlib/idlestop.py`) tells the partner when it happens.
+
+- **A warning, never a block.** A block would order a session to act on a sentence that may name a step the partner has
+  not approved, and nothing on disk tells in advance how often it would be wrong. The log gives the real rate for a
+  later ruling.
+- **Pattern first:** a sentence of the last paragraph with a first-person future and a verb of an own step (never of
+  waiting or reporting), with no negation, offer, question or condition on either side. Then facts, each of which stops
+  the warning: any background task or timer, a context-seam notice or a last line that is a path, a question open or
+  filed this turn, and a live roster seat that may wake the orchestrator. What cannot be read counts against warning.
+- **Independent and bounded:** the prose-ask line is written and flushed first, and then this check only logs. It has a
+  deadline of 15 seconds from the process's start and reads `ps` alone, for at most 3 seconds.
+- **Limits:** a stall while any background task runs is not seen (that task ends and wakes the session; the log counts
+  those turns). A partner who is away sees the line only on return. A seat messaged in the same turn may not read as
+  working yet; a state written in the last minute counts as working.
+
 ## `orchestrator-setup` (decided behaviour)
 
 - Writes the **personal policy file** (`~/.claude/`) by asking the questions: merge authority, standing authorisations

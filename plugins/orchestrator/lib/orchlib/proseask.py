@@ -395,9 +395,9 @@ def prune_log(data_dir, now):
             _prune_locked(path, now)
 
 
-def _append(directory, line):
-    """Append one JSON line to the log; the caller holds the lock. The file is 0600 on every write."""
-    fd = os.open(os.path.join(directory, LOG_NAME), os.O_WRONLY | os.O_APPEND | os.O_CREAT | sessionstate.NOFOLLOW,
+def _append(directory, line, name=LOG_NAME):
+    """Append one JSON line to the log `name`; the caller holds the lock. The file is 0600 on every write."""
+    fd = os.open(os.path.join(directory, name), os.O_WRONLY | os.O_APPEND | os.O_CREAT | sessionstate.NOFOLLOW,
                  0o600)
     try:
         os.fchmod(fd, 0o600)
