@@ -522,6 +522,10 @@ class RowStillBeingWrittenTests(Case):
         line = self.refuse(self.row())
         self.assertIn("a\\nb", line)
         self.assertNotIn("x" * 100, line)
+        with open(os.path.join(self.tree, ".git", "HEAD"), "w", encoding="utf-8") as fh:
+            fh.write("ref: refs/heads/%s\n" % ("\U000e0001" * 500))  # escaped, each character takes ten
+        line = self.refuse(self.row())
+        self.assertNotIn("\\U000e0001" * 9, line)
 
     def test_orch_mark_passes_no_time_and_still_refuses_in_one_line(self):
         self.now = time.time()

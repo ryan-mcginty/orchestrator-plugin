@@ -51,7 +51,8 @@ For each `seat` row of the roster file, re-run it until a pass changes nothing:
      verified): start no session; close the seat out (`orchestrator` § *One workspace per slice*). A ready PR that has
      not merged is **not** finished: the next step is to re-arm its watch. When a close-out condition cannot hold because
      the session is dead (the seat never said it had nothing to hand over): read its worktree and last report for what
-     only the seat held, tell your partner what is lost, and close out on their word.
+     only the seat held, tell your partner what is lost, and close out on their word: the one close-out that goes ahead
+     with a condition unmet.
    - **Not finished:** a fresh session in the same workspace from its continuation (`references/reseat.md` § *Re-seat a
      seat* steps 2-3). When there is none, or the report or worktree is newer than it, write it or bring it up to date
      first. The seat's session is dead and cannot validate it: say so at its top, tell the successor to check the

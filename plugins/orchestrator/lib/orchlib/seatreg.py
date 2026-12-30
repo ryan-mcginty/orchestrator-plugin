@@ -113,8 +113,9 @@ def _unfinished(rows, ident, now):
 
 def _branches(names):
     """Branch names for one printed line, each once, escaped and cut: they are unchecked file content."""
-    shown = (skilldiff.shown(n if len(n) <= BRANCH_SHOWN else n[:BRANCH_SHOWN] + "...") for n in names)
-    return ", ".join(dict.fromkeys(shown)) or "none read"
+    shown = (skilldiff.shown(n) for n in names)  # cut after escaping: one character can print as ten
+    cut = (s if len(s) <= BRANCH_SHOWN else s[:BRANCH_SHOWN] + "..." for s in shown)
+    return ", ".join(dict.fromkeys(cut)) or "none read"
 
 
 def _holder(records, seat):
