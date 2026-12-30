@@ -6,15 +6,17 @@ import sys
 import contextlib
 import json
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
 INBOX = os.path.join(PLUGIN, "bin", "orch-inbox")
+MARK = os.path.join(PLUGIN, "bin", "orch-mark")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import activation, procs, seatreg, seatwait, sessionstate
+from orchlib import activation, address, procs, seatreg, seatwait, sessionstate
 
 S1 = "11111111-1111-1111-1111-111111111111"
 S2 = "22222222-2222-2222-2222-222222222222"
@@ -451,6 +453,87 @@ class WaitingCliTests(Case):
         self.cli("on", "--dir", self.rec, expect=2)
         self.cli("on", "--dir", self.rec, "--from", "../x", expect=2)
         self.assertEqual(self.state("seat-a"), "idle")
+
+
+class RowStillBeingWrittenTests(Case):
+    """A seat can register before the orchestrator has written its row in full (create writes `terminal=` and
+    `workspace=` after the banner read-back): the refusal then says to run the command once more."""
+
+    RETRY = "wait 60 seconds and run the same command once more"
+
+    def setUp(self):
+        Case.setUp(self)
+        self.now = 2000000000.0
+        self.tree = os.path.join(self.tmp, "tree")
+        os.makedirs(os.path.join(self.tree, ".git"))
+        with open(os.path.join(self.tree, ".git", "HEAD"), "w") as fh:
+            fh.write("ref: refs/heads/feat/mine\n")
+
+    def refuse(self, row, cwd=None):
+        with open(os.path.join(self.rec, "roster"), "w") as fh:
+            fh.write("orchestrator name=o\n" + row)
+        with self.assertRaises(seatreg.Refused) as cm:
+            seatreg.register(self.rec, "seat-a", S2, "ask", self.data, self.env, cwd=cwd or self.tree, now=self.now)
+        self.assertIsNone(seatwait.read(self.rec, "seat-a"))
+        line = str(cm.exception)
+        self.assertEqual(len(line.splitlines()), 1, line)
+        return line
+
+    def row(self, extra="", ago=60):
+        dispatched = "" if ago is None else " dispatched=%s" % address.stamp(self.now - ago)
+        return "seat name=slice-a from=seat-a branch=feat/theirs%s%s\n" % (dispatched, extra)
+
+    def assert_retry(self, line):
+        for part in (self.RETRY, "already your second try, report it and do not wait again",
+                     "if the second try works, still say in your report that the first was refused"):
+            self.assertIn(part, line)
+
+    def test_a_fresh_branch_only_row_says_to_retry_and_names_both_branches(self):
+        for extra in ("", " terminal=- workspace=- successor=-"):
+            line = self.refuse(self.row(extra))
+            self.assert_retry(line)
+            self.assertIn("none of them", line)
+            self.assertIn("the row's branch=feat/theirs", line)
+            self.assertIn("checked out: feat/mine", line)
+            self.assertIn("with which branches", line)
+
+    def test_a_folder_with_no_checkout_reads_none(self):
+        line = self.refuse(self.row(), cwd=self.tmp)
+        self.assertIn("checked out: none read", line)
+
+    def test_an_old_undated_or_placed_row_refuses_as_before(self):
+        rows = [self.row(ago=activation.LAUNCH_WINDOW + 1), self.row(ago=None),
+                self.row(" terminal=T1"), self.row(" workspace=W1"), self.row(" successor=T2")]
+        for row in rows:
+            line = self.refuse(row)
+            self.assertTrue(line.endswith("this session is in none of them"), line)
+        self.assert_retry(self.refuse(self.row(ago=activation.LAUNCH_WINDOW)))  # control: the window's edge
+
+    def test_no_row_says_to_check_the_name_then_retry(self):
+        line = self.refuse("seat name=slice-b from=seat-b\n")
+        self.assertIn("no live seat row has from=seat-a", line)
+        self.assertIn("check the name against your dispatch", line)
+        self.assertIn("may not be written yet, or the seat was retired", line)
+        self.assert_retry(line)
+
+    def test_a_branch_with_a_newline_or_of_any_length_still_gives_one_short_line(self):
+        with open(os.path.join(self.tree, ".git", "HEAD"), "w") as fh:
+            fh.write("ref: refs/heads/a\nb%s\n" % ("x" * 500))
+        line = self.refuse(self.row())
+        self.assertIn("a\\nb", line)
+        self.assertNotIn("x" * 100, line)
+
+    def test_orch_mark_passes_no_time_and_still_refuses_in_one_line(self):
+        self.now = time.time()
+        with open(os.path.join(self.rec, "roster"), "w") as fh:
+            fh.write("orchestrator name=o\n" + self.row())
+        env = dict(self.env, PATH=os.environ["PATH"], CLAUDE_CODE_SESSION_ID=S2)
+        proc = subprocess.run([sys.executable, MARK, "--dir", self.rec, "--from", "seat-a", "--data-dir", self.data],
+                              capture_output=True, text=True, env=env, cwd=self.tree, timeout=30)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertIn(self.RETRY, proc.stderr)
 
 
 if __name__ == "__main__":

@@ -606,13 +606,18 @@ def branch_of(path):
     return branch or None
 
 
-def bound(row):
-    """Whether a seat row names where its session runs: a terminal (or a re-seat's successor terminal), a workspace,
-    a matchable worktree (`binds` can never place a session in any other, so such a row must not lock every session
-    out) or a branch."""
+def placed(row):
+    """Whether a seat row says which session is in it without going by a branch: a terminal (or a re-seat's successor
+    terminal), a workspace or a matchable worktree (`binds` can never place a session in any other, so such a row must
+    not lock every session out)."""
     if row.get("worktree") not in (None, "", "-") and config.matchable_worktree(row["worktree"]):
         return True
-    return any(row.get(key) not in (None, "", "-") for key in ("terminal", "successor", "workspace", "branch"))
+    return any(row.get(key) not in (None, "", "-") for key in ("terminal", "successor", "workspace"))
+
+
+def bound(row):
+    """Whether a seat row names where its session runs: it is `placed`, or it names a branch."""
+    return placed(row) or row.get("branch") not in (None, "", "-")
 
 
 def binds(ident, row):

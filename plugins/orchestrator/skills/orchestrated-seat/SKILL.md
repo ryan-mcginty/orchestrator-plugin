@@ -40,8 +40,8 @@ turns on the plugin's hooks for this session (the context-seam notice; auto-comp
 you, so while a question form of yours is open your orchestrator's footer count (`seats waiting on you`), and with a
 backend preset the mark on your sidebar row, tell the human that a seat asks them. If it fails,
 put its output in your report. A registration refused with exit 3 (the row names a terminal, workspace, worktree or
-branch you are not in, or a running session holds the seat) goes to your orchestrator as it is: never retry with
-another `--from`. After a `/clear` or a re-seat, run it again: the new session has a new id.
+branch you are not in, or a running session holds the seat) goes to your orchestrator as it is, except the one retry
+the line itself asks for: one in total, whichever line asks. Never retry with another `--from`. After a `/clear` or a re-seat, run it again: the new session has a new id.
 
 **When you end a turn on a question the human must answer at this terminal, asked in prose** (not a form), run
 `orch-inbox waiting on --dir <records> --from <your seat name>` first, so the footer count tells the human that you ask

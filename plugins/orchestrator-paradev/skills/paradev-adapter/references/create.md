@@ -80,7 +80,7 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    it does not as given, with an `isn't recognized` notice (`docs/platform-notes.md`): the name as given, or that
    notice, is a mismatch. With `--effort`, the same row ends in ` with <level> effort`: a missing or different tail
    is told to your partner, never a mismatch (the tail was seen missing on Sonnet and Haiku at their default level,
-   `docs/platform-notes.md`, so its absence proves nothing). Set the row's `terminal=` only once it matches (a mismatch retires the row). If it doesn't, close the new session as in step 5 (`orch-roster launched` with the
+   `docs/platform-notes.md`, so its absence proves nothing). Set the row's `terminal=` only once it matches (a mismatch retires the row). When a seat reports a refused registration, tell it to run the same `orch-mark` again once its row has `terminal=`. If it doesn't, close the new session as in step 5 (`orch-roster launched` with the
    workspace id, then `orch-close`) and tell your partner. **Then check that the prompt
    landed:** read the screen (`terminals read`): a seat that is working shows a running turn and a token count. If it
    shows neither a few minutes after the banner, the prompt didn't land. Send it once, and only then, with

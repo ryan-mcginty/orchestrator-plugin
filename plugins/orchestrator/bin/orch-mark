@@ -29,7 +29,8 @@ the hooks off.
 Exit 0; 2 for bad input (one line on stderr), including a data dir that cannot be found; 3 when the registration is
 refused or its entry cannot be written (one line on stderr; the mark stands): the session is the address's own, no
 live seat row has that `from`, the row places its session elsewhere, a running session holds the seat, the folder is
-not under the records root, or the write failed.
+not under the records root, or the write failed. A refusal is reported as it is, except the one retry the line itself
+asks for (a row that may still be being written): one in total, whichever line asks.
 """
 import os
 import sys
