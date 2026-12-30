@@ -1,5 +1,5 @@
 """Tests for the CI wait under a branch lock (an `update` rule): BLOCKED that the lock explains ends without the hold,
-a required check that never reported is named, and any doubt keeps the old result. Every fact comes through
+a required check that never reported is named, and any doubt leaves the hold in place. Every fact comes through
 `read_pr` with a `Handler`; the rule shapes follow a live read of a repo with such a rule, anonymised."""
 import os
 import sys
@@ -18,7 +18,7 @@ from prwatchfix import Handler, Sleeper, check_run, core, core_lite
 
 OFF = {"protected": True, "protection": {"enabled": False}}
 HIDDEN_CLASSIC = {"protected": True, "protection": {"enabled": True}}  # classic protection on, its checks not readable
-TODAY = "(BLOCKED with no red check, no unresolved thread: a required check may not have reported)"
+HELD = "(BLOCKED with no red check, no unresolved thread: a required check may not have reported)"
 
 
 def rules(*names, lock=True, extra=()):
@@ -59,12 +59,12 @@ class Base(unittest.TestCase):
         w = Wait()
         return [w.read(t, facts) for t in times]
 
-    def assert_today(self, facts):
-        """The old result, whole: the hold, then GREEN with the note."""
+    def assert_held(self, facts):
+        """The whole end with no lock: the hold, then GREEN with the may-not-have-reported note."""
         first, settled, held, end = self.ends(facts)
         self.assertEqual((first, settled, held), (None, None, None))
         self.assertEqual(end[0], "GREEN")
-        self.assertTrue(end[1].endswith(" " + TODAY), end)
+        self.assertTrue(end[1].endswith(" " + HELD), end)
         self.assertNotIn("update rule", end[1])
 
 
@@ -94,22 +94,22 @@ class Lock(Base):
                                      rule_pages=rules("unit", "leak")))
         self.assertEqual(facts["missing_required"], ["leak"])
 
-    def test_no_update_rule_is_todays_result(self):
+    def test_no_update_rule_holds_then_ends_with_the_note(self):
         facts, _h = read(lock_script(rule_pages=rules("unit", lock=False)))
         self.assertFalse(facts["lock"])
-        self.assert_today(facts)
+        self.assert_held(facts)
 
-    def test_an_unknown_required_set_is_todays_result(self):
+    def test_an_unknown_required_set_holds_then_ends_with_the_note(self):
         facts, _h = read(lock_script(branch=HIDDEN_CLASSIC))
         self.assertEqual((facts["lock"], facts["missing_required"]), (True, None))
-        self.assert_today(facts)
+        self.assert_held(facts)
 
-    def test_a_rule_that_may_add_a_check_is_todays_result(self):
+    def test_a_rule_that_may_add_a_check_holds_then_ends_with_the_note(self):
         for kind in ("workflows", "code_scanning", "required_deployments", "merge_queue", "required_signatures"):
             prwatch.reset_caches()
             facts, _h = read(lock_script(rule_pages=rules("unit", extra=(kind,))))
             self.assertFalse(facts["lock"], kind)
-            self.assert_today(facts)
+            self.assert_held(facts)
 
     def test_an_unreadable_rules_read_is_no_lock_and_no_error(self):
         for bad in ({"rules": [FORBIDDEN_REST]}, {"rules": [BAD_GATEWAY]}, {"branch": [BAD_GATEWAY]},
@@ -121,7 +121,7 @@ class Lock(Base):
             s.update(bad)
             facts, _h = read(s)
             self.assertEqual((facts["lock"], facts["missing_required"]), (None, None), bad)
-            self.assert_today(facts)
+            self.assert_held(facts)
 
     def test_a_deadline_inside_the_hold_names_the_missing_check(self):
         facts, _h = read(lock_script(rule_pages=rules("unit", "leak")))

@@ -715,7 +715,7 @@ throwaway PR for the mergeability sequence; the raw runs are not kept in this re
   required name is known to be absent. **A branch lock** (an `update` rule) makes every open PR read `BLOCKED` (read
   2026-12-30 on this repository: an open PR with every current check passing, no unresolved thread and no review
   decision), so with that rule active, only rule types known to add no check beside it, the required set known and
-  nothing required missing, no hold applies. A classic branch lock is not an `update` rule and keeps the old result. The
+  nothing required missing, no hold applies. A classic branch lock is not an `update` rule, so the hold applies to it. The
   rollup's own `state` read `FAILURE` on an open PR whose current checks all passed, after a superseded cancelled run,
   so a `src=runs` wait still ends TIMEOUT there. **Not probed:** other causes of BLOCKED that set neither field (a
   draft, a rule this tool does not read) hold GREEN the same 300 s. Zero contexts

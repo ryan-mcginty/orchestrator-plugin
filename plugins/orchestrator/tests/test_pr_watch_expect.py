@@ -65,10 +65,11 @@ class Rollup(unittest.TestCase):
         self.assertEqual(end, ("TIMEOUT", "missing: Analyze_(python)"))
 
     def test_a_deadline_names_it(self):
-        for facts, got in ((facts_of(check_run("unit")), "missing: Analyze_(python)"),
-                           (facts_of(), "no check context yet (2 reads); missing: Analyze_(python)"),
+        # `missing:` is what a seat reads as final, so a deadline, which may come before the check starts, never uses it
+        for facts, got in ((facts_of(check_run("unit")), "not seen: Analyze_(python)"),
+                           (facts_of(), "no check context yet (2 reads); not seen: Analyze_(python)"),
                            (facts_of(check_run("unit", status="IN_PROGRESS", conclusion=None)),
-                            "missing: Analyze_(python); pending: unit")):
+                            "not seen: Analyze_(python); pending: unit")):
             w = wait(SCAN)
             w.read(0, facts)
             self.assertEqual(prwatch.timeout_detail("green", facts, w.st, fx.HEAD, 2, expect=(SCAN,)), got)
@@ -119,6 +120,21 @@ class Runs(Base):
 
 
 class Cli(CliCase):
+    def green(self, script, *args, **env):
+        self.set_script(script)
+        return self.one("--watch", "--until", "green", "--interval", "0", *args, ORCH_PR_WATCH_TEST_SETTLE="0",
+                        **env)
+
+    def test_the_command_reads_the_lock(self):
+        code, out, err = self.green(lock_script())
+        self.assertEqual(code, 17, out + err)
+        self.assertIn(" (an update rule on main blocks every PR) at=", out.splitlines()[-1])
+
+    def test_the_command_hands_expected_names_to_the_deadline_line(self):
+        code, out, err = self.green(lock_script(), "--expect", SCAN, ORCH_PR_WATCH_TEST_MAX_READS="2")
+        self.assertEqual(code, 20, out + err)
+        self.assertIn(" TIMEOUT not seen: Analyze_(python) at=", out.splitlines()[-1])
+
     def bad(self, *args):
         code, out, err = self.one(*args)
         self.assertEqual((code, out), (2, ""), args)

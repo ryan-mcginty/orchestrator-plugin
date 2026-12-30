@@ -61,10 +61,19 @@ class ParseFail(Exception):
         self.detail = detail
 
 
+def _is_control(c):
+    return ord(c) < 32 or 0x7F <= ord(c) < 0xA0
+
+
+def valid_expect(name):
+    """True for an `--expect` value: a check name, with no control character."""
+    return bool(name.strip()) and not any(_is_control(c) for c in name)
+
+
 def clean(text, limit=60):
     """Text from the forge, safe for one line: control characters and whitespace become `_`, cut to `limit`."""
     text = "" if text is None else str(text)
-    return "".join("_" if (c.isspace() or ord(c) < 32 or 0x7F <= ord(c) < 0xA0) else c for c in text)[:limit]
+    return "".join("_" if c.isspace() or _is_control(c) else c for c in text)[:limit]
 
 
 AUTH_REQUIRED_EXIT = 4  # `gh help exit-codes`: "If a command requires authentication, the exit code will be 4"
@@ -764,7 +773,7 @@ def _lock_facts(repo, core, run, env, max_age):
         present = set(core["checks"]["all_required"])
         missing = sorted({name for name, _app in req["checks"]} - present) if req["known"] else None
         return req["lock"], missing
-    except Exception:  # noqa: B902  every failure means "not known"; the wait keeps its old result
+    except Exception:  # every failure means "not known": the wait then holds, as it does with no lock
         return None, None
 
 
@@ -1374,6 +1383,13 @@ def timeout_detail(mode, facts, st, want_head, reads, min_checks=1, since=None, 
     return "src=runs " + detail if _src(k) == "runs" else detail
 
 
+def _gap_parts(missing, absent, pending):
+    """A deadline's `missing:` (required), `not seen:` (`--expect`; it may still start, so never `missing:`, which is
+    final) and `pending:` parts."""
+    named = (("missing", missing), ("not seen", absent), ("pending", pending))
+    return "; ".join("%s: %s" % (label, _names(names)) for label, names in named if names)
+
+
 def _green_timeout(facts, k, st, want_head, reads, min_checks, absent):
     if not _wanted_listed(facts, want_head) and not same_head(facts["head"], want_head):
         return "waiting for head %s (the PR lists %s)" % (want_head[:7], facts["head"][:7])
@@ -1383,16 +1399,15 @@ def _green_timeout(facts, k, st, want_head, reads, min_checks, absent):
     if k["kind"] == "none" and _counted_unseen(k) and st.get("unvouched_since") is not None:
         return "unvouched: %s; no Actions job or status" % _unvouched_reason(facts, k)
     if k["kind"] == "none":
-        gone = "; missing: %s" % _names(absent) if absent else ""
+        gone = "; not seen: %s" % _names(absent) if absent else ""
         return "no check context yet (%d reads)%s" % (reads, gone)
     if k["all_pending"] > 0:
-        missing = sorted(set(k.get("missing") or []) | set(absent))
+        missing = k.get("missing") or []
         others = [x for x in k["all_pend"] if x not in missing]
-        parts = (["missing: %s" % _names(missing)] if missing else []) + (["pending: %s" % _names(others)] if others else [])
-        return "; ".join(parts)
+        return _gap_parts(missing, absent, others)
     required = facts.get("missing_required") or [] if st.get("blocked_since") is not None else []
     if absent or required:
-        return "missing: %s" % _names(sorted(set(absent) | set(required)))
+        return _gap_parts(required, absent, [])
     if st.get("unvouched_since") is not None:
         return "unvouched: " + _unvouched_reason(facts, k)
     if st.get("blocked_since") is not None:

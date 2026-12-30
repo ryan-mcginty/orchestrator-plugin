@@ -175,6 +175,8 @@ values (BLOCKED, DIRTY, BEHIND) and the check behaviours below are GitHub's (Git
   names what is still pending), or on a moved head, a conflict, a merge or a close. A GREEN ending `(an update rule on
   <base> blocks every PR)` had nothing required missing, and BLOCKED is the lock's (the table above). **`TIMEOUT
   missing: <names>` is final for this head:** that check never started; do not start the wait again, report the name.
+  (A deadline's detail can also name a check that may still start: one with a `pending:` list after it, or an
+  `--expect` name as `not seen:`.)
   `--expect <name>` (repeatable, the whole check name) goes beside `--min-checks` for a check that is not required but
   that the readiness bar names, and for a PR stacked on another branch, whose base requires nothing: for example
   `--expect "Analyze (python)"`, an Actions job, not `CodeQL`, which a `src=runs` read cannot see. GREEN is a fact about checks:
@@ -184,7 +186,8 @@ values (BLOCKED, DIRTY, BEHIND) and the check behaviours below are GitHub's (Git
   watcher's task before you start the next. After a re-run on the same head, start the same wait again.
 - **`src=runs` on line 1: the token may not read check runs,** so the watcher read Actions jobs and commit statuses
   instead. It cannot see another app's checks; `unseen=<n>` counts them (`?`: unknown), and each `! src=runs/...` line
-  names a gap (an `--expect` name it cannot see is `expect-unseen=<names>` in the final line, never called missing). A GREEN whose detail starts `src=runs` saw every context, or carries `vouched-by=rollup` (the rollup's
+  names a gap (an `--expect` name it cannot see is `expect-unseen=<names>` in the final line, never called missing; a
+  GREEN that carries it did not show that check ran, so read the runs and report it). A GREEN whose detail starts `src=runs` saw every context, or carries `vouched-by=rollup` (the rollup's
   own state read SUCCESS for 60 s) or `vouched-by=mss` (the rollup unreadable; CLEAN or HAS_HOOKS and mergeable for
   60 s), on which the unseen checks rest (`prwatch.green_end`): report which. A TIMEOUT whose detail starts `src=runs unvouched:` means what it saw passed and nothing vouched for what
   it names; read its `rollup state=`: `FAILURE` or `ERROR` can be an unseen red check (or a superseded cancelled run,
@@ -499,7 +502,7 @@ so take the reviewer's id from its `[bot]` account (the node-id command above), 
 | "It's real, so I have to change it" | Real is necessary, not sufficient: unreachable, or one of many copies outside your diff, is a decline |
 | "One more small fix and the reviewer will be satisfied" | No final push ends the loop except the one you don't make |
 | "I'll wait for the push's review" (on demand) | Nothing comes until you request it |
-| "BLOCKED, so CI must still be running" | Read the checks. Completed and still blocked means threads, a stale base or a missing review |
+| "BLOCKED, so CI must still be running" | Read the checks. Completed and still blocked means threads, a missing review, a base the bar does not allow (§ Land it on the tip) or a branch lock |
 | "It rebased cleanly, and CI was green before" | That green was against the old base. Re-check it as the profile's `Re-gate after a rebase` slot says (`local` by default) |
 | "Take theirs, it's their function" | A side you can't justify is a guess; abort and ask |
 | "The poll saw a review on my SHA, so it's reviewed" | A quota or account refusal is a review with no findings. Read the body |

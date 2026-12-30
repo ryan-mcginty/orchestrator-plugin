@@ -280,7 +280,7 @@ def main(argv):
     if args.expect is not None:
         if args.until != "green":
             return die("--expect is for --until green")
-        if any(not n.strip() or any(ord(c) < 32 or 0x7F <= ord(c) < 0xA0 for c in n) for n in args.expect):
+        if not all(prwatch.valid_expect(n) for n in args.expect):
             return die("--expect needs a check name, with no control character")
     if not re.match(r"^[0-9a-f]{7,40}$", args.head):
         return die("--head must be 7 to 40 hex characters")
