@@ -2,6 +2,20 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.15.0 (2026-12-30)
+
+### Features
+
+- keep a merge question open over an identical rebase ([dd932ef](https://github.com/ryan-mcginty/orchestrator-plugin/commit/dd932efa8bf115cda335c513dbbd86e1b49ec212))
+
+### Fixes
+
+- archive a workspace beside one created in the same seconds ([7f8e2a0](https://github.com/ryan-mcginty/orchestrator-plugin/commit/7f8e2a059f28af824ea5070e69aad8aeb828891b))
+- name every new comment before a merge question moves ([7cf928f](https://github.com/ryan-mcginty/orchestrator-plugin/commit/7cf928f54919f71aeac3a1ef41d2191ca9bb0e8b))
+- archive a continuation only from below the records root or the plugin data dir ([ee50d79](https://github.com/ryan-mcginty/orchestrator-plugin/commit/ee50d79b8ee01ddc02ec7c816a838968aa7dcd10))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.14.5...v3.15.0
+
 ## 3.14.5 (2026-12-29)
 
 ### Fixes
