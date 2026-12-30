@@ -926,6 +926,8 @@ def _vouch_needs(k):
         needs.append("unseen=%s" % inv)
     if k.get("unseen"):
         needs.append("required-unseen=%s" % _names(k["unseen"]))
+    if k.get("expect_unseen"):
+        needs.append("expect-unseen=%s" % _names(k["expect_unseen"]))
     if not k.get("required_known", True):
         needs.append("required=unknown")
     if not k.get("statuses_known", True):
@@ -1127,12 +1129,13 @@ def review_end(facts):
     return "review %s@%s submitted=%s" % (clean(rf["login"]), rf["commit"], rf["submitted"])
 
 
-def wait_config(min_checks, settle=None, blocked_hold=None, no_checks_wait=None):
+def wait_config(min_checks, settle=None, blocked_hold=None, no_checks_wait=None, expect=None):
     """The CI wait's tuning: the module defaults, any of the three waits overridden (tests shorten them)."""
     return {"settle": SETTLE if settle is None else settle,
             "blocked_hold": BLOCKED_HOLD if blocked_hold is None else blocked_hold,
             "no_checks_wait": NO_CHECKS_WAIT if no_checks_wait is None else no_checks_wait,
-            "min_checks": min_checks or 1, "head_catchup": HEAD_CATCHUP_READS}
+            "min_checks": min_checks or 1, "head_catchup": HEAD_CATCHUP_READS,
+            "expect": tuple(dict.fromkeys(expect or ()))}
 
 
 def any_start_note(mode, facts, since=None):
@@ -1145,7 +1148,8 @@ def any_start_note(mode, facts, since=None):
     return None
 
 
-_SETTLE_KEYS = ("seen_key", "seen_since", "blocked_since", "vouch_since", "clean_since", "unvouched_since")
+_SETTLE_KEYS = ("seen_key", "seen_since", "blocked_since", "vouch_since", "clean_since", "unvouched_since",
+                "expect_since")
 
 
 def new_wait_state():
@@ -1163,6 +1167,24 @@ def _unsettle(st):
 def _names(names, cap=RED_CAP):
     names = [clean(x) for x in names]
     return ",".join(names[:cap]) + ("+%d" % (len(names) - cap) if len(names) > cap else "")
+
+
+def _expected(k, expect):
+    """(missing, unseen): the `--expect` names, compared whole, that no context carries. Missing where the read sees
+    every context; unseen in a `src=runs` read the rollup counts more than, or cannot count. Neither while a job
+    appeared between the reads: that read is not settled."""
+    seen = {name for name, _state in k["all_names"]}
+    absent = [name for name in expect if name not in seen]
+    inv = _invisible(k)
+    if _src(k) != "runs" or inv == 0:
+        return absent, []
+    return [], absent if inv == "?" or inv > 0 else []
+
+
+def _with_expected(k, expect):
+    """(checks, missing): `checks` with the unseen `--expect` names, one more thing its read cannot see."""
+    missing, unseen = _expected(k, expect)
+    return dict(k, expect_unseen=unseen), missing
 
 
 def _wanted_listed(facts, want_head):
@@ -1183,7 +1205,7 @@ def green_end(facts, ev, want_head, st, now, cfg):
     for name, detail in ends:
         if name in ("MERGED", "CLOSED") or (name == "CONFLICT" and not catching_up):
             return (name, detail)
-    k = facts["checks"]
+    k, absent = _with_expected(facts["checks"], cfg.get("expect", ()))
     if ends:
         if not catching_up:
             return ends[0]
@@ -1214,6 +1236,12 @@ def green_end(facts, ev, want_head, st, now, cfg):
         return None
     if k["all_failing"] > 0:
         return ("CHECK", "red: %s" % _names(k["all_red"]))
+    if absent:  # a named check never ran: no GREEN, and once the hold has passed the answer is its name
+        st["expect_since"] = now if st["expect_since"] is None else st["expect_since"]
+        if now - st["expect_since"] >= cfg["blocked_hold"]:
+            required = facts.get("missing_required") or [] if _blocked_alone(facts) else []
+            return ("TIMEOUT", "missing: %s" % _names(sorted(set(absent) | set(required))))
+        return None
     if k["all_total"] < cfg["min_checks"]:
         return None
     blocked = _blocked_alone(facts)
@@ -1312,7 +1340,8 @@ def _vouched_end(facts, k, st, now, cfg, needs, blocked):
         st["unvouched_since"] = None
         st[since] = now if st[since] is None else st[since]
         if now - st[since] >= cfg["settle"]:
-            note = _lock_note(facts) if blocked and _lock_explains(facts) else ""
+            note = " expect-unseen=%s" % _names(k["expect_unseen"]) if k.get("expect_unseen") else ""
+            note += _lock_note(facts) if blocked and _lock_explains(facts) else ""
             return ("GREEN", "src=runs vouched-by=%s %s%s" % (name, _green_detail(facts, k), note))
         return None
     st[since] = None
@@ -1336,16 +1365,16 @@ def watch_end(mode, facts, ev, want_head, st, now, cfg):
     return ev["triggers"][0] if ev["triggers"] else None
 
 
-def timeout_detail(mode, facts, st, want_head, reads, min_checks=1, since=None):
+def timeout_detail(mode, facts, st, want_head, reads, min_checks=1, since=None, expect=()):
     """What a deadline names: for a CI wait, what it was still waiting for; for a review wait with `since`, that it was pinned."""
     if mode != "green":
         return "no trigger in %d reads%s" % (reads, "" if since is None else " (since=%s)" % since)
-    k = facts["checks"]
-    detail = _green_timeout(facts, k, st, want_head, reads, min_checks)
+    k, absent = _with_expected(facts["checks"], expect)
+    detail = _green_timeout(facts, k, st, want_head, reads, min_checks, absent)
     return "src=runs " + detail if _src(k) == "runs" else detail
 
 
-def _green_timeout(facts, k, st, want_head, reads, min_checks):
+def _green_timeout(facts, k, st, want_head, reads, min_checks, absent):
     if not _wanted_listed(facts, want_head) and not same_head(facts["head"], want_head):
         return "waiting for head %s (the PR lists %s)" % (want_head[:7], facts["head"][:7])
     if (k["all_pending"] == 0 and _vouch_needs(k) and k.get("rollup_state") in _PENDING_ROLLUP
@@ -1354,16 +1383,18 @@ def _green_timeout(facts, k, st, want_head, reads, min_checks):
     if k["kind"] == "none" and _counted_unseen(k) and st.get("unvouched_since") is not None:
         return "unvouched: %s; no Actions job or status" % _unvouched_reason(facts, k)
     if k["kind"] == "none":
-        return "no check context yet (%d reads)" % reads
+        gone = "; missing: %s" % _names(absent) if absent else ""
+        return "no check context yet (%d reads)%s" % (reads, gone)
     if k["all_pending"] > 0:
-        missing = k.get("missing") or []
+        missing = sorted(set(k.get("missing") or []) | set(absent))
         others = [x for x in k["all_pend"] if x not in missing]
         parts = (["missing: %s" % _names(missing)] if missing else []) + (["pending: %s" % _names(others)] if others else [])
         return "; ".join(parts)
+    required = facts.get("missing_required") or [] if st.get("blocked_since") is not None else []
+    if absent or required:
+        return "missing: %s" % _names(sorted(set(absent) | set(required)))
     if st.get("unvouched_since") is not None:
         return "unvouched: " + _unvouched_reason(facts, k)
-    if st.get("blocked_since") is not None and facts.get("missing_required"):
-        return "missing: %s" % _names(facts["missing_required"])
     if st.get("blocked_since") is not None:
         return "mss=BLOCKED held (no red check, no unresolved thread)"
     if k["all_total"] < min_checks:

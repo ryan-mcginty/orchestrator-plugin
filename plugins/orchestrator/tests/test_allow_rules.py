@@ -669,7 +669,8 @@ WHOLE_SAFE_SURFACE = {
     "mark": ["--data-dir", "--dir", "--every-turn", "--from", "--remove", "--session", "--status", "--transcript"],
     "own-workspace": ["--continuation", "--dir", "--domain", "--read-gap", "--session", "--terminal", "--wait",
                       "--wait-interval", "--workspace"],
-    "pr-watch": ["--arm", "--checks-from", "--data-dir", "--dir", "--head", "--interval", "--max-gh-fails",
+    # `--expect`'s value is compared with check names in process: never passed to `gh`, printed only through `clean()`
+    "pr-watch": ["--arm", "--checks-from", "--data-dir", "--dir", "--expect", "--head", "--interval", "--max-gh-fails",
                  "--max-minutes", "--min-checks", "--reader", "--rearm", "--repo", "--reviewer", "--since",
                  "--state-dir", "--until", "--watch"],
     "prereqs": ["--profile"],

@@ -2,7 +2,7 @@
 """orch-pr-watch <N> --head <sha> [--repo <owner/repo>] [--dir <records> | --state-dir <dir>] [--data-dir <dir>]
                  [--reader <name>] [--reviewer <login-prefix>] [--checks-from auto|runs] [--arm | --rearm]
                  [--watch [--interval 90] [--max-minutes <720, 60 for green>] [--max-gh-fails 10]
-                  [--until any|review|green] [--min-checks <n>] [--since <YYYY-MM-DDTHH:MM:SSZ>]]
+                  [--until any|review|green] [--min-checks <n>] [--expect <name>]... [--since <YYYY-MM-DDTHH:MM:SSZ>]]
 
 Read one GitHub PR and print facts pinned to a head: state, trusted mergeability, checks, threads, the newest
 non-author review with when the head arrived, the merge queue, and level-based triggers against an explicit baseline.
@@ -71,6 +71,9 @@ def build_parser():
                                        "non-author review after it ends the wait)")
     watch.add_argument("--min-checks", type=int, default=None,
                        help="--until green: GREEN needs at least this many deduplicated check contexts")
+    watch.add_argument("--expect", action="append", metavar="NAME",
+                       help="--until green: a check that must report, by its whole name (repeatable); one that never "
+                            "ran ends TIMEOUT `missing:`")
     return p
 
 
@@ -155,7 +158,8 @@ def watch(ctx):
     stop = sigstop.StopFlag()  # records the signal; the loop checks it after each read and each wait
     stop.install()
     deadline = now + args.max_minutes * 60
-    cfg = prwatch.wait_config(args.min_checks, hook("SETTLE"), hook("BLOCKED_HOLD"), hook("NO_CHECKS_WAIT"))
+    cfg = prwatch.wait_config(args.min_checks, hook("SETTLE"), hook("BLOCKED_HOLD"), hook("NO_CHECKS_WAIT"),
+                              args.expect)
     wait_state = prwatch.new_wait_state()
     max_reads = hook("MAX_READS", int)
     code, trigger = 2, "STOPPED"
@@ -234,7 +238,8 @@ def watch(ctx):
             break
         if clock() >= deadline or (max_reads is not None and reads >= max_reads):
             emit(ctx, [watch_line(ctx, "TIMEOUT", prwatch.timeout_detail(args.until, facts, wait_state, ctx.head, reads,
-                                                                cfg["min_checks"], args.since), clock())], clock())
+                                                                cfg["min_checks"], args.since, cfg["expect"]),
+                            clock())], clock())
             trigger, code = "TIMEOUT", EXIT["TIMEOUT"]
             break
         store.heartbeat(pid, clock(), clock() + args.interval + GRACE)
@@ -269,6 +274,11 @@ def main(argv):
         return die("--since is for --until review and must be a UTC time like 2026-12-11T09:30:00Z")
     if args.min_checks is not None and (args.until != "green" or args.min_checks < 1):
         return die("--min-checks is for --until green and must be at least 1")
+    if args.expect is not None:
+        if args.until != "green":
+            return die("--expect is for --until green")
+        if any(not n.strip() or any(ord(c) < 32 or 0x7F <= ord(c) < 0xA0 for c in n) for n in args.expect):
+            return die("--expect needs a check name, with no control character")
     if not re.match(r"^[0-9a-f]{7,40}$", args.head):
         return die("--head must be 7 to 40 hex characters")
     repo, problem = resolve_repo(args)
