@@ -32,7 +32,7 @@ model with no auto mode starts in manual where bypass is turned off, so an unatt
 | 4 | launched, and the read-back failed (on a launcher that takes any model, also: the banner says Claude Code does not recognise the model, or its model row could not be read before the prompt landed): the seat's session is untouched | The line says whether the failed launch was closed; if not, run the `orch-close` line it prints (with your token). The seat keeps its session |
 | 5 | the launch failed: the seat's session is untouched | Look with the `terminals list` the line prints: a timed-out launch may have started a session |
 | 6 | **two sessions are live in the workspace** | Close neither until you have looked (below) |
-| 7 | re-seated, and showing it or the roster write failed | Run the command the line names |
+| 7 | re-seated, and showing it or the roster write failed | Run the roster or focus command the line names. A no-pane-layout line: tell the human; the command it names is the human's to run, not yours. One line can carry both, joined with "; and ": run the first kind only |
 
 ## What the command cannot see
 
