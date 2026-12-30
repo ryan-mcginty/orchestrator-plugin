@@ -45,9 +45,22 @@ For each `seat` row of the roster file, re-run it until a pass changes nothing:
    the seat's check-in row, or your partner saying they resumed it, blocks the adoption and goes to them as a question. **Wake an adopted seat with one message, only after the seam read above shows it under its seam,** that says its terminal was restarted and tells it to find
    what was cut off (its screen and task list), to check for an in-place change before re-running anything, and to take
    any machine-wide lane as on any run; it is not told what was killed, which you do not know. An interactive seat
-   (`role=interactive` or `role=brainstorm`) is adopted and not messaged: tell your partner. When none shows the seat's session, create a fresh
-   session in the same workspace from the seat's continuation or dispatch (`references/reseat.md` § *Re-seat a seat* steps 2-3), then close
-   the dead pane. Read the seat's work back from the worktree, not from the dead session.
+   (`role=interactive` or `role=brainstorm`) is adopted and not messaged: tell your partner. When none shows the seat's session, **first read what the seat had done**, where it has
+   them: its last report, its worktree, its PR, its continuation. Then:
+   - **Finished** in the core's sense (`orchestrator` § *Retiring a seat*; a review seat: its review is posted and
+     verified): start no session; close the seat out (`orchestrator` § *One workspace per slice*). A ready PR that has
+     not merged is **not** finished: the next step is to re-arm its watch. When a close-out condition cannot hold because
+     the session is dead (the seat never said it had nothing to hand over): read its worktree and last report for what
+     only the seat held, tell your partner what is lost, and close out on their word.
+   - **Not finished:** a fresh session in the same workspace from its continuation (`references/reseat.md` § *Re-seat a
+     seat* steps 2-3). When there is none, or the report or worktree is newer than it, write it or bring it up to date
+     first. The seat's session is dead and cannot validate it: say so at its top, tell the successor to check the
+     worktree and the PR before it acts, and run `orch-continuation-lint --kind seat` on it.
+   - **From the dispatch alone** only when nothing was done, or for a seat that keeps nothing in its folder (a watcher
+     or relay in a session workspace).
+   - An interactive seat's restart is your partner's: ask.
+
+   Then close the dead pane. Read the seat's work back from the worktree, not from the dead session.
 4. `orch-roster set` per seat with the new session names and terminal ids, then re-list as in § *Close through the pane* in `SKILL.md`
    step 3. The pass is idempotent: it closes nothing that a second run would have to close, and a resumed session
    present or absent gives the same result.
