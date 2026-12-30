@@ -421,7 +421,10 @@ class WaitingCliTests(Case):
 
     def test_on_off_list(self):
         self.register()
-        self.assertEqual(self.cli("on", "--dir", self.rec, "--from", "seat-a").stdout, "waiting: seat-a\n")
+        first, second = self.cli("on", "--dir", self.rec, "--from", "seat-a").stdout.splitlines()
+        self.assertEqual(first, "waiting: seat-a")
+        self.assertIn("human", second)
+        self.assertIn("`orch-inbox waiting off`", second)
         self.assertIn("seat-a waiting since=", self.cli("list", "--dir", self.rec).stdout)
         self.assertEqual(self.cli("off", "--dir", self.rec, "--from", "seat-a").stdout, "idle: seat-a\n")
 

@@ -37,14 +37,17 @@ doesn't matter); the `orchestrator` skill's section on what it reads first has t
 **First, mark this session:** run `orch-mark --dir <records> --from <your seat name>` (the `--dir` and `--from` your
 dispatch names; with no records folder, plain `orch-mark`) and check it prints `marked: <id>` and `registered:`. It
 turns on the plugin's hooks for this session (the context-seam notice; auto-compaction held after it) and registers
-you, so your orchestrator's footer shows `seats waiting on you` while a question form of yours is open. If it fails,
+you, so the mark and your orchestrator's footer count (`seats waiting on you`) tell the human that a seat asks them,
+while a question form of yours is open. If it fails,
 put its output in your report. A registration refused with exit 3 (the row names a terminal, workspace, worktree or
 branch you are not in, or a running session holds the seat) goes to your orchestrator as it is: never retry with
 another `--from`. After a `/clear` or a re-seat, run it again: the new session has a new id.
 
-**When you end a turn on a question to your partner asked in prose** (not a form), run
-`orch-inbox waiting on --dir <records> --from <your seat name>` first, so the footer counts you. Your partner's next
-prompt clears it; run `orch-inbox waiting off` (same flags) when you stop waiting without an answer.
+**When you end a turn on a question the human must answer at this terminal, asked in prose** (not a form), run
+`orch-inbox waiting on --dir <records> --from <your seat name>` first, so the mark and the footer count tell the human
+that you ask them. Their next prompt clears it; run `orch-inbox waiting off` (same flags) when you stop waiting without
+an answer. A ruling you need from your orchestrator goes by inbox item and doorbell, and you do not run `waiting on`
+for it.
 
 ## Project standards
 
