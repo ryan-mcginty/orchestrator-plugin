@@ -22,7 +22,7 @@ LOG_NAME = "idle-stop.jsonl"
 DEADLINE_SECONDS = 15.0  # from the hook process's start; the hook's own timeout is 20 s
 NEEDED_SECONDS = 4.0
 PS_TIMEOUT = 3.0
-FRESH_STATE_SECONDS = 60  # a seat messaged in this turn may not have written `turn: open` yet
+FRESH_STATE_SECONDS = 60  # how long a session start counts, before the seat's first prompt is written
 NEW_ROW_SECONDS = 15 * 60  # a row with no session state yet: a seat still starting
 
 # Verbs of an own step. Never one of waiting or reporting (check, wait, read, tell): the turn-end rule asks for those.
