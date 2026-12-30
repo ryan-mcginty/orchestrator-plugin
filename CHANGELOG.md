@@ -2,6 +2,19 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.16.0 (2026-12-30)
+
+### Features
+
+- end a CI wait on time under a branch lock and name a check that never ran ([445d5a7](https://github.com/ryan-mcginty/orchestrator-plugin/commit/445d5a7d2c0532325cc54fd0ebed794d6325d1ae))
+
+### Fixes
+
+- archive a workspace whose prompt is wider than its terminal ([a8f626a](https://github.com/ryan-mcginty/orchestrator-plugin/commit/a8f626aad78bcb8773526c812422740279f433ac))
+- keep a seat's waiting mark for questions to the human ([90d1d40](https://github.com/ryan-mcginty/orchestrator-plugin/commit/90d1d401d6088196938ecc4e46d85430598c5781))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.15.0...v3.16.0
+
 ## 3.15.0 (2026-12-30)
 
 ### Features
