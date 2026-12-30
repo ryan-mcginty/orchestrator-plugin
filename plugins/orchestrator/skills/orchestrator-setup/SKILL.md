@@ -250,6 +250,9 @@ rules for every write above hold for each of these writes.
    | `merge-handover` | PR and tracker rules | Default |
    | `hook-skip` | PR and tracker rules | Rule |
 
+   `behind-bar` is `0` (the default: a PR sits 0 behind the default branch), or the condition in words under which a PR
+   may be behind (`carrying-a-pr` § Land it on the tip).
+
    No personal-only key goes in the shared draft: it belongs in the personal file.
    **The UI keys wait on the `ui.present` fact.** On `yes`, read `references/ui-rows.md` (§ UI rows) before you ask
    `ui-evidence` or `ui-look`. On `no` or `unknown`, ask one yes/no first: "does this repo ship a UI?" (with the

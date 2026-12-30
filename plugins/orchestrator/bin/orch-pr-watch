@@ -11,7 +11,10 @@ the lines), 4 when it did not (GH-FAIL or PARSE-FAIL), 2 on usage or a state-hom
 
 `--watch` reads every --interval seconds and ends on a trigger. Which mode to use: `--watch --until green` waits for CI
 on a head (GREEN when every check context settled and passed, CHECK when settled with a red, NO-CHECKS when none ever
-appeared); `--watch --until review` waits for a review of the head (`--since <UTC time>` counts only a review
+appeared; a BLOCKED merge state is held 300 s first, unless an `update` rule on the base explains it and every required
+check reported; a required check that never reported under BLOCKED, or an `--expect` name that never ran, ends TIMEOUT
+`missing: <names>` 300 s after the rest settled, and in a `src=runs` read an `--expect` name it cannot see is
+`expect-unseen=<names>`); `--watch --until review` waits for a review of the head (`--since <UTC time>` counts only a review
 submitted strictly after it, for a reviewer re-run by a PR comment; `carrying-a-pr` § GitHub commands has the rules; a
 bad value or another mode exits 2); plain `--watch` (`--until any`) is the post-readiness watcher and never ends on green. One watcher per PR at a time. Its last line is
 `PR-WATCH <repo>#<N> <TRIGGER> <detail> at=<time>` and its exit code names the trigger: MERGED 10, CONFLICT 11,

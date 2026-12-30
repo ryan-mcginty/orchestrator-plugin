@@ -8,8 +8,9 @@ description: Use when opening a pull request or carrying one to ready-to-merge -
 ## Overview
 
 Opening a PR starts the job. **A PR is done when its checks ran and passed, every review thread is answered and
-resolved, the description matches the code, and the branch sits on the tip of the default branch.** Each of those can
-look true while it isn't, and this skill is about telling the difference.
+resolved, the description matches the code, and the branch is where the readiness bar wants it against the default
+branch (§ Land it on the tip).** Each of those can look true while it isn't, and this skill is about telling the
+difference.
 
 This is the core's default PR skill: use it when the repo profile names no PR skill of its own. The profile supplies
 the forge specifics: the review channel (§ The review channel), the bot, the PR body format and the merge command.
@@ -141,7 +142,7 @@ what is left instead of pushing again.
 
 ## Never wait on merge state
 
-**A blocked PR with green checks is waiting on you, not on time.** The forge's merge state (GitHub's
+**A blocked PR with green checks is waiting on you or on a rule, not on time.** The forge's merge state (GitHub's
 `mergeStateStatus`) folds several causes into one word, and most of them never clear on their own. The state
 values (BLOCKED, DIRTY, BEHIND) and the check behaviours below are GitHub's (GitHub Actions is its CI):
 
@@ -149,9 +150,10 @@ values (BLOCKED, DIRTY, BEHIND) and the check behaviours below are GitHub's (Git
 | --- | --- | --- |
 | Checks still running | Yes | Wait for the checks, not the merge state |
 | Unresolved threads | No | Reply and resolve |
-| Branch behind the default branch | No | Rebase (§ Land it on the tip) |
+| Branch behind the default branch | No | Rebase when § Land it on the tip says so |
 | A required review not yet requested | No | Request it |
 | A conflict (DIRTY) | No | Fix the branch, usually its base |
+| A branch lock (an `update` rule on the base: only a bypass actor may move it) | No, every PR reads BLOCKED | Nothing to do on the PR; whoever merges handles it |
 
 - **Never poll the merge state.** A watcher conditioned on it runs to its timeout while the PR needs a minute of
   work. Diagnose instead: the behind count, the unresolved-thread count, the check list.
@@ -170,21 +172,26 @@ values (BLOCKED, DIRTY, BEHIND) and the check behaviours below are GitHub's (Git
   a background task with a deadline. The checks wait is `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch
   --until green --max-minutes <n>`. It ends GREEN (exit 17: every check context on the head, required or not, settled
   and passed), CHECK (13: settled with a red), NO-CHECKS (18: none ever appeared), TIMEOUT (20: not green; the detail
-  names what is still pending), or on a moved head, a conflict, a merge or a close. GREEN is a fact about checks:
+  names what is still pending), or on a moved head, a conflict, a merge or a close. A GREEN ending `(an update rule on
+  <base> blocks every PR)` had nothing required missing, and BLOCKED is the lock's (the table above). **`TIMEOUT
+  missing: <names>` is final for this head:** that check never started; do not start the wait again, report the name.
+  `--expect <name>` (repeatable, the whole check name) goes beside `--min-checks` for a check that is not required but
+  that the readiness bar names, and for a PR stacked on another branch, whose base requires nothing: for example
+  `--expect "Analyze (python)"`, an Actions job, not `CodeQL`, which a `src=runs` read cannot see. GREEN is a fact about checks:
   compare its `all-total` with the jobs you expect (`--min-checks <n>` pins the count) and read the names it lists.
   The plain `--watch` is the post-readiness watch and never ends on green. **One PR has one watcher at a time:** the
   order is CI green, then request the review and wait for it, then the post-readiness watch; stop the previous
   watcher's task before you start the next. After a re-run on the same head, start the same wait again.
 - **`src=runs` on line 1: the token may not read check runs,** so the watcher read Actions jobs and commit statuses
   instead. It cannot see another app's checks; `unseen=<n>` counts them (`?`: unknown), and each `! src=runs/...` line
-  names a gap. A GREEN whose detail starts `src=runs` saw every context, or carries `vouched-by=rollup` (the rollup's
+  names a gap (an `--expect` name it cannot see is `expect-unseen=<names>` in the final line, never called missing). A GREEN whose detail starts `src=runs` saw every context, or carries `vouched-by=rollup` (the rollup's
   own state read SUCCESS for 60 s) or `vouched-by=mss` (the rollup unreadable; CLEAN or HAS_HOOKS and mergeable for
   60 s), on which the unseen checks rest (`prwatch.green_end`): report which. A TIMEOUT whose detail starts `src=runs unvouched:` means what it saw passed and nothing vouched for what
   it names; read its `rollup state=`: `FAILURE` or `ERROR` can be an unseen red check (or a superseded cancelled run,
   which the rollup's state also counts), so check the runs before you go on. Report it with those names, go on to the
   review request, and leave whether it is ready to the readiness bar's judge, never to yourself. While the rollup
-  reads `PENDING` the wait keeps waiting (`pending unseen:` at the deadline). `missing: <name>` is a required Actions check that never started
-  (`runsread.mark_required`). Read a failed job's log with `gh run view <run id> --log-failed`: annotations are refused
+  reads `PENDING` the wait keeps waiting (`pending unseen:` at the deadline). Here `missing: <name>` is a required
+  Actions check that never started (`runsread.mark_required`) or an `--expect` name, final as above. Read a failed job's log with `gh run view <run id> --log-failed`: annotations are refused
   too.
 - **Zero checks is not green.** An empty check list (a PR whose base is another branch, a filtered workflow) means
   nothing ran. Say so, and name the gate that did run.
@@ -193,11 +200,12 @@ values (BLOCKED, DIRTY, BEHIND) and the check behaviours below are GitHub's (Git
 
 ## Land it on the tip
 
-A PR merges on the tip of the default branch, not merely without conflicts. A branch behind its base can still read
-mergeable.
+**0 behind is the default; a readiness bar that says when a PR may be behind overrides it.** Three things force a
+rebase whatever the bar says: a conflict, a forge that requires an up-to-date branch (`mss=BEHIND`), and CI red on code
+that is green locally. A branch behind its base can still read mergeable, so read the count.
 
-- **Read the behind count** (`git rev-list --left-right --count origin/<default>...HEAD`; left must be 0) and rebase
-  when it isn't.
+- **Read the behind count** (`git rev-list --left-right --count origin/<default>...HEAD`; left is the count) and rebase
+  when it isn't 0, unless the bar says it may be behind.
 - **After a rebase of a PR already reported ready, report both full heads,** the old and the new: an open merge
   question can move only to a head named in full.
 - **Some repos commit to the default branch on their own after a merge** (a release job that writes a version bump).
@@ -282,8 +290,8 @@ merges, by its own seat.**
 - **Triggers:** merged (done, no re-arm); conflicted, or a required check red (a round: rebase or fix, re-gate per the profile's slot, one push); a new
   review or comment (read it, then act or decline); the head changed (readiness is void; a push
   you didn't make goes to your partner); a queue ejection (§ Merge queue); closed unmerged (report); the base moved
-  (`BASE`: read the behind count; when the readiness bar requires 0 behind, rebase (§ Land it on the tip), re-gate, one
-  push, re-arm on the new head; otherwise `--rearm`; a queued PR is not rebased by you: § Merge queue).
+  (`BASE`: read the behind count; when § Land it on the tip says to rebase, rebase, re-gate, one push, re-arm on the
+  new head; otherwise `--rearm`; a queued PR is not rebased by you: § Merge queue).
   On `GH-FAIL` or `PARSE-FAIL` the PR is unwatched: say so, fix the cause, then `--watch` again. A watcher's `GH-FAIL`
   final line whose detail starts `permanent:` (bad credentials, no access) won't clear by itself: don't re-arm until the credentials or
   the repo access are fixed.
@@ -472,7 +480,7 @@ so take the reviewer's id from its `[bot]` account (the node-id command above), 
 | Several findings | One push for everything you act on |
 | Another round of nits | Act or decline; when only declines remain, stop pushing |
 | Waiting for CI | `orch-pr-watch ... --watch --until green --max-minutes <n>` as a background task; never the plain `--watch` |
-| BLOCKED (GitHub) with green checks | Diagnose: threads, behind count, a review not requested. Never poll the state |
+| BLOCKED (GitHub) with green checks | Diagnose: threads, a review not requested, a branch lock (nothing to do on the PR), the behind count against the bar (§ Land it on the tip). Never poll the state |
 | On-demand reviewer | Request once when ready and read the request back (the call's own output is no proof); again only after a behaviour-changing push (each one costs quota or tokens) |
 | A review "landed" | Read its body: a refusal is not a review |
 | No checks listed | Nothing ran; say so |

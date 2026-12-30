@@ -671,9 +671,12 @@ throwaway PR for the mergeability sequence; the raw runs are not kept in this re
   long rows are kept. The tool never falls back to a commit date.
 - **Checks:** `statusCheckRollup` is `null` when a repo runs no checks, so "no checks" is not
   "failing 0". Contexts page at 100 (`hasNextPage`); a red context sorted first was observed, not relied on.
-  **Required checks were not probed:** `isRequired` is read as the schema documents it. A required check that never
-  reported is absent from the rollup, so the tool prints `required` with nothing failing; `mss=BLOCKED` with no red
-  check and no unresolved thread is the only sign.
+  **Required checks, probed in part** (read-only GraphQL and REST reads on this repository, 2026-12-30): under a
+  ruleset with classic protection off, `isRequired(pullRequestNumber:)` read true on the six required contexts of two
+  open PRs and false on the rest. **Not probed:** a same-named check of a second app, so a name is matched with its app
+  only as far as GitHub's `isRequired` does it. A required check that never reported is absent from the rollup, so the
+  tool prints `required` with nothing failing; the CI wait compares the rules' required names with the contexts marked
+  required, when `mss=BLOCKED` with no red check and no unresolved thread.
 - **Mergeability is stale on the first read after a base push.** On one PR, across three base pushes, the first read
   returned the old `MERGEABLE`, then `UNKNOWN` (about 5 s), then the new value (`CONFLICTING` at about 15 s, `MERGEABLE`
   at about 13 to 18 s). `baseRefOid` did not move with the base on any read (observed, one PR, 2026-11-22), so no rule
@@ -708,8 +711,14 @@ throwaway PR for the mergeability sequence; the raw runs are not kept in this re
   context set (names and states) on two reads 60 s apart with nothing pending, so the few seconds in which only one
   workflow has reported, and a late `needs:` job, never read as green; a settled red ends CHECK. `mss=BLOCKED` with no
   red check, no unresolved thread and no required review or changes request is held 300 s past the settle (a required
-  check that did not report is absent from the rollup) and then ends GREEN with a note; **not probed:** other causes
-  of BLOCKED that set neither field (a draft, a rule this tool does not read) hold GREEN the same 300 s. Zero contexts
+  check that did not report is absent from the rollup) and then ends GREEN with a note, or TIMEOUT `missing:` when a
+  required name is known to be absent. **A branch lock** (an `update` rule) makes every open PR read `BLOCKED` (read
+  2026-12-30 on this repository: an open PR with every current check passing, no unresolved thread and no review
+  decision), so with that rule active, only rule types known to add no check beside it, the required set known and
+  nothing required missing, no hold applies. A classic branch lock is not an `update` rule and keeps the old result. The
+  rollup's own `state` read `FAILURE` on an open PR whose current checks all passed, after a superseded cancelled run,
+  so a `src=runs` wait still ends TIMEOUT there. **Not probed:** other causes of BLOCKED that set neither field (a
+  draft, a rule this tool does not read) hold GREEN the same 300 s. Zero contexts
   for 600 s ends NO-CHECKS. The `gh` retry wait is capped at 300 s, so at the default interval a watcher survives about
   43 minutes of outage; past the deadline a retrying watcher ends TIMEOUT, while a permanent failure or the
   allowed number of failures still ends GH-FAIL.
