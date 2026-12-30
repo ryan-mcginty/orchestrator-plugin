@@ -117,7 +117,7 @@ class HeadPinTests(unittest.TestCase):
         self.assertEqual(checks(check_run("a"))["total"], 1)
 
 
-CFG = {"settle": 60, "blocked_hold": 300, "no_checks_wait": 600, "min_checks": 1, "head_catchup": 3}
+CFG = {"settle": 60, "blocked_hold": 300, "no_checks_wait": 600, "min_checks": 1, "head_catchup": 3, "expect": ()}
 
 
 def facts_of(*contexts, **kw):

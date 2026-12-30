@@ -153,7 +153,8 @@ def activity_row(after, ts, typ="push", before=OLD, ref="refs/heads/feat/example
 
 
 def default_script():
-    return {"core": [core()], "activity": [[activity_row(HEAD, "2026-11-23T09:00:00Z")]], "reviews": [[[]]]}
+    return {"core": [core()], "activity": [[activity_row(HEAD, "2026-11-23T09:00:00Z")]], "reviews": [[[]]],
+            "rules": [[[]]], "branch": [{"protected": False}]}
 
 
 class Handler:
