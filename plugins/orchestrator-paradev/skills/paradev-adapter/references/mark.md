@@ -36,8 +36,8 @@ counts), then adds or strips exactly that leading `? ` on your workspace's name 
 
 A seat registered with `orch-mark --dir <records> --from <seat>` that waits on its partner in its own pane (the core's
 waiting entry, the one your footer counts as `seats waiting on you`) gets `💬 ` in front of its own sidebar row, so your
-partner sees which seat waits, not only how many. The mark is not for a ruling the seat needs from its orchestrator,
-which goes by inbox item and doorbell. Nobody runs a command for it: the preset's hook does it.
+partner sees which seat waits, not only how many. A seat does not set it for a ruling it needs from its orchestrator,
+which goes by inbox item and doorbell (an `--every-turn` seat's turn end still sets it). Nobody runs a command for it: the preset's hook does it.
 
 - **The seat's own hook** (`UserPromptSubmit`, the question tool, a Bash call that ran `orch-inbox waiting`, and every
   turn end), when the session is not an orchestrator's, asks the core's `orch-inbox waiting hook-sync` for its state

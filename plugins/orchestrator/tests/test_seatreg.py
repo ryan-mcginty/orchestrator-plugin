@@ -428,6 +428,21 @@ class WaitingCliTests(Case):
         self.assertIn("seat-a waiting since=", self.cli("list", "--dir", self.rec).stdout)
         self.assertEqual(self.cli("off", "--dir", self.rec, "--from", "seat-a").stdout, "idle: seat-a\n")
 
+    def test_help_says_what_the_mark_means(self):
+        def bare(text):  # argparse wraps lines, at hyphens too
+            return "".join(text.split())
+
+        listing = bare(self.cli("--help").stdout)
+        for verb in ("on", "off"):
+            self.assertIn(bare(seatreg.WAITING_HELP[verb]), bare(self.cli(verb, "--help").stdout), verb)
+            self.assertIn(bare(seatreg.WAITING_HELP[verb]), listing, verb)
+
+    def test_lines_by_verb(self):
+        self.assertEqual(seatreg.waiting_lines("on", "seat-a"), ["waiting: seat-a", seatreg.WAITING_HELP["on"]])
+        self.assertEqual(seatreg.waiting_lines("off", "seat-a"), ["idle: seat-a"])
+        self.assertIn("only they can answer at this terminal", seatreg.WAITING_HELP["on"])
+        self.assertIn("Clear", seatreg.WAITING_HELP["off"])
+
     def test_refusals_and_bad_input(self):
         self.register()
         proc = self.cli("on", "--dir", self.rec, "--from", "seat-a", session=S2, expect=3)
