@@ -47,7 +47,8 @@
                                             `prev_session`. Needs no --dir. Prints one `match <folder> state=<s>
                                             key=<k>` line per folder and one `skipped <folder>: <why>` line per
                                             folder it could not read (a skip never ends the scan). Exit 0 a match;
-                                            1 none (and no root), printing `none` first; 2 bad input
+                                            1 none (and no root), printing `none` first; 2 bad input. A folder
+                                            path that could write or hide a line prints escaped
   address rename --token <t> --name <n> [--ref r] [--session s]
                                             the holder, while online, changes its name and ref (no --ref drops
                                             the old one); the epoch and `since` stay. Inside a session a --session
@@ -95,7 +96,7 @@ if sys.argv[1:3] == ["waiting", "hook-sync"]:
     sys.stderr.write(_err)
     sys.exit(_code)
 
-from orchlib import address, bootrows, cliargs, config, inbox, notify, pluginupdate, seamhint, seatreg
+from orchlib import address, bootrows, cliargs, config, inbox, notify, pluginupdate, pointer, seamhint, seatreg
 
 EXIT_MISSING = 1
 EXIT_BAD = 2
@@ -171,9 +172,9 @@ def cmd_find(args):
     if not matches:
         print("none")
     for folder, state, key in matches:
-        print("match %s state=%s key=%s" % (folder, state, key))
+        print("match %s state=%s key=%s" % (pointer.shown(folder), state, key))
     for folder, why in skipped:
-        print("skipped %s: %s" % (folder, why))
+        print("skipped %s: %s" % (pointer.shown(folder), why))
     return 0 if matches else EXIT_MISSING
 
 

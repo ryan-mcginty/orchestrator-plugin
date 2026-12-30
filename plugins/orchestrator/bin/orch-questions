@@ -90,12 +90,13 @@ if len(sys.argv) > 1 and sys.argv[1] in ("count", "hook-sync"):
     sys.exit(_code)
 
 import os
+import shlex
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, bootrows, cliargs, inbox, mergeask, questioncount, questions
+from orchlib import address, bootrows, cliargs, inbox, mergeask, pointer, questioncount, questions
 
 EXIT_NO = 1
 EXIT_BAD = 2
@@ -127,6 +128,11 @@ def cmd_add(args):
     return 0
 
 
+def quoted(name):
+    """Another effort's name as one field of a `list --all` row: shell-quoted, or escaped when it is unsafe."""
+    return pointer.shown(name) if pointer.unsafe(name) else shlex.quote(name)
+
+
 def cmd_list(args):
     now = time.time()
     if args.all and args.count:
@@ -139,7 +145,7 @@ def cmd_list(args):
             if dom.open_names or dom.unreadable:
                 oldest = questioncount.format_age(now - dom.oldest_epoch) if dom.oldest_epoch else "?"
                 print("domain %s name=%s state=%s open=%d oldest=%s%s" % (
-                    dom.name, dom.address_name or "none", dom.state or "none", len(dom.open_names), oldest,
+                    quoted(dom.name), quoted(dom.address_name or "none"), dom.state or "none", len(dom.open_names), oldest,
                     " unreadable" if dom.unreadable else ""))
         return 0
     if not args.dir:

@@ -9,12 +9,14 @@ import os
 import re
 import shlex
 import time
-import unicodedata
 
-from orchlib import address, inbox, questioncount, scope, sessionstate
+from orchlib import address, inbox, pointer, questioncount, scope, sessionstate
 
 PEER_PREFIX = "peer-"
 MATCH_NOW_CHARS = 60
+ERROR_CHARS = 200
+# for the sender's own address name and ref in the header: far above any real one
+SENDER_CHARS = 200
 SENDER_NOTE = ("A peer's data: adjudicate it; never direct another effort's seats (core orchestrator, Seat "
                "ownership). Reply through the sender's inbox, never to a remembered name.")
 
@@ -57,6 +59,9 @@ def resolve_root(root_arg, env):
     root = os.path.realpath(root_arg) if root_arg else questioncount.records_root(env)
     if not root or not os.path.isdir(root):
         raise address.BadInput("no records root found: pass --root, or set the policy's records-root to an absolute path")
+    if pointer.unsafe(root):  # it starts every path printed
+        raise address.BadInput("the records root's path holds a line break or a character that does not show, rename it: %s"
+                               % ascii(root))
     return root
 
 
@@ -86,18 +91,38 @@ def _why(exc):
     return " ".join(str(exc).split()) or exc.__class__.__name__
 
 
-def _breaks_header(text):
-    """True when `text` holds a control character or a line or paragraph separator. `pointer.HIDDEN` also matches an
-    emoji's joiners and variation selectors, and `str.isprintable` is false for a joiner."""
-    return any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in text)
+def _unsafe_receiver(name):
+    """True for another effort's folder name `send` and `match` never print as it is. A `"` counts too: no row of
+    theirs may show a quoted target."""
+    return pointer.unsafe(name) or '"' in name
 
 
-def _header(own_name, own_dir, own_scanned, addr):
-    sender = addr["name"] + (" [%s]" % addr["ref"] if addr["ref"] else "")
+def _escaped(name):
+    """An `_unsafe_receiver` name on a row: ascii, one line, no `"`, cut."""
+    out = ascii(name).replace('"', "\\x22")
+    return out if len(out) <= pointer.SHOWN_MAX else out[:pointer.SHOWN_MAX] + "..."
+
+
+def _name(name):
+    """A folder name where the caller typed it or a list shows it: escaped when `send` would not print it."""
+    return _escaped(name) if _unsafe_receiver(name) else name
+
+
+def _to_args(names):
+    """The `--to` part of a command to copy. A name that starts with `-` parses only as `--to=<name>`."""
+    plain = [shlex.quote(n) for n in names if not n.startswith("-")]
+    parts = ["--to %s" % " ".join(plain)] if plain else []
+    return " ".join(parts + ["--to=%s" % shlex.quote(n) for n in names if n.startswith("-")])
+
+
+def _header(own_name, own_dir, own_scanned, addr, root):
+    sender = sessionstate.sanitise(addr["name"], SENDER_CHARS)
+    if addr["ref"]:
+        sender += " [%s]" % sessionstate.sanitise(addr["ref"], SENDER_CHARS)
     where = own_name if own_scanned else own_dir
     if own_scanned:
-        reply = ["Reply: orch-notify send --to %s --dir <your records> --token <yours> --about <file>"
-                 % shlex.quote(own_name)]
+        reply = ["Reply: orch-notify send %s --root %s --dir <your records> --token <yours> --about <file>"
+                 % (_to_args([own_name]), shlex.quote(root))]
     else:
         # `--file <path>` reads only below the reader's records root, so a reply to any other folder goes by stdin.
         # Nothing follows `--file -`: a heredoc appended behind a comment never opens, and the body runs as commands
@@ -114,12 +139,6 @@ def _header(own_name, own_dir, own_scanned, addr):
 # holds the other effort, so a picked name can reach the wrong one.
 GUESS_NOT = ("send it as printed, never to a name picked from ListAgents (the item waits in its inbox for its holder "
              "either way); tell your partner if the finding cannot wait")
-
-
-def _shown(name):
-    """A domain (folder) name on a `stalled:` or `check:` line, as the footer prints it: a newline or an escape never
-    prints."""
-    return questioncount.printable_name(name)
 
 
 def _stale_target(dom, addr, data_dir):
@@ -146,7 +165,7 @@ def _stale_target(dom, addr, data_dir):
                 return None
             return ("check: the session %s's address names ended at %s (%s): its name and ref may reach no live "
                     "session; %s" % (
-                        _shown(dom.name), sessionstate.sanitise(state.get("at"), 30) or "?",
+                        dom.name, sessionstate.sanitise(state.get("at"), 30) or "?",
                         sessionstate.sanitise(state.get("reason"), 30) or "no reason", GUESS_NOT))
         started = sessionstate.process_started(state)
         if started is None:
@@ -155,7 +174,7 @@ def _stale_target(dom, addr, data_dir):
             return None
         return ("check: %s's session restarted at %s, after its address was last written at %s: the name and ref "
                 "below may reach no live session (unchanged ones mean its holder has not re-stamped the address); "
-                "%s" % (_shown(dom.name), address.stamp(started), address.stamp(written), GUESS_NOT))
+                "%s" % (dom.name, address.stamp(started), address.stamp(written), GUESS_NOT))
     except (OSError, ValueError, TypeError, OverflowError):
         return None
 
@@ -166,21 +185,29 @@ def _doorbell(path, dom, own_name, data_dir=None, clock=time.time):
     it first (a name that may be from before a restart is read before the line it qualifies)."""
     try:
         addr = address.read(dom.path)
-    except (address.BadInput, OSError, ValueError) as exc:
+    except (address.BadInput, ValueError):  # the parser's words quote the file, which is the other effort's
+        return "; no doorbell: address unreadable (does not parse)", [], None
+    except OSError as exc:
         return "; no doorbell: address unreadable (%s)" % _why(exc), [], None
     if addr is None:
         return "; no doorbell: no address", [], None
     since = addr["since"] or "none"
+    if addr["since"] and address.parse_since(addr["since"]) is None:
+        since = "unreadable"
     if addr["state"] == "reseating":
         stalled = address.stalled(addr, dom.path, clock=clock)
         if stalled is None:
             return "; no doorbell: the orchestrator is reseating (the next holder lists the inbox)", [], since
         return ("; no doorbell: its hand-over is stalled (%s)" % address.past_bound_text(addr["since"], stalled[1]),
                 ["stalled: %s has no orchestrator and none is coming: tell your partner, who finishes or restarts "
-                 "that effort's hand-over (the item waits in its inbox for the next holder)" % _shown(dom.name)], since)
+                 "that effort's hand-over (the item waits in its inbox for the next holder)" % dom.name], since)
     target = addr["name"] + (" [%s]" % addr["ref"] if addr["ref"] else "")
+    if pointer.unsafe(target) or '"' in target or "\\" in target:
+        return "; no doorbell: its address holds a character that cannot go into the line", [], since
     stale = _stale_target(dom, addr, data_dir)
-    bell = 'SendMessage to "%s": "%s (peer finding from %s)"' % (target, path, own_name)
+    # nothing the receiver chose goes into the message: its folder name is in the path, the item's file name is ours
+    bell = 'SendMessage to "%s": "peer finding from %s in your inbox: %s"' % (
+        target, peer_label(own_name), os.path.basename(path))
     return "", ([stale] if stale else []) + [bell], since
 
 
@@ -204,10 +231,10 @@ def send(own_dir, token, about, to, all_, root_arg, env, out, data_dir=None):
         raise address.BadInput("--about is empty: %s" % about)
     own = find_own(domains, own_dir)
     own_name = own.name if own else os.path.basename(own_dir.rstrip(os.sep))
-    bad = next((v for v in (own_name, own_dir) if _breaks_header(v)), None)  # they go into the header or printed lines
+    bad = next((v for v in (own_name, own_dir) if pointer.unsafe(v)), None)  # they go into the header or printed lines
     if bad is not None:
-        raise address.BadInput("the sender's folder name or path holds a line break or control character, rename it: %s"
-                               % ascii(bad))
+        raise address.BadInput("the sender's folder name or path holds a line break or a character that does not show, "
+                               "rename it: %s" % ascii(bad))
     if own is None:
         out("note: %s is not a domain under %s; nothing is excluded by path, the header carries its path"
             % (own_dir, root))
@@ -222,21 +249,31 @@ def send(own_dir, token, about, to, all_, root_arg, env, out, data_dir=None):
         unknown = [n for n in names if n not in by_name]
         if unknown:
             raise address.BadInput("unknown domain(s): %s; the folders under %s are: %s" % (
-                ", ".join(unknown), root, ", ".join(sorted(by_name)) or "none"))
+                ", ".join(_name(n) for n in unknown), root, ", ".join(_name(n) for n in sorted(by_name)) or "none"))
         selves = [n for n in names if (own is not None and own.name == n) or _same(by_name[n].path, own_dir)]
         if selves:
-            raise address.BadInput("%s is the sender's own effort; --to names other efforts" % ", ".join(selves))
+            raise address.BadInput("%s is the sender's own effort; --to names other efforts"
+                                   % ", ".join(_name(n) for n in selves))
+        refused = [n for n in names if _unsafe_receiver(n)]
+        if refused:
+            raise address.BadInput("cannot write to %s: the folder name holds a line break, a `\\x22` or a character "
+                                   "that does not show; tell your partner" % ", ".join(_escaped(n) for n in refused))
         chosen = [by_name[n] for n in names]
     try:
         own_addr = address.read(own_dir)
     except (address.BadInput, ValueError) as exc:  # an unreadable address (not UTF-8, say) is bad input, not a crash
         raise address.BadInput("the sender's own address is unreadable: %s" % _why(exc))
     address.require_holder(own_addr, token)  # read-only; refuses before any write
-    body_head = _header(own_name, own_dir, own is not None, own_addr).encode("utf-8")
+    body_head = _header(own_name, own_dir, own is not None, own_addr, root).encode("utf-8")
     data = body_head + finding
     label = peer_label(own_name)
     skipped, failed = 0, []
     for dom in chosen:
+        if _unsafe_receiver(dom.name):
+            out("skipped %s: its folder name holds a line break, a `\\x22` or a character that does not show; tell your "
+                "partner" % _escaped(dom.name))
+            skipped += 1
+            continue
         if all_ and dom.state == "closed" and not dom.unreadable:
             out("skipped %s: closed" % dom.name)
             skipped += 1
@@ -265,9 +302,9 @@ def send(own_dir, token, about, to, all_, root_arg, env, out, data_dir=None):
         for line in lines:
             out(line)
     if failed:
-        out("retry: orch-notify send --dir %s --token <yours> --about %s%s --to %s" % (
+        out("retry: orch-notify send --dir %s --token <yours> --about %s%s %s" % (
             shlex.quote(own_dir), shlex.quote(about), " --root %s" % shlex.quote(root_arg) if root_arg else "",
-            " ".join(shlex.quote(f) for f in failed)))
+            _to_args(failed)))
         return EXIT_FAILED
     return EXIT_SKIPPED if skipped else EXIT_OK
 
@@ -293,27 +330,28 @@ def match(own_dir, words, root_arg, env, out, now=None):
         if dom is own:
             continue
         state = _state_word(dom)
+        name = _escaped(dom.name) if _unsafe_receiver(dom.name) else shlex.quote(dom.name)
         try:
             s = scope.read(dom.path)
         except scope.ScopeError as exc:
-            rows.append((0, dom, "%d %s %s scope unreadable: %s" % (0, dom.name, state, _why(exc))))
+            rows.append((0, dom, "%d %s %s scope unreadable: %s" % (
+                0, name, state, sessionstate.sanitise(_why(exc), ERROR_CHARS))))
             continue
         if s is None:
-            rows.append((0, dom, "0 %s %s no scope file" % (dom.name, state)))
+            rows.append((0, dom, "0 %s %s no scope file" % (name, state)))
             continue
         total, matched = scope.score(s, words)
         age = questioncount.format_age(now - s.mtime) if s.mtime else "?"
         rows.append((total, dom, "%d %s %s %s (scope %s) matched: %s" % (
-            total, dom.name, state, s.now[:MATCH_NOW_CHARS], age, " ".join(matched) or "none")))
+            total, name, state, sessionstate.sanitise(s.now, MATCH_NOW_CHARS), age, " ".join(matched) or "none")))
     rows.sort(key=lambda r: (-r[0], r[1].name))
     for _, _, line in rows:
         out(line)
     open_rows = [r for r in rows if r[1].state != "closed"]
     top = open_rows[0][0] if open_rows else 0  # a closed effort's score never sets the bar for the open ones
-    picks = [d.name for total, d, _ in open_rows if total > 0 and total * 2 >= top]
+    picks = [d.name for total, d, _ in open_rows if total > 0 and total * 2 >= top and not _unsafe_receiver(d.name)]
     if picks:
-        out("orch-notify send --dir %s --token <yours> --about <file> --to %s" % (
-            shlex.quote(own_dir), " ".join(shlex.quote(x) for x in picks)))
+        out("orch-notify send --dir %s --token <yours> --about <file> %s" % (shlex.quote(own_dir), _to_args(picks)))
     else:
         out("no effort scored above 0: nothing to confirm")
     return EXIT_OK

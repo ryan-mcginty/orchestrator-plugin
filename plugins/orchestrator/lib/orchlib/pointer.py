@@ -25,6 +25,27 @@ HIDDEN = re.compile(
     "[\\x00-\\x1f\\x7f-\\x9f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u2028-\\u202e"
     "\\u2060-\\u206f\\u3164\\ud800-\\udfff\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb"
     "\\U0001bca0-\\U0001bca3\\U0001d173-\\U0001d17a\\U000e0000-\\U000e0fff]")
+# What another effort's name or address may not hold to be printed as it is: what writes a line of its own (controls,
+# line separators), reorders one (bidi controls), cannot be encoded (a surrogate) or spells text nobody sees (the tag
+# and supplementary selector block, or a run of three or more HIDDEN characters). Narrower than HIDDEN on purpose: a
+# single joiner or selector carries no words, and names in several scripts and emoji names need them.
+UNSAFE = re.compile(
+    "[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\ud800-\\udfff\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069"
+    "\\U000e0000-\\U000e0fff]|(?:%s){3}" % HIDDEN.pattern)
+SHOWN_MAX = 200
+
+
+def unsafe(text):
+    """True when `text` holds what UNSAFE matches."""
+    return UNSAFE.search(text) is not None
+
+
+def shown(text):
+    """`text` to print: whole and unchanged when safe, else its `ascii()` form on one line, cut to SHOWN_MAX."""
+    if not unsafe(text):
+        return text
+    escaped = ascii(text)
+    return escaped if len(escaped) <= SHOWN_MAX else escaped[:SHOWN_MAX] + "..."
 
 
 def key(cwd):

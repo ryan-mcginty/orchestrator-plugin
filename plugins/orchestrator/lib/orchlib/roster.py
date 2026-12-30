@@ -512,8 +512,8 @@ def _scan(root, readers, wanted, except_records=None):
                 continue
             try:
                 ids = reader(folder)
-            except (RosterError, address.BadInput) as exc:
-                skipped.append((folder, "%s does not parse (%s)" % (file_name, exc)))
+            except (RosterError, address.BadInput):  # the parser's words quote the file, which is another session's
+                skipped.append((folder, "%s does not parse" % file_name))
                 continue
             except UnicodeDecodeError:
                 skipped.append((folder, "%s is not valid UTF-8" % file_name))

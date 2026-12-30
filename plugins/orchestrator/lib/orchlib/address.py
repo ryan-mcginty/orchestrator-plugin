@@ -545,8 +545,8 @@ def find_session(root, session_id):
             continue
         try:
             addr = read(folder)
-        except BadInput as exc:
-            skipped.append((folder, "does not parse (%s)" % exc))
+        except BadInput:  # the parser's words quote the file, which is another session's
+            skipped.append((folder, "does not parse"))
             continue
         except UnicodeDecodeError:
             skipped.append((folder, "not valid UTF-8"))

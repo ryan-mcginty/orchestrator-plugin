@@ -25,6 +25,7 @@ The roster file (`<records>/roster`): which seat is where. Every write runs unde
                                  roster row's workspace=; exactly one of the two flags; needs no --dir. Prints
                                  `match <folder>` and `skipped <folder>: <why>` lines (a skip never ends the scan),
                                  else `none` first. --except leaves the caller's own folder out (by realpath).
+                                 A folder path that could write or hide a line prints escaped.
                                  Exit 0 a match; 1 none (and no root); 2 bad input
   locate --session <id> [--data-dir <dir>]
                                  the backend terminal that runs the Claude Code session now, positively identified
@@ -194,9 +195,9 @@ def find(args):
     if not matches:
         print("none")
     for folder in matches:
-        print("match %s" % folder)
+        print("match %s" % pointer.shown(folder))
     for folder, why in skipped:
-        print("skipped %s: %s" % (folder, why))
+        print("skipped %s: %s" % (pointer.shown(folder), why))
     return 0 if matches else 1
 
 

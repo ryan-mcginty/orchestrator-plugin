@@ -7,7 +7,7 @@ import os
 import re
 import shlex
 
-from orchlib import config, pluginskills, private, questioncount, questions
+from orchlib import config, pluginskills, pointer, private, questioncount, questions
 
 # The backend adapter skill whose § Boot holds the own-workspace step. `orch-prereqs` names the same plugin; it tests
 # the plugin only, and this lookup needs the skill too.
@@ -145,7 +145,7 @@ def other_folder_lines(records, session, env):
         if any(_same_folder(domain.path, other) for other in seen):  # two names for one folder: say it once
             continue
         seen.append(domain.path)
-        lines.append(OTHER_FOLDER % (domain.name, domain.state or "unknown", len(domain.open_names)))
+        lines.append(OTHER_FOLDER % (pointer.shown(domain.name), domain.state or "unknown", len(domain.open_names)))
     return lines
 
 
