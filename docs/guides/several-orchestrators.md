@@ -17,7 +17,8 @@ effort hands a finding to another, and what the plugin does not do between them.
 ## What you say to start
 
 Start each effort as usual, in its own session: "Run the orchestrator skill. This effort is `<slice>`." Nothing links
-two efforts at start; they meet through the records root.
+two efforts at start; they meet through the records root. One session runs one effort: `orch-boot` refuses to start a
+second one in it.
 
 - **[plugin]** Every effort keeps a records folder at `<records root>/<domain>`; the root is the `records-root` line in
   your policy (`orchestrator` § The inbox and the address file; `orchestrator-setup` asks for it). Efforts outside one

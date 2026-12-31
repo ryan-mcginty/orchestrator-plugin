@@ -10,7 +10,9 @@ file); `orch-inbox address set --token <new> --epoch <that epoch> --state online
 "$CLAUDE_CODE_SESSION_ID"` (leave `--session` off when the variable is unset); `orch-inbox list`; `orch-questions list
 --dir <records>`; `orch-questions how`. Pass `--dir <records>` to each `orch-inbox` command except `token`. A `set`
 refused because the effort was closed is not the moved-epoch case: stop and tell your partner; `--reopen` is their
-call only. With a workspace backend preset installed, its own-workspace step comes next (`paradev-adapter` § Boot: your
+call only. **Never go online by hand over a `one session, one effort` refusal from `orch-boot`, or in a session whose
+id another records folder's address already names (`online` or `reseating`):** one session runs one effort. Tell your
+partner. With a workspace backend preset installed, its own-workspace step comes next (`paradev-adapter` § Boot: your
 own workspace): `orch-boot` prints it as a `->` line, and a by-hand boot has no such line, so take the step yourself.
 
 ## The address file's lines
