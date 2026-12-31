@@ -111,7 +111,10 @@ def main(argv):
         refusals, unchecked = [], exc.__class__.__name__
     if refusals:
         for line in refusals:
-            print(line)
+            try:
+                print(line)
+            except UnicodeEncodeError:  # a traceback exits 1, which reads as online
+                print(line.encode("ascii", "backslashreplace").decode("ascii"))
         return EXIT_REFUSED
     token = address.new_token()
     try:

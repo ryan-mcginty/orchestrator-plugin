@@ -1067,7 +1067,7 @@ nothing, token or not (`orchestrator-reseat`).
   - Act on each `->` line, and on every line that says to tell your partner.
   - One session runs one effort. A `WARNING another records folder names this session` line means a second folder's
     address names this session, and only one folder drives the `?` mark, the footer's here-part and the form: tell your
-    partner at once, and close the effort that is over (or run one session per records folder).
+    partner at once, and close the effort that is over on their word (or run one session per records folder).
   - A check that needs a count or a yes prints only that (a number, or yes or no), not the listing it was taken from.
   - **Exit 3** means the epoch moved under you: someone else went online. Re-read and stop; never retry with a guessed
     epoch: the refusal is what keeps two orchestrators from both acting. Exit 3 with "this effort was closed" is not

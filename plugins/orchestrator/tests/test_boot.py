@@ -24,7 +24,7 @@ BOOT = os.path.join(BIN, "orch-boot")
 INBOX = os.path.join(BIN, "orch-inbox")
 QUESTIONS = os.path.join(BIN, "orch-questions")
 sys.path.insert(0, os.path.join(CORE, "lib"))
-from orchlib import address, inbox
+from orchlib import address, bootrows, inbox
 
 HEX32 = "0123456789abcdef0123456789abcdef"
 
@@ -762,6 +762,10 @@ class BootOtherFolderTests(BootHelpers):
     def rows(self, proc):
         return [l for l in self.lines(proc) if l.startswith(self.ROW)]
 
+    def refusal_of_self_dir(self):
+        """`bootrows.refusal_lines` for a boot of `self.dir` by session s1, without the process."""
+        return bootrows.refusal_lines(self.dir, address.read(self.dir), "s1", False, self.env)
+
     def hold(self, session="s1"):
         """`self.dir` names `session` already, before any other folder does."""
         proc = self.boot("--session", session)
@@ -822,10 +826,11 @@ class BootOtherFolderTests(BootHelpers):
         self.other("alpha")
         os.makedirs(os.path.join(a, "questions", "open"))
         open(os.path.join(a, "questions", "open", "q-20260101T000000.000000Z-1-0123abcd.json"), "w").close()
-        proc = self.boot("--session", "s1")
-        self.assert_refused(proc, rows=2)
-        self.assertEqual(self.rows(proc), ["other-folder: alpha state=online open=0",
-                                           "other-folder: zeta state=online open=1"])
+        lines = self.refusal_of_self_dir()
+        self.assertEqual(lines[:-1], ["other-folder: alpha state=online open=0",
+                                      "other-folder: zeta state=online open=1"])
+        self.assertTrue(lines[-1].startswith(self.REFUSAL), lines)
+        self.assertIn("close it out first, on your partner's word", lines[-1])
 
     def test_one_online_and_one_reseating_give_two_rows_and_two_fixed_lines(self):
         self.other("zeta")
@@ -923,9 +928,17 @@ class BootOtherFolderTests(BootHelpers):
 
     def test_an_unsafe_name_is_escaped_on_its_row(self):
         self.other("x\ny")
-        proc = self.boot("--session", "s1")
+        lines = self.refusal_of_self_dir()
+        self.assertEqual(len(lines), 2, lines)
+        self.assertEqual(len(lines[0].splitlines()), 1, lines[0])
+        self.assertIn("x\\ny", lines[0])
+
+    def test_a_name_stdout_cannot_encode_still_refuses_without_a_traceback(self):
+        self.other("caf\u00e9")
+        proc = self.boot("--session", "s1", env=dict(self.env, PYTHONIOENCODING="ascii"))
         self.assert_refused(proc)
-        self.assertIn("x\\ny", self.rows(proc)[0])
+        self.assertIn("caf\\xe9", self.rows(proc)[0])
+        self.assertEqual(proc.stderr, "")
 
     def test_the_booted_a_closed_and_a_handed_over_folder_give_no_row(self):
         self.hold()
@@ -938,9 +951,7 @@ class BootOtherFolderTests(BootHelpers):
         self.assertEqual(address.read(self.dir)["prev_session"], "s1")
         self.assertEqual(address.read(closed)["closed_session"], "s1")
         self.assertEqual(address.read(handed)["prev_session"], "s1")
-        proc = self.boot("--session", "s1")
-        self.assert_refused(proc)
-        self.assertEqual(self.rows(proc), ["other-folder: running state=online open=0"])
+        self.assertEqual(self.refusal_of_self_dir()[:-1], ["other-folder: running state=online open=0"])
 
     def test_a_folder_that_takes_the_session_between_the_check_and_the_write_warns(self):
         mod = self.load_boot()

@@ -56,7 +56,7 @@ OTHER_FOLDER = ("WARNING another records folder names this session: %s (state=%s
 ONE_EFFORT = {
     "online": ("one session, one effort: this session already runs the effort in the other-folder row(s) above with "
                "state=online; nothing was written. Start this effort in a session of its own. If the other one is over, "
-               "close it out first (orchestrator skill, references/effort-lifecycle.md; boot it again in this session "
+               "close it out first, on your partner's word (orchestrator skill, references/effort-lifecycle.md; boot it again in this session "
                "if its token is gone). Never go online by hand over this. Tell your partner"),
     "reseating": ("one session, one effort: this session handed over the effort in the other-folder row(s) above with "
                   "state=reseating and that hand-over is still in flight; nothing was written. Act on nothing there "
