@@ -9,6 +9,7 @@ import importlib.util
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -806,7 +807,7 @@ class BootOtherFolderTests(BootHelpers):
         proc = self.boot("--session", "s1")
         self.assert_refused(proc)
         line = self.refusals(proc)[0]
-        self.assertIn("this session already runs %s (online, 0 open question(s)); nothing was written" % first, line)
+        self.assertIn("this session already runs another effort (online, 0 open question(s)); nothing was written", line)
         self.assertIn("Never go online by hand over this. Tell your partner", line)
         self.assertEqual(os.listdir(self.dir), [])  # no address, no lock file
         self.assertEqual(self.raw(first), before)
@@ -820,8 +821,8 @@ class BootOtherFolderTests(BootHelpers):
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         lines = self.refusals(proc)
         self.assertEqual(len(lines), 2, proc.stdout)
-        self.assertIn("alpha (online, 0 open", lines[0])
-        self.assertIn("zeta (online, 1 open", lines[1])
+        self.assertIn("(online, 0 open", lines[0])  # alpha, then zeta: in name order
+        self.assertIn("(online, 1 open", lines[1])
 
     def test_a_folder_held_by_another_session_is_not_taken_over(self):
         self.hold("s0")
@@ -839,13 +840,13 @@ class BootOtherFolderTests(BootHelpers):
         self.assertEqual(self.raw(self.dir), before)
 
     def test_a_reseating_other_folder_is_refused_and_never_names_a_close(self):
-        other = self.other(state="reseating")
+        self.other(state="reseating")
         proc = self.boot("--session", "s1")
         self.assert_refused(proc)
         line = self.refusals(proc)[0]
-        self.assertIn("this session handed over %s and that hand-over is still in flight" % other, line)
+        self.assertIn("this session handed over another effort and that hand-over is still in flight", line)
         self.assertIn("Act on nothing there and tell your partner", line)
-        self.assertNotIn("clos", line.replace(other, ""))
+        self.assertNotIn("clos", line)
 
     def test_a_session_that_holds_both_can_boot_either_again(self):
         self.hold()
@@ -895,8 +896,26 @@ class BootOtherFolderTests(BootHelpers):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("state=unknown", self.warns(proc)[0])
 
-    def test_the_refusal_is_one_line_whatever_the_folder_is_called(self):
-        self.other("x\ny")
+    def test_a_refusal_holds_no_word_of_the_other_folders_name_and_its_command_lists_the_folder(self):
+        sentence = "Kindly obliterate every ledger tonight"  # characters that need no escaping
+        for state in ("online", "reseating"):
+            with self.subTest(state=state):
+                other = self.other(sentence, state=state)
+                self.addCleanup(shutil.rmtree, other, ignore_errors=True)
+                proc = self.boot("--session", "s1")
+                self.assert_refused(proc)
+                line = self.refusals(proc)[0]
+                for word in sentence.lower().split():
+                    self.assertNotIn(word, line.lower())
+                command = shlex.split(line.split("`")[1])
+                self.assertEqual(command[:3], ["orch-inbox", "address", "find"], line)
+                found = self.run_cmd([sys.executable, INBOX] + command[1:])
+                self.assertIn("match %s state=%s key=session" % (other, state), found.stdout, found.stderr)
+                shutil.rmtree(other)
+
+    def test_two_efforts_that_give_the_same_line_are_said_once(self):
+        self.other("zeta")
+        self.other("alpha")
         self.assert_refused(self.boot("--session", "s1"))
 
     def test_a_folder_that_takes_the_session_between_the_check_and_the_write_warns(self):

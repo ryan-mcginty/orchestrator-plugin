@@ -51,13 +51,15 @@ OTHER_FOLDER = ("WARNING another records folder names this session: %s (state=%s
                 "a tie, or a missing since, drives none); tell your partner, and run one session per records folder or close the effort "
                 "that is over")
 
-# Their own lead, never `refused:`, which is the moved-epoch line's word.
-SECOND_EFFORT = ("one session, one effort: this session already runs %s (online, %d open question(s)); nothing was "
-                 "written. Start this effort in a session of its own. If the other one is over, close it out first "
-                 "(orchestrator skill, references/effort-lifecycle.md; boot it again in this session if its token is "
-                 "gone). Never go online by hand over this. Tell your partner")
-HANDING_OVER = ("one session, one effort: this session handed over %s and that hand-over is still in flight; nothing "
-                "was written. Act on nothing there and tell your partner")
+# Their own lead, never `refused:`, which is the moved-epoch line's word. Fixed text, a count and this session's own id
+# only: the session acts on these lines, so they hold no name or path another effort chose. The command shows which.
+FIND = "See which with `orch-inbox address find --session %s`. "
+SECOND_EFFORT = ("one session, one effort: this session already runs another effort (online, %d open question(s)); "
+                 "nothing was written. " + FIND + "Start this effort in a session of its own. If the other one is over, "
+                 "close it out first (orchestrator skill, references/effort-lifecycle.md; boot it again in this session "
+                 "if its token is gone). Never go online by hand over this. Tell your partner")
+HANDING_OVER = ("one session, one effort: this session handed over another effort and that hand-over is still in "
+                "flight; nothing was written. " + FIND + "Act on nothing there and tell your partner")
 
 
 def stem(name):
@@ -154,18 +156,19 @@ def other_folders(records, session, env):
 
 
 def refusal_lines(records, before, session, reopen, env):
-    """`orch-boot`'s refusals, one per other effort that is `online` or `reseating` in `session`; empty when the boot
-    may go on. A folder whose address already names `session` is never refused, so a session that holds two can boot
-    either again and close one. A closed folder booted without `reopen` is left to say that it is closed."""
+    """`orch-boot`'s refusals for the other efforts that are `online` or `reseating` in `session`, identical lines said
+    once; empty when the boot may go on. No line names a folder. A folder whose address already names `session` is never
+    refused, so a session that holds two can boot either again and close one. A closed folder booted without `reopen`
+    is left to say that it is closed."""
     if before is not None and (before.get("session") == session or (before["state"] == "closed" and not reopen)):
         return []
     lines = []
     for domain in other_folders(records, session, env):
         if domain.state == "online":
-            lines.append(SECOND_EFFORT % (pointer.shown(domain.path), len(domain.open_names)))
+            lines.append(SECOND_EFFORT % (len(domain.open_names), shlex.quote(session)))
         elif domain.state == "reseating":
-            lines.append(HANDING_OVER % pointer.shown(domain.path))
-    return lines
+            lines.append(HANDING_OVER % shlex.quote(session))
+    return list(dict.fromkeys(lines))
 
 
 def other_folder_lines(records, session, env):
