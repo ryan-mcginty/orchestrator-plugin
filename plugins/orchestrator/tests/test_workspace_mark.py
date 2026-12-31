@@ -30,7 +30,6 @@ sys.path.insert(0, os.path.join(PARADEV, "lib"))
 sys.path.insert(0, os.path.join(CORE, "lib"))
 
 import orcname
-import orcname
 import workspacemark
 from orchlib import address, seatreg, seatwait
 

@@ -197,6 +197,24 @@ class StillTests(Watching):
         self.assertEqual([(e["event"], e["question"]) for e in events], [("still", qid)])
         self.assertEqual(self.names(self.watch(max_minutes=0)[0]), ["deadline"])
 
+    def test_a_second_prompt_after_leave_it_is_reported(self):
+        self.seat()
+        first = self.reg()
+        self.watch()
+        self.ask(first, answered_at=self.now)
+        second = self.reg(stamp_age=400)  # no poll saw the seat between the two prompts
+        self.assertEqual([(e["event"], e["statusUpdatedAt"]) for e in self.watch()[0]], [("gone", first)])
+        self.assertEqual([(e["event"], e["statusUpdatedAt"]) for e in self.watch()[0]], [("new", second)])
+
+    def test_an_acted_answer_still_counts_from_its_time(self):
+        self.seat()
+        stamp = self.reg()
+        self.watch()
+        qid = self.ask(stamp, answered_at=self.now)
+        questions.acted(self.records, qid, TOKEN, now=self.now)
+        self.now += waitwatch.AGAIN + 60
+        self.assertEqual(self.names(self.watch(max_minutes=0)[0]), ["still"])
+
     def test_an_open_question_is_never_still(self):
         self.seat()
         stamp = self.reg()
