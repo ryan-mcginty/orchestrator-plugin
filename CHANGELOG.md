@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.17.2 (2026-12-31)
+
+### Fixes
+
+- keep another effort's names from writing or hiding a line ([d4e95a8](https://github.com/ryan-mcginty/orchestrator-plugin/commit/d4e95a8c83626e9c1e56169f9141961b889aad13))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.17.1...v3.17.2
+
 ## 3.17.1 (2026-12-31)
 
 ### Fixes
