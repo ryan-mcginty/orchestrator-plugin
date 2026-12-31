@@ -58,7 +58,7 @@ What to do on each flag:
   `orch-mark`. Its `--dir --from` registration takes only a session the row places (`orchestrator` § Seat
   ownership): fix the row first when it names somewhere else.
 - **`no-session`:** the backend says the workspace or terminal holds no live session. Confirm with `proc=`, then
-  re-seat or retire the row. `alive-unshown` is never a flag by itself.
+  re-seat (as `proc=gone` below says) or retire the row. `alive-unshown` is never a flag by itself.
 - **`unknown` (`activity-unknown`, `proc-unknown`, `session-unknown`, `report-unknown`, `local-unknown`,
   `running-unknown`, `pr-unknown`):** a read failed or has no data. It never means healthy. A seat parked more than
   14 days loses its state file and reads `unknown`; a seat just dispatched is not flagged for 5 minutes.
@@ -69,7 +69,10 @@ What to do on each flag:
   for a human's approval and can expire unread. The plugin never sets a mode: tell your partner which pane shows which
   mode, and that Shift+Tab in the pane that changed, until its footer shows the other's mode, ends the holds. Read the
   inbox for that seat meanwhile: an item on disk is never held. `mode=unknown` is not a flag and not a difference.
-- **`proc=gone`:** the Claude process is dead. Re-seat the seat from its continuation.
+- **`proc=gone`:** the Claude process is dead. Before a re-seat, first read what the seat had done: its last report,
+  worktree and PR. A finished seat is closed out, not re-seated. For the rest, follow the backend's reconcile (step 3
+  of `paradev-adapter`'s `references/reconcile.md` (§ Reconcile after a restart)); with no backend reconcile, re-seat
+  the seat from its continuation.
 - **`ended`:** the session closed (`SessionEnd`, with its reason). A `clear` reason means a new session id in the same
   terminal should follow; anything else, treat as `proc=gone`.
 - **`failed`:** the last turn stopped on an error (for example a usage limit). Read why before calling it a seam.

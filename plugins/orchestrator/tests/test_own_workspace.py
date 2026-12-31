@@ -889,12 +889,12 @@ class OwnCase(unittest.TestCase):
                                                      "<paneId from its output> --json (check again before running "
                                                      "it" % (WS, OWN, WS)),
                                     after)
-                    self.assertIn("if new-tab reports no pane layout, run superset workspaces open %s --local, "
-                                  "which brings the app to the front, then list the panes again and retry new-tab, up "
-                                  "to 5 times, 1 s apart, focusing a pane that now shows the terminal "
-                                  "instead; retry only while new-tab still reports no pane layout, and after any "
-                                  "other failure list the panes and focus one that shows the terminal first)" % WS,
-                                  after)
+                    self.assertIn("if new-tab reports no pane layout: the app has no pane layout for this workspace: "
+                                  "tell the human; `superset workspaces open %s --local` is the human's command to "
+                                  "run, it brings the app to the front, do not run it yourself; once they have opened "
+                                  "the workspace, list the panes first and run `new-tab` only if none shows %s; after "
+                                  "any other failure list the panes and focus one that shows the terminal first)"
+                                  % (WS, OWN), after)
                 elif count == 1:
                     self.assertFalse(after.startswith("  show it:") or after.startswith("  note:"), after)
                 else:

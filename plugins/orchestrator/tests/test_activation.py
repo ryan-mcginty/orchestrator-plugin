@@ -426,6 +426,15 @@ class BranchAndBindingTests(gitfix.GitCase):
         self.assertFalse(activation.bound({"name": "s", "from": "s", "successor": "-", "dispatched": "x"}))
         self.assertTrue(activation.bound({"name": "s", "branch": "b"}))
 
+    def test_a_branch_binds_a_row_but_does_not_place_it(self):
+        self.assertFalse(activation.placed({"name": "s", "branch": "b"}))
+        self.assertFalse(activation.placed({"name": "s", "terminal": "-", "workspace": "", "successor": "-"}))
+        self.assertFalse(activation.bound({"name": "s", "branch": "-"}))
+        for row in ({"terminal": "T1"}, {"successor": "T2"}, {"workspace": "W1"}, {"worktree": self.repo()}):
+            self.assertTrue(activation.placed(row), row)
+            self.assertTrue(activation.bound(row), row)
+        self.assertFalse(activation.placed({"worktree": "relative/tree"}))  # no session can be placed in it
+
 
 class WatchTests(ActivationCase):
     def watch_dir(self, sid=SID):

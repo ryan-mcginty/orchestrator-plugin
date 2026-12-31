@@ -1148,7 +1148,8 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
   1. The PR has merged, read from the forge, not assumed. Ready-to-merge doesn't count: your partner merges, so the
      state may not have moved.
   2. The seat has validated its own continuation, or has nothing left to hand over. Its dead ends die with the
-     session otherwise.
+     session otherwise. When its session is dead and it never said so, read its worktree and last report for what only
+     it held, tell your partner what is lost, and close out on their word.
   3. Anything in the worktree that is the only copy has been copied out and the copy checked.
   4. `git status --porcelain` in the worktree is empty, and the local head equals the merged PR's head (`git
      rev-parse HEAD` against the PR's head commit (GitHub: `headRefOid`); "ahead of the default branch" is never zero after a squash merge;

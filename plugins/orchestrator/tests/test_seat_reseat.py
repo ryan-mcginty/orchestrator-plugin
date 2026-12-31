@@ -185,30 +185,8 @@ STUB = textwrap.dedent(r'''
         end_terminal(gone)
         print(json.dumps({"paneId": opt("--pane"), "terminalId": gone}))
         sys.exit(0)
-    if op == "workspaces open":
-        if fails(op):
-            fail(op)
-        # STUB_NOLAYOUT: a workspace the app never opened. Opening it gives it a layout, and STUB_OPEN_SHOWS (a
-        # terminal id) puts a pane on that terminal, as the app did when it opened a seat's workspace.
-        open(os.path.join(d, "opened"), "w").write("1")
-        shows = os.environ.get("STUB_OPEN_SHOWS")
-        if shows:
-            layout = load("panes.json")
-            layout["tabs"].append({"id": "tab-open", "title": None, "active": False, "activePaneId": "pane-opened",
-                                   "layout": {"type": "pane", "paneId": "pane-opened"},
-                                   "panes": [{"id": "pane-opened", "kind": "terminal", "title": None,
-                                              "terminalId": shows, "active": True, "terminalTitle": None,
-                                              "agent": None}]})
-            save("panes.json", layout)
-        print(json.dumps({"workspaceId": opt("--workspace") or args[2]}))
-        sys.exit(0)
     if op == "panes new-tab":
-        late = int(os.environ.get("STUB_OPEN_LATE", "0"))  # the open takes effect only after this many more new-tabs
-        if late and os.path.exists(os.path.join(d, "opened")) and count("late-new-tab") <= late:
-            sys.stderr.write("This workspace has no pane layout in the desktop app yet. Open it there once, then "
-                             "retry.\n")
-            sys.exit(1)
-        if os.environ.get("STUB_NOLAYOUT") in ("1", "stdout") and not os.path.exists(os.path.join(d, "opened")):
+        if os.environ.get("STUB_NOLAYOUT") in ("1", "stdout"):
             message = "This workspace has no pane layout in the desktop app yet. Open it there once, then retry."
             if os.environ["STUB_NOLAYOUT"] == "stdout":  # a CLI that reports the error as JSON on stdout
                 print(json.dumps({"error": message}))
@@ -482,11 +460,6 @@ class InputTests(SeatReseatCase):
     def test_budget_over_cap_bad_input(self):
         proc = self.run_cmd("--launch-timeout", "300", "--banner-timeout", "200", "--landed-timeout", "60")
         self.assert_refused(proc, EXIT_BAD, "570")
-
-    def test_budget_counts_the_retry_after_the_open(self):
-        # 300 + 200 + 30 (the banner allowance) + 36 = 566, under the cap; the fallback's calls and sleeps push it over
-        proc = self.run_cmd("--launch-timeout", "300", "--banner-timeout", "200", "--landed-timeout", "36")
-        self.assert_refused(proc, EXIT_BAD, str(566 + paradevws.OPEN_ALLOWANCE), "open fallback %d" % paradevws.OPEN_ALLOWANCE)
 
     def test_accept_turn_needs_a_reason(self):
         proc = self.run_cmd("--accept-turn", "  ")
@@ -1381,46 +1354,21 @@ class RunTests(SeatReseatCase):
         self.assertNotIn("panes new-tab succ", self.ops())
         self.assertIn("shown: pane pane-succ focused", proc.stdout)
 
-    def test_no_pane_layout_opens_the_workspace_then_focuses_its_pane(self):
-        proc = self.run_cmd(env={"STUB_NOLAYOUT": "1", "STUB_OPEN_SHOWS": SUCC})
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        ops = self.ops()
-        tail = self.after_record(ops)
-        self.assertEqual(tail, ["panes new-tab succ", "workspaces open", "panes list", "panes focus"])
-        self.assertIn("shown: pane pane-opened focused", proc.stdout)
-
-    def test_no_pane_layout_opens_then_tries_new_tab_once_more(self):
-        proc = self.run_cmd(env={"STUB_NOLAYOUT": "1"})
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        ops = self.ops()
-        tail = self.after_record(ops)
-        self.assertEqual(tail, ["panes new-tab succ", "workspaces open", "panes list", "panes new-tab succ", "panes list",
-                                "panes focus"])  # the last list checks for a pane the app added after the new-tab
-
-    def after_record(self, ops):
-        """The ops after the row's `terminal=` write: the show step."""
-        return ops[next(i for i, op in enumerate(ops) if op.startswith("roster terminal model")) + 1:]
-
-    def test_open_that_takes_effect_late_is_retried(self):
-        proc = self.run_cmd(env={"STUB_NOLAYOUT": "1", "STUB_OPEN_LATE": "2"})
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(self.after_record(self.ops()), [
-            "panes new-tab succ", "workspaces open", "panes list", "panes new-tab succ", "panes list",
-            "panes new-tab succ", "panes list", "panes new-tab succ", "panes list", "panes focus"])
-
-    def test_no_pane_layout_reported_on_stdout_still_opens(self):
-        proc = self.run_cmd(env={"STUB_NOLAYOUT": "stdout", "STUB_OPEN_SHOWS": SUCC})
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("workspaces open", self.ops())
-        self.assertIn("shown: pane pane-opened focused", proc.stdout)
-
-    def test_open_that_fails_stops_without_retrying(self):
-        proc = self.run_cmd(env={"STUB_NOLAYOUT": "1", "STUB_FAIL": "workspaces open"})
+    def assert_no_layout_never_opens(self, stream):
+        proc = self.run_cmd(env={"STUB_NOLAYOUT": stream})
         self.assertEqual(proc.returncode, EXIT_FOLLOWUP, proc.stderr)
-        self.assertEqual(self.ops().count("workspaces open"), 1)  # the open ran: a base run never calls it
-        self.assertIn("workspaces open failed", proc.stderr)
-        self.assertNotIn("already ran", proc.stderr)  # it failed, so there is no raised app to warn about
-        self.assertEqual(self.ops().count("panes new-tab succ"), 1)
+        ops = self.ops()
+        self.assertNotIn("workspaces open", ops)
+        self.assertEqual(ops.count("panes new-tab succ"), 1)
+        self.assertNotIn("panes focus", ops)
+        self.assertIn(paradevws.no_layout_text(WS, SUCC), proc.stderr)
+        self.assertEqual((self.row()["terminal"], self.row()["successor"]), (SUCC, "-"))
+
+    def test_no_pane_layout_never_opens_and_tells_the_human(self):
+        self.assert_no_layout_never_opens("1")
+
+    def test_no_pane_layout_reported_on_stdout_never_opens(self):
+        self.assert_no_layout_never_opens("stdout")
 
     def test_other_new_tab_failure_does_not_open(self):
         proc = self.run_cmd(env={"STUB_FAIL": "panes new-tab"})

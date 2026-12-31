@@ -3,6 +3,7 @@ the terminals and panes, and parse the address. `Stop` carries the exit code.
 """
 import json
 import os
+import shlex
 import subprocess
 import sys
 
@@ -129,9 +130,9 @@ def panes_list_cmd(workspace):
     return ["superset", "panes", "list", "--workspace", workspace, "--json"]
 
 
-def panes_listing(workspace, timeout=60):
+def panes_listing(workspace):
     """One `superset panes list` of `workspace`, parsed (Stop when it fails)."""
-    return json_of(panes_list_cmd(workspace), "superset panes list", timeout=timeout)
+    return json_of(panes_list_cmd(workspace), "superset panes list")
 
 
 def address_fields(text):
@@ -264,21 +265,18 @@ def new_tab_cmd(workspace, tid):
     return ["superset", "panes", "new-tab", "--workspace", workspace, "--terminal", tid, "--json"]
 
 
-# The retry after `workspaces open`: the app may act after the command returns. The tries are a guess, not a measured
-# app start time. Every call in it has a short timeout, and OPEN_ALLOWANCE sums them with the sleeps, so a run's
-# timeout budget (`launcher.budget`) counts the whole fallback, the list after a `new-tab` that failed included.
-OPEN_TRIES = 5  # new-tab tries after the open
-OPEN_WAIT = 1  # seconds between tries
-OPEN_CALL_TIMEOUT = 10  # seconds one call in the fallback may take
-# the open, a list and a new-tab per try, the one list after the last new-tab (the check for a second pane, or the
-# look after a new-tab that failed), and the sleeps between tries
-OPEN_ALLOWANCE = OPEN_CALL_TIMEOUT * (2 + 2 * OPEN_TRIES) + OPEN_WAIT * (OPEN_TRIES - 1)
-
-
 def open_cmd(workspace):
-    """The `workspaces open` call that opens `workspace` in the desktop app, which gives a never-opened workspace its
-    pane layout. It is a deep link, so it brings the app forward."""
-    return ["superset", "workspaces", "open", workspace, "--local"]
+    """The `workspaces open` command for `workspace`, as text to show the human. It is a deep link that brings the
+    desktop app to the front, so it is theirs to run and nothing here can hand it to a runner."""
+    return "superset workspaces open %s --local" % shlex.quote(workspace)
+
+
+def no_layout_text(workspace, tid):
+    """What to do when `panes new-tab` reports no pane layout: the one message every caller prints. One sentence, so
+    the warning stays with the command wherever the line is joined to another."""
+    return ("the app has no pane layout for this workspace: tell the human; `%s` is the human's command to run, it "
+            "brings the app to the front, do not run it yourself; once they have opened the workspace, list the panes "
+            "first and run `new-tab` only if none shows %s" % (open_cmd(workspace), tid))
 
 
 def focus_cmd(workspace, pane):

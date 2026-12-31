@@ -13,12 +13,18 @@ from __future__ import annotations
 import os
 import time
 
-from orchlib import activation, address, procs, roster, seathook, seatwait, sessionstate
+from orchlib import activation, address, procs, prwatchstate, roster, seathook, seatwait, sessionstate, skilldiff
 
 # How a row may place a session that then takes the seat from a live holder: where a re-seat starts the successor, as
 # the backend reports it. A worktree or branch match comes from the caller's own directory, which a `cd` sets, so it
 # binds a session to a free seat but never displaces a running one.
 DISPLACES = ("terminal", "workspace")
+
+# The end of a refusal that a moment's wait may lift: an orchestrator can still be writing the seat's row when the seat
+# registers. One retry in all, and the refusal is reported either way, so a second refusal is not waited out again.
+RETRY = ("wait 60 seconds and run the same command once more; if this is already your second try, report it and do "
+         "not wait again; if the second try works, still say in your report that the first was refused")
+BRANCH_SHOWN = 80  # characters of a branch a refusal prints
 
 
 class Refused(Exception):
@@ -69,11 +75,13 @@ def register(records, seat, session, mode, data_dir, env, cwd=None, now=None, sn
             raise Refused("cannot read the roster: %s" % exc)
         rows = [row for row in (r.seats if r is not None else []) if row.get("from") == seat]
         if not rows:
-            raise Refused("no live seat row has from=%s in the roster" % seat)
+            raise Refused("no live seat row has from=%s in the roster: check the name against your dispatch; if it is "
+                          "right, the row may not be written yet, or the seat was retired: %s" % (seat, RETRY))
         how = next((h for h in (activation.binds(ident, row) for row in rows) if h), None)
         if how is None and any(activation.bound(row) for row in rows):
             raise Refused("the seat row with from=%s names where its session runs (terminal, workspace, worktree or "
-                          "branch) and this session is in none of them" % seat)
+                          "branch) and this session is in none of them%s"
+                          % (seat, _unfinished(rows, ident, time.time() if now is None else now)))
         if _holder(real, seat) != holder:
             raise Refused("seat %s was registered by another session while this one checked: run orch-mark again"
                           % seat)
@@ -87,6 +95,27 @@ def register(records, seat, session, mode, data_dir, env, cwd=None, now=None, sn
         if other != real:
             with address.locked(other):
                 _drop_session(other, session)
+
+
+def _unfinished(rows, ident, now):
+    """What a refusal adds when the rows may still be being written: none of them is `activation.placed` and one was
+    dispatched within the launch window. Names the branches that did not match; empty otherwise."""
+    stamps = (prwatchstate.epoch_or_none(row["dispatched"]) for row in rows if row.get("dispatched"))
+    if any(activation.placed(row) for row in rows) or not any(
+            at is not None and now - at <= activation.LAUNCH_WINDOW for at in stamps):
+        return ""
+    theirs = [row["branch"] for row in rows if row.get("branch") not in (None, "", "-")]
+    mine = [branch for branch in map(activation.branch_of, ident["cwds"]) if branch]
+    return ("; this row names only a branch (the row's branch=%s, and the branch this session's folder has checked "
+            "out: %s): the orchestrator may still be writing it: %s, and with which branches"
+            % (_branches(theirs), _branches(mine), RETRY))
+
+
+def _branches(names):
+    """Branch names for one printed line, each once, escaped and cut: they are unchecked file content."""
+    shown = (skilldiff.shown(n) for n in names)  # cut after escaping: one character can print as ten
+    cut = (s if len(s) <= BRANCH_SHOWN else s[:BRANCH_SHOWN] + "..." for s in shown)
+    return ", ".join(dict.fromkeys(cut)) or "none read"
 
 
 def _holder(records, seat):
