@@ -1,0 +1,12 @@
+❯ step 2
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Colour
+
+  Which probe colour?
+  ❯ 1. Blue
+       Probe only
+    2. Green
+       Probe only
+
+  ↑/↓ to navigate · enter to select · esc to cancel
