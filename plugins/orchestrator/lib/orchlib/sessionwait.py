@@ -45,10 +45,6 @@ def read_registry(registry):
     return entries, unreadable
 
 
-def _int(value):
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
 def printable(raw, limit=REASON_MAX):
     """`raw` as one printable line of at most `limit` characters (a copy of the Paradev preset's `printable_line`:
     plugins install separately), then `pointer.shown`."""
@@ -82,8 +78,8 @@ def wait_of(read, session, snap, now, pid=None, counted_form=False):
     if len(found) != 1:
         return None
     name, data = found[0]
-    number = _int(data.get("pid"))
-    started, stamp = _int(data.get("startedAt")), _int(data.get("statusUpdatedAt"))
+    number = config.count_or_none(data.get("pid"))
+    started, stamp = config.count_or_none(data.get("startedAt")), config.count_or_none(data.get("statusUpdatedAt"))
     if number is None or name != "%d.json" % number or data.get("pidDomain") != sys.platform:
         return None
     if started is None or stamp is None or not started <= stamp <= (now + CLOCK_SLACK) * 1000:

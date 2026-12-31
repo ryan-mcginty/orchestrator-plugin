@@ -39,7 +39,7 @@ ROSTER_WRITES = ("roster add", "roster set", "roster me", "roster launched", "ro
 PLUGIN_SAFE = (
     # core
     "check-in", "continuation-lint", "mark", "migrate list", "pr-watch", "prereqs", "profile-detect",
-    "roster show", "roster check", "roster find", "skill-diff",
+    "roster show", "roster check", "roster find", "skill-diff", "wait-watch",
     "inbox write", "inbox list", "inbox claim", "inbox done", "inbox waiting on", "inbox waiting off",
     "inbox waiting list", "inbox address get", "inbox address find", "inbox address rename",
     "inbox address wait-online",
@@ -113,6 +113,10 @@ _PLUGIN_V5_SAFE = (
     "own-workspace", "session-alive", "workspace-mark",
 )
 
+# The plugin list as v6 offered it (before `wait-watch`), kept so v6's record stays what it was. `wait-watch` reads
+# and writes only the records folder and the session state, and only for the holder of the address.
+_PLUGIN_V6_SAFE = tuple(entry for entry in PLUGIN_SAFE if entry != "wait-watch")
+
 GH_READS = ("pr view", "pr list", "pr checks", "pr diff", "pr status", "run view", "run list", "issue view",
             "issue list", "repo view")
 PARADEV_READS = ("workspaces list", "terminals list", "terminals read", "panes list", "snapshot")
@@ -179,7 +183,7 @@ def _roster_ask():
 HISTORY = {
     "plugin": [(1, _plugin_v1()), (2, _plugin_rules(_PLUGIN_V2_SAFE)), (3, _plugin_rules(_PLUGIN_V3_SAFE)),
                (4, _plugin_rules(_PLUGIN_V5_SAFE), _roster_ask()), (5, _plugin_rules(_PLUGIN_V5_SAFE)),
-               (6, _plugin_rules(PLUGIN_SAFE))],
+               (6, _plugin_rules(_PLUGIN_V6_SAFE)), (7, _plugin_rules(PLUGIN_SAFE))],
     "general": [(1, _general_v1()), (2, _general_v1(), _general_ask_v2()), (3, _paradev_reads())],
 }
 KEYS = ("allow", "ask")

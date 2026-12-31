@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""orch-wait-watch --dir <records> --token <t> [--minutes 5] [--max-minutes 720] [--data-dir <dir>]
+orch-wait-watch --dir <records> --token <t> --check --seat <name> [--data-dir <dir>]
+
+Watch the live `seat` rows for a session that waits for a person (a permission prompt, a question form), polling every
+15 s. It ends with one JSON object per line: `new` (a wait of --minutes or more, still there at the next poll), `gone`
+(a reported wait that ended), `still` (a wait that stands 120 minutes after its question was answered) or `deadline`.
+What it has reported is kept in `<records>/prompt-waits.json`. One watch runs per records folder.
+
+`--check --seat <name>` is one read that writes nothing and takes no lock: that seat's wait as one JSON object, or
+nothing.
+
+Exit codes: 0 done; 1 it could not tell (`--check` only); 2 bad input; 3 refused: the token does not hold the address,
+or a watch is already running.
+"""
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+
+from orchlib import cliargs, pointer, sessionlocate, waitwatch
+
+
+def main(argv):
+    p = cliargs.Parser(prog="orch-wait-watch", description=(__doc__ or "").split("\n\n")[1])
+    p.add_argument("--dir", required=True, help="the orchestrator's records folder")
+    p.add_argument("--token", required=True, help="your token (it must hold the address)")
+    p.add_argument("--minutes", type=cliargs.nonneg_int, default=5, help="how long a wait stands before it is new")
+    p.add_argument("--max-minutes", type=cliargs.nonneg_int, default=720, help="end with `deadline` after this long")
+    p.add_argument("--check", action="store_true", help="one read of one seat; writes nothing")
+    p.add_argument("--seat", help="with --check: the seat row's name")
+    p.add_argument("--data-dir", help="the plugin data dir that holds the session state files")
+    args = p.parse_args(argv)
+    if args.check != bool(args.seat):
+        p.error("--check and --seat go together")
+    if not os.path.isdir(args.dir):
+        p.error("--dir is not a directory: %s" % args.dir)
+    try:
+        data_dir, _own = pointer.own_data_dir(args.data_dir, os.environ, os.path.realpath(__file__))
+    except ValueError as exc:
+        p.error(str(exc))
+    if not data_dir:
+        p.error("cannot find the plugin data dir; pass --data-dir <dir>")
+    records = os.path.abspath(args.dir)
+    registry = sessionlocate.registry_dir(os.environ)
+    try:
+        if args.check:
+            found = waitwatch.check(records, args.token, data_dir, registry, args.seat)
+            if found:
+                print(json.dumps(found, sort_keys=True))
+            return waitwatch.EXIT_OK
+        events, code = waitwatch.watch(records, args.token, data_dir, registry, args.minutes, args.max_minutes)
+        for event in events:
+            print(json.dumps(event, sort_keys=True))
+        return code
+    except waitwatch.Refused as exc:
+        sys.stderr.write("orch-wait-watch: %s\n" % exc)
+        return waitwatch.EXIT_REFUSED
+    except (LookupError, OSError) as exc:
+        sys.stderr.write("orch-wait-watch: %s\n" % exc)
+        return waitwatch.EXIT_FAILED
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

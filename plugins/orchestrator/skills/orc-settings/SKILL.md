@@ -127,7 +127,7 @@ prints `no change` means the root is already listed.
 
 Say what this group allows and what keeps asking. Allowed, each as `Bash(orch-<command> *)` and `Bash(orc-<command> *)`:
 `check-in`, `continuation-lint`, `mark`, `migrate list`, `pr-watch`, `prereqs`, `profile-detect`,
-`roster show`, `roster check`, `roster find`, `skill-diff`, `inbox write`, `inbox list`, `inbox claim`, `inbox done`, `inbox waiting on`,
+`roster show`, `roster check`, `roster find`, `skill-diff`, `wait-watch`, `inbox write`, `inbox list`, `inbox claim`, `inbox done`, `inbox waiting on`,
 `inbox waiting off`, `inbox waiting list`, `inbox address get`, `inbox address find`, `inbox address rename`,
 `inbox address wait-online`, `questions add`, `questions list`, `questions answer`, `questions acted`,
 `questions notified`, `questions how`, `questions snippet`, `questions count`, `notify match`, `notify scope`,
@@ -156,7 +156,7 @@ roster verb that writes: `roster add`, `roster set`,
 Tell the person why it is shaped this way:
 
 - The group means the everyday commands, not read-only ones: some write under the records folder (inbox write,
-  questions answer, mark) and one sets a session's sidebar mark (workspace-mark).
+  questions answer, mark, wait-watch) and one sets a session's sidebar mark (workspace-mark).
 - `boot` asks once per orchestrator start, a successor's included: it mints a token and goes online over whoever holds
   the address, and `--reopen` reopens a closed effort, so the prompt is where the person sees `--dir`, `--session` and
   `--reopen`. A session that waited for a hand-over's `reseating` could otherwise take the address with no prompt.
