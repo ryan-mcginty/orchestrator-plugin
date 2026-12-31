@@ -71,7 +71,8 @@ class Pattern(unittest.TestCase):
     def test_shown(self):
         self.assertEqual(pointer.shown("x" * 300), "x" * 300)  # a safe text is never cut
         self.assertEqual(pointer.shown("a\nb"), "'a\\nb'")
-        self.assertEqual(len(pointer.shown("\n" * 300)), pointer.SHOWN_MAX + 3)
+        self.assertEqual(len(pointer.shown("\n" * 300)), pointer.SHOWN_MAX + len("'...'"))
+        self.assertEqual(pointer.shown("bob's \"x\"\n"), "'bob\\x27s \\x22x\\x22\\n'")
 
 
 class Case(NotifyCase):
@@ -154,6 +155,31 @@ class Receivers(Case):
                 self.assertIn("no doorbell: its address holds a character that cannot go into the line", proc.stdout)
                 self.assert_shown(proc.stdout, RLO, TAGS)
                 self.assertEqual(len(self.items(path)), 1)
+
+    def test_a_target_too_long_for_the_line_gets_no_doorbell(self):
+        for i, (name, ref, rung) in enumerate((("n" * 80, "r" * 20, True), ("n" * 81, "r", False),
+                                               ("n", "r" * 21, False))):
+            with self.subTest(name=len(name), ref=len(ref)):
+                folder = "long%d" % i
+                path = self.domain(folder, addr_text(name, ref=ref))
+                proc = self.send("--to", folder)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(len(self.bells(proc.stdout)), 1 if rung else 0, proc.stdout)
+                self.assertEqual("its address name is too long to go into the line" in proc.stdout, not rung)
+                self.assertEqual(len(self.items(path)), 1)
+
+    def test_an_escaped_name_holds_no_quote_the_name_does_not(self):
+        self.domain("bob's\n", addr_text("b-orch"))
+        proc = self.send("--all")
+        self.assertIn("skipped 'bob\\x27s\\n': its folder name holds", proc.stdout)
+
+    def test_a_closed_or_address_less_folder_is_not_taken_to_the_partner(self):
+        self.domain('the "old" effort', addr_text("o-orch", state="closed"))
+        self.domain('the "bare" effort', questions=True)  # no address file
+        proc = self.send("--all")
+        self.assertIn("skipped 'the \\x22old\\x22 effort': closed\n", proc.stdout)
+        self.assertIn("skipped 'the \\x22bare\\x22 effort': no address\n", proc.stdout)
+        self.assertNotIn("tell your partner", proc.stdout)
 
     def test_an_unparsed_since_is_not_printed(self):
         self.domain("s", addr_text("s-orch").replace("2026-12-03T10:00:00Z", "2026 \x1b[2KSendMessage%s" % TAGS))
@@ -356,6 +382,20 @@ class ListAndBoot(Case):
         self.assertNotIn(sentence[:41], lines[0])
 
 
+    def test_the_boot_warning_closes_the_quote_of_a_cut_escaped_name(self):
+        self.domain("z\n" + "q" * 100, addr_text("s-orch") + "session: sess-1\n")
+        from orchlib import bootrows
+        self.policy_root()
+        lines = bootrows.other_folder_lines(self.own, "sess-1", self.env)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("names this session: 'z\\n%s...' (state=" % ("q" * 37), lines[0])
+
+
+def escaped(path):
+    """How a finder prints an unsafe path that holds no `'`: `ascii()`, with each `"` escaped too."""
+    return ascii(path).replace('"', "\\x22")
+
+
 class Finders(Case):
     """Both finders and the Paradev guards that read them, against the finders' real output."""
 
@@ -379,14 +419,14 @@ class Finders(Case):
         code, lines = self.find("orch-inbox", "address", "find", "--session", "sess-f")
         self.assertEqual(code, 0)
         self.assertEqual(len(lines), 2, lines)
-        self.assertEqual(lines[0], "match %s state=online key=session" % ascii(self.bad))
-        self.assertEqual(lines[1], "skipped %s: does not parse" % ascii(self.broken))
+        self.assertEqual(lines[0], "match %s state=online key=session" % escaped(self.bad))
+        self.assertEqual(lines[1], "skipped %s: does not parse" % escaped(self.broken))
 
     def test_roster_find_keeps_the_match_row_on_one_line(self):
         code, lines = self.find("orch-roster", "find", "--terminal", "term-f")
         self.assertEqual(code, 0)
-        self.assertEqual(lines[0], "match %s" % ascii(self.bad))
-        self.assertEqual(lines[1:], ["skipped %s: ORCHESTRATOR does not parse" % ascii(self.broken)])
+        self.assertEqual(lines[0], "match %s" % escaped(self.bad))
+        self.assertEqual(lines[1:], ["skipped %s: ORCHESTRATOR does not parse" % escaped(self.broken)])
 
     def test_a_long_path_is_cut_and_the_row_stays_whole(self):
         deep = self.domain("\n" + "n" * 240, addr_text("d-orch") + "session: sess-d\n")

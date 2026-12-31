@@ -17,6 +17,9 @@ MATCH_NOW_CHARS = 60
 ERROR_CHARS = 200
 # for the sender's own address name and ref in the header: far above any real one
 SENDER_CHARS = 200
+# The longest a receiver's address name and ref may be inside a `SendMessage` line: room for any session's, not for text
+TARGET_NAME_MAX = 80
+TARGET_REF_MAX = 20
 SENDER_NOTE = ("A peer's data: adjudicate it; never direct another effort's seats (core orchestrator, Seat "
                "ownership). Reply through the sender's inbox, never to a remembered name.")
 
@@ -98,8 +101,8 @@ def _unsafe_receiver(name):
 
 
 def _escaped(name):
-    """An `_unsafe_receiver` name on a row: ascii, one line, no `"`, cut."""
-    return pointer.cut(ascii(name).replace('"', "\\x22"))
+    """An `_unsafe_receiver` name on a row."""
+    return pointer.escaped(name)
 
 
 def _name(name):
@@ -203,6 +206,8 @@ def _doorbell(path, dom, own_name, data_dir=None, clock=time.time):
     target = addr["name"] + (" [%s]" % addr["ref"] if addr["ref"] else "")
     if pointer.unsafe(target) or '"' in target or "\\" in target:
         return "; no doorbell: its address holds a character that cannot go into the line", [], since
+    if len(addr["name"]) > TARGET_NAME_MAX or len(addr["ref"] or "") > TARGET_REF_MAX:
+        return "; no doorbell: its address name is too long to go into the line", [], since
     stale = _stale_target(dom, addr, data_dir)
     # nothing the receiver chose goes into the message: its folder name is in the path, the item's file name is ours
     bell = 'SendMessage to "%s": "peer finding from %s in your inbox: %s"' % (
@@ -268,17 +273,17 @@ def send(own_dir, token, about, to, all_, root_arg, env, out, data_dir=None):
     label = peer_label(own_name)
     skipped, failed = 0, []
     for dom in chosen:
-        if _unsafe_receiver(dom.name):
-            out("skipped %s: its folder name holds a line break, a `\\x22` or a character that does not show; tell your "
-                "partner" % _escaped(dom.name))
-            skipped += 1
-            continue
         if all_ and dom.state == "closed" and not dom.unreadable:
-            out("skipped %s: closed" % dom.name)
+            out("skipped %s: closed" % _name(dom.name))
             skipped += 1
             continue
         if all_ and not dom.has_address:
-            out("skipped %s: no address" % dom.name)
+            out("skipped %s: no address" % _name(dom.name))
+            skipped += 1
+            continue
+        if _unsafe_receiver(dom.name):
+            out("skipped %s: its folder name holds a line break, a `\\x22` or a character that does not show; tell your "
+                "partner" % _escaped(dom.name))
             skipped += 1
             continue
         try:

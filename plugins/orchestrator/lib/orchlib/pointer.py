@@ -44,24 +44,25 @@ def unsafe(text):
     return UNSAFE.search(text) is not None or len(HIDDEN.findall(text)) > HIDDEN_MAX
 
 
-def cut(escaped):
-    """An `ascii()` form, cut to SHOWN_MAX."""
-    return escaped if len(escaped) <= SHOWN_MAX else escaped[:SHOWN_MAX] + "..."
+def escaped(text, limit=SHOWN_MAX):
+    """`text` on one line, in ascii, between single quotes of its own: the content is escaped, its `'` and `"` too, and
+    cut to `limit`, so nothing in it ends the quote and the closing quote is always there."""
+    body = "".join(ascii(c)[1:-1] for c in text).replace("'", "\\x27").replace('"', "\\x22")
+    return "'%s'" % (body if len(body) <= limit else body[:limit] + "...")
 
 
 def shown(text):
-    """`text` to print: whole and unchanged when safe, else its `ascii()` form on one line, cut to SHOWN_MAX.
+    """`text` to print: whole and unchanged when safe, else `escaped`.
     Not `skilldiff.shown`, which escapes whatever does not print: a folder name keeps its joiners."""
-    return cut(ascii(text)) if unsafe(text) else text
+    return escaped(text) if unsafe(text) else text
 
 
 def mentioned(name):
     """Another effort's folder name inside a line the session is told to act on, and that nobody copies it from: cut
     short, so it cannot carry a sentence, and shell-quoted (or escaped when unsafe), so it reads as one name."""
-    text = ascii(name) if unsafe(name) else name
-    if len(text) > MENTION_CHARS:
-        text = text[:MENTION_CHARS] + "..."
-    return text if unsafe(name) else shlex.quote(text)
+    if unsafe(name):
+        return escaped(name, MENTION_CHARS)
+    return shlex.quote(name if len(name) <= MENTION_CHARS else name[:MENTION_CHARS] + "...")
 
 
 def quoted(name):

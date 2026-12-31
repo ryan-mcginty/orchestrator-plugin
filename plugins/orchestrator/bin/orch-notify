@@ -48,7 +48,8 @@ or closed; 4 some receiver failed (`failed <domain>: <why>`; the last row is the
 
 Another effort's folder name or address that holds a line break, a character that does not show (`pointer.UNSAFE`) or,
 for a folder name, a `"`, is never printed as it is: its row says `skipped` (or `match` lists it escaped and never picks
-it), and an address name or ref like that, or with a backslash, gets `no doorbell` and no `SendMessage` line.
+it), and an address name or ref like that, or with a backslash, or a name over 80 characters or a ref over 20,
+gets `no doorbell` and no `SendMessage` line.
 
 The records root is --root, else the policy's records-root, else $HOME/orch-records. Efforts outside it are not
 reached.
