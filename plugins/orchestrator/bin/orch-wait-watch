@@ -5,7 +5,8 @@ orch-wait-watch --dir <records> --token <t> --check --seat <name> [--data-dir <d
 Watch the live `seat` rows for a session that waits for a person (a permission prompt, a question form), polling every
 15 s. It ends with one JSON object per line: `new` (a wait of --minutes or more, still there at the next poll), `gone`
 (a reported wait that ended), `still` (a wait that stands 120 minutes after its question was answered) or `deadline`.
-What it has reported is kept in `<records>/prompt-waits.json`. One watch runs per records folder.
+A wait reported and never asked about is `new` again after
+10 minutes, then every 120. What it has reported is kept in `<records>/prompt-waits.json`. One watch runs per records folder.
 
 `--check --seat <name>` is one read that writes nothing and takes no lock: that seat's wait as one JSON object, or
 nothing.
@@ -20,7 +21,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import cliargs, pointer, sessionlocate, waitwatch
+from orchlib import cliargs, config, pointer, sessionlocate, waitwatch
 
 
 def main(argv):
@@ -45,13 +46,15 @@ def main(argv):
         p.error("cannot find the plugin data dir; pass --data-dir <dir>")
     records = os.path.abspath(args.dir)
     registry = sessionlocate.registry_dir(os.environ)
+    own = config.own_session(None, os.environ)
     try:
         if args.check:
-            found = waitwatch.check(records, args.token, data_dir, registry, args.seat)
+            found = waitwatch.check(records, args.token, data_dir, registry, args.seat, own=own)
             if found:
                 print(json.dumps(found, sort_keys=True))
             return waitwatch.EXIT_OK
-        events, code = waitwatch.watch(records, args.token, data_dir, registry, args.minutes, args.max_minutes)
+        events, code = waitwatch.watch(records, args.token, data_dir, registry, args.minutes, args.max_minutes,
+                                       own=own)
         for event in events:
             print(json.dumps(event, sort_keys=True))
         return code

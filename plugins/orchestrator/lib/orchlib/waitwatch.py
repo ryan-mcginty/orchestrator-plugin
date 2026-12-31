@@ -3,7 +3,9 @@
 A wait is `(session id, statusUpdatedAt)` (`sessionwait`). The sessions are the live `seat` rows', found as the
 check-in finds them. The watch remembers what it has reported in `<records>/prompt-waits.json`, its own file: a
 memory, never an authority. `<records>/prompt-asks.json` is the asking command's (`orch-prompt-wait`); it is only read
-here, to report a wait again once its question has been answered for `AGAIN` seconds.
+here, to report a wait again once its question has been answered for `AGAIN` seconds. A wait with no entry there was
+reported and never asked about, so it is `new` again `RETRY` seconds after its first report and every `AGAIN`
+seconds after that (without the Paradev preset there is never an entry, and each report costs a turn).
 
 A wait that cannot be read is neither new nor gone (`sessionwait.UNKNOWN`, an ambiguous session, an unreadable state
 file): the watch ends a reported wait only on a read that shows it is over.
@@ -15,11 +17,12 @@ import json
 import os
 import time
 
-from orchlib import address, checkin, pointer, private, procs, prwatchstate, questions, roster, seatwait
+from orchlib import address, checkin, config, pointer, private, procs, prwatchstate, questions, roster, seatwait
 from orchlib import sessionstate, sessionwait
 
 POLL = 15
 AGAIN = 120 * 60
+RETRY = 10 * 60
 MEMORY = "prompt-waits.json"
 ASKS = "prompt-asks.json"
 LOCK = "prompt-waits.lock"
@@ -67,7 +70,7 @@ def _remember(records, waits):
     private.write_replace(os.path.join(records, MEMORY), data.encode("utf-8"))
 
 
-def look(records, data_dir, registry, snap, now, only=None):
+def look(records, data_dir, registry, snap, now, only=None, own=None):
     """`(waits, doubtful)`: `{wait key: info}` of every seat (or of the seat `only`) that waits, and the seat names
     that could not be told. None when nothing can be told at all (the roster, the process list or the registry)."""
     try:
@@ -94,7 +97,7 @@ def look(records, data_dir, registry, snap, now, only=None):
         from_ = row.get("from")
         entry = seatwait.read(records, from_) if seatwait.valid(from_) else None
         found = sessionwait.wait_of(read, st["session"], snap, now, pid=st.get("pid"),
-                                    counted_form=bool(entry) and entry[0] == "waiting")
+                                    counted_form=bool(entry) and entry[0] == "waiting", own=own)
         if found == sessionwait.UNKNOWN:
             doubtful.add(name)
         elif found:
@@ -123,10 +126,23 @@ def _answered_at(records, qid):
     return prwatchstate.epoch_or_none(data["answer"].get("at"))
 
 
-def step(records, data_dir, registry, snap, now, minutes, pending):
+def _unasked(kept, now):
+    """Whether a reported wait that was never asked about is due again, and `kept` brought up to date. An entry that
+    does not say when and how often it was reported counts as reported now."""
+    at, times = config.count_or_none(kept.get("reported_at")), config.count_or_none(kept.get("reports"))
+    if at is None or times is None or times < 1 or at > now + sessionwait.CLOCK_SLACK:
+        kept["reported_at"], kept["reports"] = int(now), 1
+        return False, True
+    if now - at < (RETRY if times == 1 else AGAIN):
+        return False, False
+    kept["reported_at"], kept["reports"] = int(now), times + 1
+    return True, True
+
+
+def step(records, data_dir, registry, snap, now, minutes, pending, own=None):
     """One poll: `(events, pending)`. `pending` are the keys that were old enough at the last poll and not yet
     reported: a wait is `new` only when it still stands at the next one."""
-    looked = look(records, data_dir, registry, snap, now)
+    looked = look(records, data_dir, registry, snap, now, own=own)
     if looked is None:
         return [], pending
     waits, doubtful = looked
@@ -134,7 +150,13 @@ def step(records, data_dir, registry, snap, now, minutes, pending):
     events, changed, still_pending = [], False, set()
     for key, kept in list(memory.items()):
         if key in waits:
-            qid = (asked.get(key) or {}).get("question")
+            if key not in asked:
+                due, touched = _unasked(kept, now)
+                changed = changed or touched
+                if due:
+                    events.append(_event("new", waits[key]))
+                continue
+            qid = asked[key].get("question")
             if qid and kept.get("still_for") != qid:
                 at = _answered_at(records, qid)
                 if at is not None and now - at >= AGAIN:
@@ -150,6 +172,7 @@ def step(records, data_dir, registry, snap, now, minutes, pending):
         if key in pending:
             events.append(_event("new", info))
             memory[key] = {k: info[k] for k in ("seat", "session", "stamp", "reason")}
+            memory[key].update(reported_at=int(now), reports=1)
             changed = True
         else:
             still_pending.add(key)
@@ -169,7 +192,7 @@ def _take_lock(records):
 
 
 def watch(records, token, data_dir, registry, minutes, max_minutes, clock=time.time, sleep=time.sleep,
-          snapshot=sessionwait.snapshot):
+          snapshot=sessionwait.snapshot, own=None):
     """Poll until there is something to say: `(events, exit code)`. Raises Refused."""
     require_holder(records, token)
     lock = _take_lock(records)
@@ -180,7 +203,7 @@ def watch(records, token, data_dir, registry, minutes, max_minutes, clock=time.t
         pending = set()
         while True:
             require_holder(records, token)
-            events, pending = step(records, data_dir, registry, snapshot(), clock(), minutes, pending)
+            events, pending = step(records, data_dir, registry, snapshot(), clock(), minutes, pending, own=own)
             if events:
                 return events, EXIT_OK
             if clock() >= deadline:
@@ -188,11 +211,12 @@ def watch(records, token, data_dir, registry, minutes, max_minutes, clock=time.t
             sleep(POLL)
 
 
-def check(records, token, data_dir, registry, seat, now=None, snapshot=sessionwait.snapshot):
+def check(records, token, data_dir, registry, seat, now=None, snapshot=sessionwait.snapshot, own=None):
     """One read of `seat`'s wait, writing nothing and taking no lock: the object, or None when it does not wait.
     Raises Refused; raises `LookupError` when it could not be told."""
     require_holder(records, token)
-    looked = look(records, data_dir, registry, snapshot(), time.time() if now is None else now, only=seat)
+    looked = look(records, data_dir, registry, snapshot(), time.time() if now is None else now, only=seat,
+                  own=own)
     if looked is None or seat in looked[1]:
         raise LookupError("cannot tell whether seat %s waits (roster, process list or registry)"
                           % pointer.shown(seat))

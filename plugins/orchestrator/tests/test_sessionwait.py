@@ -56,8 +56,6 @@ class ReadTests(WaitCase):
                 ("stamp before start", {"statusUpdatedAt": STARTED - 1}),
                 ("stamp in the future", {"statusUpdatedAt": int((NOW + 61) * 1000)}),
                 ("not waiting", {"status": "busy"}),
-                ("no reason", {"waitingFor": None}),
-                ("blank reason", {"waitingFor": "  "}),
                 ("another start", {"procStart": "Fri Dec 18 22:00:00 2026"}),
                 ("no start", {"procStart": None}),
         ):
@@ -71,6 +69,12 @@ class ReadTests(WaitCase):
         self.reg()
         self.assertIsNotNone(self.wait())  # control: the unchanged entry is a wait
         self.assertIsNone(self.wait(snap()))  # its process is gone
+
+    def test_waiting_with_no_reason_is_still_a_wait(self):
+        for raw in (None, "  ", 7, "\x1b\x07"):
+            with self.subTest(raw=raw):
+                self.reg(waitingFor=raw)
+                self.assertEqual(self.wait()["reason"], "no reason given")
 
     def test_stamp_just_ahead_is_within_the_slack(self):
         self.reg(statusUpdatedAt=int((NOW + 59) * 1000))

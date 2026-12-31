@@ -105,6 +105,74 @@ class NewAndGoneTests(Watching):
         self.assertEqual(events[0]["workspace"], "ws1")
 
 
+class AgainTests(Watching):
+    """A wait that was reported and never asked about is reported again."""
+
+    def memory(self):
+        with open(os.path.join(self.records, "prompt-waits.json")) as fh:
+            return json.load(fh)["waits"]
+
+    def poll(self, later=0):
+        self.now += later
+        return self.names(self.watch(max_minutes=0)[0])
+
+    def reported(self):
+        self.seat()
+        stamp = self.reg()
+        self.assertEqual(self.names(self.watch()[0]), ["new"])
+        return "%s:%d" % (SID, stamp)
+
+    def test_new_again_after_ten_minutes_then_every_two_hours(self):
+        key = self.reported()
+        self.assertEqual(self.poll(waitwatch.RETRY - 30), ["deadline"])
+        self.assertEqual(self.poll(30), ["new"])
+        self.assertEqual(self.memory()[key]["reports"], 2)
+        self.assertEqual(self.poll(waitwatch.RETRY), ["deadline"])  # not every ten minutes
+        self.assertEqual(self.poll(waitwatch.AGAIN - waitwatch.RETRY - 30), ["deadline"])
+        self.assertEqual(self.poll(30), ["new"])
+        self.assertEqual(self.memory()[key]["reports"], 3)
+
+    def test_an_asked_wait_is_not_new_again(self):
+        key = self.reported()
+        with open(os.path.join(self.records, "prompt-asks.json"), "w") as fh:
+            json.dump({"version": 1, "asks": {key: {"question": "q1"}}}, fh)
+        self.assertEqual(self.poll(3 * waitwatch.AGAIN), ["deadline"])
+        os.unlink(os.path.join(self.records, "prompt-asks.json"))
+        self.assertEqual(self.poll(), ["new"])  # control
+
+    def test_a_memory_entry_without_its_times_counts_as_reported_now(self):
+        for label, fields in (("old", {}), ("bad", {"reported_at": "x", "reports": True}),
+                              ("ahead", {"reported_at": 10 ** 12, "reports": 1})):
+            with self.subTest(label):
+                key = self.reported() if label == "old" else key
+                entry = {k: v for k, v in self.memory()[key].items() if k not in ("reported_at", "reports")}
+                entry.update(fields)
+                with open(os.path.join(self.records, "prompt-waits.json"), "w") as fh:
+                    json.dump({"version": 1, "waits": {key: entry}}, fh)
+                self.assertEqual(self.poll(3 * waitwatch.AGAIN), ["deadline"])
+                self.assertEqual((self.memory()[key]["reported_at"], self.memory()[key]["reports"]),
+                                 (int(self.now), 1))
+                self.assertEqual(self.poll(waitwatch.RETRY), ["new"])
+
+
+class OwnDomainTests(Watching):
+    """The platform name an entry must carry is the caller's own entry's."""
+
+    def look(self, own):
+        found, _doubtful = waitwatch.look(self.records, self.data, self.registry, self.snap(), self.now, own=own)
+        return [i["seat"] for i in found.values()]
+
+    def test_the_callers_own_entry_names_the_domain(self):
+        self.seat()
+        self.reg(pidDomain="linux-x")
+        self.assertEqual(self.look(OTHER), [])  # no own entry: this platform's name
+        self.reg(pid=5151, session=OTHER, pidDomain="linux-x", status="busy")
+        self.assertEqual(self.look(OTHER), ["slice-1"])
+        self.assertEqual(self.look(None), [])
+        self.reg(pid=5151, session=OTHER, pidDomain=sys.platform, status="busy")
+        self.assertEqual(self.look(OTHER), [])  # control: it is compared, not ignored
+
+
 class StillTests(Watching):
     def ask(self, stamp, choice="Leave it for 2 hours", answered_at=None):
         question = {"question": "Seat slice-1 waits at a prompt: answer it?", "header": "Prompt wait", "options": [
@@ -184,10 +252,10 @@ class CheckTests(Watching):
 class BinTests(Watching):
     """The command itself, against the real `ps` and a registry in the test's config dir."""
 
-    def run_bin(self, *args, token=TOKEN):
+    def run_bin(self, *args, token=TOKEN, env=None):
         return subprocess.run([sys.executable, os.path.join(CORE_BIN, "orch-wait-watch"), "--dir", self.records,
                                "--token", token, "--data-dir", self.data] + list(args),
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, timeout=60, env=env)
 
     def live_seat(self):
         start = subprocess.run(["ps", "-o", "lstart=", "-p", str(os.getpid())], capture_output=True, text=True,
@@ -206,6 +274,15 @@ class BinTests(Watching):
         proc = self.run_bin("--check", "--seat", "slice-1")
         self.assertEqual((proc.returncode, proc.stderr), (0, ""))
         self.assertEqual(json.loads(proc.stdout)["reason"], "permission prompt")
+        body = os.path.join(self.registry, "%d.json" % os.getpid())
+        with open(body) as fh:
+            entry = dict(json.load(fh), pidDomain="linux-x")
+        with open(body, "w") as fh:
+            json.dump(entry, fh)
+        with open(os.path.join(self.registry, "1.json"), "w") as fh:
+            json.dump({"pid": 1, "sessionId": OTHER, "pidDomain": "linux-x"}, fh)
+        env = dict(os.environ, CLAUDE_CODE_SESSION_ID=OTHER)
+        self.assertEqual(json.loads(self.run_bin("--check", "--seat", "slice-1", env=env).stdout)["session"], SID)
         proc = self.run_bin("--check", "--seat", "nobody")
         self.assertEqual((proc.returncode, proc.stdout), (0, ""))
 
