@@ -19,9 +19,14 @@ DASH_RULE = re.compile("^\u254c{10,}\\s*$")
 QUESTION = re.compile(r"^\s*Do you want to .*\?\s*$")
 N_OF_M = re.compile(r"\s*\b(\d+ of \d+)$")
 CONTROL = re.compile("[\\x00-\\x1f\\x7f-\\x9f]")
+# A list: it can miss a form nobody named.
 CREDENTIAL = re.compile(
-    r"(?i:token|secret|passw|api[ _-]?key|authorization|bearer|credential)"
+    r"(?i:token|secret|pass|pwd=|api[ _-]?key|authorization|bearer|credential|cookie|x-auth"
+    r"|(?<![\w-])-u ?[^\s:]+:\S)"
     r"|gh[a-z]_|github_pat_|sk-|xox|AKIA|-----BEGIN|://[^/\s:@]+:[^/\s@]+@")
+# `-p<password>` is a password only to these clients; elsewhere it is an ordinary flag (`mkdir -p`, `find -print`).
+DB_CLIENT = re.compile(r"(?i)\b(?:mysql|mariadb|mongo)")
+ATTACHED_P = re.compile(r"(?<![\w-])-p\S")
 
 
 class Dialog(object):
@@ -42,6 +47,10 @@ def _strip_gutter(row):
     if row.startswith(" \u2502 "):
         return row[3:]
     return row[1:] if row.startswith(" ") else row
+
+
+def holds_credential(text):
+    return bool(CREDENTIAL.search(text) or (DB_CLIENT.search(text) and ATTACHED_P.search(text)))
 
 
 def read(text):
@@ -77,7 +86,7 @@ def context(dialog):
     if dialog is None:
         return "at a prompt: " + UNREAD
     title = "`%s`" % shown(dialog.title)
-    if CREDENTIAL.search("".join(dialog.rows)):
+    if holds_credential("".join(dialog.rows)):
         return "at a prompt: %s; %s" % (title, CREDENTIAL_NOTE)
     text = " \u23ce ".join(dialog.rows)
     cut = ""

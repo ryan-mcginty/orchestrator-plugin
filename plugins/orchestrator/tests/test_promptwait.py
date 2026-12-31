@@ -124,6 +124,16 @@ class DialogTests(unittest.TestCase):
         dialog = promptdialog.Dialog("Bash command", None, ["git push https://host/x"], True)
         self.assertIn("git push", promptdialog.context(dialog))  # control
 
+    def test_the_wider_shapes_quote_nothing_and_ordinary_commands_are_quoted(self):
+        for text in ("sshpass -p hunter2 ssh deploy@host", "DB_PASS=1 x", "MYSQL_PWD=1 x", "curl -H 'Cookie: a=1'",
+                     "curl -H 'X-Auth: 1'", "curl -u me:pw https://host", "curl -ume:pw https://host",
+                     "mysql -phunter2 db", "mariadb -phunter2", "mysqldump -phunter2 db", "mongo -phunter2"):
+            out = promptdialog.context(promptdialog.Dialog("Bash command", None, [text], True))
+            self.assertIn(promptdialog.CREDENTIAL_NOTE, out, text)
+        for text in ("find . -print", "mkdir -p x", 'cd "$(pwd)"', "git push -u origin main"):
+            out = promptdialog.context(promptdialog.Dialog("Bash command", None, [text], True))
+            self.assertIn("`%s`" % text, out)
+
     def test_a_command_starting_with_a_bang_cannot_be_a_bang_to_do(self):
         dialog = promptdialog.Dialog("Bash command", None, ["! test -f x && rm -rf dist"], True)
         out = promptdialog.context(dialog)
@@ -245,16 +255,24 @@ class AskTests(AskCase):
         proc = self.run_cmd("ask")
         self.assertEqual((proc.returncode, self.questions()), (3, []), proc.stderr)
         self.waiting()
-        self.set_rows("slice", tags="other")
-        proc = self.run_cmd("ask")
-        self.assertEqual(proc.returncode, 3, proc.stderr)
-        self.assertIn("tag", proc.stderr)
-        self.set_rows("[orc] dom")
-        self.assertEqual(self.run_cmd("ask").returncode, 3)
-        self.assertEqual(self.questions(), [])
-        self.assertEqual(self.calls(("workspaces", "update")), [])
-        self.set_rows("slice")
         self.assertEqual(self.run_cmd("ask").returncode, 0)  # control
+
+    def test_a_row_that_may_not_be_signed_still_gets_its_question(self):
+        for n, (name, tags, why) in enumerate((("slice", "other", "tag"), ("[orc] dom", "dom", "not a seat's row"),
+                                               ("-fix", "dom", "starts with"))):
+            with self.subTest(name):
+                self.waiting(ago=600 + n)
+                self.set_rows(name, tags=tags)
+                proc = self.run_cmd("ask")
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn("not signed: ", proc.stdout)
+                self.assertIn(why, proc.stdout)
+                self.assertEqual(self.name(), name)
+                self.assertEqual(len(self.questions()), n + 1)
+        for question in self.questions():
+            self.assertEqual(question["context"], "at a prompt: " + promptdialog.UNREAD)
+            self.assertIn("the pane of seat slice-1", question["question"]["options"][0]["description"])
+        self.assertEqual(self.calls(("workspaces", "update")) + self.calls(("terminals", "read")), [])
 
     def test_ask_refuses_a_token_that_does_not_hold(self):
         self.assertEqual(self.run_cmd("ask", token="other").returncode, 3)
@@ -269,6 +287,27 @@ class AskTests(AskCase):
         proc = self.run_cmd("ask", STUB_MODE="drops-selector")
         self.assertEqual(proc.returncode, 1)
         self.assertEqual(len(self.calls(("workspaces", "update"))), 1)
+
+
+class UnsignableTests(AskCase):
+    def test_a_rename_that_fails_still_says_the_question_was_filed(self):
+        proc = self.run_cmd("ask", STUB_MODE="drops-selector")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("asked: %s" % self.questions()[0]["id"], proc.stdout)
+
+    def test_clear_leaves_a_row_that_is_not_this_efforts(self):
+        for tags, name in (("other", orcname.SIGN + "slice"), ("dom", orcname.SIGN + "[orc] other")):
+            self.set_rows(name, tags=tags)
+            proc = self.run_cmd("clear")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("left:", proc.stdout)
+            self.assertEqual(self.name(), name)
+        self.assertEqual(self.calls(("workspaces", "update")), [])
+
+    def test_the_option_names_the_row_without_its_marks(self):
+        self.set_rows(orcname.SIGN + orcname.SEAT_MARK + "slice")
+        self.assertEqual(self.run_cmd("ask").returncode, 0)
+        self.assertIn("row slice and", self.questions()[0]["question"]["options"][0]["description"])
 
 
 class ClearTests(AskCase):

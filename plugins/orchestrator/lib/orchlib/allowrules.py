@@ -114,8 +114,9 @@ _PLUGIN_V5_SAFE = (
     "own-workspace", "session-alive", "workspace-mark",
 )
 
-# The plugin list as v6 offered it (before `wait-watch`), kept so v6's record stays what it was. `wait-watch` reads
-# and writes only the records folder and the session state, and only for the holder of the address.
+# The plugin list as v6 offered it (before `wait-watch`), kept so v6's record stays what it was. `wait-watch` writes
+# only its own files in the records folder and only for the holder of the address; it reads the roster, the session state
+# files, Claude Code's session registry and the process list.
 _PLUGIN_V6_SAFE = tuple(entry for entry in PLUGIN_SAFE if entry != "wait-watch")
 
 GH_READS = ("pr view", "pr list", "pr checks", "pr diff", "pr status", "run view", "run list", "issue view",

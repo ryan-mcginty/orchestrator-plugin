@@ -11,8 +11,8 @@ A wait reported and never asked about is `new` again after
 `--check --seat <name>` is one read that writes nothing and takes no lock: that seat's wait as one JSON object, or
 nothing.
 
-Exit codes: 0 done; 1 it could not tell (`--check` only); 2 bad input; 3 refused: the token does not hold the address,
-or a watch is already running.
+Exit codes: 0 done; 1 it could not tell (`--check` only); 2 bad input; 3 refused: the token does not hold the address
+or it is not online, or a watch is already running.
 """
 import json
 import os
@@ -21,7 +21,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import cliargs, config, pointer, sessionlocate, waitwatch
+from orchlib import address, cliargs, config, pointer, sessionlocate, waitwatch
 
 
 def main(argv):
@@ -36,15 +36,16 @@ def main(argv):
     args = p.parse_args(argv)
     if args.check != bool(args.seat):
         p.error("--check and --seat go together")
-    if not os.path.isdir(args.dir):
-        p.error("--dir is not a directory: %s" % args.dir)
+    try:
+        records = cliargs.records_dir(args.dir)
+    except address.BadInput as exc:
+        p.error(str(exc))
     try:
         data_dir, _own = pointer.own_data_dir(args.data_dir, os.environ, os.path.realpath(__file__))
     except ValueError as exc:
         p.error(str(exc))
     if not data_dir:
         p.error("cannot find the plugin data dir; pass --data-dir <dir>")
-    records = os.path.abspath(args.dir)
     registry = sessionlocate.registry_dir(os.environ)
     own = config.own_session(None, os.environ)
     try:

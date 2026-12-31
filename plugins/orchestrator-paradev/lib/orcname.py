@@ -38,6 +38,11 @@ def _split(name):
             return marks, name
 
 
+def bare_name(name):
+    """`name` without the marks and signs in front of it."""
+    return _split(name)[1]
+
+
 def has_sign(name):
     return any(mark in SIGNS for mark in _split(name)[0])
 

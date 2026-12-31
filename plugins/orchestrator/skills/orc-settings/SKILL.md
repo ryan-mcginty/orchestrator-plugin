@@ -184,6 +184,8 @@ Tell the person why it is shaped this way:
 - Some write or remove fixed-name files outside the working folders without the edit prompt, in the folder a flag names:
   `--data-dir` (pr-watch; mark and check-in only in the plugin's own data dir when they can find it, else they write
   but remove nothing in the folder named, `docs/reference.md` § Which sessions the hooks run in), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope), and
+  `wait-watch --data-dir` also reads the session state files of the folder named when the plugin's own data dir cannot
+  be found, and prints the terminal and session id of a match.
   `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given, only for a file below
   the records root or the plugin data dir.
 - `inbox write --file <path>` and `questions add --file <path>` copy a file into the records folder, which step 1 lets

@@ -3,12 +3,12 @@ nothing rather than something false.
 
 The registry (`sessionlocate.registry_dir`) holds one `<pid>.json` per live process. A wait is `status` `waiting`, its
 time `statusUpdatedAt` and its reason `waitingFor`; `(session id, statusUpdatedAt)` names one wait. An entry counts
-only when its pid is its file name, it is the only entry naming its session, its `pidDomain` is the one the caller's
+only when its pid is its file name, it is the only running entry naming its session, its `pidDomain` is the one the caller's
 own entry carries (with no such entry, this platform's name), its times are plain ints with `startedAt <= statusUpdatedAt <= now + CLOCK_SLACK`, and its process is alive with that
 start.
 
 `UNKNOWN` is "could not tell", never "not waiting": the process list cannot be trusted, the registry cannot be listed,
-or the session's own file cannot be parsed. A caller never ends a wait on it.
+the session's own file cannot be parsed, or two running processes name the session. A caller never ends a wait on it.
 """
 from __future__ import annotations
 
@@ -85,8 +85,13 @@ def wait_of(read, session, snap, now, pid=None, counted_form=False, own=None):
     found = [(name, data) for name, data in entries.items() if data.get("sessionId") == session]
     if not found:
         return UNKNOWN if pid is not None and "%s.json" % pid in unreadable else None
-    if len(found) != 1:
-        return None
+    if len(found) > 1:
+        # a killed process can leave its file behind; two that run cannot be told apart, which ends no wait
+        found = [(n, d) for n, d in found if _alive(snap, config.count_or_none(d.get("pid")), d.get("procStart"))]
+        if len(found) > 1:
+            return UNKNOWN
+        if not found:
+            return None
     name, data = found[0]
     number = config.count_or_none(data.get("pid"))
     started, stamp = config.count_or_none(data.get("startedAt")), config.count_or_none(data.get("statusUpdatedAt"))

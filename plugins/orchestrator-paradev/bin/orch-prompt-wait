@@ -2,13 +2,13 @@
 """orch-prompt-wait ask|clear --dir <records> --token <t> --seat <name>
 
 `ask`: for a seat that waits at a prompt now (`orch-wait-watch`), file the question (the command, when the screen can
-be read, stands in its context) and put the sign on its sidebar row, when that workspace carries this effort's tag.
+be read, stands in its context) and put the sign on its sidebar row, when that workspace carries this effort's tag;
+with a row that may not be signed, the question is filed all the same, without the command.
 Run again for the same wait, it files nothing more.
 `clear`: take the sign off the seat's row and withdraw the question of a wait that has ended.
 
 It sends nothing to any terminal. Prints what it did; the core's next steps go to stderr.
-Exit codes: 0 done; 1 failed; 2 bad input; 3 refused: the token does not hold the address, the seat does not wait, or
-its workspace is not this effort's.
+Exit codes: 0 done; 1 failed; 2 bad input; 3 refused: the token does not hold the address, or the seat does not wait.
 """
 import os
 import sys
@@ -33,8 +33,11 @@ def main(argv):
         if args.action == "ask":
             lines, notes = promptwait.ask(records, args.token, args.seat, os.environ)
         else:
-            lines, notes = promptwait.clear(records, args.token, args.seat), ""
+            lines, notes = promptwait.clear(records, args.token, args.seat, os.environ), ""
     except (Stop, OSError) as exc:
+        for line in getattr(exc, "lines", ()):
+            print(line)
+        sys.stderr.write(getattr(exc, "notes", ""))
         sys.stderr.write("orch-prompt-wait: %s\n" % exc)
         return getattr(exc, "code", 1)
     for line in lines:

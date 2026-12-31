@@ -230,9 +230,22 @@ class WhoMayRunTests(Watching):
         with waitwatch._take_lock(self.records):
             with self.assertRaisesRegex(waitwatch.Refused, "already running"):
                 self.watch()
-        with self.assertRaisesRegex(waitwatch.Refused, "does not hold"):
+        with self.assertRaisesRegex(waitwatch.Refused, "not the current holder"):
             self.watch(token="other")
         self.assertEqual(self.names(self.watch(max_minutes=0)[0]), ["deadline"])  # control
+
+    def refused_as(self, state, *extra):
+        self.seat()
+        self.inbox("address", "set", "--dir", self.records, "--token", TOKEN, "--epoch",
+                   str(address.read(self.records)["epoch"]), "--state", state, *extra)
+        with self.assertRaisesRegex(waitwatch.Refused, state):
+            self.watch(max_minutes=0)
+
+    def test_a_reseating_address_is_refused(self):
+        self.refused_as("reseating", "--bound-minutes", "20", "--name", "orch-a")
+
+    def test_a_closed_address_is_refused(self):
+        self.refused_as("closed")
 
     def test_a_token_that_stops_holding_ends_a_running_watch(self):
         self.seat()

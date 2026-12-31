@@ -41,18 +41,15 @@ def require_holder(records, token):
         addr = address.read(records)
     except (address.BadInput, OSError, UnicodeDecodeError) as exc:
         raise Refused("cannot read the address file: %s" % exc)
-    if not address.is_holder(addr, token):
-        raise Refused("--token does not hold the address in %s" % records)
+    try:
+        address.require_holder(addr, token)
+    except address.Refused as exc:
+        raise Refused(str(exc))
 
 
 def _document(records, name, field):
-    data = None
-    try:
-        with open(os.path.join(records, name), encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError, RecursionError):
-        pass
-    entries = data.get(field) if isinstance(data, dict) else None
+    data = config.load_json_object(os.path.join(records, name))
+    entries = data.get(field) if data else None
     return {k: v for k, v in entries.items() if isinstance(v, dict)} if isinstance(entries, dict) else {}
 
 

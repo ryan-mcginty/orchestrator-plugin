@@ -21,7 +21,8 @@ LEGACY_LITERAL = re.compile(r'''-orchestrator["']|["']%s-orchestrator|["']\[orc\
 SEAT_MARK_LITERAL = re.compile("\U0001F4AC|" + r"\\U0001F4AC|\\N\{SPEECH BALLOON\}|\\xf0\\x9f\\x92\\xac|0x1F4AC|128172",
                                re.IGNORECASE)
 # The waiting sign's code point, as the character or an escape of it.
-SIGN_LITERAL = re.compile("\u26a0|" + r"\\u26A0|\\N\{WARNING SIGN\}|0x26A0", re.IGNORECASE)
+SIGN_LITERAL = re.compile("\u26a0|" + r"\\u26A0|\\N\{WARNING SIGN\}|\\xe2\\x9a\\xa0|0x26A0|\b9888\b",
+                          re.IGNORECASE)
 
 
 def scan(root, pattern=LEGACY_LITERAL):
@@ -100,6 +101,19 @@ class SignTests(unittest.TestCase):
 
     def test_the_sign_is_spelled_in_orcname_only(self):
         self.assertEqual(scan(PARADEV, SIGN_LITERAL), [])
+
+    def test_the_sign_scan_fails_on_a_planted_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "lib"))
+            for body in ('x = "\u26a0 "\n', "x = '\\u26a0'\n", "x = b'\\xe2\\x9a\\xa0 '\n", "x = chr(9888)\n",
+                         "x = chr(0x26A0)\n", "x = '\\N{WARNING SIGN}'\n"):
+                with open(os.path.join(tmp, "lib", "planted.py"), "w", encoding="utf-8") as fh:
+                    fh.write(body)
+                self.assertEqual(len(scan(tmp, SIGN_LITERAL)), 1, ascii(body))
+
+    def test_orcname_itself_is_seen_by_the_sign_pattern(self):  # control
+        with open(os.path.join(PARADEV, "lib", "orcname.py"), encoding="utf-8") as fh:
+            self.assertIsNotNone(SIGN_LITERAL.search(fh.read()))
 
 
 class NoSecondRuleTests(unittest.TestCase):

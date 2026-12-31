@@ -80,10 +80,16 @@ class ReadTests(WaitCase):
         self.reg(statusUpdatedAt=int((NOW + 59) * 1000))
         self.assertIsNotNone(self.wait())
 
-    def test_two_entries_naming_the_session_are_no_wait(self):
+    def test_two_live_entries_naming_the_session_cannot_be_told_apart(self):
         self.reg()
         self.reg(pid=4243)
-        self.assertIsNone(self.wait(snap((4242, START), (4243, START))))
+        self.assertEqual(self.wait(snap((4242, START), (4243, START))), sessionwait.UNKNOWN)
+
+    def test_a_dead_processs_entry_does_not_hide_the_live_one(self):
+        self.reg()
+        self.reg(pid=4243, status="idle")
+        self.assertEqual(self.wait()["stamp"], STAMP)  # only 4242 runs
+        self.assertIsNone(self.wait(snap()))
 
     def test_what_cannot_be_read_is_unknown_not_gone(self):
         self.reg()

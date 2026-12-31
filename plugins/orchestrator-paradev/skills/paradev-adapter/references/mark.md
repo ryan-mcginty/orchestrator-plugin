@@ -66,7 +66,8 @@ sets it.
 - **Its place:** directly before the bare name, after a `? ` or `💬 ` (`💬 ⚠️ <name>`), so the two marks above are put
   on and taken off as before, also by a session on an older plugin version. `clear` removes it in either byte form
   (U+26A0 with or without U+FE0F) and from any place in front.
-- **Whose row:** a seat's row that carries your effort's tag, never an orchestrator's.
+- **Whose row:** a seat's row that carries your effort's tag, never an orchestrator's, nor one whose name starts with
+  `-`. `ask` files the question for such a row without signing it, and `clear` leaves it alone.
 - **A rename between the command's read and its write:** it reads the name again after each write and repeats up to
   three times. A row that is gone is no error for `clear`.
 - **A sign nobody cleared** (the watch was not running when the prompt ended): run `clear` for the seat.
