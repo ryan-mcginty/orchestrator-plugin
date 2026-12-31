@@ -25,7 +25,7 @@ from orchlib import address, cliargs, config, pointer, sessionlocate, waitwatch
 
 
 def main(argv):
-    p = cliargs.Parser(prog="orch-wait-watch", description=(__doc__ or "").split("\n\n")[1])
+    p = cliargs.Parser(prog="orch-wait-watch", description="Say when a seat waits for a person.")
     p.add_argument("--dir", required=True, help="the orchestrator's records folder")
     p.add_argument("--token", required=True, help="your token (it must hold the address)")
     p.add_argument("--minutes", type=cliargs.nonneg_int, default=5, help="how long a wait stands before it is new")

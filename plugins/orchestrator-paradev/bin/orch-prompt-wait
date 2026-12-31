@@ -22,7 +22,7 @@ from paradevws import Stop
 
 
 def main(argv):
-    p = paradev_cliargs.Parser(prog="orch-prompt-wait", description=(__doc__ or "").split("\n\n")[1])
+    p = paradev_cliargs.Parser(prog="orch-prompt-wait", description="Ask about a seat that waits at a prompt, and sign its row.")
     p.add_argument("action", choices=("ask", "clear"))
     p.add_argument("--dir", required=True, help="the records dir")
     p.add_argument("--token", required=True, help="your token (it must hold the address)")
