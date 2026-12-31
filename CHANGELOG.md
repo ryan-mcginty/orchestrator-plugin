@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.17.0 (2026-12-31)
+
+### Features
+
+- warn when an orchestrator announces a step and stops with nothing running ([60e5321](https://github.com/ryan-mcginty/orchestrator-plugin/commit/60e53217e384c2d106e51317cf506b2b9ac66bcf))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.16.0...v3.17.0
+
 ## 3.16.0 (2026-12-30)
 
 ### Features
