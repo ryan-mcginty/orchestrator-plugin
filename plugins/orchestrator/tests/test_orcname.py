@@ -20,6 +20,8 @@ LEGACY_LITERAL = re.compile(r'''-orchestrator["']|["']%s-orchestrator|["']\[orc\
 # The seat mark, as the character itself or as any escape of its code point (U+1F4AC).
 SEAT_MARK_LITERAL = re.compile("\U0001F4AC|" + r"\\U0001F4AC|\\N\{SPEECH BALLOON\}|\\xf0\\x9f\\x92\\xac|0x1F4AC|128172",
                                re.IGNORECASE)
+# The waiting sign's code point, as the character or an escape of it.
+SIGN_LITERAL = re.compile("\u26a0|" + r"\\u26A0|\\N\{WARNING SIGN\}|0x26A0", re.IGNORECASE)
 
 
 def scan(root, pattern=LEGACY_LITERAL):
@@ -70,6 +72,34 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(orcname.legacy_name("a-b"), "a-b-orchestrator")
         self.assertEqual(orcname.parse(orcname.workspace_name("a-b")), ("a-b", "label"))
         self.assertEqual(orcname.parse(orcname.legacy_name("a-b")), ("a-b", "legacy"))
+
+
+class SignTests(unittest.TestCase):
+    def test_both_forms_of_the_sign_are_dropped_after_the_question_mark(self):
+        for sign in orcname.SIGNS:
+            self.assertEqual(orcname.parse(sign + "[orc] dom"), ("dom", "label"), sign)
+            self.assertEqual(orcname.parse("? " + sign + "[orc] dom"), ("dom", "label"), sign)
+            self.assertEqual(orcname.parse("? " + sign + "dom-orchestrator"), ("dom", "legacy"), sign)
+        self.assertIsNone(orcname.parse(orcname.SIGN + orcname.SIGN + "[orc] dom"))  # one only
+        self.assertIsNone(orcname.parse(orcname.SIGN + "slice"))
+
+    def test_the_sign_goes_directly_before_the_bare_name(self):
+        for name, signed in (("slice", orcname.SIGN + "slice"),
+                             (orcname.SEAT_MARK + "slice", orcname.SEAT_MARK + orcname.SIGN + "slice"),
+                             ("? [orc] dom", "? " + orcname.SIGN + "[orc] dom")):
+            self.assertEqual(orcname.with_sign(name), signed)
+            self.assertEqual(orcname.with_sign(signed), signed)
+            self.assertEqual(orcname.without_sign(signed), name)
+
+    def test_every_byte_form_and_place_is_stripped(self):
+        for old, new in zip(orcname.SIGNS, reversed(orcname.SIGNS)):
+            self.assertEqual(orcname.without_sign(old + orcname.MARK + orcname.SEAT_MARK + new + "slice"),
+                             "? " + orcname.SEAT_MARK + "slice")
+            self.assertTrue(orcname.has_sign(orcname.SEAT_MARK + old + "slice"))
+        self.assertFalse(orcname.has_sign("slice " + orcname.SIGN))  # only the front is a mark
+
+    def test_the_sign_is_spelled_in_orcname_only(self):
+        self.assertEqual(scan(PARADEV, SIGN_LITERAL), [])
 
 
 class NoSecondRuleTests(unittest.TestCase):

@@ -14,6 +14,7 @@ PARADEV = os.path.join(os.path.dirname(os.path.dirname(HERE)), "orchestrator-par
 sys.path.insert(0, os.path.join(PARADEV, "lib"))
 
 import closeguard
+import orcname
 import shellprocs
 
 WS_OWN, WS_SEAT, WS_LAUNCH, WS_OTHER, WS_SWEPT = "ws-own", "ws-seat", "ws-launch", "ws-other", "ws-swept"
@@ -367,7 +368,8 @@ class ArchiveTests(unittest.TestCase):
         self.assertTrue(self.arch(WS_SEAT, listing=listing).allowed)
 
     def test_the_label_form_and_the_legacy_form_both_name_the_tag(self):
-        for name in ("[orc] dom", "? [orc] dom", "dom-orchestrator", "? dom-orchestrator"):
+        for name in ("[orc] dom", "? [orc] dom", "dom-orchestrator", "? dom-orchestrator",
+                     orcname.SIGN + "[orc] dom", "? " + orcname.SIGN + "dom-orchestrator"):
             listing = workspaces(**{WS_SEAT: "dom"})
             listing[WS_OWN] = {"name": name, "tags": ["dom", "extra"], "path": "/p/own"}
             self.assertTrue(self.arch(WS_SEAT, listing=listing).allowed, name)
@@ -486,9 +488,10 @@ class LaunchedArchiveTests(unittest.TestCase):
         self.refused("orchestrator row", owned_=o)
 
     def test_a_workspace_named_like_an_orchestrators_is_refused(self):
-        listing = workspaces(**{WS_LAUNCH: "dom"})
-        listing[WS_LAUNCH]["name"] = "[orc] dom"
-        self.refused("named like an orchestrator", listing=listing)
+        for name in ("[orc] dom", orcname.SIGN + "[orc] dom"):
+            listing = workspaces(**{WS_LAUNCH: "dom"})
+            listing[WS_LAUNCH]["name"] = name
+            self.refused("named like an orchestrator", listing=listing)
 
     def test_an_unread_terminal_listing_refuses(self):
         self.refused("terminal listing", facts=self.facts(listing=None))

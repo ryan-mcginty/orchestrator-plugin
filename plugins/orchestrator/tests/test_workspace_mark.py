@@ -29,6 +29,8 @@ HOOK = os.path.join(PARADEV, "hooks", "question_mark.py")
 sys.path.insert(0, os.path.join(PARADEV, "lib"))
 sys.path.insert(0, os.path.join(CORE, "lib"))
 
+import orcname
+import orcname
 import workspacemark
 from orchlib import address, seatreg, seatwait
 
@@ -1245,9 +1247,19 @@ class SeatMarkRuleTests(unittest.TestCase):
         self.assertEqual(workspacemark.seat_mark({"name": "slice-a"}, False), "unchanged")
         self.assertEqual(renamed, [SEAT + "slice-a", "slice-a"])
 
+    def test_a_signed_seat_row_is_marked_and_unmarked_around_the_sign(self):
+        renamed = []
+        real = workspacemark.rename
+        workspacemark.rename = lambda entry, name, timeout=60: renamed.append(name)
+        self.addCleanup(setattr, workspacemark, "rename", real)
+        signed = orcname.SIGN + "slice-a"
+        self.assertEqual(workspacemark.seat_mark({"name": signed}, True), "marked")
+        self.assertEqual(workspacemark.seat_mark({"name": SEAT + signed}, False), "unmarked")
+        self.assertEqual(renamed, [SEAT + signed, signed])
+
     def test_refuses_a_row_that_is_not_a_seats(self):
         for name in ("[orc] dom", "dom-orchestrator", "? [orc] dom", "? slice", "-x", SEAT + "? slice",
-                     SEAT + "[orc] dom", SEAT, None):
+                     SEAT + "[orc] dom", SEAT, None, orcname.SIGN + "[orc] dom", SEAT + orcname.SIGN + "[orc] dom"):
             for waiting in (True, False):
                 with self.assertRaises(workspacemark.Stop, msg=repr(name)):
                     workspacemark.seat_mark({"name": name}, waiting)
@@ -1325,6 +1337,8 @@ class ReconcileTests(SeatCase):
                    {"id": "b", "name": "n", "tags": ["dom2"]}, {"id": "c", "name": "n"}]
         self.assertEqual([e["id"] for e in workspacemark.effort_rows(listing, listing[0])], ["o", "a"])
         self.assertEqual(workspacemark.effort_rows(listing, listing[1]), [])  # not named for a tag
+        signed = dict(listing[0], name="? " + orcname.SIGN + "[orc] dom")
+        self.assertEqual([e["id"] for e in workspacemark.effort_rows(listing, signed)], ["o", "a"])
         self.assertEqual(workspacemark.effort_rows(listing, None), [])
 
     def test_the_orchestrators_own_mark_is_untouched(self):

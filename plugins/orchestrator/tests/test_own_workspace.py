@@ -997,6 +997,8 @@ class OwnCase(unittest.TestCase):
         self.assertIn("name/tag: ok", self.out(self.run_own("--domain", "example")))
         self.world(name="[orc] example", tags="example", prev=None)
         self.assertIn("name/tag: ok", self.out(self.run_own("--domain", "example")))
+        self.world(name="? \u26a0\ufe0f [orc] example", tags="example", prev=None)
+        self.assertIn("name/tag: ok", self.out(self.run_own("--domain", "example")))
         self.world(prev=None)
         self.assertIn("name/tag: not checked", self.out(self.run_own()))
 
