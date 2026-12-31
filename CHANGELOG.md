@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.17.1 (2026-12-31)
+
+### Fixes
+
+- never raise the desktop app unasked and make seat starts safe to repeat ([a6fb4a8](https://github.com/ryan-mcginty/orchestrator-plugin/commit/a6fb4a856bd626b7fec4ac48c8803d9192bc87b4))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.17.0...v3.17.1
+
 ## 3.17.0 (2026-12-31)
 
 ### Features
