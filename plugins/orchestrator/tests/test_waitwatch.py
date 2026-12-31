@@ -5,7 +5,7 @@ import subprocess
 import sys
 import unittest
 
-from waitfix import CORE_BIN, NOW, PID, SID, START, TOKEN, WaitFixture, iso
+from waitfix import CORE_BIN, PID, SID, TOKEN, WaitFixture
 
 from orchlib import address, questions, seatwait, waitwatch
 
@@ -141,10 +141,10 @@ class AgainTests(Watching):
         self.assertEqual(self.poll(), ["new"])  # control
 
     def test_a_memory_entry_without_its_times_counts_as_reported_now(self):
+        key = self.reported()
         for label, fields in (("old", {}), ("bad", {"reported_at": "x", "reports": True}),
                               ("ahead", {"reported_at": 10 ** 12, "reports": 1})):
             with self.subTest(label):
-                key = self.reported() if label == "old" else key
                 entry = {k: v for k, v in self.memory()[key].items() if k not in ("reported_at", "reports")}
                 entry.update(fields)
                 with open(os.path.join(self.records, "prompt-waits.json"), "w") as fh:

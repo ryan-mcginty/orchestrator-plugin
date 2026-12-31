@@ -17,7 +17,7 @@ import json
 import os
 import time
 
-from orchlib import address, checkin, config, pointer, private, procs, prwatchstate, questions, roster, seatwait
+from orchlib import address, checkin, config, pointer, private, prwatchstate, questions, roster, seatwait
 from orchlib import sessionstate, sessionwait
 
 POLL = 15
