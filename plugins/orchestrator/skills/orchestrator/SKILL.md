@@ -972,6 +972,9 @@ the rushed continuation that omits the dead ends; deciding early makes a clean b
   is done, wake the seat with a message. A harness background task's exit wakes an idle seat; an `&` job never does,
   and nothing wakes a session that is gone or held on a prompt, so don't wait for the wake: read the log yourself at
   each boundary.
+- **A seat at a permission prompt or a form wakes nobody.** While a `seat` row is live, keep the wait watch running,
+  never as the wake source that lets a turn end: Read `references/prompt-waits.md` (§ The watch) when you dispatch
+  the first seat, at a boot that finds one live and when the watch ends.
 - **After a sleep, or a "Request timed out" in any seat's terminal, run `orch-check-in --dir <records>`** (Bash timeout
   300000 ms; exit 1 means flagged: never chain it with `&&`; read `references/check-in.md` § Reading a check-in): a
   turn that ended on a timeout reports nothing, and the seat looks idle. Read a screen only for a flagged seat. Keep

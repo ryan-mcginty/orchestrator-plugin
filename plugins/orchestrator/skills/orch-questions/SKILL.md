@@ -22,7 +22,7 @@ the footer said questions wait. Rules and commands only; `orchestrator` § Surfa
    - `open`, oldest first: put up at most four per form, **one form question per file** (two questions with the same
      text go in separate forms), the file's `question` object as given. Print each one's `context` line first,
      verbatim and never summarised, so the partner sees what the answer unblocks. A to-do whose action is a `! <cmd>`
-     typed at this pane (its `--context` starts with `! <command>`) is not put in the form: print the command bare after
+     typed at this pane (it has a `Done` option and its `--context` starts with `! <command>`) is not put in the form: print the command bare after
      the forms return, naming the question's id so your partner can read the file first, and say "type it, then say
      done" (`orchestrator` § Surfacing a decision).
 3. **The plugin's hooks record each reply when the form returns:** read the result's `orch-questions:` line, act on

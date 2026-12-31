@@ -446,9 +446,9 @@ class StatusTests(unittest.TestCase):
                 self.assertTrue(st["accepted"])
                 for key in ("new", "missing", "stale", "ask_missing", "ask_stale"):
                     self.assertEqual(st[key], [], key)
-                # plugin v3 introduces the `inbox waiting` verbs, v4 the roster's read verbs and v6 `nx-lane daemons`; general
+                # plugin v3 introduces the `inbox waiting` verbs, v4 the roster's read verbs, v6 `nx-lane daemons` and v7 `wait-watch`; general
                 # v2 introduces no allow rule
-                self.assertEqual((st["seen"], st["latest"]), (6, 6) if group == "plugin" else (1, 3))
+                self.assertEqual((st["seen"], st["latest"]), (7, 7) if group == "plugin" else (1, 3))
         # control: the general list with the ask entries v2 wrote still has them to remove
         self.assertEqual(len(ar.status(ar.merge([], "general")[0], "general", ask=V2_GENERAL_ASK)["ask_stale"]), 40)
 
@@ -677,6 +677,9 @@ WHOLE_SAFE_SURFACE = {
     "profile-detect": ["--cwd", "--effective", "--json", "--personal-path", "--remote"],
     "session-alive": ["--terminal", "--workspace"],
     "skill-diff": ["--all", "--from", "--section", "--skill"],
+    # writes only `<--dir>/prompt-waits.json` and its lock, for the address's holder; `--data-dir` is pinned to the plugin's
+    # own data dir when that is found, as check-in's is
+    "wait-watch": ["--check", "--data-dir", "--dir", "--max-minutes", "--minutes", "--seat", "--token"],
     "workspace-mark": ["--dir", "--token", "--workspace"],
 }
 

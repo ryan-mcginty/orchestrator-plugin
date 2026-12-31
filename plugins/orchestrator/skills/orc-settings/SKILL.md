@@ -127,13 +127,13 @@ prints `no change` means the root is already listed.
 
 Say what this group allows and what keeps asking. Allowed, each as `Bash(orch-<command> *)` and `Bash(orc-<command> *)`:
 `check-in`, `continuation-lint`, `mark`, `migrate list`, `pr-watch`, `prereqs`, `profile-detect`,
-`roster show`, `roster check`, `roster find`, `skill-diff`, `inbox write`, `inbox list`, `inbox claim`, `inbox done`, `inbox waiting on`,
+`roster show`, `roster check`, `roster find`, `skill-diff`, `wait-watch`, `inbox write`, `inbox list`, `inbox claim`, `inbox done`, `inbox waiting on`,
 `inbox waiting off`, `inbox waiting list`, `inbox address get`, `inbox address find`, `inbox address rename`,
 `inbox address wait-online`, `questions add`, `questions list`, `questions answer`, `questions acted`,
 `questions notified`, `questions how`, `questions snippet`, `questions count`, `notify match`, `notify scope`,
 `lane busy`, `lane wait`, `settings-merge plan`, `nx-lane busy`, `nx-lane wait`, `nx-lane names-nx`, `nx-lane daemons`,
 `own-workspace`, `session-alive` and `workspace-mark`. They keep asking: `close`,
-`reseat`, `seat-reseat`, `lane run` and `nx-lane run` (they run whatever command follows `--`), `nx-lane sweep` (it signals Nx daemons of other sessions' worktrees),
+`reseat`, `seat-reseat`, `prompt-wait` (it reads a seat's screen and renames its sidebar row), `lane run` and `nx-lane run` (they run whatever command follows `--`), `nx-lane sweep` (it signals Nx daemons of other sessions' worktrees),
 `settings-merge apply`, `cache-ttl` (a seat's cache setting, session transcripts it reads, and the prior-state
 records and settings backups forget deletes),
 `seat-mcp` (set, on and clear write a seat's settings file and its roster row; question prints what the owner is asked),
@@ -156,7 +156,7 @@ roster verb that writes: `roster add`, `roster set`,
 Tell the person why it is shaped this way:
 
 - The group means the everyday commands, not read-only ones: some write under the records folder (inbox write,
-  questions answer, mark) and one sets a session's sidebar mark (workspace-mark).
+  questions answer, mark, wait-watch) and one sets a session's sidebar mark (workspace-mark).
 - `boot` asks once per orchestrator start, a successor's included: it mints a token and goes online over whoever holds
   the address, and `--reopen` reopens a closed effort, so the prompt is where the person sees `--dir`, `--session` and
   `--reopen`. A session that waited for a hand-over's `reseating` could otherwise take the address with no prompt.
@@ -185,7 +185,8 @@ Tell the person why it is shaped this way:
   `--data-dir` (pr-watch; mark and check-in only in the plugin's own data dir when they can find it, else they write
   but remove nothing in the folder named, `docs/reference.md` § Which sessions the hooks run in), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope), and
   `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given, only for a file below
-  the records root or the plugin data dir.
+  the records root or the plugin data dir. `wait-watch --data-dir` also reads the session state files of the folder named
+  when the plugin's own data dir cannot be found, and prints the terminal and session id of a match.
 - `inbox write --file <path>` and `questions add --file <path>` copy a file into the records folder, which step 1 lets
   every session read without asking. They read only a regular file of the account's own, with one link, once symlinks
   are resolved, under the records root, which is never `/`, `$HOME`, the config dir or a folder above one. `--dir`

@@ -39,7 +39,7 @@ ROSTER_WRITES = ("roster add", "roster set", "roster me", "roster launched", "ro
 PLUGIN_SAFE = (
     # core
     "check-in", "continuation-lint", "mark", "migrate list", "pr-watch", "prereqs", "profile-detect",
-    "roster show", "roster check", "roster find", "skill-diff",
+    "roster show", "roster check", "roster find", "skill-diff", "wait-watch",
     "inbox write", "inbox list", "inbox claim", "inbox done", "inbox waiting on", "inbox waiting off",
     "inbox waiting list", "inbox address get", "inbox address find", "inbox address rename",
     "inbox address wait-online",
@@ -53,13 +53,14 @@ PLUGIN_SAFE = (
     "own-workspace", "session-alive", "workspace-mark",
 )
 # `nx-lane sweep` is risky: it signals Nx daemons of other sessions' worktrees.
-PLUGIN_RISKY = ("boot", "cache-ttl", "seat-mcp", "close", "reseat", "seat-reseat", "lane run", "nx-lane run", "nx-lane sweep", "nx-lane filter", "settings-merge apply",
+PLUGIN_RISKY = ("boot", "cache-ttl", "seat-mcp", "close", "reseat", "seat-reseat", "prompt-wait", "lane run", "nx-lane run", "nx-lane sweep", "nx-lane filter", "settings-merge apply",
                 "inbox token", "inbox address set", "inbox waiting hook-sync", "questions withdraw", "questions mode",
                 "questions repin", "questions hook-sync", "notify send", "resume-pointer", "migrate keep", "migrate unkeep", "unmark",
                 "roster locate", *ROSTER_WRITES)
 # `unmark` switches a session's hooks off (the context-seam notice, the question hooks, the kill guard, the Paradev
 # close guard), so it asks. It is its own command, not a flag of the allowed `mark`: a rule cannot fence one flag,
 # since the shell hands `"--remove"` or `\--remove` to the parser as `--remove` while the rule text sees neither.
+# `prompt-wait` renames another session's sidebar row and reads its screen, so it asks.
 # `roster locate` only reads, but its `--data-dir` reads a session state file in any folder and prints the terminal it
 # names; `orch-own-workspace` and `orch-close` run it as their own child, so no rule is needed and typing it asks.
 # `questions repin` moves what an answer will cover and fetches into a clone, so it asks. `questions add` stays allowed,
@@ -112,6 +113,11 @@ _PLUGIN_V5_SAFE = (
     # orchestrator-paradev
     "own-workspace", "session-alive", "workspace-mark",
 )
+
+# The plugin list as v6 offered it (before `wait-watch`), kept so v6's record stays what it was. `wait-watch` writes
+# only its own files in the records folder and only for the holder of the address; it reads the roster, the session state
+# files, Claude Code's session registry and the process list.
+_PLUGIN_V6_SAFE = tuple(entry for entry in PLUGIN_SAFE if entry != "wait-watch")
 
 GH_READS = ("pr view", "pr list", "pr checks", "pr diff", "pr status", "run view", "run list", "issue view",
             "issue list", "repo view")
@@ -179,7 +185,7 @@ def _roster_ask():
 HISTORY = {
     "plugin": [(1, _plugin_v1()), (2, _plugin_rules(_PLUGIN_V2_SAFE)), (3, _plugin_rules(_PLUGIN_V3_SAFE)),
                (4, _plugin_rules(_PLUGIN_V5_SAFE), _roster_ask()), (5, _plugin_rules(_PLUGIN_V5_SAFE)),
-               (6, _plugin_rules(PLUGIN_SAFE))],
+               (6, _plugin_rules(_PLUGIN_V6_SAFE)), (7, _plugin_rules(PLUGIN_SAFE))],
     "general": [(1, _general_v1()), (2, _general_v1(), _general_ask_v2()), (3, _paradev_reads())],
 }
 KEYS = ("allow", "ask")
