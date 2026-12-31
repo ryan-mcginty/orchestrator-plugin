@@ -43,7 +43,8 @@ the footer said questions wait. Rules and commands only; `orchestrator` § Surfa
    left open: the line names the ids, and you record it with `answer <id>`.
 4. **Act on the answers in this turn,** then `acted` each (a to-do answered "Later" is re-filed as a new question first).
 5. **Other orchestrators.** `orch-questions list --all` lists every domain with open questions (domain, address name
-   and state, oldest age; the row's domain is its folder's name, and `list --dir` on that folder gives the ids). Show
+   and state, oldest age; the row's domain is its folder's name, shell-quoted when it needs it, and `list --dir` on that
+   folder gives the ids; a name shown with backslash escapes such as `\n` or `\u202e` holds characters that do not print: tell the partner). Show
    the partner the state and age. Only on their explicit word, run `orch-questions withdraw <id> --dir <that domain>
    --reason "partner: <their words>" --orphan` for a domain that is absent, `closed`, `reseating` past its bound, or
    `online` but whose session the partner says is gone. A withdrawal is not a deletion: a live holder sees it at its

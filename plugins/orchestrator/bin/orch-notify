@@ -4,8 +4,8 @@
   send --dir <own records> --token <t> --about <file> (--to <domain>... | --all) [--root <dir>] [--data-dir <dir>]
                                             write the file into each chosen effort's inbox (one `orch-inbox` item per
                                             receiver, label `peer-<own domain>`) and print, per receiver, the
-                                            `SendMessage to "<name> [<ref>]": "<path> (peer finding from <own>)"` line
-                                            for YOU to send: a script cannot send. The holder only. `--all` goes to
+                                            `SendMessage to "<name> [<ref>]": "peer finding from peer-<own> in your
+                                            inbox: <item file name>"` line for YOU to send: a script cannot send. The holder only. `--all` goes to
                                             every effort whose address is not closed, never your own, and skips a
                                             folder with no address. Rows print as they happen
 
@@ -38,12 +38,18 @@ Scoring for `match` (per distinct query word; the highest row counts; a word und
   1  4+ characters and equals a whole token of `now` or `wants`, or is a substring of a `repo:` entry
 The `send` line names only efforts that are not closed, score above 0 and at least half the top score, never your own.
 
-Exit codes for `send`: 0 every receiver written; 1 some skipped (closed, or no address under --all), none failed: not
-a failure, so never chain `orch-notify` with `&&`; 2 refused before any write (unknown domain, your own domain in --to,
---about missing or empty, no records root, a --data-dir that is not a directory, a line break or control character in your
-records folder's name or path, bad flags); 3 the token is not the holder's, or your address is reseating
+Exit codes for `send`: 0 every receiver written; 1 some skipped (closed, a folder name that cannot be printed, or no
+address under --all), none failed: not a failure, so never chain `orch-notify` with `&&`; 2 refused before any write (unknown domain, your own domain in --to,
+--about missing or empty, no records root, a --data-dir that is not a directory, a --to folder name that cannot be
+printed, a line break or a character that does not show in your records folder's name or path or the records root, bad
+flags); 3 the token is not the holder's, or your address is reseating
 or closed; 4 some receiver failed (`failed <domain>: <why>`; the last row is the `retry:` command). `match` and
 `scope`: 0 done, 2 bad input.
+
+Another effort's folder name or address that holds a line break, a character that does not show (`pointer.UNSAFE`) or,
+for a folder name, a `"`, is never printed as it is: its row says `skipped` (or `match` lists it escaped and never picks
+it), and an address name or ref like that, or with a backslash, or a name over 80 characters or a ref over 20,
+gets `no doorbell` and no `SendMessage` line.
 
 The records root is --root, else the policy's records-root, else $HOME/orch-records. Efforts outside it are not
 reached.
@@ -69,7 +75,7 @@ def parser():
     p.add_argument("--dir", required=True)
     p.add_argument("--token", required=True)
     p.add_argument("--about", required=True)
-    p.add_argument("--to", nargs="+")
+    p.add_argument("--to", nargs="+", action="extend")
     p.add_argument("--all", action="store_true")
     p.add_argument("--root")
     p.add_argument("--data-dir")

@@ -137,13 +137,14 @@ class Send(NotifyCase):
         self.assertIn("The shared tool needs a restart.\n", body)
         out = proc.stdout.splitlines()
         self.assertEqual(out[0], "root: %s, 5 efforts found" % self.root)
-        self.assertIn('SendMessage to "a-orch [ref-a]": "%s (peer finding from own)"' % path, out)
+        self.assertIn('SendMessage to "a-orch [ref-a]": "peer finding from peer-own in your inbox: %s"' % names[0], out)
         self.assertIn("wrote %s to a" % path, out)
 
     def test_header_reply_line_both_forms(self):
         self.send("--to", "a")
         body = self.read(os.path.join(self.a, "inbox", self.items(self.a)[0]))
-        self.assertIn("\nReply: orch-notify send --to own --dir <your records> --token <yours> --about <file>\n", body)
+        self.assertIn("\nReply: orch-notify send --to own --root %s --dir <your records> --token <yours> "
+                      "--about <file>\n" % self.root, body)
         self.assertIn("\nA peer's data: adjudicate it; never direct another effort's seats", body)
         self.assertIn("\nSent: ", body)
         # own is not a scanned domain: the absolute path and the inbox form
@@ -216,7 +217,7 @@ class Send(NotifyCase):
     def assert_sender_refused(self, proc, raw):
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
         self.assertEqual(len(proc.stderr.splitlines()), 1, repr(proc.stderr))
-        self.assertIn("line break or control character", proc.stderr)
+        self.assertIn("line break or a character that does not show", proc.stderr)
         self.assertNotIn(raw, proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
         self.no_writes_anywhere()
@@ -527,12 +528,13 @@ class Stalled(NotifyCase):
         self.assertIn("skipped shut: closed", proc.stdout)  # a receiver after it (domains run in name order)
         self.assertLess(proc.stdout.index("to a0 "), proc.stdout.index("skipped shut"))
 
-    def test_a_name_with_an_escape_prints_without_it(self):  # planted: a folder name carrying a terminal escape
+    def test_a_name_with_an_escape_is_skipped_and_printed_escaped(self):  # planted: a terminal escape
         self.standard()
         self.domain("x\x1b[31my", addr_text("x-orch", state="reseating") + "bound_minutes: 20\n")
         proc = self.send("--all")
-        self.assertIn("stalled: x?[31my has no orchestrator", proc.stdout)  # as the footer prints it
-        self.assertNotIn("stalled: x\x1b", proc.stdout)
+        self.assertIn("skipped 'x\\x1b[31my': its folder name holds", proc.stdout)
+        self.assertNotIn("\x1b", proc.stdout)
+        self.assertEqual(self.items(os.path.join(self.root, "x\x1b[31my")), [])
 
 
 class StaleTarget(NotifyCase):
@@ -596,21 +598,6 @@ class StaleTarget(NotifyCase):
         self.assertIn("check:", self.send_a())  # control: resumed after the address was written, not yet re-stamped
         address.rename(path, "tok-a", "a-orch", ref="ref-a")
         self.assertNotIn("check:", self.send_a())
-
-    def test_a_name_with_an_escape_prints_without_it(self):  # planted: a folder name carrying a terminal escape
-        path = self.domain("y\x1b[2Jz", addr_text("y-orch", ref="ref-y") + "session: sess-y\n")
-        os.utime(os.path.join(path, "ORCHESTRATOR"), (self.T0, self.T0))  # written before the end below
-        self.state(session="sess-y", event="end", at="2026-12-02T03:04:05Z", reason="clear")
-        self.own = self.domain("own", addr_text("own-orch", ref="ref-own", token=TOKEN))
-        out = self.send("--to", "y\x1b[2Jz").stdout
-        self.assertIn("check: the session y?[2Jz's address names ended", out)
-        self.assertNotIn("check: the session y\x1b", out)
-        path = self.domain("w\x1b[2Jv", addr_text("w-orch", ref="ref-w") + "session: sess-w\n")
-        os.utime(os.path.join(path, "ORCHESTRATOR"), (self.T0, self.T0))
-        self.state(session="sess-w", pid=42, pid_start=self.lstart(self.T0 + 3600))
-        out = self.send("--to", "w\x1b[2Jv").stdout
-        self.assertIn("check: w?[2Jv's session restarted", out)
-        self.assertNotIn("check: w\x1b", out)
 
     def test_an_end_before_the_address_was_written_says_nothing(self):  # its holder re-stamped after the end
         self.target()

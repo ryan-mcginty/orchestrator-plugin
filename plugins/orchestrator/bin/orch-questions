@@ -95,7 +95,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, bootrows, cliargs, inbox, mergeask, questioncount, questions
+from orchlib import address, bootrows, cliargs, inbox, mergeask, pointer, questioncount, questions
 
 EXIT_NO = 1
 EXIT_BAD = 2
@@ -139,7 +139,7 @@ def cmd_list(args):
             if dom.open_names or dom.unreadable:
                 oldest = questioncount.format_age(now - dom.oldest_epoch) if dom.oldest_epoch else "?"
                 print("domain %s name=%s state=%s open=%d oldest=%s%s" % (
-                    dom.name, dom.address_name or "none", dom.state or "none", len(dom.open_names), oldest,
+                    pointer.quoted(dom.name), pointer.quoted(dom.address_name or "none"), dom.state or "none", len(dom.open_names), oldest,
                     " unreadable" if dom.unreadable else ""))
         return 0
     if not args.dir:

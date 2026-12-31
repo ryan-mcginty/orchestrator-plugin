@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import time
 
 from orchlib import config, private
@@ -25,6 +26,48 @@ HIDDEN = re.compile(
     "[\\x00-\\x1f\\x7f-\\x9f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u2028-\\u202e"
     "\\u2060-\\u206f\\u3164\\ud800-\\udfff\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb"
     "\\U0001bca0-\\U0001bca3\\U0001d173-\\U0001d17a\\U000e0000-\\U000e0fff]")
+# What another effort's name or address may not hold to be printed as it is: what writes a line of its own (controls,
+# line separators), reorders one (bidi controls), cannot be encoded (a surrogate) or spells text nobody sees (the tag
+# and supplementary selector block, or a run of three or more HIDDEN characters; `unsafe` also counts them in all,
+# for text spread between visible letters). Narrower than HIDDEN on purpose: a
+# single joiner or selector carries no words, and names in several scripts and emoji names need them.
+UNSAFE = re.compile(
+    "[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\ud800-\\udfff\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069"
+    "\\U000e0000-\\U000e0fff]|(?:%s){3}" % HIDDEN.pattern)
+HIDDEN_MAX = 16  # HIDDEN characters in one text, wherever they stand: room for the joiners of a name, not a sentence
+SHOWN_MAX = 200
+MENTION_CHARS = 40
+
+
+def unsafe(text):
+    """True when `text` holds what UNSAFE matches, or more than HIDDEN_MAX HIDDEN characters."""
+    return UNSAFE.search(text) is not None or len(HIDDEN.findall(text)) > HIDDEN_MAX
+
+
+def escaped(text, limit=SHOWN_MAX):
+    """`text` on one line, in ascii, between single quotes of its own: the content is escaped, its `'` and `"` too, and
+    cut to `limit`, so nothing in it ends the quote and the closing quote is always there."""
+    body = "".join(ascii(c)[1:-1] for c in text).replace("'", "\\x27").replace('"', "\\x22")
+    return "'%s'" % (body if len(body) <= limit else body[:limit] + "...")
+
+
+def shown(text):
+    """`text` to print: whole and unchanged when safe, else `escaped`.
+    Not `skilldiff.shown`, which escapes whatever does not print: a folder name keeps its joiners."""
+    return escaped(text) if unsafe(text) else text
+
+
+def mentioned(name):
+    """Another effort's folder name inside a line the session is told to act on, and that nobody copies it from: cut
+    short, so it cannot carry a sentence, and shell-quoted (or escaped when unsafe), so it reads as one name."""
+    if unsafe(name):
+        return escaped(name, MENTION_CHARS)
+    return shlex.quote(name if len(name) <= MENTION_CHARS else name[:MENTION_CHARS] + "...")
+
+
+def quoted(name):
+    """Another effort's name as one field of a row: shell-quoted, or `shown` when it is unsafe."""
+    return shown(name) if unsafe(name) else shlex.quote(name)
 
 
 def key(cwd):
