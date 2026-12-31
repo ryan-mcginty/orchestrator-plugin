@@ -28,17 +28,20 @@ HIDDEN = re.compile(
     "\\U0001bca0-\\U0001bca3\\U0001d173-\\U0001d17a\\U000e0000-\\U000e0fff]")
 # What another effort's name or address may not hold to be printed as it is: what writes a line of its own (controls,
 # line separators), reorders one (bidi controls), cannot be encoded (a surrogate) or spells text nobody sees (the tag
-# and supplementary selector block, or a run of three or more HIDDEN characters). Narrower than HIDDEN on purpose: a
+# and supplementary selector block, or a run of three or more HIDDEN characters; `unsafe` also counts them in all,
+# for text spread between visible letters). Narrower than HIDDEN on purpose: a
 # single joiner or selector carries no words, and names in several scripts and emoji names need them.
 UNSAFE = re.compile(
     "[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\ud800-\\udfff\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069"
     "\\U000e0000-\\U000e0fff]|(?:%s){3}" % HIDDEN.pattern)
+HIDDEN_MAX = 16  # HIDDEN characters in one text, wherever they stand: room for the joiners of a name, not a sentence
 SHOWN_MAX = 200
+MENTION_CHARS = 40
 
 
 def unsafe(text):
-    """True when `text` holds what UNSAFE matches."""
-    return UNSAFE.search(text) is not None
+    """True when `text` holds what UNSAFE matches, or more than HIDDEN_MAX HIDDEN characters."""
+    return UNSAFE.search(text) is not None or len(HIDDEN.findall(text)) > HIDDEN_MAX
 
 
 def cut(escaped):
@@ -47,8 +50,18 @@ def cut(escaped):
 
 
 def shown(text):
-    """`text` to print: whole and unchanged when safe, else its `ascii()` form on one line, cut to SHOWN_MAX."""
+    """`text` to print: whole and unchanged when safe, else its `ascii()` form on one line, cut to SHOWN_MAX.
+    Not `skilldiff.shown`, which escapes whatever does not print: a folder name keeps its joiners."""
     return cut(ascii(text)) if unsafe(text) else text
+
+
+def mentioned(name):
+    """Another effort's folder name inside a line the session is told to act on, and that nobody copies it from: cut
+    short, so it cannot carry a sentence, and shell-quoted (or escaped when unsafe), so it reads as one name."""
+    text = ascii(name) if unsafe(name) else name
+    if len(text) > MENTION_CHARS:
+        text = text[:MENTION_CHARS] + "..."
+    return text if unsafe(name) else shlex.quote(text)
 
 
 def quoted(name):

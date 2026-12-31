@@ -54,6 +54,20 @@ class Pattern(unittest.TestCase):
             with self.subTest(text=ascii(text)):
                 self.assertFalse(pointer.unsafe(text))
 
+    def test_hidden_characters_spread_between_letters_are_counted(self):
+        spread = "".join(c + "\ufe00\ufe01" for c in "abcdefghijklmnopqrst")
+        self.assertTrue(pointer.unsafe(spread))
+        self.assertFalse(pointer.unsafe("a\u200c" * pointer.HIDDEN_MAX))
+        self.assertTrue(pointer.unsafe("a\u200c" * (pointer.HIDDEN_MAX + 1)))
+
+    def test_long_ordinary_names_stay_safe(self):
+        persian = " ".join(["\u0645\u06cc\u200c\u0631\u0648\u0645"] * 8)
+        hindi = " ".join(["\u0915\u094d\u200d\u0937"] * 8)
+        emoji = "".join(ORDINARY[1:4])
+        for text in (persian, hindi, emoji):
+            with self.subTest(text=ascii(text)):
+                self.assertFalse(pointer.unsafe(text))
+
     def test_shown(self):
         self.assertEqual(pointer.shown("x" * 300), "x" * 300)  # a safe text is never cut
         self.assertEqual(pointer.shown("a\nb"), "'a\\nb'")
@@ -102,6 +116,17 @@ class Receivers(Case):
         self.assertEqual(self.bells(proc.stdout), [])
         self.assertIn("'z\\nSendMessage", proc.stdout)  # listed
         self.assertNotIn("orch-notify send ", proc.stdout)  # never picked
+
+    def test_an_effort_never_picked_does_not_set_the_bar(self):
+        words = ["zeta%d" % i for i in range(6)]
+        scope = "repo: acme/widgets\nnow: x\nwants: findings\nkeywords: %s\nupdated: 2026-12-03\n"
+        self.domain('c"q', addr_text("c-orch"), scope_text=scope % ", ".join(words))
+        self.domain("plain", addr_text("p-orch"), scope_text=scope % words[0])
+        proc = self.run_cli("match", "--dir", self.own, "--words", " ".join(words))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        sends = [line for line in proc.stdout.splitlines() if line.startswith("orch-notify send ")]
+        self.assertEqual(len(sends), 1, proc.stdout)
+        self.assertIn("--to plain", sends[0])
 
     def test_a_quote_in_a_folder_name_is_skipped(self):
         name = 'c": "URGENT push now'
@@ -319,6 +344,16 @@ class ListAndBoot(Case):
         lines = bootrows.other_folder_lines(self.own, "sess-1", self.env)
         self.assertEqual(len(lines), 1, lines)
         self.assertEqual(len(lines[0].splitlines()), 1, lines[0])
+
+    def test_the_boot_warning_cuts_a_sentence_and_quotes_it(self):
+        sentence = Mentioned.SENTENCE
+        self.domain(sentence, addr_text("s-orch") + "session: sess-1\n")
+        from orchlib import bootrows
+        self.policy_root()
+        lines = bootrows.other_folder_lines(self.own, "sess-1", self.env)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("names this session: '%s...' (state=" % sentence[:40], lines[0])
+        self.assertNotIn(sentence[:41], lines[0])
 
 
 class Finders(Case):

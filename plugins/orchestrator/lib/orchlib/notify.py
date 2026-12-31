@@ -14,7 +14,6 @@ from orchlib import address, inbox, pointer, questioncount, scope, sessionstate
 
 PEER_PREFIX = "peer-"
 MATCH_NOW_CHARS = 60
-MENTION_CHARS = 40  # another effort's name inside a `stalled:` or `check:` line
 ERROR_CHARS = 200
 # for the sender's own address name and ref in the header: far above any real one
 SENDER_CHARS = 200
@@ -108,12 +107,6 @@ def _name(name):
     return _escaped(name) if _unsafe_receiver(name) else name
 
 
-def _mentioned(name):
-    """Another effort's folder name inside a line the session is told to act on, and that nobody copies it from: cut
-    short, so it cannot carry a sentence, and shell-quoted, so it reads as one name."""
-    return shlex.quote(name if len(name) <= MENTION_CHARS else name[:MENTION_CHARS] + "...")
-
-
 def _to_args(names):
     """The `--to` part of a command to copy. A name that starts with `-` parses only as `--to=<name>`."""
     plain = [shlex.quote(n) for n in names if not n.startswith("-")]
@@ -171,7 +164,7 @@ def _stale_target(dom, addr, data_dir):
                 return None
             return ("check: the session %s's address names ended at %s (%s): its name and ref may reach no live "
                     "session; %s" % (
-                        _mentioned(dom.name), sessionstate.sanitise(state.get("at"), 30) or "?",
+                        pointer.mentioned(dom.name), sessionstate.sanitise(state.get("at"), 30) or "?",
                         sessionstate.sanitise(state.get("reason"), 30) or "no reason", GUESS_NOT))
         started = sessionstate.process_started(state)
         if started is None:
@@ -180,7 +173,7 @@ def _stale_target(dom, addr, data_dir):
             return None
         return ("check: %s's session restarted at %s, after its address was last written at %s: the name and ref "
                 "below may reach no live session (unchanged ones mean its holder has not re-stamped the address); "
-                "%s" % (_mentioned(dom.name), address.stamp(started), address.stamp(written), GUESS_NOT))
+                "%s" % (pointer.mentioned(dom.name), address.stamp(started), address.stamp(written), GUESS_NOT))
     except (OSError, ValueError, TypeError, OverflowError):
         return None
 
@@ -206,7 +199,7 @@ def _doorbell(path, dom, own_name, data_dir=None, clock=time.time):
             return "; no doorbell: the orchestrator is reseating (the next holder lists the inbox)", [], since
         return ("; no doorbell: its hand-over is stalled (%s)" % address.past_bound_text(addr["since"], stalled[1]),
                 ["stalled: %s has no orchestrator and none is coming: tell your partner, who finishes or restarts "
-                 "that effort's hand-over (the item waits in its inbox for the next holder)" % _mentioned(dom.name)], since)
+                 "that effort's hand-over (the item waits in its inbox for the next holder)" % pointer.mentioned(dom.name)], since)
     target = addr["name"] + (" [%s]" % addr["ref"] if addr["ref"] else "")
     if pointer.unsafe(target) or '"' in target or "\\" in target:
         return "; no doorbell: its address holds a character that cannot go into the line", [], since
@@ -353,9 +346,9 @@ def match(own_dir, words, root_arg, env, out, now=None):
     rows.sort(key=lambda r: (-r[0], r[1].name))
     for _, _, line in rows:
         out(line)
-    open_rows = [r for r in rows if r[1].state != "closed"]
-    top = open_rows[0][0] if open_rows else 0  # a closed effort's score never sets the bar for the open ones
-    picks = [d.name for total, d, _ in open_rows if total > 0 and total * 2 >= top and not _unsafe_receiver(d.name)]
+    open_rows = [r for r in rows if r[1].state != "closed" and not _unsafe_receiver(r[1].name)]
+    top = open_rows[0][0] if open_rows else 0  # an effort that is never picked never sets the bar for the others
+    picks = [d.name for total, d, _ in open_rows if total > 0 and total * 2 >= top]
     if picks:
         out("orch-notify send --dir %s --token <yours> --about <file> %s" % (shlex.quote(own_dir), _to_args(picks)))
     else:

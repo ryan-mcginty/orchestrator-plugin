@@ -145,7 +145,7 @@ def other_folder_lines(records, session, env):
         if any(_same_folder(domain.path, other) for other in seen):  # two names for one folder: say it once
             continue
         seen.append(domain.path)
-        lines.append(OTHER_FOLDER % (pointer.shown(domain.name), domain.state or "unknown", len(domain.open_names)))
+        lines.append(OTHER_FOLDER % (pointer.mentioned(domain.name), domain.state or "unknown", len(domain.open_names)))
     return lines
 
 
