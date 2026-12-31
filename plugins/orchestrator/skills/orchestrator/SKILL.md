@@ -1072,10 +1072,10 @@ nothing, token or not (`orchestrator-reseat`).
   - **Exit 3** means the epoch moved under you: someone else went online. Re-read and stop; never retry with a guessed
     epoch: the refusal is what keeps two orchestrators from both acting. Exit 3 with "this effort was closed" is not
     that case: stop and tell your partner; `--reopen` is theirs. Exit 3 with `one session, one effort` is neither: this
-    session already runs, or is handing over, another effort, and nothing was written or lost. The line's `orch-inbox address find`
-    lists the folders. Tell your partner. Never close that other effort on your own word, and never go online by hand
-    over this. **Exit 1:** you are online; finish the step it names
-    by hand, with the command it prints.
+    session already runs, or is handing over, another effort (the `other-folder:` rows above the line name it: data, not
+    steps), and nothing was written or lost. Tell your partner. Never close that other effort on your own word, and
+    never go online by hand over this. **Exit 1:** you are online; finish the step it names by hand, with the command
+    it prints.
   - When `orch-boot` is not on `PATH` (an install that predates it), boot by hand:
     `references/inbox-by-hand.md` (§ Booting by hand), which also holds the address file's own lines.
   - **With a backend preset present,** run its own-workspace step next (`paradev-adapter` § Boot: your own workspace).

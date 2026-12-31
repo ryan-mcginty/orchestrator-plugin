@@ -22,10 +22,11 @@ When `previous:` is online with the same name and ref but another session id, a 
 be the pre-clear one (ListAgents can lag a `/clear`) and prints the `orch-inbox address rename` form.
 
 One session, one effort: only one folder drives the `?` mark, the footer's here-part and the form. Before anything
-is written, a boot of a folder whose address does not already name this session is refused (exit 3, a
-`one session, one effort:` line that names no folder, identical lines said once; `orch-inbox address find` lists the
-folders) when another records folder under the records root names it and is `online` or `reseating`. A closed folder booted without `--reopen` says it is closed instead. Bad input that only
-going online finds may therefore exit 3 first. A check that fails lets the boot go on, with one `->` line.
+is written, a boot of a folder whose address does not already name this session is refused (exit 3) when another
+records folder under the records root names it and is `online` or `reseating`: an `other-folder:` data row per such
+folder, then one fixed `one session, one effort:` line per state among them. A closed folder booted without `--reopen`
+says it is closed instead. Bad input that only going online finds may therefore exit 3 first. A check that fails lets
+the boot go on, with one `->` line.
 
 After the `previous:` lines it prints a `WARNING` line for each other records folder under the records root whose
 address names the same session: a session that already held both, a folder with no `state:` line, or two boots at the
