@@ -37,7 +37,7 @@ While `online`, in this order:
    it, with the `closed` address, and a late `orch-inbox write` then recreates the path where nobody reads it).
 6. **Ask who runs your own workspace's archive** (your partner, by default, or you as your literal last call),
    through `orch-questions how` like any decision.
-7. **Questions:** withdraw every open one (`orch-questions withdraw <id> --dir <records> --token <yours> --reason
+7. **Questions:** first clear the waiting signs (`references/prompt-waits.md` § Close-out). Then withdraw every open one (`orch-questions withdraw <id> --dir <records> --token <yours> --reason
    "effort closed"`), act on every answered or orphan-withdrawn one (`orch-questions acted`). A backend
    preset's hooks re-mark your row; follow the mark step the command prints (`withdraw` prints one).
 8. **Inbox:** `orch-inbox list` prints no item row (a `->` plugin-update line may follow), and every item you claimed is `done`. A peer item that lands after

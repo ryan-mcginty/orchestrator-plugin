@@ -189,6 +189,28 @@ Unvalidated: a session launched by a backend's agent command (`agents create`) w
 the probe plugin; it is checked after install by reading a real seat's state file `marker`. `Notification`:
 unvalidated, not hooked. `StopFailure` for a real usage limit: unvalidated (it never fired in the probe sessions).
 
+### A session that waits for a person (probed on Claude Code 2.1.358, macOS)
+
+The registry entry also holds `status`, `statusUpdatedAt` (ms), `waitingFor`, `startedAt` and `pidDomain` (`darwin`
+observed; the Linux value is unverified). `orch-wait-watch` reads them; `(sessionId, statusUpdatedAt)` names one wait.
+
+| Case | Registry | Screen, and what Esc did |
+| --- | --- | --- |
+| Bash permission prompt, at once and after 3 minutes | `waiting`, `permission prompt`; `statusUpdatedAt` does not move | A `─` rule, title `Bash command`, the command between two rows of `╌` (led by ` │ ` when wrapped), `Do you want to proceed?`, numbered choices. Esc: not run, turn ended, `idle` |
+| A file outside the working directory | the same | Title `Create file`, the path, the content between `╌` rows, `Do you want to create <file>?` |
+| A background subagent's prompt | the parent's entry goes from `busy` to `waiting` | Title `Bash command · from the <type> agent`. Esc denied the subagent's call alone |
+| Question form | `waiting`, `input needed` | Footer `esc to cancel`. Esc declined it |
+| Two parallel calls | one wait, one `statusUpdatedAt` | Title ends `1 of 2`; one Esc denied both |
+| A second prompt after the first was denied | a new `statusUpdatedAt` | |
+| The session's terminal closed | the file is gone at the next look | |
+
+The host read its `agent.state` as `blocked` during the first and third. A row name keeps `⚠️ ` (U+26A0 U+FE0F) as
+sent, alone, after `? ` and after `💬 `.
+
+Not observed: any approval (so what the entry reads while an approved call runs), a plan approval, a dialog's amend
+field, a foreground subagent's prompt, a command with real line breaks, a dialog taller than the screen read, another
+width, a crashed session.
+
 ## 200k guard
 
 **Gap, documented; no guard shipped.** No reliable window signal was found:

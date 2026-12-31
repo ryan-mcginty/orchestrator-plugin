@@ -56,3 +56,17 @@ which goes by inbox item and doorbell (an `--every-turn` seat's turn end still s
   the seat mark in front, is never marked or unmarked. The two marks never strip each other.
 - **A failed rename** is silent and tried again at the seat's next event or your next turn end; there is no retrier for
   the seat mark. Strip a stray one by hand with `superset workspaces update <id> --local --name "<name without it>"`.
+
+## A seat at a prompt: the waiting sign on its row
+
+A seat that waits at a permission prompt or a question form gets `⚠️ ` on its sidebar row, set and removed by
+`orch-prompt-wait ask|clear` from your wait watch's events (`orchestrator`'s `references/prompt-waits.md`). No hook
+sets it.
+
+- **Its place:** directly before the bare name, after a `? ` or `💬 ` (`💬 ⚠️ <name>`), so the two marks above are put
+  on and taken off as before, also by a session on an older plugin version. `clear` removes it in either byte form
+  (U+26A0 with or without U+FE0F) and from any place in front.
+- **Whose row:** a seat's row that carries your effort's tag, never an orchestrator's.
+- **A rename between the command's read and its write:** it reads the name again after each write and repeats up to
+  three times. A row that is gone is no error for `clear`.
+- **A sign nobody cleared** (the watch was not running when the prompt ended): run `clear` for the seat.

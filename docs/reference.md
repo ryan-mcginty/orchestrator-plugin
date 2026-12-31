@@ -161,6 +161,19 @@ The footer counts only the folder whose address names its own pane's session, an
 file; an unlistable folder shows `seats waiting on you: ?`. With the Paradev preset the waiting seat's own sidebar row
 also starts with `💬 ` (`paradev-adapter`'s `references/mark.md`).
 
+### A seat waiting at a prompt
+
+Two commands, run by the orchestrator, neither a hook. Nothing is sent to any terminal. The steps are the
+`orchestrator` skill's `references/prompt-waits.md`.
+
+| Command | What it does |
+| --- | --- |
+| `orch-wait-watch --dir <records> --token <t> [--minutes 5] [--max-minutes 720] [--data-dir <dir>]` (alias `orc-wait-watch`) | Polls Claude Code's session registry every 15 s for the live `seat` rows and ends with one JSON line per event: `new`, `still`, `gone` or `deadline`. `new` is a wait of `--minutes` or more that still stands at the next poll; one with no question asked is `new` again after 10 minutes, then every 120. A form the footer already counts is not reported. It writes `<records>/prompt-waits.json` and `prompt-waits.lock`. One watch per records folder. Exit 0 done, 2 bad input, 3 the token does not hold the address or a watch is already running. A session under another config folder, a seat with no session state and a registry format it no longer knows give nothing. |
+| `orch-wait-watch --dir <records> --token <t> --check --seat <name>` | One read: that seat's wait as a JSON object, or nothing. Writes nothing. Exit 1 when it could not tell. |
+| `orch-prompt-wait ask\|clear --dir <records> --token <t> --seat <name>` (Paradev preset; alias `orc-prompt-wait`) | `ask`: for a seat that waits now, reads its screen once, files a question ("Answer in the pane" or "Leave it for 2 hours") whose context quotes the command or the file path when the dialog can be read whole and holds no sign of a credential, and puts `⚠️ ` on the seat's row. `clear`: takes the sign off and withdraws the question of a wait that has ended. It writes `<records>/prompt-asks.json`. Exit 0 done, 1 failed, 2 bad input, 3 the token does not hold the address, the seat does not wait, or its workspace is not this effort's. It is on no `/orc-settings` allow list, so outside auto mode it asks. |
+
+`orch-wait-watch` is on the safe allow list: it reads, and writes only its own files in the records folder.
+
 ### The one command that writes into other folders
 
 `orch-notify` is a command, not a hook. `orch-notify send` writes an inbox item into the records folder of each other effort it is told to reach, under the records root. It sends no message and nothing over the network. Beside the writes it reads, for each receiver whose address is online, the plugin data dir's session-state file of the session that address names (`sessions/<id>.json`), to say when the doorbell's name may be from before a restart; `orch-notify match` and `scope` only read. Another effort's folder name, address and scope file are written by another session, so none of them is printed as it is when it could write or hide a line. A name or path is refused when it holds a control character, a line or paragraph separator, a byte that is not UTF-8, a bidirectional control, a tag character or supplementary variation selector (U+E0000 to U+E0FFF), three or more invisible characters in a row, or more than 16 of them in all. Single joiners and variation selectors pass, so emoji names and names in scripts that use them work. The tag-sequence flags (England, Scotland, Wales) and a Japanese name with an ideographic variation selector are refused although harmless. What a refusal does:
