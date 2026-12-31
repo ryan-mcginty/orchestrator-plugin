@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import time
 
 from orchlib import config, private
@@ -40,12 +41,19 @@ def unsafe(text):
     return UNSAFE.search(text) is not None
 
 
+def cut(escaped):
+    """An `ascii()` form, cut to SHOWN_MAX."""
+    return escaped if len(escaped) <= SHOWN_MAX else escaped[:SHOWN_MAX] + "..."
+
+
 def shown(text):
     """`text` to print: whole and unchanged when safe, else its `ascii()` form on one line, cut to SHOWN_MAX."""
-    if not unsafe(text):
-        return text
-    escaped = ascii(text)
-    return escaped if len(escaped) <= SHOWN_MAX else escaped[:SHOWN_MAX] + "..."
+    return cut(ascii(text)) if unsafe(text) else text
+
+
+def quoted(name):
+    """Another effort's name as one field of a row: shell-quoted, or `shown` when it is unsafe."""
+    return shown(name) if unsafe(name) else shlex.quote(name)
 
 
 def key(cwd):

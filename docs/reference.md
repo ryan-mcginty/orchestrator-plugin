@@ -168,7 +168,8 @@ also starts with `💬 ` (`paradev-adapter`'s `references/mark.md`).
 - `send` exits 2 before any write for such a sender folder name or path, records root, or `--to` name; under `--all` it skips such a receiver. A receiver folder name with a `"` is refused the same way.
 - A receiver whose address name or ref is refused, or holds a `"` or a backslash, gets its item and no `SendMessage` line. The doorbell's message is fixed words and the item's file name, never the receiver's folder path.
 - `match` lists such an effort, escaped, and never puts it on the `send` line.
-- `orch-inbox address find`, `orch-roster find`, `orch-questions list --all` and the boot warning print such a name or path escaped, on one line. A workspace adapter then refuses to mark the row of a session whose own records folder is one.
+- `orch-inbox address find`, `orch-roster find`, `orch-questions list --all` and the boot warning print such a name or path escaped, on one line. A workspace adapter then refuses to mark the row of a session whose own records folder is one, and `orch-close --archive` refuses to archive its setup-terminal workspace; rename the folder to clear both.
+- A `stalled:` or `check:` line names the effort's folder cut to 40 characters and shell-quoted; the `wrote` row above it has the whole name.
 
 ### The seat's prompt-cache TTL
 

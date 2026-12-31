@@ -14,6 +14,7 @@ from orchlib import address, inbox, pointer, questioncount, scope, sessionstate
 
 PEER_PREFIX = "peer-"
 MATCH_NOW_CHARS = 60
+MENTION_CHARS = 40  # another effort's name inside a `stalled:` or `check:` line
 ERROR_CHARS = 200
 # for the sender's own address name and ref in the header: far above any real one
 SENDER_CHARS = 200
@@ -99,13 +100,18 @@ def _unsafe_receiver(name):
 
 def _escaped(name):
     """An `_unsafe_receiver` name on a row: ascii, one line, no `"`, cut."""
-    out = ascii(name).replace('"', "\\x22")
-    return out if len(out) <= pointer.SHOWN_MAX else out[:pointer.SHOWN_MAX] + "..."
+    return pointer.cut(ascii(name).replace('"', "\\x22"))
 
 
 def _name(name):
     """A folder name where the caller typed it or a list shows it: escaped when `send` would not print it."""
     return _escaped(name) if _unsafe_receiver(name) else name
+
+
+def _mentioned(name):
+    """Another effort's folder name inside a line the session is told to act on, and that nobody copies it from: cut
+    short, so it cannot carry a sentence, and shell-quoted, so it reads as one name."""
+    return shlex.quote(name if len(name) <= MENTION_CHARS else name[:MENTION_CHARS] + "...")
 
 
 def _to_args(names):
@@ -120,7 +126,7 @@ def _header(own_name, own_dir, own_scanned, addr, root):
     if addr["ref"]:
         sender += " [%s]" % sessionstate.sanitise(addr["ref"], SENDER_CHARS)
     where = own_name if own_scanned else own_dir
-    if own_scanned:
+    if own_scanned and '"' not in own_name:  # `send` refuses a `--to` name that holds a `"`
         reply = ["Reply: orch-notify send %s --root %s --dir <your records> --token <yours> --about <file>"
                  % (_to_args([own_name]), shlex.quote(root))]
     else:
@@ -165,7 +171,7 @@ def _stale_target(dom, addr, data_dir):
                 return None
             return ("check: the session %s's address names ended at %s (%s): its name and ref may reach no live "
                     "session; %s" % (
-                        dom.name, sessionstate.sanitise(state.get("at"), 30) or "?",
+                        _mentioned(dom.name), sessionstate.sanitise(state.get("at"), 30) or "?",
                         sessionstate.sanitise(state.get("reason"), 30) or "no reason", GUESS_NOT))
         started = sessionstate.process_started(state)
         if started is None:
@@ -174,7 +180,7 @@ def _stale_target(dom, addr, data_dir):
             return None
         return ("check: %s's session restarted at %s, after its address was last written at %s: the name and ref "
                 "below may reach no live session (unchanged ones mean its holder has not re-stamped the address); "
-                "%s" % (dom.name, address.stamp(started), address.stamp(written), GUESS_NOT))
+                "%s" % (_mentioned(dom.name), address.stamp(started), address.stamp(written), GUESS_NOT))
     except (OSError, ValueError, TypeError, OverflowError):
         return None
 
@@ -200,7 +206,7 @@ def _doorbell(path, dom, own_name, data_dir=None, clock=time.time):
             return "; no doorbell: the orchestrator is reseating (the next holder lists the inbox)", [], since
         return ("; no doorbell: its hand-over is stalled (%s)" % address.past_bound_text(addr["since"], stalled[1]),
                 ["stalled: %s has no orchestrator and none is coming: tell your partner, who finishes or restarts "
-                 "that effort's hand-over (the item waits in its inbox for the next holder)" % dom.name], since)
+                 "that effort's hand-over (the item waits in its inbox for the next holder)" % _mentioned(dom.name)], since)
     target = addr["name"] + (" [%s]" % addr["ref"] if addr["ref"] else "")
     if pointer.unsafe(target) or '"' in target or "\\" in target:
         return "; no doorbell: its address holds a character that cannot go into the line", [], since
