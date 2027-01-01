@@ -87,13 +87,23 @@ def _update(records, change):
         return result
 
 
-def _is_open(records, qid):
+def wait_key(wait):
+    """The one name of a wait in `prompt-asks.json`, from what `check` gives."""
+    return "%s:%d" % (wait["session"], wait["statusUpdatedAt"])
+
+
+def question_lines(records):
+    """The lines of `orch-questions list`."""
     proc = paradevws.run(["orch-questions", "list", "--dir", records])
     if proc.returncode != 0:
         raise Stop(EXIT_FAILED, "orch-questions list failed: %s"
                    % paradevws.failure_text(proc.stderr, proc.returncode))
+    return proc.stdout.splitlines()
+
+
+def _is_open(records, qid):
     name = "%s.json " % qid
-    return any(line.startswith("open ") and name in line for line in proc.stdout.splitlines())
+    return any(line.startswith("open ") and name in line for line in question_lines(records))
 
 
 def _row(workspace):
@@ -217,7 +227,7 @@ def ask(records, token, seat, env, offer_reject=False):
     except Stop as exc:
         why = str(exc)
     workspace = entry["id"] if entry else None
-    key = "%s:%d" % (wait["session"], wait["statusUpdatedAt"])
+    key = wait_key(wait)
     asked = load(records).get(key)
     lines, notes = [], ""
     try:
@@ -238,14 +248,19 @@ def ask(records, token, seat, env, offer_reject=False):
                       "asked_at": int(time.time()), "workspace": workspace}
             if digest:
                 record["digest"] = digest
-            if sent:
-                record["sent_at"] = sent
             if offer_reject and not digest:
                 lines.append("reject not offered: %s" % (
                     "the key was already sent for this wait" if sent else
                     "the wait's reason is not a permission prompt" if wait["reason"] != PROMPT_REASON else
                     "the screen shows no dialog that one Esc is known to deny"))
-            _update(records, lambda asks: asks.__setitem__(key, record))
+            def put(asks):
+                # read under the lock: a `reject` of this wait may have sent its key since the load above
+                earlier = asks.get(key) or {}
+                if earlier.get("sent_at"):
+                    record["sent_at"] = earlier["sent_at"]
+                    record.pop("digest", None)
+                asks[key] = record
+            _update(records, put)
         if entry is None:
             lines.append("not signed: %s" % why)
         else:
@@ -282,7 +297,7 @@ def clear(records, token, seat, env):
         lines.append("row gone" if status == "gone" else
                      "%s: %s" % ("unsigned" if status == "changed" else "unchanged", shown(name)))
     wait = check(records, token, seat)
-    current = "%s:%d" % (wait["session"], wait["statusUpdatedAt"]) if wait else None
+    current = wait_key(wait) if wait else None
     for key, record in sorted(mine.items()):
         if key == current:
             continue

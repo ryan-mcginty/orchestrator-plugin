@@ -56,6 +56,13 @@ STUB = textwrap.dedent(r'''
         print(json.dumps({"id": args[2], "name": name}))
         sys.exit(0)
     if args[:2] == ["terminals", "read"]:
+        if mode == "claims-at-read":  # another run sends this wait's key while this one reads the screen
+            with open(os.environ["STUB_ASKS"]) as fh:
+                asks = json.load(fh)
+            for record in asks["asks"].values():
+                record["sent_at"] = 1
+            with open(os.environ["STUB_ASKS"], "w") as fh:
+                json.dump(asks, fh)
         if mode == "ends-at-read":
             shutil.copyfile(os.environ["STUB_AFTER_REG"], os.environ["STUB_REG"])
         with open(os.environ["STUB_SCREEN"], encoding="utf-8") as fh:

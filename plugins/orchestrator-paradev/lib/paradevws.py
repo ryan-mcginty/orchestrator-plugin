@@ -3,6 +3,7 @@ the terminals and panes, and parse the address. `Stop` carries the exit code.
 """
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -16,6 +17,11 @@ def out_line(line):
     """A line on stdout, flushed at once, so a run cut off mid-way has said how far it got."""
     sys.stdout.write(line + "\n")
     sys.stdout.flush()
+
+
+# The one line `orch-roster status` prints for a session it can tell: word, since (ms), session id, version.
+STATUS_LINE = re.compile(r"status (idle|busy|shell|waiting) since ([0-9]{1,16}) session ([A-Za-z0-9-]{1,64}) "
+                         r"version ([0-9A-Za-z.+-]{1,32})")
 
 
 class Stop(Exception):

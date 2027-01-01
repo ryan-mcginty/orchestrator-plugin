@@ -29,12 +29,8 @@ def _refuse(why):
 
 def _answered_reject(records, qid):
     """Whether the recorded answer of `qid` is the option "Reject it" itself, not typed text."""
-    proc = paradevws.run(["orch-questions", "list", "--dir", records])
-    if proc.returncode != 0:
-        raise Stop(EXIT_FAILED, "orch-questions list failed: %s"
-                   % paradevws.failure_text(proc.stderr, proc.returncode))
     name = "/%s.json " % qid
-    for line in proc.stdout.splitlines():
+    for line in promptwait.question_lines(records):
         if line.startswith("answered ") and name in line:
             path = line[len("answered "):line.index(name) + len(name) - 1]
             try:
@@ -54,15 +50,11 @@ def _located(session, terminal):
 def _same_wait(records, token, seat, key):
     """The seat's wait when it is the one of `key` and still at a permission prompt, else a refusal."""
     wait = promptwait.check(records, token, seat)
-    if wait is None or _key(wait) != key:
+    if wait is None or promptwait.wait_key(wait) != key:
         _refuse("the wait that was asked about is over")
     if wait["reason"] != promptwait.PROMPT_REASON:
         _refuse("the session does not wait at a permission prompt")
     return wait
-
-
-def _key(wait):
-    return "%s:%d" % (wait["session"], wait["statusUpdatedAt"])
 
 
 def _claim(records, key, qid):
@@ -79,10 +71,9 @@ def _claim(records, key, qid):
 def _status(session):
     """`(word, stamp)` of the session as `orch-roster status` reads it, or None."""
     proc = paradevws.run(["orch-roster", "status", "--session", session])
-    words = proc.stdout.split()
-    if proc.returncode != 0 or len(words) < 4 or words[0] != "status" or not words[3].isdigit():
-        return None
-    return words[1], int(words[3])
+    lines = proc.stdout.splitlines()
+    found = paradevws.STATUS_LINE.fullmatch(lines[0]) if proc.returncode == 0 and len(lines) == 1 else None
+    return (found.group(1), int(found.group(2))) if found else None
 
 
 def _outcome(records, token, seat, wait, workspace, terminal):
@@ -113,14 +104,14 @@ def _outcome(records, token, seat, wait, workspace, terminal):
 
 
 def reject(records, token, seat, question, env, sleep=time.sleep):
-    """Send the one Esc for the wait `question` was asked about. Returns the lines to print: the message for the seat
-    last. Raises `Stop`: exit 3 when nothing was sent, exit 1 when the key went and the outcome is not that of a
-    denial (its `lines` say what was sent)."""
+    """Send the one Esc for the wait `question` was asked about. Prints at once whether the key went; returns the lines
+    to print after it, the message for the seat last. Raises `Stop`: exit 3 when nothing was sent, exit 1 when the key
+    went and the outcome is not that of a denial."""
     promptwait._holds(records, token)
     wait = promptwait.check(records, token, seat)
     if wait is None:
         _refuse("seat %s does not wait now" % shown(seat))
-    key = _key(wait)
+    key = promptwait.wait_key(wait)
     record = promptwait.load(records).get(key)
     if not record or record.get("seat") != seat or record.get("question") != question:
         _refuse("that question was not asked for the prompt the seat waits at now")
@@ -143,24 +134,26 @@ def reject(records, token, seat, question, env, sleep=time.sleep):
         _refuse("the screen cannot be read (%s)" % exc)
     if promptdialog.reject_digest(text) != record["digest"]:
         _refuse("the dialog on the screen is not the one that was asked about; `ask` again")
+    # The read that judges the key afterwards must work before it: else the one key is spent on an unknown outcome.
+    if _status(wait["session"]) != ("waiting", wait["statusUpdatedAt"]):
+        _refuse("`orch-roster status` does not read the session as waiting at that prompt")
     wait = _same_wait(records, token, seat, key)
     if not _claim(records, key, question):
         _refuse("another run holds this wait's key")
-    lines = []
     try:
         proc = paradevws.run(["superset", "terminals", "send", "--workspace", workspace, "--local", "--terminal",
                               terminal, "--keys", KEY, "--json"])
-        lines.append("esc sent" if proc.returncode == 0 else "the send of esc failed; it may have arrived")
+        sent = proc.returncode == 0
     except Stop:
-        lines.append("the send of esc failed; it may have arrived")
+        sent = False
+    # flushed at once: a run cut off during the reads below has still said that the key went
+    paradevws.out_line("esc sent" if sent else "the send of esc failed; it may have arrived")
     sleep(SETTLE)
     try:
         why, screen = _outcome(records, token, seat, wait, workspace, terminal)
     except (Stop, OSError) as exc:
         why, screen = str(exc), None
     if why:
-        stop = Stop(EXIT_FAILED, "look in the pane: %s. No second key is sent." % why)
-        stop.lines = lines
-        raise stop
+        raise Stop(EXIT_FAILED, "look in the pane: %s. No second key is sent." % why)
     plan = PLAN_SENTENCE if screens.footer_mode(screen) == "plan mode" else ""
-    return lines + ["rejected", "message for the seat, send it as it is:", MESSAGE + plan]
+    return ["rejected", "message for the seat, send it as it is:", MESSAGE + plan]

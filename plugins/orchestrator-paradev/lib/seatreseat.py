@@ -342,8 +342,6 @@ FAILED_REMEDY = ("tell your partner what failed (a login, a limit). Once they ha
                  "until your partner approves it. No flag passes this state")
 
 
-STATUS_LINE = re.compile(r"status (idle|busy|shell|waiting) since ([0-9]{1,16}) session ([A-Za-z0-9-]{1,64}) "
-                         r"version ([0-9A-Za-z.+-]{1,32})")
 STATUS_NEEDS_END = ("send the seat one message to stop what runs and to end on its continuation path, then run again; "
                     "no flag passes this state")
 
@@ -379,7 +377,7 @@ def ask_status(ctx, session=None):
         return Status("orch-roster status could not be run: %s" % stop)
     lines = (proc.stdout or "").splitlines()
     if proc.returncode == 0 and len(lines) == 1:
-        found = STATUS_LINE.fullmatch(lines[0])
+        found = paradevws.STATUS_LINE.fullmatch(lines[0])
         if found:
             status = Status(lines[0], found.group(1), int(found.group(2)), found.group(3), found.group(4))
             if status.idle_since() is not None:

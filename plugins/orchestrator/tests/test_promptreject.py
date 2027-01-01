@@ -290,6 +290,23 @@ class NoKeyTests(RejectCase):
             json.dump(body, fh)
         self.assert_no_key(self.reject(qid), "does not wait at a permission prompt")
 
+    def test_a_run_that_claimed_the_key_meanwhile(self):
+        qid = self.offer()
+        self.answer(qid)
+        proc = self.reject(qid, STUB_MODE="claims-at-read", STUB_ASKS=os.path.join(self.records, "prompt-asks.json"))
+        self.assert_no_key(proc, "another run holds")
+
+    def test_a_status_that_could_not_judge_the_outcome(self):
+        qid = self.offer()
+        self.answer(qid)
+        with open(self.registry_file) as fh:
+            body = json.load(fh)
+        del body["version"]
+        with open(self.registry_file, "w") as fh:
+            json.dump(body, fh)
+        self.assert_no_key(self.reject(qid), "does not read the session as waiting")
+        self.assertNotIn("sent_at", list(self.asks().values())[0])
+
     def test_a_seat_that_no_longer_waits(self):
         qid = self.offer()
         self.answer(qid)
@@ -318,15 +335,27 @@ class NoKeyTests(RejectCase):
         self.assertEqual(self.calls(), [])
 
 
+class AskBesideRejectTests(RejectCase):
+    def test_ask_keeps_the_mark_of_a_key_sent_while_it_read_the_screen(self):
+        first = self.offer()
+        self.answer(first)
+        proc = self.run_cmd("ask", "--offer-reject", STUB_MODE="claims-at-read",
+                            STUB_ASKS=os.path.join(self.records, "prompt-asks.json"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        record, = self.asks().values()
+        self.assertNotEqual(record["question"], first)
+        self.assertEqual((record["sent_at"], "digest" in record), (1, False))
+
+
 class WaitEndedBeforeTheKeyTests(RejectCase):
     def test_the_wait_is_read_again_directly_before_the_key(self):
-        """The wait ends while the screen is read: the read directly before the key sees it."""
+        """The wait ends while the screen is read: the reads between the screen and the key see it."""
         qid = self.offer()
         self.answer(qid)
         env = self.after()
         proc = self.reject(qid, STUB_MODE="ends-at-read", STUB_AFTER_REG=env["STUB_AFTER_REG"],
                            STUB_REG=self.registry_file)
-        self.assert_no_key(proc, "is over")
+        self.assert_no_key(proc, "does not read the session as waiting")
 
 
 if __name__ == "__main__":

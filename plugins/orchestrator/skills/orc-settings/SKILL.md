@@ -133,7 +133,7 @@ Say what this group allows and what keeps asking. Allowed, each as `Bash(orch-<c
 `questions notified`, `questions how`, `questions snippet`, `questions count`, `notify match`, `notify scope`,
 `lane busy`, `lane wait`, `settings-merge plan`, `nx-lane busy`, `nx-lane wait`, `nx-lane names-nx`, `nx-lane daemons`,
 `own-workspace`, `session-alive` and `workspace-mark`. They keep asking: `close`,
-`reseat`, `seat-reseat`, `prompt-wait` (it reads a seat's screen and renames its sidebar row), `lane run` and `nx-lane run` (they run whatever command follows `--`), `nx-lane sweep` (it signals Nx daemons of other sessions' worktrees),
+`reseat`, `seat-reseat`, `prompt-wait` (it reads a seat's screen, renames its sidebar row and can send its terminal an Esc), `lane run` and `nx-lane run` (they run whatever command follows `--`), `nx-lane sweep` (it signals Nx daemons of other sessions' worktrees),
 `settings-merge apply`, `cache-ttl` (a seat's cache setting, session transcripts it reads, and the prior-state
 records and settings backups forget deletes),
 `seat-mcp` (set, on and clear write a seat's settings file and its roster row; question prints what the owner is asked),
