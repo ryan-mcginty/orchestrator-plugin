@@ -272,7 +272,8 @@ class InstructingLines(Case):
         out = self.failing_send(None, True)
         self.assertIn("failed %s: disk full" % shlex.quote(self.NAME), out)
         self.assertTrue(out[-1].startswith("retry: orch-notify send "), out[-1])
-        self.assertIn(" --to=<domain>  # one --to=<name> per name on the failed rows above, never a bare --to", out[-1])
+        self.assertIn(" --to=<domain>  # one --to=<name> per name on the failed rows above, never a bare --to; copy "
+                      "each name exactly as its row prints it, quotes included", out[-1])
         self.assert_no_word_of_the_name(out[-1])
 
     def test_retry_with_to_keeps_the_names_the_caller_typed(self):
@@ -318,7 +319,8 @@ class InstructingLines(Case):
         sends = [line for line in proc.stdout.splitlines() if line.startswith("orch-notify send ")]
         self.assertEqual(len(sends), 1, proc.stdout)
         self.assertIn(" --root %s --to=<domain>  # one --to=<name> per name on the rows that end in <- likely, never "
-                      "a bare --to" % shlex.quote(self.root), sends[0])
+                      "a bare --to; copy each name exactly as its row prints it, quotes included" % shlex.quote(self.root),
+                      sends[0])
         self.assert_no_word_of_the_name(sends[0])
         self.assertEqual(self.marked(proc.stdout), [self.NAME], proc.stdout)
 

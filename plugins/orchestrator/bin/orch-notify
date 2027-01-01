@@ -28,7 +28,8 @@ on the row above (item <item file name>)`, and each row holds that file name.
                                             rank the other efforts by their scope files and print the `send` line to
                                             confirm. Each likely receiver's row ends in ` <- likely`; the `send`
                                             line holds `--to=<domain>`: give one `--to=<name>` per name from those
-                                            rows, never a bare `--to`. Writes and sends
+                                            rows, never a bare `--to`, each copied exactly as its row prints it,
+                                            quotes included. Writes and sends
                                             nothing. The rows are other efforts' private
                                             data: never paste them into a tracked file, a PR or a dispatch
   scope --dir <own records> (--check | --template | --write)
@@ -48,7 +49,7 @@ address under --all), none failed: not a failure, so never chain `orch-notify` w
 printed, a line break or a character that does not show in your records folder's name or path or the records root, bad
 flags); 3 the token is not the holder's, or your address is reseating
 or closed; 4 some receiver failed (`failed <domain>: <why>`; the last row is the `retry:` command, which under
---all holds `--to=<domain>`, one `--to=<name>` per name on the `failed` rows). `match` and `scope`: 0 done, 2 bad input.
+--all holds `--to=<domain>`, one `--to=<name>` per name on the `failed` rows, copied as printed, quotes included). `match` and `scope`: 0 done, 2 bad input.
 
 Another effort's folder name or address that holds a line break, a character that does not show (`pointer.UNSAFE`) or,
 for a folder name, a `"`, is never printed as it is: its row says `skipped` (or `match` lists it escaped and never picks
@@ -110,7 +111,7 @@ def run(args):
     own = os.path.abspath(args.dir)
     if not os.path.isdir(own):
         raise address.BadInput("--dir is not a directory: %s" % args.dir)
-    print(scope.template(os.path.basename(own)), end="")
+    pointer.say(scope.template(os.path.basename(own)).removesuffix("\n"))  # `say` ends the line itself
     return 0
 
 

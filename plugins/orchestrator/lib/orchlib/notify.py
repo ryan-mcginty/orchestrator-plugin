@@ -117,7 +117,8 @@ def _row_name(name):
 
 # The `--to` part of a command whose names the reader fills in from the rows it points at. The `=` form keeps a name
 # that starts with `-` from being read as a flag.
-TO_TEMPLATE = "--to=<domain>  # one --to=<name> per name on %s, never a bare --to"
+TO_TEMPLATE = ("--to=<domain>  # one --to=<name> per name on %s, never a bare --to; copy each name exactly as its "
+               "row prints it, quotes included")
 # A last field no query word can form: a word under 3 characters is dropped, so `matched:` never holds `<-`.
 LIKELY = " <- likely"
 
@@ -226,8 +227,8 @@ def _doorbell(path, dom, own_name, data_dir=None, clock=time.time):
     # the other effort's holder sets it with no prompt (`address rename` is pre-allowed; `orch-boot`, which asks, sets it
     # too), so it is another effort's text.
     # A wrong target receives only fixed words, our own label and our item's file name. The target holds at most 80
-    # characters of name and 20 of ref, plus the brackets, with no `"`, backslash, line break or hidden text
-    # (`pointer.unsafe`: a few joiners may stay).
+    # characters of name and 20 of ref, plus the brackets, with no `"`, backslash, line break or text-direction
+    # control; up to 16 characters that do not show may stay, never three in a row (`pointer.unsafe`).
     target = addr["name"] + (" [%s]" % addr["ref"] if addr["ref"] else "")
     if pointer.unsafe(target) or '"' in target or "\\" in target:
         return "; no doorbell: its address holds a character that cannot go into the line", [], since

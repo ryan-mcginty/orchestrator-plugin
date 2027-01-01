@@ -841,6 +841,17 @@ class Match(NotifyCase):
 
 
 class ScopeCmd(NotifyCase):
+    def test_template_prints_for_a_name_stdout_cannot_encode(self):
+        own = self.domain("\u540d")
+        cmd = [sys.executable, CLI, "scope", "--dir", own, "--template"]
+        for encoding, printed in (("utf-8", scope.template("\u540d").encode("utf-8")),
+                                  ("latin-1", scope.template("\u540d").encode("ascii", "backslashreplace"))):
+            with self.subTest(encoding=encoding):
+                proc = subprocess.run(cmd, capture_output=True, timeout=60,
+                                      env=dict(self.env, PYTHONIOENCODING=encoding))
+                self.assertEqual((proc.returncode, proc.stderr), (0, b""))
+                self.assertEqual(proc.stdout, printed)
+
     def test_scope_check_and_template(self):
         self.standard()
         proc = self.run_cli("scope", "--dir", self.own, "--check")
