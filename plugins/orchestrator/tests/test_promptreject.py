@@ -8,7 +8,7 @@ import sys
 import time
 import unittest
 
-from test_promptwait import PARADEV, SCREENS, AskCase, screen
+from test_promptwait import AskCase, screen
 from waitfix import CORE_BIN, TOKEN, iso
 
 import promptdialog
