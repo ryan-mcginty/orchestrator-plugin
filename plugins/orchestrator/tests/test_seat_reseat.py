@@ -20,6 +20,7 @@ Screens come from `fixtures/screens/` (see `test_own_workspace.py` for their pro
 replaced by the test's continuation path. The successor's screens (`booting`, `landed`, `not landed`) are synthetic:
 the banner and the input box as the A0 captures draw them, with the prompt above the box or in it.
 """
+import datetime
 import json
 import os
 import shutil
@@ -252,6 +253,15 @@ ROSTER_WRAPPER = textwrap.dedent(r'''
     args = sys.argv[1:]
     with open(os.path.join(os.environ["STUB_DIR"], "calls.log"), "a") as fh:
         fh.write(json.dumps(["orch-roster"] + args) + "\n")
+    answers = os.path.join(os.environ["STUB_DIR"], "status.json")
+    if "status" in args and os.path.exists(answers):  # `[[exit, stdout], ...]`: the n-th call's, the last repeating
+        path = os.path.join(os.environ["STUB_DIR"], "count-status")
+        n = int(open(path).read()) + 1 if os.path.exists(path) else 1
+        open(path, "w").write(str(n))
+        listed = json.load(open(answers))
+        code, out = listed[min(n, len(listed)) - 1]
+        sys.stdout.write(out)
+        sys.exit(code)
     bad = [f for f in os.environ.get("STUB_ROSTER_FAIL", "").split(",") if f]
     if "set" in args and any(a.startswith(f if "=" in f else f + "=") for f in bad for a in args):
         sys.stderr.write("orch-roster: refused (test)\n")
@@ -1064,7 +1074,7 @@ class RedrawTests(SeatReseatCase):
             ended.append(time.monotonic())
             return "whole"
         with mock.patch.object(seatreseat, "full_read", redrawn), \
-                mock.patch.object(seatreseat, "judge", lambda ctx, text, where: text):
+                mock.patch.object(seatreseat, "judge", lambda ctx, text, where, status=None: text):
             judged, at = seatreseat.gate_judge(Run(), lambda tid: self.lost(), "first read")
         self.assertEqual(judged, "whole")
         self.assertGreaterEqual(at, ended[0])
@@ -1811,6 +1821,25 @@ BUSY_TAILS = ("  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage", "  �
               "  ⏵⏵ bypass permissions on · ← 1 agent · ↓ to  manage", "  ⏵⏵ bypass permissions on · ↓ To Manage")
 MODE_ROW = "  ⏵⏵ bypass permissions on (shift+tab to cycle)"
 STALLED = "hand-over stalled: a 2h (bound 20m)"
+
+
+class StripIdleAgentsTests(unittest.TestCase):
+    """`screens.strip_idle_agents`: the three whole forms go, and every other trace stays."""
+
+    def test_the_three_forms_are_dropped(self):
+        for seg in ("\u2190 1 agent", "\u2190 2 agents", "\u2190 1 done", "\u2190 for agents"):
+            with self.subTest(seg=seg):
+                kept, dropped = screens.strip_idle_agents(["  mode \u00b7 " + seg])
+                self.assertEqual((screens.agents_trace(kept), dropped), (False, [seg]))
+
+    def test_any_other_trace_stays(self):
+        for row in ("2 workflows \u00b7 \u2190 1 agent", "\u2190 1 agen", "x\u2190 1 agent", "\u2190 1 agent now",
+                    "\u2190 for agent"):
+            with self.subTest(row=row):
+                kept, dropped = screens.strip_idle_agents([row])
+                self.assertEqual((kept, dropped), ([row], []))
+        kept, _dropped = screens.strip_idle_agents(["\u2190 1 agent \u00b7 \u2193 to manage"])
+        self.assertIn("\u2193", kept[0])
 
 
 class ScreensFooterTests(unittest.TestCase):
@@ -3551,6 +3580,220 @@ class PaneHelperTests(unittest.TestCase):
 
     def test_the_dry_run_lists_the_panes_command_the_run_uses(self):
         self.assertEqual(paradevws.panes_list_cmd(WS), ["superset", "panes", "list", "--workspace", WS, "--json"])
+
+
+SESSION = "11111111-2222-3333-4444-555555555555"
+OTHER_SESSION = "99999999-2222-3333-4444-555555555555"
+PROC_START = "Fri Dec 18 22:38:41 2026"
+CLAUDE_PID = 4242
+SINCE = 1766000000000
+NEEDS = "send the seat one message to stop what runs and to end on its continuation path"
+
+
+def status_line(word="idle", since=SINCE, session=SESSION):
+    return "status %s since %d session %s version 2.1.358\n" % (word, since, session)
+
+
+class AskStatusTests(unittest.TestCase):
+    """`seatreseat.ask_status`: one well-formed line on exit 0 is a status; everything else is unknown."""
+
+    def ask(self, code, out):
+        proc = subprocess.CompletedProcess([], code, out, "")
+        ctx = mock.Mock(records="/records", call=mock.Mock(return_value=proc))
+        ctx.opts.seat = "slice-1"
+        return seatreseat.ask_status(ctx)
+
+    def test_a_well_formed_line_is_read(self):
+        got = self.ask(0, status_line())
+        self.assertEqual((got.word, got.since, got.session), ("idle", SINCE, SESSION))
+
+    def test_anything_else_is_unknown(self):
+        for code, out in ((0, "status idle\n"), (0, "status idle since x session %s version 1\n" % SESSION),
+                          (0, status_line() + status_line()), (0, ""), (1, status_line()),
+                          (0, status_line("sleeping")), (0, status_line(since=10 ** 15)), (2, "")):
+            with self.subTest(code=code, out=out):
+                self.assertIsNone(self.ask(code, out).word)
+
+
+class SeatStatusTests(SeatReseatCase):
+    """A read that lost the rules asks `orch-roster status` what the seat's session does. Most tests here run the real
+    verb: a state file, a registry folder, and a `ps` stub that lists the session's process."""
+
+    def setUp(self):
+        super().setUp()
+        self.data = os.path.join(self.tmp, "data")
+        self.env["CLAUDE_PLUGIN_DATA"] = self.data
+        self.registry = os.path.join(self.tmp, "cfg", "sessions")
+        os.makedirs(os.path.join(self.data, "sessions"))
+        os.makedirs(self.registry)
+        with open(os.path.join(self.stub, "ps.txt"), "w", encoding="utf-8") as fh:
+            fh.write("@@OWN@@ 1 00:01 %s python\n%d 1 00:01 %s sleep\n" % (PROC_START, CLAUDE_PID, PROC_START))
+        # before the run: a real run writes the row's `dispatched`, which is later than this
+        at = datetime.datetime.utcfromtimestamp(time.time() - 60).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with open(os.path.join(self.data, "sessions", SESSION + ".json"), "w", encoding="utf-8") as fh:
+            json.dump({"session": SESSION, "terminal": PRED, "pid": CLAUDE_PID, "pid_start": PROC_START, "at": at,
+                       "event": "stop", "cwd": self.tmp}, fh)
+        self.registry_entry("idle")
+
+    def registry_entry(self, word):
+        now = int(time.time() * 1000)
+        with open(os.path.join(self.registry, "%d.json" % CLAUDE_PID), "w", encoding="utf-8") as fh:
+            json.dump({"pid": CLAUDE_PID, "sessionId": SESSION, "procStart": PROC_START, "pidDomain": sys.platform,
+                       "startedAt": now - 3600000, "status": word, "statusUpdatedAt": now - 60000,
+                       "version": "2.1.358"}, fh)
+
+    def answers(self, *listed):
+        """Serve `orch-roster status` from `listed` (`(exit, stdout)` per call, the last repeating)."""
+        self.put("status.json", [list(a) for a in listed])
+
+    def degraded(self, row="\u2190 1 agent"):
+        """`finished-degraded-box.txt` (a real capture of a read that lost the rules), its `\u2190 1 agent` row as `row`:
+        any other `row` is a synthetic edit of the capture, not a capture of that shape."""
+        return self.screen("finished-degraded-box.txt").replace("\u2190 1 agent", row)
+
+    def run_lost(self, pred, *extra, both=False):
+        self.world(pred=pred, panes=focused(layout([[(PANE_PRED, PRED, IDLE)]]), PANE_PRED))
+        if both:
+            extra = ("--accept-stopped-agents", AGENTS_WHY) + extra
+        return self.run_cmd("--accept-rules-missing", WHY, *extra)
+
+    def status_calls(self):
+        return [c for c in self.calls() if c[:1] == ["orch-roster"] and "status" in c]
+
+    def assert_exit_6(self, proc, *words):
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stdout + proc.stderr)
+        for word in words:
+            self.assertIn(word, proc.stderr)
+        self.assertEqual(proc.stderr.count("orch-close --dir"), 2, proc.stderr)
+        self.assertNotIn("panes close", self.ops())
+
+    # --- the gate ---
+
+    def test_idle_passes_the_capture_with_the_one_flag_and_says_so(self):
+        proc = self.run_lost([self.degraded()], "--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertRegex(proc.stdout, r"gate: ok \(.*agents row accepted: Claude Code 2\.1\.358 reads the seat's session "
+                                      r"idle since \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ; two reads match\)")
+        self.assertNotIn("accept-stopped-agents", proc.stdout)
+
+    def test_busy_shell_and_waiting_refuse_under_one_flag_and_both(self):
+        for word in ("busy", "shell", "waiting"):
+            for both in (False, True):
+                with self.subTest(word=word, both=both):
+                    self.registry_entry(word)
+                    proc = self.run_lost([self.degraded()], "--dry-run", both=both)
+                    self.assert_refused(proc, EXIT_REFUSED, "reads the seat's session as %s" % word, NEEDS)
+
+    def test_unknown_refuses_the_one_flag_and_passes_both_as_today(self):
+        os.unlink(os.path.join(self.registry, "%d.json" % CLAUDE_PID))
+        proc = self.run_lost([self.degraded()], "--dry-run")
+        self.assert_refused(proc, EXIT_REFUSED, "agents row", "orch-roster status", "unknown", self.registry)
+        proc = self.run_lost([self.degraded()], "--dry-run", both=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("agents row accepted", proc.stdout)
+
+    def test_an_older_core_reads_as_unknown(self):
+        self.answers((2, ""))
+        self.assert_refused(self.run_lost([self.degraded()], "--dry-run"), EXIT_REFUSED, "agents row")
+        proc = self.run_lost([self.degraded()], "--dry-run", both=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_a_done_and_a_for_agents_row_pass_on_idle(self):
+        for row in ("\u2190 1 done", "\u2190 2 agents", "\u2190 for agents"):
+            with self.subTest(row=row):
+                proc = self.run_lost([self.degraded(row)], "--dry-run")
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn("agents row accepted", proc.stdout)
+
+    def test_any_other_trace_refuses_on_idle(self):
+        for row, needle in (("2 workflows \u00b7 \u2190 1 agent", "agents row"), ("\u2190 1 agen", "agents row"),
+                            ("\u2190 1 agent \u00b7 \u2193", "--accept-rules-missing"),
+                            ("1 shell \u00b7 \u2190 1 agent", "shell, task or monitor")):
+            for both in (False, True):
+                with self.subTest(row=row, both=both):
+                    self.assert_refused(self.run_lost([self.degraded(row)], "--dry-run", both=both), EXIT_REFUSED,
+                                        needle)
+
+    def test_a_changed_since_or_session_between_the_gate_reads_refuses(self):
+        for later in (status_line(since=SINCE + 1), status_line(session=OTHER_SESSION), "unknown why\n"):
+            with self.subTest(later=later):
+                self.answers((0, status_line()), (0 if later.startswith("status") else 1, later))
+                self.assert_refused(self.run_lost([self.degraded()], "--dry-run", both=True), EXIT_REFUSED,
+                                    "changed between two reads")
+                os.unlink(os.path.join(self.stub, "count-status"))
+
+    def test_the_first_read_asks_by_seat_and_the_later_ones_by_session(self):
+        proc = self.run_lost([self.degraded()])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        calls = self.status_calls()
+        self.assertEqual(len(calls), 3, calls)
+        self.assertIn("--seat", calls[0])
+        for call in calls[1:]:
+            self.assertEqual(call[call.index("--session") + 1], SESSION)
+            self.assertNotIn("--seat", call)
+
+    def test_a_malformed_answer_is_unknown(self):
+        bad = [(0, "status idle\n"), (0, "status idle since x session %s version 1\n" % SESSION),
+               (0, status_line() + status_line()), (0, ""), (1, status_line()), (1, "status idle\n"),
+               (0, status_line("sleeping")), (0, status_line(since=10 ** 30))]
+        for answer in bad:
+            with self.subTest(answer=answer):
+                self.answers(answer)
+                self.assert_refused(self.run_lost([self.degraded()], "--dry-run"), EXIT_REFUSED, "agents row")
+
+    # --- the close ---
+
+    def test_a_degraded_read_with_an_agents_row_re_seats_on_idle(self):
+        """End to end: the run writes the row's `dispatched` before the launch, so only the session form still reads
+        the predecessor before the close."""
+        proc = self.run_lost([self.degraded()])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("closed: %s (pane %s)" % (PRED, PANE_PRED), proc.stdout)
+        saved = [l for l in proc.stdout.splitlines() if l.startswith("prompt row saved: ")]
+        with open(saved[0].split(": ", 1)[1], encoding="utf-8") as fh:
+            self.assertRegex(fh.read(), "agents row accepted: Claude Code 2\\.1\\.358 reads the seat's session idle "
+                                        "since ")
+
+    def test_any_change_of_status_before_the_close_keeps_both(self):
+        for third in ((0, status_line(since=SINCE + 1)), (0, status_line("busy")), (1, "unknown why\n"),
+                      (0, status_line(session=OTHER_SESSION)), (2, "")):
+            with self.subTest(third=third):
+                self.setUp()
+                self.answers((0, status_line()), (0, status_line()), third)
+                self.assert_exit_6(self.run_lost([self.degraded()]), "status")
+
+    def test_a_gate_that_read_unknown_asks_nothing_before_the_close(self):
+        self.answers((1, "unknown why\n"))
+        proc = self.run_lost([self.degraded()], both=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(self.status_calls()), 1, self.status_calls())  # the second read has no session id
+
+    def test_rules_back_before_the_close_still_closes(self):
+        """The row accepted on idle is not the flag's `agents`, which `same_turn` compares with a read with rules."""
+        gated = self.degraded("\u2190 1 agent")
+        # the same turn with its box drawn again
+        k = gated.split("\n").index("\u276f\u00a0")
+        rows = gated.split("\n")
+        rows[k - 1], rows[k + 1] = RULE, RULE
+        self.world(pred=[gated, gated, "\n".join(rows)], panes=focused(layout([[(PANE_PRED, PRED, IDLE)]]), PANE_PRED))
+        proc = self.run_cmd("--accept-rules-missing", WHY)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(len(self.status_calls()), 3, self.status_calls())
+
+    def test_a_run_whose_reads_had_rules_asks_nothing(self):
+        proc = self.run_cmd("--accept-rules-missing", WHY)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.status_calls(), [])
+
+    def test_a_first_read_with_rules_and_a_second_without_refuses_and_asks_nothing(self):
+        proc = self.run_lost([self.screen("finished.txt"), self.degraded()], "--dry-run")
+        self.assert_refused(proc, EXIT_REFUSED)
+        self.assertEqual(self.status_calls(), [])
+
+    def test_the_dry_run_prints_the_status_call_of_a_degraded_gate(self):
+        proc = self.run_lost([self.degraded()], "--dry-run")
+        self.assertIn("orch-roster status --session %s" % SESSION, proc.stdout)
+        self.assertNotIn("orch-roster status", self.run_cmd("--dry-run").stdout)
 
 
 if __name__ == "__main__":

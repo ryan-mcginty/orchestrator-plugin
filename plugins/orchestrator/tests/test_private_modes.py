@@ -122,7 +122,7 @@ class Modes(unittest.TestCase):
         ctx = types.SimpleNamespace(records=self.records, predecessor="T1",
                                     opts=types.SimpleNamespace(seat="a", accept_turn=None, accept_stopped_agents=None,
                                                                accept_rules_missing=None))
-        judged = types.SimpleNamespace(row="draft", turn="mid", last="x", agents=[], degraded=False)
+        judged = types.SimpleNamespace(row="draft", turn="mid", last="x", agents=[], degraded=False, idle_agents=[])
         path = seatreseat.save_row(ctx, judged)
         self.assertEqual(mode(path), 0o600)
         self.assertFolders(os.path.dirname(path))

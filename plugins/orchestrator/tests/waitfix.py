@@ -29,6 +29,17 @@ def iso(ts):
     return datetime.datetime.utcfromtimestamp(ts).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def start_child(case):
+    """(pid, start) of a live child of `case`, which stands in for a Claude process."""
+    # the child only has to stay alive while the test reads it; the cleanup kills it, so nothing waits the minute
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    case.addCleanup(child.wait)
+    case.addCleanup(child.kill)
+    out = subprocess.run(["ps", "-o", "lstart=", "-p", str(child.pid)], capture_output=True, text=True,
+                         env=dict(os.environ, **procs.PS_ENV)).stdout
+    return child.pid, " ".join(out.split())
+
+
 class WaitFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())

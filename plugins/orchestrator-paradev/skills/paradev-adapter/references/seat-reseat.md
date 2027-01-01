@@ -53,7 +53,8 @@ model with no auto mode starts in manual where bypass is turned off, so an unatt
   `← 1 done · ↓ to manage` beside one finished `claude --bg` session and as `← for agents` in a fresh session, so its count
   is the agent view's background sessions, machine-wide (inferred, not proven); `← <n> agent` with a count is a peer's
   report, not captured here. On a read with rules a bare `← <n> agent` names nothing busy and passes without the flag,
-  so the flag changes the verdict only beside `--accept-rules-missing` (below). It drops the bare `← <n> agent` alone, and
+  so the flag changes the verdict only beside `--accept-rules-missing` (below), and there only when the seat's session status
+  cannot be read (an idle one passes the row without this flag). It drops the bare `← <n> agent` alone, and
   only when no other counted segment shares its line; a shell, task, monitor, `esc to interrupt` or
   any other `to manage` source still refuses. The reason and the dropped segment are printed on the `gate:` line, saved
   beside the prompt row, and must match on every read. Another spelling is simply refused.
@@ -77,12 +78,20 @@ model with no auto mode starts in manual where bypass is turned off, so an unatt
   joins no path wrapped over two rows, takes a recap of one line only, and refuses a path that starts its row under a
   row ending in a path (it may be a longer path's tail): those screens refuse with the flag too. Every pane showing the terminal must report its
   agent idle on a listing before the first read, after the second and before the close, and the reads must match on
-  every row, footer included. An agents row refuses it alone: wait for the row to clear, or, after checking the seat's
-  agents list as `--accept-stopped-agents` (above) requires (no subagent of the seat running), pass that flag too.
-  Together they drop the agents segments `--accept-stopped-agents` drops on a read with rules, and any trace left (a cut
-  noun, a segment beside another counted one, and the forms `← 1 done` and `← for agents`, which the flag never drops)
-  still refuses, so such a read cannot pass with any flag: wait for a read with rules. It cannot be combined with `--accept-turn`. The reasons are printed on the `gate:` line and saved
-  beside the prompt row.
+  every row, footer included.
+  On such a read the command also asks `orch-roster status` what Claude Code reads the seat's session as (the row's
+  seat at the first read, that session's id at the second and before the close). `busy`, `shell` or `waiting` refuses
+  under every flag: something runs. Send the seat one message to stop what runs and to end on its continuation path,
+  then run again. `idle` drops an agents row that is `← <n> agent`, `← <n> done` or `← for agents`, whole and with no
+  other counted segment on its line, and the `gate:` line says `agents row accepted: Claude Code <version> reads the
+  seat's session idle since <time>`. The session and that time must stay the same at all three reads (a difference at
+  the gate is exit 3, before the close exit 6). Where the status cannot be read (an older core, no session state, a
+  session under another config folder), an agents row refuses this flag alone: wait for the row to clear, or, after
+  checking the seat's agents list as `--accept-stopped-agents` (above) requires (no subagent of the seat running), pass
+  that flag too. Together they drop the agents segments `--accept-stopped-agents` drops on a read with rules. Any other
+  trace left (a cut noun, a segment beside another counted one, and without an idle status the forms `← 1 done` and `← for
+  agents`, which the flag never drops) still refuses: wait for a read with rules. It cannot be combined with
+  `--accept-turn`. The reasons are printed on the `gate:` line and saved beside the prompt row.
 - **The auto-compact hint and the idle-subscription notice** need no flag: the gate skips the right-aligned
   `<N>% until auto-compact` / `auto-compact next` line (real capture, once, in the slot above the box) and the wrapped
   `∷ ... asked to be told when this session is next idle —` notice with its `it will get one automated status notice`
@@ -160,8 +169,13 @@ model with no auto mode starts in manual where bypass is turned off, so an unatt
 ## Exit 6: two sessions live
 
 The command launched and read back the successor, then found the seat's screen changed since the gate (a new turn, a
-prompt row that changed, a running turn) or could not close it. It closed neither, and the row keeps `terminal=` on
+prompt row that changed, a running turn), or its session's status changed since the gate (a read that lost the rules;
+the line prints both status answers, and the screen can be the same), or could not close it. It closed neither, and the row keeps `terminal=` on
 the old session with `successor=` naming the new one. The default: **keep the session that holds your partner's
 input,** and close neither without your look. Read both screens, ask your partner when the input is theirs, then run
 the `orch-close` command the line prints (with your `--token`) for the session you drop and the `orch-roster set` it names. Until the row's
 `successor=` is back to `-`, a new run for the seat refuses and prints the same finishing commands.
+
+**A run after an exit 6 reads the session's status as `unknown`** until the seat has taken a turn since: the stopped
+run wrote the row's `dispatched`, and the walk from the row drops a session state older than that. Where you keep the
+seat's session, send it one message; once its turn has ended on the continuation path, run again.

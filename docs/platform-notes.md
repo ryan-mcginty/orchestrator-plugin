@@ -211,6 +211,20 @@ Not observed: any approval (so what the entry reads while an approved call runs)
 field, a foreground subagent's prompt, a command with real line breaks, a dialog taller than the screen read, another
 width, a crashed session.
 
+### What `status` says of a session at rest (probed on Claude Code 2.1.358, macOS)
+
+`orch-roster status` reads `status` of the entry, for a re-seat of a pane whose screen lost cells. Probed: a parent
+whose turn ended while one background `Agent` still ran read `busy` in every sample until its next turn, never `idle`,
+and the footer showed `↓ to manage` with no `esc to interrupt`; a second run beside a background shell read `busy`
+too. Seen on live entries, not sampled: a session at rest beside a running background shell read `shell` (each such
+entry had a running shell child of its Claude process), and no `idle` entry had one. So a word other than `idle` is
+taken as "something runs", and `idle` as "no turn, no subagent, no background shell". A later version that writes
+`idle` while a subagent runs would not be noticed: the entry's `version` is printed with each accepted row for that.
+
+Not observed: a Monitor, a Workflow, a `claude --bg` session, a session resumed after an app restart, a subagent of a
+subagent, Linux (a wrong `pidDomain` there reads `unknown`), another version. A seat under another config folder than
+the caller's has its entry in that folder's registry, so it reads `unknown`.
+
 ## 200k guard
 
 **Gap, documented; no guard shipped.** No reliable window signal was found:

@@ -1116,7 +1116,7 @@ class LivenessTests(World):
         loader.exec_module(mod)
         with mock.patch.object(mod.checkin, "run", side_effect=KeyError("x")):
             with mock.patch("builtins.print") as shown:
-                code = mod.main(["--dir", self.tmp, "--data-dir", self.tmp])
+                code = mod.main(["--dir", self.tmp, "--data-dir", os.path.join(self.tmp, "data")])
         self.assertEqual(code, 2)
         self.assertIn("internal error", shown.call_args[0][0])
 
@@ -2319,6 +2319,13 @@ class OwnDataDirTests(World):
         proc = self.cli("--data-dir", self.data, own_env=self.data)  # control: the own dir, named, is pruned
         self.assertIn(proc.returncode, (0, 1), proc.stderr)
         self.assertNotIn("active/S-old", statefix.tree(self.data))
+
+    def test_cli_with_no_own_data_dir_refuses_a_broad_folder(self):
+        self.basic("a")
+        proc = self.cli("--data-dir", "/", own_env=None)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertEqual(len(proc.stderr.splitlines()), 1, proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
 
     def test_cli_with_no_own_data_dir_removes_nothing_and_says_so(self):
         self.basic("a")

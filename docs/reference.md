@@ -119,7 +119,8 @@ title marker, on a session's first prompt, it writes one empty `titled/<session 
   own data dir (`$CLAUDE_PLUGIN_DATA`, else the one a cached install implies), compared by real path; a flag naming
   another folder is bad input (exit 2) and nothing is read or written. So the two the allow list runs unasked can
   never remove state in a folder the caller names. When no own data dir can be found (a plugin loaded in place), the
-  flag is taken as given: `orch-mark` and `orch-check-in` then remove nothing there (no hold record, watch, old
+  flag is taken as given, unless it is `/`, `$HOME`, the config dir or a folder above one (bad input, exit 2, for
+  `orch-wait-watch --data-dir` too): `orch-mark` and `orch-check-in` then remove nothing there (no hold record, watch, old
   state, release or prune; the session-start hook still prunes its own), the check-in moves no waiting entry on its
   states and says so in a last `->` line, and a registration trusts no holder's state there. `orch-boot` in such a
   session finds no data dir either and prints `-> this session is not marked (no plugin data dir) ...`: run
@@ -222,6 +223,7 @@ These are read-only lookups and record keepers, not hooks. None sends anything o
 | `orch-roster set <seat> terminal=<new>` | Over an old value, also writes `retired-terminal terminal=<old> seat=<seat>`. Trail and launch rows go directly after the `orchestrator` row, so the file's last `retired-terminal` row stays the orchestrator's own. |
 | `orch-roster me --terminal <id>` | A changed terminal leaves `retired-terminal terminal=<old> of=<name>`, plus `handed=<now>` only when `<old>` is the address's `prev_terminal` (a hand-over; a guessed `--terminal` later corrected leaves none) and the address's `handover_by` is not `hand` (a hand-over started by hand never showed that terminal ran the predecessor, so it leaves no `handed=`). A changed terminal with no `--pane` drops the old `pane=`. With `--terminal` omitted and the stored terminal equal to the address's `prev_terminal`, the row drops `terminal=` and `pane=` and the same trail row is written (`of=` the previous row's name), except after a `handover_by: hand` hand-over, where that terminal is the successor's own pane after a `/clear` and the row is kept as it is. `orch-own-workspace` prints the exact `me` line (`roster:`) for its own terminal and, when one pane shows it, that pane. It closes an older orchestrator's terminal only from a `handed=` row, so rows written before the field read `other` until a later hand-over writes one. |
 | `orch-roster locate --session <id> [--data-dir <dir>]` | Names the terminal a Claude Code session runs in now: `located <terminal>` (exit 0) only when the plugin's state for that session names the terminal and a process that is alive with the recorded start time, Claude Code's own session registry (`$CLAUDE_CONFIG_DIR/sessions/<pid>.json`) names that process running that session id with the same start time, and no other registry entry names the id; otherwise `unlocated <why>` (exit 1): a `/clear` or a resume elsewhere moved the session, an exit removed the entry, or something could not be read. 2 bad input, or no data dir found. Read-only. `orch-own-workspace` and `orch-close` read it for the address's `prev_session`. |
+| `orch-roster status --dir <records> --seat <name>` or `orch-roster status --session <id>` (`[--data-dir <dir>]`) | Says what Claude Code's session registry reads for a session now: `status <word> since <ms> session <id> version <v>` (exit 0, `<word>` `idle`, `busy`, `shell` or `waiting`) or `unknown <why> (registry <folder>)` (exit 1): the entry must name the process the plugin's state for the session names, and in the `--seat` form the state's terminal must be the row's. 2 bad input, or no data dir found. Read-only. `orch-seat-reseat` asks it on a read that lost the input box's rules; typing it asks. |
 | `orch-roster me --workspace <id>` | Refused (exit 3) while the address is `closed` when it would add or change the row's `workspace=`; an empty value is bad input (exit 2). |
 
 An older core keeps `closed_session` and `prev_session` as unknown keys, so its reopen or hand-over leaves a stale id.
@@ -337,8 +339,10 @@ How a seat's workspace is created, re-seated and closed depends on the backend.
   message that still waits refuses), and leaves a worktree name in the footer that repeats the branch, or its last part, out of its search for
   a running shell or task; a last turn that failed on an API error refuses by name, with the remedy and no flag to pass it; a read that lost the input box is first drawn again, once per run, by setting the seat's terminal one row and one column smaller and back, which sends no key; one that stays without the box's rules is
   refused, naming the remedy (show the workspace in the app with that pane in view), unless the `❯` row is bare and the orchestrator vouches for it with `--accept-rules-missing` with the seat's pane focused when the run
-  starts, every other check still running; `--accept-stopped-agents` beside it also passes a bare `← <n> agent` in the
-  footer, never one showing its `↓ to manage` tail, which draws while a subagent runs; on a launcher that takes any model, Paradev CLI 2.0.20 and later, it runs
+  starts, every other check still running. On such a read it asks `orch-roster status` for the seat's session: `busy`,
+  `shell` or `waiting` refuses under every flag; `idle` also passes an agents row that is `← <n> agent`, `← <n> done` or
+  `← for agents` alone; where it cannot tell, `--accept-stopped-agents` beside it passes a bare `← <n> agent`, never one
+  showing its `↓ to manage` tail, which draws while a subagent runs; on a launcher that takes any model, Paradev CLI 2.0.20 and later, it runs
   no probe and reads the successor's banner instead: a model Claude Code does not recognise, or a model row still
   unread when the prompt lands, closes the launch with exit 4 and the seat untouched, failing closed where
   `orch-reseat` goes on; `--effort <level>` (with the `claude` agent one of `low`, `medium`, `high`, `xhigh`, `max`;

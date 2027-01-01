@@ -2,6 +2,7 @@
 """orch-roster <command> --dir <records>
 orch-roster find --terminal <id> | --workspace <id> [--root <dir>] [--except <records>]
 orch-roster locate --session <id> [--data-dir <dir>]
+orch-roster status --dir <records> --seat <name> | --session <id> [--data-dir <dir>]
 
 The roster file (`<records>/roster`): which seat is where. Every write runs under the records lock.
 
@@ -35,6 +36,12 @@ The roster file (`<records>/roster`): which seat is where. Every write runs unde
                                  and no other registry entry names it. Prints `located <terminal>` (exit 0) or
                                  `unlocated <why>` (exit 1); 2 bad input or no data dir found. --data-dir is the core
                                  plugin's data dir (default $CLAUDE_PLUGIN_DATA, else the installed layout's)
+  status --seat <name> | --session <id> [--data-dir <dir>]
+                                 what Claude Code's registry says the session does now (read-only), tied to the
+                                 process the session's own state names. --seat finds the session from the seat's row
+                                 (needs --dir); --session reads no roster. Prints
+                                 `status <word> since <ms> session <id> version <v>` (exit 0; `<word>` is idle, busy,
+                                 shell or waiting) or `unknown <why>` (exit 1); 2 bad input or no data dir found
   retire <name> [archived=<iso|now>]
                                  the seat row becomes a retired row; the seat's waiting entry (`waiting/<from>`,
                                  `orch-mark --dir --from`) goes in the same locked edit
@@ -49,11 +56,13 @@ names the line), 3 a refused edit (an unknown name, a duplicate, a row something
 import argparse
 import os
 import sys
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
 from orchlib import address, cliargs, notify, pointer, procs, roster, seatwait, sessionlocate, sessionstate
+from orchlib import config, sessionstatus, sessionwait
 
 
 class Usage(Exception):
@@ -101,6 +110,11 @@ def build_parser():
     p.add_argument("--except", dest="except_records")
     p = verb(sub, "locate", allow_abbrev=False)
     p.add_argument("--session", required=True)
+    p.add_argument("--data-dir")
+    p = verb(sub, "status", allow_abbrev=False)
+    which = p.add_mutually_exclusive_group(required=True)
+    which.add_argument("--seat")
+    which.add_argument("--session")
     p.add_argument("--data-dir")
     for name in ("add", "set"):
         p = verb(sub, name)
@@ -201,17 +215,43 @@ def find(args):
     return 0 if matches else 1
 
 
-def locate(args):
-    """`locate`'s output and exit code (the line is the contract `orch-own-workspace` reads)."""
-    if not sessionstate.is_session_id(args.session):
-        raise Usage("--session must be a Claude Code session id, found %r" % args.session)
+def _session(value):
+    if not sessionstate.is_session_id(value):
+        raise Usage("--session must be a Claude Code session id, found %r" % value)
+
+
+def _data_dir(args):
     data_dir = pointer.data_dir_for(args.data_dir, os.environ, os.path.realpath(__file__))
     if not data_dir:
         raise Usage("cannot find the plugin data dir; pass --data-dir <dir>")
+    return data_dir
+
+
+def locate(args):
+    """`locate`'s output and exit code (the line is the contract `orch-own-workspace` reads)."""
+    _session(args.session)
+    data_dir = _data_dir(args)
     verdict, detail = sessionlocate.locate(data_dir, sessionlocate.registry_dir(os.environ), args.session,
                                            procs.snapshot())
     print("%s %s" % (verdict, detail))
     return 0 if verdict == "located" else 1
+
+
+def status(args, records):
+    """`status`'s output and exit code (the line is the contract `orch-seat-reseat` reads)."""
+    if args.seat is not None:
+        if records is None:
+            raise Usage("--dir is required with --seat")
+        if not args.seat:
+            raise Usage("--seat must not be empty")
+    else:
+        _session(args.session)
+    data_dir = _data_dir(args)
+    verdict, line = sessionstatus.read(data_dir, sessionlocate.registry_dir(os.environ), sessionwait.snapshot(),
+                                       time.time(), records=records, seat=args.seat, session=args.session,
+                                       own=config.own_session(None, os.environ))
+    print(line)
+    return 0 if verdict == "status" else 1
 
 
 def main(argv=None):
@@ -227,6 +267,8 @@ def main(argv=None):
             return find(args)
         if args.cmd == "locate":
             return locate(args)
+        if args.cmd == "status":
+            return status(args, records)
         if records is None:
             raise Usage("--dir is required")
         if args.cmd in ("check", "show"):

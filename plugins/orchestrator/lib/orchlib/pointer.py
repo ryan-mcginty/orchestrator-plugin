@@ -135,13 +135,17 @@ def own_data_dir(explicit, env, script):
     and the found path is returned, never the caller's spelling: ValueError when it names another folder, so a call
     the allow list runs unasked cannot steer a removal elsewhere. When none can be found (a plugin loaded in place) the
     flag is taken as given and `own` is False: the caller then removes nothing there and moves no waiting entry on the
-    states it reads (writes there, such as a mark, still happen).
+    states it reads (writes there, such as a mark, still happen). A flag taken that way is still never a folder that
+    holds far more than a plugin's data (`config.too_broad_worktree`: ValueError), since the caller reads and writes
+    under it unasked.
     `(None, False)` when there is neither."""
     found = data_dir_for(None, env, script)
     if found:
         if explicit and os.path.realpath(explicit) != os.path.realpath(found):
             raise ValueError("--data-dir %s is not the hooks' own data dir (%s)" % (explicit, found))
         return found, True
+    if explicit and config.too_broad_worktree(explicit, env):
+        raise ValueError("--data-dir %s is /, $HOME, the config dir or a folder above one" % explicit)
     return explicit or None, False
 
 

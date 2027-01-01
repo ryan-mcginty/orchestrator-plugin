@@ -300,6 +300,12 @@ class BinTests(Watching):
         with open(os.path.join(self.registry, "%d.json" % os.getpid()), "w") as fh:
             json.dump(body, fh)
 
+    def test_a_broad_data_dir_is_bad_input(self):
+        self.live_seat()
+        proc = self.run_bin("--check", "--seat", "slice-1", "--data-dir", "/")
+        self.assertEqual((proc.returncode, proc.stdout), (2, ""), proc.stderr)
+        self.assertEqual(len(proc.stderr.splitlines()), 1, proc.stderr)
+
     def test_check_prints_one_object_or_nothing(self):
         self.live_seat()
         proc = self.run_bin("--check", "--seat", "slice-1")
