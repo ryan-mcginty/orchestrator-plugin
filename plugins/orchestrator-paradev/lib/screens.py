@@ -438,6 +438,26 @@ def strip_agents(line):
     return rest, [m.group(0) for m in AGENTS_SEGMENT.finditer(line)]
 
 
+# The three forms of the agents row that `orch-seat-reseat` drops on a read that lost the rules once Claude Code reads the
+# seat's session idle (`strip_idle_agents`): `← <n> agent[s]`, `← <n> done` and `← for agents`, whole.
+IDLE_AGENTS_SEGMENT = re.compile(r"(?:^|(?<=\s))←" + _SP + r"(?:\d+" + _SP + r"(?:agents?|done)|for" + _SP
+                                 + r"agents)(?=\s*$|\s+·)")
+
+
+def strip_idle_agents(lines):
+    """(`lines` without their `IDLE_AGENTS_SEGMENT`s, the segments dropped). A line with any other counted segment is
+    kept whole, as `strip_agents` keeps one, and a `· ↓ to manage` tail stays."""
+    kept, dropped = [], []
+    for line in lines:
+        rest = IDLE_AGENTS_SEGMENT.sub("", line)
+        if COUNTED_SEGMENT.search(rest):
+            kept.append(line)
+        else:
+            kept.append(rest)
+            dropped += [m.group(0) for m in IDLE_AGENTS_SEGMENT.finditer(line)]
+    return kept, dropped
+
+
 def strip_agents_lines(lines):
     """`lines` with the agents segments `strip_agents` drops taken out."""
     return [strip_agents(line)[0] for line in lines]
@@ -557,8 +577,9 @@ def box_rows_seen(lines):
 # capture `finished-degraded-box.txt` blanks a mode row down to `← 1 agent`), so a segment whose `↓ to manage` tail is
 # gone reads as a bare `← 1 agent`, which `footer_reason` passes: the bare form and the cut one cannot be told apart from
 # such a read. A path that judges one (`orch-seat-reseat --accept-rules-missing`) refuses any trace, the bare form
-# included, save, under `--accept-stopped-agents`, the whole segments `strip_agents` drops. `← 1 done` and `← for agents`
-# are traces `strip_agents` never drops, so they refuse such a read under both flags.
+# included, save the whole segments `strip_agents` drops under `--accept-stopped-agents` and, where Claude Code reads the
+# seat's session idle, those `strip_idle_agents` drops. `← 1 done` and `← for agents` are traces `strip_agents` never
+# drops, so without an idle status they refuse such a read under both flags.
 AGENTS_TRACE = re.compile(r"←|\bagents?\b", re.IGNORECASE)
 
 

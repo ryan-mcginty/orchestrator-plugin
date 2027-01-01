@@ -74,37 +74,57 @@ def _domain(entries, own):
     return domain if isinstance(domain, str) else sys.platform
 
 
+def vet(read, session, snap, now, pid=None, own=None, why=None):
+    """The one registry entry of `session` that passes every check: its object, None when no entry counts, or
+    `UNKNOWN`. `read`, `now`, `pid` and `own` as `wait_of`; `why`, a list, gets the reason of a None or `UNKNOWN`."""
+    def no(answer, reason):
+        if why is not None:
+            why.append(reason)
+        return answer
+
+    if read is None:
+        return no(UNKNOWN, "the registry cannot be listed")
+    if not snap.ps_ok:
+        return no(UNKNOWN, "the process list cannot be read")
+    entries, unreadable = read
+    found = [(name, data) for name, data in entries.items() if data.get("sessionId") == session]
+    if not found:
+        if pid is not None and "%s.json" % pid in unreadable:
+            return no(UNKNOWN, "the entry of process %s does not parse" % pid)
+        return no(None, "no entry names the session")
+    if len(found) > 1:
+        # a killed process can leave its file behind; two that run cannot be told apart, which ends no wait
+        found = [(n, d) for n, d in found if _alive(snap, config.count_or_none(d.get("pid")), d.get("procStart"))]
+        if len(found) > 1:
+            return no(UNKNOWN, "two running processes name the session")
+        if not found:
+            return no(None, "no process that names the session runs")
+    name, data = found[0]
+    number = config.count_or_none(data.get("pid"))
+    started, stamp = config.count_or_none(data.get("startedAt")), config.count_or_none(data.get("statusUpdatedAt"))
+    if number is None or name != "%d.json" % number or data.get("pidDomain") != _domain(entries, own):
+        return no(None, "the entry's pid, file name or pidDomain does not fit")
+    if started is None or stamp is None or not started <= stamp <= (now + CLOCK_SLACK) * 1000:
+        return no(None, "the entry's times do not fit")
+    if not _alive(snap, number, data.get("procStart")):
+        return no(None, "process %d does not run with the entry's start" % number)
+    return data
+
+
 def wait_of(read, session, snap, now, pid=None, counted_form=False, own=None):
     """The wait of `session`: `{"session", "stamp", "reason"}`, None when it does not wait, or `UNKNOWN`. `read` is
     `read_registry`'s answer, `now` in seconds, `pid` the session state's process (so a file of its own that does not
     parse reads as `UNKNOWN`), `counted_form` that its seat's entry in `waiting/` already counts a question form, `own`
     the caller's session id."""
-    if read is None or not snap.ps_ok:
-        return UNKNOWN
-    entries, unreadable = read
-    found = [(name, data) for name, data in entries.items() if data.get("sessionId") == session]
-    if not found:
-        return UNKNOWN if pid is not None and "%s.json" % pid in unreadable else None
-    if len(found) > 1:
-        # a killed process can leave its file behind; two that run cannot be told apart, which ends no wait
-        found = [(n, d) for n, d in found if _alive(snap, config.count_or_none(d.get("pid")), d.get("procStart"))]
-        if len(found) > 1:
-            return UNKNOWN
-        if not found:
-            return None
-    name, data = found[0]
-    number = config.count_or_none(data.get("pid"))
-    started, stamp = config.count_or_none(data.get("startedAt")), config.count_or_none(data.get("statusUpdatedAt"))
-    if number is None or name != "%d.json" % number or data.get("pidDomain") != _domain(entries, own):
-        return None
-    if started is None or stamp is None or not started <= stamp <= (now + CLOCK_SLACK) * 1000:
-        return None
-    if data.get("status") != "waiting" or not _alive(snap, number, data.get("procStart")):
+    data = vet(read, session, snap, now, pid=pid, own=own)
+    if data is None or data == UNKNOWN:
+        return data
+    if data.get("status") != "waiting":
         return None
     raw = data.get("waitingFor")
     if counted_form and raw == FORM_REASON:
         return None
-    return {"session": session, "stamp": stamp, "reason": printable(raw) or NO_REASON}
+    return {"session": session, "stamp": data["statusUpdatedAt"], "reason": printable(raw) or NO_REASON}
 
 
 def key(session, stamp):
