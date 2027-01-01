@@ -40,8 +40,8 @@ class DigestTests(unittest.TestCase):
             "one choice": whole.replace("   2. No\n", ""),
             "the last choice is not No": whole.replace("   2. No\n", "   2. No, and say why\n"),
             "choices out of order": whole.replace("   2. No\n", "   3. No\n"),
-            "no rule above the title (a read that lost it)": "\n".join(
-                row for row in whole.split("\n") if not row.startswith("\u2500")),
+            # the title stands on the second row, so only the missing rule stops this one
+            "no rule above the title (a read that lost it)": "\u23fa Running\n" + whole[whole.index(" Bash command\n"):],
             "another file title": screen("prompt-wait-create-file.txt").replace(" Create file\n", " Edit file\n"),
             "a file title from an agent": screen("prompt-wait-create-file.txt").replace(
                 " Create file\n", " Create file \u00b7 from the x agent\n"),
