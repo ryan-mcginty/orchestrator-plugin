@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
 import waitfix
-from orchlib import checkin, procs, sessionstatus
+from orchlib import checkin, sessionstatus
 from waitfix import NOW, PID, SID, START, iso
 
 OTHER = "99999999-2222-3333-4444-555555555555"
