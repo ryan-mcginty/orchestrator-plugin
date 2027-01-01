@@ -169,8 +169,13 @@ model with no auto mode starts in manual where bypass is turned off, so an unatt
 ## Exit 6: two sessions live
 
 The command launched and read back the successor, then found the seat's screen changed since the gate (a new turn, a
-prompt row that changed, a running turn) or could not close it. It closed neither, and the row keeps `terminal=` on
+prompt row that changed, a running turn), or its session's status changed since the gate (a read that lost the rules;
+the line prints both status answers, and the screen can be the same), or could not close it. It closed neither, and the row keeps `terminal=` on
 the old session with `successor=` naming the new one. The default: **keep the session that holds your partner's
 input,** and close neither without your look. Read both screens, ask your partner when the input is theirs, then run
 the `orch-close` command the line prints (with your `--token`) for the session you drop and the `orch-roster set` it names. Until the row's
 `successor=` is back to `-`, a new run for the seat refuses and prints the same finishing commands.
+
+**A run after an exit 6 reads the session's status as `unknown`** until the seat has taken a turn since: the stopped
+run wrote the row's `dispatched`, and the walk from the row drops a session state older than that. Where you keep the
+seat's session, send it one message; once its turn has ended on the continuation path, run again.

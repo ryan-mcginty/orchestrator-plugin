@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 from orchlib import procs, sessionlocate
 
 import envfix
+import waitfix
 
 ROSTER = os.path.join(PLUGIN, "bin", "orch-roster")
 SID = "11111111-2222-3333-4444-555555555555"
@@ -133,21 +134,12 @@ class LocateTests(LocateCase):
 class LocateCliTests(LocateCase):
     """`orch-roster locate` against a real live process: the test's own child stands in for a Claude process."""
 
-    def start_child(self):
-        # the child only has to stay alive while the test reads it; the cleanup kills it, so nothing waits the minute
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-        self.addCleanup(child.wait)
-        self.addCleanup(child.kill)
-        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(child.pid)], capture_output=True, text=True,
-                             env=dict(os.environ, **procs.PS_ENV)).stdout
-        return child.pid, " ".join(out.split())
-
     def run_cli(self, *args):
         return subprocess.run([sys.executable, ROSTER, "locate"] + list(args), capture_output=True, text=True,
                               timeout=30)
 
     def test_located_then_unlocated_after_a_clear(self):
-        pid, start = self.start_child()
+        pid, start = waitfix.start_child(self)
         self.state(pid=pid, pid_start=start)
         self.reg(pid=pid, procStart=start)
         proc = self.run_cli("--session", SID, "--data-dir", self.data)

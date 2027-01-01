@@ -1823,6 +1823,25 @@ MODE_ROW = "  ⏵⏵ bypass permissions on (shift+tab to cycle)"
 STALLED = "hand-over stalled: a 2h (bound 20m)"
 
 
+class StripIdleAgentsTests(unittest.TestCase):
+    """`screens.strip_idle_agents`: the three whole forms go, and every other trace stays."""
+
+    def test_the_three_forms_are_dropped(self):
+        for seg in ("\u2190 1 agent", "\u2190 2 agents", "\u2190 1 done", "\u2190 for agents"):
+            with self.subTest(seg=seg):
+                kept, dropped = screens.strip_idle_agents(["  mode \u00b7 " + seg])
+                self.assertEqual((screens.agents_trace(kept), dropped), (False, [seg]))
+
+    def test_any_other_trace_stays(self):
+        for row in ("2 workflows \u00b7 \u2190 1 agent", "\u2190 1 agen", "x\u2190 1 agent", "\u2190 1 agent now",
+                    "\u2190 for agent"):
+            with self.subTest(row=row):
+                kept, dropped = screens.strip_idle_agents([row])
+                self.assertEqual((kept, dropped), ([row], []))
+        kept, _dropped = screens.strip_idle_agents(["\u2190 1 agent \u00b7 \u2193 to manage"])
+        self.assertIn("\u2193", kept[0])
+
+
 class ScreensFooterTests(unittest.TestCase):
     """`footer_reason`: a branch token's words are not a shell's, and every other busy word still refuses. The notice
     line is the byte-for-byte line of a real capture (108 columns of margin at 150 columns; that capture was a busy screen,
@@ -3573,6 +3592,27 @@ NEEDS = "send the seat one message to stop what runs and to end on its continuat
 
 def status_line(word="idle", since=SINCE, session=SESSION):
     return "status %s since %d session %s version 2.1.358\n" % (word, since, session)
+
+
+class AskStatusTests(unittest.TestCase):
+    """`seatreseat.ask_status`: one well-formed line on exit 0 is a status; everything else is unknown."""
+
+    def ask(self, code, out):
+        proc = subprocess.CompletedProcess([], code, out, "")
+        ctx = mock.Mock(records="/records", call=mock.Mock(return_value=proc))
+        ctx.opts.seat = "slice-1"
+        return seatreseat.ask_status(ctx)
+
+    def test_a_well_formed_line_is_read(self):
+        got = self.ask(0, status_line())
+        self.assertEqual((got.word, got.since, got.session), ("idle", SINCE, SESSION))
+
+    def test_anything_else_is_unknown(self):
+        for code, out in ((0, "status idle\n"), (0, "status idle since x session %s version 1\n" % SESSION),
+                          (0, status_line() + status_line()), (0, ""), (1, status_line()),
+                          (0, status_line("sleeping")), (0, status_line(since=10 ** 15)), (2, "")):
+            with self.subTest(code=code, out=out):
+                self.assertIsNone(self.ask(code, out).word)
 
 
 class SeatStatusTests(SeatReseatCase):

@@ -86,7 +86,7 @@ def look(records, data_dir, registry, snap, now, only=None, own=None):
         if only is not None and name != only:
             continue
         st, status, _n = checkin.choose(states, row, snap)
-        if status == "ambiguous" or (status == "none" and unreadable):
+        if checkin.untold(status, unreadable):
             doubtful.add(name)
             continue
         if st is None or st.get("event") == "end" or not isinstance(st.get("session"), str):

@@ -94,6 +94,12 @@ def terminals_of(states, row):
                    if c.get("event") != "end" and isinstance(c.get("terminal"), str) and c["terminal"]})
 
 
+def untold(status, unreadable):
+    """True when `choose`'s `status` does not say which session is the seat's: several, or none while some state file
+    could not be read."""
+    return status == "ambiguous" or (status == "none" and bool(unreadable))
+
+
 def choose(states, row, snap):
     """(state or None, "ok" | "none" | "ambiguous", n): the seat's session file."""
     terminal = row.get("terminal")

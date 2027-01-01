@@ -66,6 +66,14 @@ def say(message):
 verdict = paradevws.out_line  # a verdict line: stdout, flushed at once
 
 
+def utc_of_ms(ms):
+    """Epoch milliseconds as a UTC time, or None when they are none."""
+    try:
+        return datetime.datetime.utcfromtimestamp(ms / 1000).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
 def utc_now():
     return datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -256,9 +264,10 @@ def check_lint(ctx):
 def created(session):
     stamp = session.get("createdAt")
     try:
-        return datetime.datetime.utcfromtimestamp(float(stamp) / 1000).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ms = float(stamp)
     except (TypeError, ValueError, OverflowError):
         return str(stamp)
+    return utc_of_ms(ms) or str(stamp)
 
 
 def fence(sessions, own, ignored, setup=None):
@@ -351,10 +360,7 @@ class Status(object):
 
     def idle_since(self):
         """`since` as a UTC time, or None when it is none."""
-        try:
-            return datetime.datetime.utcfromtimestamp(self.since / 1000).strftime("%Y-%m-%dT%H:%M:%SZ")
-        except (TypeError, ValueError, OverflowError, OSError):
-            return None
+        return utc_of_ms(self.since)
 
 
 def status_cmd(ctx, session=None):

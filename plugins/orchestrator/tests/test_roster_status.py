@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
 import waitfix
-from orchlib import procs, sessionstatus
+from orchlib import checkin, procs, sessionstatus
 from waitfix import NOW, PID, SID, START, iso
 
 OTHER = "99999999-2222-3333-4444-555555555555"
@@ -160,6 +160,17 @@ class RowTests(StatusCase):
         self.assertEqual(self.seat_status()[0], "unknown")
         self.assertEqual(self.session_status(), ("status", LINE))  # the id was read at the gate; the row moved since
 
+    def test_no_match_beside_an_unreadable_state_file_cannot_be_told(self):
+        self.roster(("slice-1", "seat-1", "T-1", "ws1"))
+        self.assertIn("no session state matches", self.seat_status()[1])  # control: every file was read
+        with open(os.path.join(self.data, "sessions", OTHER + ".json"), "w") as fh:
+            fh.write("not json")
+        self.assertIn("cannot be told", self.seat_status()[1])
+
+    def test_untold_is_several_or_none_beside_an_unreadable_file(self):
+        self.assertEqual([checkin.untold(status, unreadable) for status, unreadable in
+                          (("ambiguous", 0), ("none", 1), ("none", 0), ("ok", 1))], [True, True, False, False])
+
     def test_a_state_on_another_terminal_than_the_rows_is_unknown(self):
         self.roster(("slice-1", "seat-1", "T-2", "ws1"))
         self.state(terminal="T-1", terminals_before=[{"id": "T-2", "until": iso(NOW - 900)}])
@@ -180,20 +191,16 @@ class StatusCliTests(StatusCase):
     """`orch-roster status` against a real live process: the test's own child stands in for a Claude process."""
 
     def live(self, **fields):
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-        self.addCleanup(child.wait)
-        self.addCleanup(child.kill)
-        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(child.pid)], capture_output=True, text=True,
-                             env=dict(os.environ, **procs.PS_ENV)).stdout
-        start, now = " ".join(out.split()), time.time()
-        self.state(pid=child.pid, pid_start=start, at=iso(now))
+        pid, start = waitfix.start_child(self)
+        now = time.time()
+        self.state(pid=pid, pid_start=start, at=iso(now))
         with open(os.path.join(self.records, "roster"), "w") as fh:
             fh.write("seat name=slice-1 from=seat-1 terminal=T-1 workspace=ws1\n")
-        body = {"pid": child.pid, "sessionId": SID, "procStart": start, "pidDomain": sys.platform,
+        body = {"pid": pid, "sessionId": SID, "procStart": start, "pidDomain": sys.platform,
                 "startedAt": int((now - 60) * 1000), "status": "idle", "statusUpdatedAt": int(now * 1000),
                 "version": "2.1.358"}
         body.update(fields)
-        with open(os.path.join(self.registry, "%d.json" % child.pid), "w") as fh:
+        with open(os.path.join(self.registry, "%d.json" % pid), "w") as fh:
             json.dump(body, fh)
         return body
 

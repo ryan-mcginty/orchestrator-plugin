@@ -27,7 +27,7 @@ def _from_row(data_dir, records, seat, snap):
         return None, "no seat row of that name"
     states, unreadable = sessionstate.load_all(data_dir)
     state, status, _n = checkin.choose(states, row, snap)
-    if status == "ambiguous" or (status == "none" and unreadable):
+    if checkin.untold(status, unreadable):
         return None, "the seat's session cannot be told from its state files"
     if state is None:
         return None, "no session state matches the seat's row"

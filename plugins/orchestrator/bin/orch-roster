@@ -215,13 +215,22 @@ def find(args):
     return 0 if matches else 1
 
 
-def locate(args):
-    """`locate`'s output and exit code (the line is the contract `orch-own-workspace` reads)."""
-    if not sessionstate.is_session_id(args.session):
-        raise Usage("--session must be a Claude Code session id, found %r" % args.session)
+def _session(value):
+    if not sessionstate.is_session_id(value):
+        raise Usage("--session must be a Claude Code session id, found %r" % value)
+
+
+def _data_dir(args):
     data_dir = pointer.data_dir_for(args.data_dir, os.environ, os.path.realpath(__file__))
     if not data_dir:
         raise Usage("cannot find the plugin data dir; pass --data-dir <dir>")
+    return data_dir
+
+
+def locate(args):
+    """`locate`'s output and exit code (the line is the contract `orch-own-workspace` reads)."""
+    _session(args.session)
+    data_dir = _data_dir(args)
     verdict, detail = sessionlocate.locate(data_dir, sessionlocate.registry_dir(os.environ), args.session,
                                            procs.snapshot())
     print("%s %s" % (verdict, detail))
@@ -235,11 +244,9 @@ def status(args, records):
             raise Usage("--dir is required with --seat")
         if not args.seat:
             raise Usage("--seat must not be empty")
-    elif not sessionstate.is_session_id(args.session):
-        raise Usage("--session must be a Claude Code session id, found %r" % args.session)
-    data_dir = pointer.data_dir_for(args.data_dir, os.environ, os.path.realpath(__file__))
-    if not data_dir:
-        raise Usage("cannot find the plugin data dir; pass --data-dir <dir>")
+    else:
+        _session(args.session)
+    data_dir = _data_dir(args)
     verdict, line = sessionstatus.read(data_dir, sessionlocate.registry_dir(os.environ), sessionwait.snapshot(),
                                        time.time(), records=records, seat=args.seat, session=args.session,
                                        own=config.own_session(None, os.environ))
