@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.18.2 (2027-01-01)
+
+### Fixes
+
+- pass a lost read's agents row when the seat session is idle ([b4d2ad5](https://github.com/ryan-mcginty/orchestrator-plugin/commit/b4d2ad54cb6b368168465965e8a76f68e528dcd5))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.18.1...v3.18.2
+
 ## 3.18.1 (2027-01-01)
 
 ### Fixes
