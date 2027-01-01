@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.18.1 (2027-01-01)
+
+### Fixes
+
+- refuse a second effort in one session ([d782f69](https://github.com/ryan-mcginty/orchestrator-plugin/commit/d782f695cd96d8b0388ca66cd6b7054f286e9e4b))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.18.0...v3.18.1
+
 ## 3.18.0 (2027-01-01)
 
 ### Features
