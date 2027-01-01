@@ -119,7 +119,8 @@ title marker, on a session's first prompt, it writes one empty `titled/<session 
   own data dir (`$CLAUDE_PLUGIN_DATA`, else the one a cached install implies), compared by real path; a flag naming
   another folder is bad input (exit 2) and nothing is read or written. So the two the allow list runs unasked can
   never remove state in a folder the caller names. When no own data dir can be found (a plugin loaded in place), the
-  flag is taken as given: `orch-mark` and `orch-check-in` then remove nothing there (no hold record, watch, old
+  flag is taken as given, unless it is `/`, `$HOME`, the config dir or a folder above one (bad input, exit 2, for
+  `orch-wait-watch --data-dir` too): `orch-mark` and `orch-check-in` then remove nothing there (no hold record, watch, old
   state, release or prune; the session-start hook still prunes its own), the check-in moves no waiting entry on its
   states and says so in a last `->` line, and a registration trusts no holder's state there. `orch-boot` in such a
   session finds no data dir either and prints `-> this session is not marked (no plugin data dir) ...`: run

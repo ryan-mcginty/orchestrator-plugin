@@ -184,9 +184,11 @@ Tell the person why it is shaped this way:
   still allows every write, and nothing here can see it. A close still asks, but it trusts the roster's rows.
 - Some write or remove fixed-name files outside the working folders without the edit prompt, in the folder a flag names:
   `--data-dir` (pr-watch; mark and check-in only in the plugin's own data dir when they can find it, else they write
-  but remove nothing in the folder named, `docs/reference.md` § Which sessions the hooks run in), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope), and
+  but remove nothing in the folder named, `docs/reference.md` § Which sessions the hooks run in), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope, and wait-watch, which writes
+  `prompt-waits.lock` and `prompt-waits.json` there), and
   `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given, only for a file below
-  the records root or the plugin data dir. `wait-watch --data-dir` also reads the session state files of the folder named
+  the records root or the plugin data dir. The `--data-dir` of mark, unmark, check-in and wait-watch is never `/`,
+  `$HOME`, the config dir or a folder above one. `wait-watch --data-dir` also reads the session state files of the folder named
   when the plugin's own data dir cannot be found, and prints the terminal and session id of a match.
 - `inbox write --file <path>` and `questions add --file <path>` copy a file into the records folder, which step 1 lets
   every session read without asking. They read only a regular file of the account's own, with one link, once symlinks

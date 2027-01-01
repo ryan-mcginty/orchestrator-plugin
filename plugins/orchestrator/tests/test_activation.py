@@ -677,6 +677,18 @@ class OwnDataDirTests(ActivationCase):
         self.assertEqual(pointer.own_data_dir(self.other, {}, self.script), (self.other, False))
         self.assertEqual(pointer.own_data_dir(None, {}, self.script), (None, False))
 
+    def test_with_no_own_dir_a_broad_folder_is_refused(self):
+        home, config = os.path.join(self.tmp, "home"), os.path.join(self.tmp, "cfg")
+        env = {"HOME": home, "CLAUDE_CONFIG_DIR": config}
+        for folder in (home, config):
+            os.makedirs(folder, exist_ok=True)
+        for broad in ("/", home, config, self.tmp):  # self.tmp: a folder above both
+            with self.subTest(broad=broad):
+                with self.assertRaises(ValueError) as caught:
+                    pointer.own_data_dir(broad, env, self.script)
+                self.assertEqual(len(str(caught.exception).splitlines()), 1)
+        self.assertEqual(pointer.own_data_dir(self.other, env, self.script), (self.other, False))  # the control
+
     def test_a_mark_that_cannot_vouch_for_its_folder_removes_nothing(self):
         planted = statefix.plant(self.other, SID, NOW)
         self.assertIsNone(activation.mark(self.other, SID, NOW, tidy=False))
