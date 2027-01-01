@@ -36,7 +36,6 @@ UNSAFE = re.compile(
     "\\U000e0000-\\U000e0fff]|(?:%s){3}" % HIDDEN.pattern)
 HIDDEN_MAX = 16  # HIDDEN characters in one text, wherever they stand: room for the joiners of a name, not a sentence
 SHOWN_MAX = 200
-MENTION_CHARS = 40
 
 
 def unsafe(text):
@@ -55,14 +54,6 @@ def shown(text):
     """`text` to print: whole and unchanged when safe, else `escaped`.
     Not `skilldiff.shown`, which escapes whatever does not print: a folder name keeps its joiners."""
     return escaped(text) if unsafe(text) else text
-
-
-def mentioned(name):
-    """Another effort's folder name inside a line the session is told to act on, and that nobody copies it from: cut
-    short, so it cannot carry a sentence, and shell-quoted (or escaped when unsafe), so it reads as one name."""
-    if unsafe(name):
-        return escaped(name, MENTION_CHARS)
-    return shlex.quote(name if len(name) <= MENTION_CHARS else name[:MENTION_CHARS] + "...")
 
 
 def quoted(name):

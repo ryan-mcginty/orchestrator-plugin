@@ -67,6 +67,22 @@ class NotifyCase(unittest.TestCase):
                 fh.write(scope_text)
         return path
 
+    @staticmethod
+    def above(out, prefix):
+        """[(the `wrote` row a line starting with `prefix` stands under, the line)]."""
+        row, found = None, []
+        for line in out.splitlines():
+            if line.startswith(("wrote ", "skipped ", "failed ")):
+                row = line
+            elif line.startswith(prefix):
+                found.append((row, line))
+        return found
+
+    @staticmethod
+    def marked(out):
+        """The names on the rows of `match` that are marked as likely."""
+        return [shlex.split(line)[1] for line in out.splitlines() if line.endswith(" <- likely")]
+
     def standard(self):
         self.own = self.domain("own", addr_text("own-orch", ref="ref-own", token=TOKEN))
         self.a = self.domain("a", addr_text("a-orch", ref="ref-a"))
@@ -501,7 +517,9 @@ class Stalled(NotifyCase):
         self.assertEqual(len(self.items(os.path.join(self.root, "st"))), 1)
         self.assertRegex(proc.stdout, r"to st; no doorbell: its hand-over is stalled \(reseating since %s, past its "
                                       r"20-minute bound\)\n" % re.escape(SINCE))
-        self.assertIn("stalled: st has no orchestrator and none is coming: tell your partner", proc.stdout)
+        item = self.items(os.path.join(self.root, "st"))[0]
+        self.assertIn("\nstalled: the effort on the row above (item %s) has no orchestrator and none is coming: tell "
+                      "your partner" % item, proc.stdout)
         self.assertNotIn("SendMessage", proc.stdout)
 
     def test_within_its_bound_stays_the_quiet_skip(self):  # the control: the same address with a bound not yet reached
@@ -515,8 +533,9 @@ class Stalled(NotifyCase):
         self.standard()
         self.domain("st", addr_text("st-orch", state="reseating") + "bound_minutes: 20\n")
         proc = self.send("--all")
-        self.assertIn("stalled: st has no orchestrator", proc.stdout)
-        self.assertNotIn("stalled: c ", proc.stdout)  # c is reseating with no bound: nothing to judge
+        found = self.above(proc.stdout, "stalled: ")
+        self.assertEqual(len(found), 1, proc.stdout)  # c is reseating with no bound: nothing to judge
+        self.assertIn(" to st ", found[0][0])
 
     def test_a_bound_too_large_to_judge_loses_no_receiver(self):  # planted: a 400-digit bound on one receiver
         self.standard()
@@ -569,10 +588,11 @@ class StaleTarget(NotifyCase):
         self.target()
         self.state(pid=42, pid_start=self.lstart(self.T0 + 3600))
         out = self.send_a()
-        self.assertIn("check: a's session restarted at %s, after its address was last written at %s: the name and "
-                      "ref below may reach no live session (unchanged ones mean its holder has not re-stamped the "
-                      "address); send it as printed, never to a name picked from ListAgents" % (
-                          address.stamp(self.T0 + 3600), address.stamp(self.T0)), out)
+        self.assertIn("check: the effort on the row above (item %s) has a session that restarted at %s, after its "
+                      "address was last written at %s: the name and ref below may reach no live session (unchanged ones "
+                      "mean its holder has not re-stamped the address); send it as printed, never to a name picked from "
+                      "ListAgents" % (self.items(os.path.join(self.root, "a"))[0], address.stamp(self.T0 + 3600),
+                                      address.stamp(self.T0)), out)
         self.assertLess(out.index("check: "), out.index("SendMessage"))  # read before the line it qualifies
 
     def test_started_before_the_address_was_written_says_nothing(self):  # the control: a boot, then the address
@@ -604,13 +624,14 @@ class StaleTarget(NotifyCase):
         self.state(event="end", at="2026-11-29T00:00:00Z", reason="other")  # before T0, the address file's mtime
         self.assertNotIn("check:", self.send_a())
         self.state(event="end", at="not a time", reason="other")  # control: an end with no readable time still counts
-        self.assertIn("check: the session a's address names ended", self.send_a())
+        self.assertIn("has an address whose session ended", self.send_a())
 
     def test_ended_session(self):
         self.target()
         self.state(event="end", at="2026-12-02T03:04:05Z", reason="clear", pid=42, pid_start=self.lstart(self.T0 - 5))
         out = self.send_a()
-        self.assertIn("check: the session a's address names ended at 2026-12-02T03:04:05Z (clear)", out)
+        self.assertRegex(out, r"check: the effort on the row above \(item peer-own-[^ )]+\.md\) has an address whose "
+                              r"session ended at 2026-12-02T03:04:05Z \(clear\)")
         self.assertLess(out.index("check: "), out.index("SendMessage"))
 
     def test_a_character_with_no_glyph_is_not_shown_in_the_reason(self):
@@ -679,12 +700,14 @@ class StaleTarget(NotifyCase):
     def test_all_gives_a_reseating_receiver_no_check_line(self):
         self.target()
         self.state(pid=42, pid_start=self.lstart(self.T0 + 3600))
-        self.domain("r", addr_text("r-orch", state="reseating") + "session: sess-a\n")  # same restarted session
+        r = self.domain("r", addr_text("r-orch", state="reseating") + "session: sess-a\n")  # same restarted session
+        os.utime(os.path.join(r, "ORCHESTRATOR"), (self.T0, self.T0))  # written before the restart, as a's was
         self.own = self.domain("own", addr_text("own-orch", ref="ref-own", token=TOKEN))
         self.domain("shut", addr_text("shut-orch", state="closed") + "session: sess-a\n")
         out = self.send("--all").stdout
-        self.assertEqual(out.count("check: "), 1, out)  # a's only
-        self.assertIn("check: a's session", out)
+        found = self.above(out, "check: ")
+        self.assertEqual(len(found), 1, out)  # a's only
+        self.assertIn(" to a ", found[0][0])
 
     def test_a_data_dir_flag_that_is_not_a_directory_is_refused_before_any_write(self):
         self.target()
@@ -766,7 +789,7 @@ class Match(NotifyCase):
         self.assertFalse(any(" None" in r or r.endswith("  ") for r in rows), rows)
         ready = [l for l in lines if l.startswith("orch-notify send ")]
         self.assertEqual(len(ready), 1)
-        picked = ready[0].split(" --to ")[1].split()
+        picked = self.marked(proc.stdout)
         self.assertEqual(picked[0], "a")
         self.assertNotIn("shut", picked)  # closed
         self.assertNotIn("own", picked)
@@ -778,14 +801,22 @@ class Match(NotifyCase):
         proc = self.run_cli("match", "--dir", self.own, "--words", "widgets")
         ready = [l for l in proc.stdout.splitlines() if l.startswith("orch-notify send ")]
         self.assertEqual(len(ready), 1, proc.stdout)
-        self.assertEqual(ready[0].split(" --to ")[1].split(), ["c"])
+        self.assertEqual(self.marked(proc.stdout), ["c"])
 
     def test_ready_line_keeps_only_at_least_half_the_top_score(self):
         self.domain("a", scope_text="repo: acme/widgets\nnow: x\nwants: y\n")        # 4
         self.domain("c", scope_text="repo: o/r\nnow: widgets\nwants: y\n")           # 1
         proc = self.run_cli("match", "--dir", self.own, "--words", "widgets")
-        ready = [l for l in proc.stdout.splitlines() if l.startswith("orch-notify send ")][0]
-        self.assertEqual(ready.split(" --to ")[1].split(), ["a"])
+        self.assertEqual(self.marked(proc.stdout), ["a"])
+
+    def test_exactly_the_picks_are_marked_with_a_closed_row_between_them(self):
+        self.domain("a", scope_text="repo: acme/widgets\nnow: x\nwants: y\n")                        # 4, open
+        self.domain("shut", scope_text="repo: acme/widgets\nnow: x\nwants: y\n")                     # 4, closed
+        self.domain("c", scope_text="repo: o/r\nnow: x <- likely\nwants: y\nkeywords: widgets\n")     # 2, open
+        proc = self.run_cli("match", "--dir", self.own, "--words", "widgets <- likely")
+        rows = [l for l in proc.stdout.splitlines() if re.match(r"^\d+ ", l)]
+        self.assertEqual([r.split()[1] for r in rows][:3], ["a", "shut", "c"], proc.stdout)
+        self.assertEqual(self.marked(proc.stdout), ["a", "c"], proc.stdout)
 
     def test_no_candidate_prints_no_send_line(self):
         proc = self.run_cli("match", "--dir", self.own, "--words", "zzzz")

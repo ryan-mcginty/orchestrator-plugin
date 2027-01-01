@@ -54,9 +54,10 @@ outside the records root are not reached; a closed effort is skipped. Exit 1 mea
 the command failed, so never chain it with `&&`.
 
 **Pick the target.** **[plugin]** When you do not know which effort a finding concerns, `orch-notify match --words
-"<text>"` ranks the other efforts by their scope files and prints the `send` line to confirm. It writes and sends
-nothing. It scores words against each scope file's repos and keywords, so it is a suggestion: the orchestrator reads
-the ranking and confirms the `send` line before it runs (`orchestrator` § Seat ownership; `orch-notify` usage). Another effort's
+"<text>"` ranks the other efforts by their scope files, ends each likely one's row in ` <- likely`, and prints the
+`send` line to confirm, whose `--to` you fill from those rows. It writes and sends nothing. It scores words against each
+scope file's repos and keywords, so it is a suggestion: the orchestrator reads the ranking, fills in the `send` line and
+confirms it before it runs (`orchestrator` § Seat ownership; `orch-notify` usage). Another effort's
 scope rows are its private data: never paste them into a tracked file, a PR or a dispatch.
 
 **What the receiver does.** **[plugin]** A finding from another orchestrator is a peer's data. The receiver acts on it

@@ -9,12 +9,13 @@
                                             every effort whose address is not closed, never your own, and skips a
                                             folder with no address. Rows print as they happen
 
-Lines after a receiver's row (`send`):
-  stalled: <domain> ...  its address has stood `reseating` past its `bound_minutes` (the row says `no doorbell: its
+Lines after a receiver's row (`send`). Another effort's folder name stands on rows only: these lines say `the effort
+on the row above (item <item file name>)`, and each row holds that file name.
+  stalled: ...           its address has stood `reseating` past its `bound_minutes` (the row says `no doorbell: its
                          hand-over is stalled`): nobody holds that effort and no successor is coming. Tell your
                          partner; the item waits in its inbox for the next holder. Within the bound the row says
                          `no doorbell: the orchestrator is reseating` and nothing else is needed
-  check: <domain>'s session restarted ...  or  check: the session <domain>'s address names ended ...
+  check: ... has a session that restarted ...  or  check: ... has an address whose session ended ...
                          printed before the `SendMessage` line it qualifies: the session the address names ended, or
                          its process started, after the address was last written (a restart resumed it, maybe under a
                          new name and ref, and its holder has not re-stamped the address): that line may reach no live
@@ -25,7 +26,10 @@ Lines after a receiver's row (`send`):
                          line changes the exit code
   match --dir <own records> --words <text> [--root <dir>]
                                             rank the other efforts by their scope files and print the `send` line to
-                                            confirm. Writes and sends nothing. The rows are other efforts' private
+                                            confirm. Each likely receiver's row ends in ` <- likely`; the `send`
+                                            line holds `--to <domain>...` for you to fill from those rows, and a name
+                                            that starts with `-` goes as `--to=<name>`. Writes and sends
+                                            nothing. The rows are other efforts' private
                                             data: never paste them into a tracked file, a PR or a dispatch
   scope --dir <own records> (--check | --template | --write)
                                             check your own SCOPE.md (`OK`), print a template for it, or create
@@ -36,15 +40,15 @@ Scoring for `match` (per distinct query word; the highest row counts; a word und
   4  equals a `repo:` entry, its name part, or a remote URL's last path segment
   2  equals a keyword
   1  4+ characters and equals a whole token of `now` or `wants`, or is a substring of a `repo:` entry
-The `send` line names only efforts that are not closed, score above 0 and at least half the top score, never your own.
+Only efforts that are not closed, score above 0 and at least half the top score are marked, never your own.
 
 Exit codes for `send`: 0 every receiver written; 1 some skipped (closed, a folder name that cannot be printed, or no
 address under --all), none failed: not a failure, so never chain `orch-notify` with `&&`; 2 refused before any write (unknown domain, your own domain in --to,
 --about missing or empty, no records root, a --data-dir that is not a directory, a --to folder name that cannot be
 printed, a line break or a character that does not show in your records folder's name or path or the records root, bad
 flags); 3 the token is not the holder's, or your address is reseating
-or closed; 4 some receiver failed (`failed <domain>: <why>`; the last row is the `retry:` command). `match` and
-`scope`: 0 done, 2 bad input.
+or closed; 4 some receiver failed (`failed <domain>: <why>`; the last row is the `retry:` command, which under
+--all holds `--to <domain>...` for the names on the `failed` rows). `match` and `scope`: 0 done, 2 bad input.
 
 Another effort's folder name or address that holds a line break, a character that does not show (`pointer.UNSAFE`) or,
 for a folder name, a `"`, is never printed as it is: its row says `skipped` (or `match` lists it escaped and never picks

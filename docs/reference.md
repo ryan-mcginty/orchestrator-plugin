@@ -182,10 +182,10 @@ Two commands, run by the orchestrator, neither a hook. Nothing is sent to any te
 
 - `send` exits 2 before any write for such a sender folder name or path, records root, or `--to` name; under `--all` it skips such a receiver. A receiver folder name with a `"` is refused the same way.
 - A receiver whose address name or ref is refused, or holds a `"` or a backslash, or whose address name is over 80 characters or ref over 20, gets its item and no `SendMessage` line. The doorbell's message is fixed words and the item's file name, never the receiver's folder path.
-- `match` lists such an effort, escaped, and never puts it on the `send` line.
-- `orch-inbox address find`, `orch-roster find`, `orch-questions list --all`, the boot warning and the boot's `other-folder:` row print such a name or path escaped, on one line. For a session whose own records folder is one, a workspace adapter then refuses to mark its row from a plain terminal (no `$SUPERSET_WORKSPACE_ID`), and `orch-close --archive` refuses to archive its setup-terminal workspace; rename the folder to clear both.
-- A `stalled:` or `check:` line, and the boot warning, name the effort's folder cut to 40 characters and shell-quoted; for `send`, the `wrote` row above it has the whole name.
-- In the commands to copy, a folder name is shell-quoted when it needs it, as are the name and address name in `orch-questions list --all`. Repeated `--to` flags add up, a name that starts with `-` is printed as `--to=<name>`, and the `Reply:` line names the records root with `--root`.
+- `match` lists such an effort, escaped, and never marks it as likely.
+- `orch-inbox address find`, `orch-roster find`, `orch-questions list --all` and the boot's `other-folder:` row print such a name or path escaped, on one line. For a session whose own records folder is one, a workspace adapter then refuses to mark its row from a plain terminal (no `$SUPERSET_WORKSPACE_ID`), and `orch-close --archive` refuses to archive its setup-terminal workspace; rename the folder to clear both.
+- `stalled:`, `check:`, the boot `WARNING`, `match`'s `send` line and the `retry:` line under `--all` hold no other effort's folder name: `stalled:` and `check:` say `the effort on the row above (item <item file name>)`, the boot `WARNING` points at the `other-folder:` rows above it, and `match`'s `send` line and the `retry:` line under `--all` hold `--to <domain>...`, to be filled from the rows ending in ` <- likely` or the `failed` rows.
+- On `send`'s and `match`'s rows and in the commands to copy, a folder name is shell-quoted when it needs it, as are the name and address name in `orch-questions list --all`. Repeated `--to` flags add up, a name that starts with `-` is printed as `--to=<name>`, and the `Reply:` line names the records root with `--root`.
 
 ### The seat's prompt-cache TTL
 

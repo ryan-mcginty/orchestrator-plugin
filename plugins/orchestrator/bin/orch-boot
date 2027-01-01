@@ -28,9 +28,10 @@ folder, then one fixed `one session, one effort:` line per state among them. A c
 says it is closed instead. Bad input that only going online finds may therefore exit 3 first. A check that fails lets
 the boot go on, with one `->` line.
 
-After the `previous:` lines it prints a `WARNING` line for each other records folder under the records root whose
-address names the same session: a session that already held both, a folder with no `state:` line, or two boots at the
-same moment. A re-boot of the same folder never warns.
+After the `previous:` lines, for each other records folder under the records root whose address names the same
+session, it prints a row `other-folder: <name> state=<state> open=<n>`, then one `WARNING` line, fixed text, for all of
+them: a session that already held both, a folder with no `state:` line, or two boots at the same moment. A re-boot of
+the same folder never warns.
 
 Then it prints one standalone `->` line (not indented: it belongs to no row) naming the workspace
 backend's own-workspace step, when the backend's adapter skill is installed at user scope; the generic wording when the
