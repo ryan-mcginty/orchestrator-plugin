@@ -115,8 +115,9 @@ def _row_name(name):
     return _escaped(name) if _unsafe_receiver(name) else pointer.quoted(name)
 
 
-# Fixed words that stand beside a `--to <domain>...` placeholder; the names stay on the rows they point at.
-DASH_CLAUSE = "a name that starts with - goes as --to=<name>, never after a bare --to"
+# The `--to` part of a command whose names the reader fills in from the rows it points at. The `=` form keeps a name
+# that starts with `-` from being read as a flag.
+TO_TEMPLATE = "--to=<domain>  # one --to=<name> per name on %s, never a bare --to"
 # A last field no query word can form: a word under 3 characters is dropped, so `matched:` never holds `<-`.
 LIKELY = " <- likely"
 
@@ -332,7 +333,7 @@ def send(own_dir, token, about, to, all_, root_arg, env, out, data_dir=None):
             out(line)
     if failed:
         # under --all the caller typed no name: the line is fixed words and points at the `failed` rows
-        names = "--to <domain>...  # put after --to the names on the failed rows above; %s" % DASH_CLAUSE
+        names = TO_TEMPLATE % "the failed rows above"
         out("retry: orch-notify send --dir %s --token <yours> --about %s%s %s" % (
             shlex.quote(own_dir), shlex.quote(about), _root_args(root_arg), names if all_ else _to_args(failed)))
         return EXIT_FAILED
@@ -381,8 +382,8 @@ def match(own_dir, words, root_arg, env, out, now=None):
     for _, dom, line in rows:
         out(line + (LIKELY if dom.name in picks else ""))
     if picks:
-        out("orch-notify send --dir %s --token <yours> --about <file>%s --to <domain>...  # put after --to the names "
-            "on the rows that end in%s; %s" % (shlex.quote(own_dir), _root_args(root_arg), LIKELY, DASH_CLAUSE))
+        out("orch-notify send --dir %s --token <yours> --about <file>%s %s" % (
+            shlex.quote(own_dir), _root_args(root_arg), TO_TEMPLATE % ("the rows that end in" + LIKELY)))
     else:
         out("no effort scored above 0: nothing to confirm")
     return EXIT_OK

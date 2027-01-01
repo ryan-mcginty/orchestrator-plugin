@@ -27,8 +27,8 @@ on the row above (item <item file name>)`, and each row holds that file name.
   match --dir <own records> --words <text> [--root <dir>]
                                             rank the other efforts by their scope files and print the `send` line to
                                             confirm. Each likely receiver's row ends in ` <- likely`; the `send`
-                                            line holds `--to <domain>...` for you to fill from those rows, and a name
-                                            that starts with `-` goes as `--to=<name>`. Writes and sends
+                                            line holds `--to=<domain>`: give one `--to=<name>` per name from those
+                                            rows, never a bare `--to`. Writes and sends
                                             nothing. The rows are other efforts' private
                                             data: never paste them into a tracked file, a PR or a dispatch
   scope --dir <own records> (--check | --template | --write)
@@ -48,7 +48,7 @@ address under --all), none failed: not a failure, so never chain `orch-notify` w
 printed, a line break or a character that does not show in your records folder's name or path or the records root, bad
 flags); 3 the token is not the holder's, or your address is reseating
 or closed; 4 some receiver failed (`failed <domain>: <why>`; the last row is the `retry:` command, which under
---all holds `--to <domain>...` for the names on the `failed` rows). `match` and `scope`: 0 done, 2 bad input.
+--all holds `--to=<domain>`, one `--to=<name>` per name on the `failed` rows). `match` and `scope`: 0 done, 2 bad input.
 
 Another effort's folder name or address that holds a line break, a character that does not show (`pointer.UNSAFE`) or,
 for a folder name, a `"`, is never printed as it is: its row says `skipped` (or `match` lists it escaped and never picks
@@ -68,7 +68,7 @@ from orchlib import address, cliargs, notify, pointer, scope
 
 
 def emit(line):
-    print(line)
+    pointer.say(line)
     sys.stdout.flush()  # the rows are the record of who was reached
 
 

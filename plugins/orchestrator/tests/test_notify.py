@@ -415,6 +415,22 @@ class Send(NotifyCase):
         self.assertIn("skipped shut: closed", proc.stdout)
         self.assertRegex(proc.stdout, r"to a \(since %s\)" % re.escape(SINCE))
 
+    def test_a_name_stdout_cannot_encode_stops_no_later_receiver(self):
+        self.standard()
+        shutil.rmtree(self.b)  # no address: `--all` would skip it
+        shutil.rmtree(self.c)
+        wide = self.domain("\u540d", addr_text("w-orch"))
+        last = self.domain("\u540e", addr_text("x-orch"))
+        cmd = [sys.executable, CLI, "send", "--dir", self.own, "--token", TOKEN, "--about", self.about, "--all",
+               "--root", self.root]
+        proc = subprocess.run(cmd, capture_output=True, encoding="latin-1", timeout=60,
+                              env=dict(self.env, PYTHONIOENCODING="latin-1"))
+        self.assertEqual(proc.stderr, "")
+        self.assertEqual([len(self.items(p)) for p in (self.a, wide, last)], [1, 1, 1], proc.stdout)
+        rows = [line for line in proc.stdout.splitlines() if line.startswith("wrote ")]
+        self.assertEqual(len(rows), 3, proc.stdout)
+        self.assertIn(" to '\\u540d'", rows[1])
+
     def test_all_excludes_own_through_relative_slash_and_symlink(self):
         variants = [self.own + "/", os.path.join(self.root, "own", "..", "own") + "/"]
         link = os.path.join(self.tmp, "link-to-own")

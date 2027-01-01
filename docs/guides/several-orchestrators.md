@@ -44,7 +44,7 @@ ownership, § The inbox and the address file). A domain whose orchestrator is go
 (the `orchestrator` skill's `references/effort-lifecycle.md` (§ Closing out the effort)).
 
 **Get a finding to another effort.** **[plugin]** The orchestrator that holds its effort writes the finding to a file and
-runs `orch-notify send --to <domain> --about <file> --dir <own records> --token <yours>`. That writes one inbox item
+runs `orch-notify send --to=<domain> --about <file> --dir <own records> --token <yours>`. That writes one inbox item
 into each chosen effort's records folder, labelled `peer-<own domain>`, and prints for each receiver the `SendMessage`
 line to send; the script cannot send, so the orchestrator sends each line. The line's message is fixed words and the
 item's file name; the receiver finds the file in its own inbox. Apart from a withdrawal you ask for (below), the only write into another effort's records
@@ -55,7 +55,7 @@ the command failed, so never chain it with `&&`.
 
 **Pick the target.** **[plugin]** When you do not know which effort a finding concerns, `orch-notify match --words
 "<text>"` ranks the other efforts by their scope files, ends each likely one's row in ` <- likely`, and prints the
-`send` line to confirm, whose `--to` you fill from those rows. It writes and sends nothing. It scores words against each
+`send` line to confirm, whose `--to=<domain>` you fill from those rows, one `--to=<name>` per name. It writes and sends nothing. It scores words against each
 scope file's repos and keywords, so it is a suggestion: the orchestrator reads the ranking, fills in the `send` line and
 confirms it before it runs (`orchestrator` § Seat ownership; `orch-notify` usage). Another effort's
 scope rows are its private data: never paste them into a tracked file, a PR or a dispatch.

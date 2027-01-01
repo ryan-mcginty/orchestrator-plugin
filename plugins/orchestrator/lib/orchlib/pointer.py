@@ -61,6 +61,14 @@ def quoted(name):
     return shown(name) if unsafe(name) else shlex.quote(name)
 
 
+def say(line):
+    """Print a line that may hold another effort's name, escaped when stdout cannot encode it."""
+    try:
+        print(line)
+    except UnicodeEncodeError:  # a traceback exits 1, and every line after it is lost
+        print(line.encode("ascii", "backslashreplace").decode("ascii"))
+
+
 def key(cwd):
     """sha256 of the project's real path, so a symlinked or relative cwd maps to the same pointer."""
     return hashlib.sha256(os.path.realpath(cwd).encode("utf-8")).hexdigest()

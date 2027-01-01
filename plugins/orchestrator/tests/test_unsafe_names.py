@@ -1,6 +1,8 @@
 """Another effort's folder name, address and scope file are written by another session: none of them may write or
 hide a line in what a command prints. Each case plants one such value in a temp records root and reads the output.
 """
+import importlib.machinery
+import importlib.util
 import json
 import os
 import shlex
@@ -270,14 +272,40 @@ class InstructingLines(Case):
         out = self.failing_send(None, True)
         self.assertIn("failed %s: disk full" % shlex.quote(self.NAME), out)
         self.assertTrue(out[-1].startswith("retry: orch-notify send "), out[-1])
-        self.assertIn(" --to <domain>...  # put after --to the names on the failed rows above; a name that starts "
-                      "with - goes as --to=<name>, never after a bare --to", out[-1])
+        self.assertIn(" --to=<domain>  # one --to=<name> per name on the failed rows above, never a bare --to", out[-1])
         self.assert_no_word_of_the_name(out[-1])
 
     def test_retry_with_to_keeps_the_names_the_caller_typed(self):
         self.domain(self.NAME, addr_text("s-orch"))
         out = self.failing_send([self.NAME], False)
         self.assertTrue(out[-1].endswith(" --to %s" % shlex.quote(self.NAME)), out[-1])
+
+    def parsed_after_filling(self, line, names):
+        """What `orch-notify`'s own parser reads from a printed command, filled as its comment says: its
+        `--to=<domain>` replaced by one `--to=<name>` per name."""
+        loader = importlib.machinery.SourceFileLoader("orch_notify_filled", os.path.join(BIN, "orch-notify"))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(mod)
+        words = shlex.split(line.split("  # ")[0])
+        words = words[words.index("send"):]
+        self.assertIn("--to=<domain>", words, line)
+        at = words.index("--to=<domain>")
+        words[at:at + 1] = ["--to=%s" % name for name in names]
+        words[words.index("<file>") if "<file>" in words else words.index("--about") + 1] = self.about
+        return mod.parser().parse_args(words)
+
+    def test_a_filled_template_cannot_turn_a_name_into_a_flag(self):
+        names = ["--about=.env", "plain"]
+        for name in names:
+            self.domain(name, addr_text("s-orch"), scope_text=GOOD_SCOPE % "x")
+        matched = self.match().stdout
+        lines = [line for line in matched.splitlines() if line.startswith("orch-notify send ")]
+        self.assertEqual(sorted(self.marked(matched)), names, matched)
+        lines.append(self.failing_send(None, True)[-1])
+        for line in lines:
+            with self.subTest(line=line):
+                args = self.parsed_after_filling(line, names)
+                self.assertEqual((args.to, args.about), (names, self.about))
 
     def test_a_skipped_row_holds_the_name_in_the_one_form(self):
         self.domain(self.NAME, addr_text("s-orch", state="closed"))
@@ -289,9 +317,8 @@ class InstructingLines(Case):
         proc = self.match()
         sends = [line for line in proc.stdout.splitlines() if line.startswith("orch-notify send ")]
         self.assertEqual(len(sends), 1, proc.stdout)
-        self.assertIn(" --root %s --to <domain>...  # put after --to the names on the rows that end in <- likely; a "
-                      "name that starts with - goes as --to=<name>, never after a bare --to" % shlex.quote(self.root),
-                      sends[0])
+        self.assertIn(" --root %s --to=<domain>  # one --to=<name> per name on the rows that end in <- likely, never "
+                      "a bare --to" % shlex.quote(self.root), sends[0])
         self.assert_no_word_of_the_name(sends[0])
         self.assertEqual(self.marked(proc.stdout), [self.NAME], proc.stdout)
 
@@ -351,13 +378,13 @@ class CommandsToCopy(Case):
         path = self.domain("-x", addr_text("x-orch", ref="ref-x"), scope_text=GOOD_SCOPE % "x")
         proc = self.match()
         line = next(l for l in proc.stdout.splitlines() if l.startswith("orch-notify send "))
-        self.assertIn("a name that starts with - goes as --to=<name>, never after a bare --to", line)
+        self.assertIn("one --to=<name> per name on the rows that end in <- likely, never a bare --to", line)
         self.assertEqual(self.marked(proc.stdout), ["-x"], proc.stdout)
         words = shlex.split(line, comments=True)[1:]
         words[words.index("<yours>")] = TOKEN
         words[words.index("<file>")] = self.about
-        at = words.index("<domain>...")
-        words[at - 1:at + 1] = ["--to=%s" % name for name in self.marked(proc.stdout)]
+        at = words.index("--to=<domain>")
+        words[at:at + 1] = ["--to=%s" % name for name in self.marked(proc.stdout)]
         proc = self.run_cli(*words, root=False)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(len(self.items(path)), 1)
