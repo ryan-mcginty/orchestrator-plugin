@@ -20,7 +20,8 @@ from shown import shown
 KEY = "esc"
 SETTLE = 2  # seconds between the key and the one read of what it did
 MESSAGE = ("Rejected by the human. Do not get the same effect another way (another tool, a script, a subagent). Go on "
-           "with what does not need it, or use a way that does not do what was refused; if there is none, report that.")
+           "with what does not need it, or use a way that does not do what was refused; if there is none, report that. If "
+           "the call had already started, check what it did.")
 PLAN_SENTENCE = " You are still in plan mode: the rejection does not end it, so stay in it."
 
 
@@ -132,15 +133,16 @@ def reject(records, token, seat, question, env, sleep=time.sleep):
     terminal = seat_row.get("terminal")
     if not terminal or not _located(wait["session"], terminal):
         _refuse("the session is not located in the terminal of the seat's row")
+    # Read before the screen, so that after the dialog is compared only the wait and the claim stand before the key.
+    # It is also the read that judges the key afterwards, and must work first: else the one key is spent blind.
+    if _status(wait["session"]) != ("waiting", wait["statusUpdatedAt"]):
+        _refuse("`orch-roster status` does not read the session as waiting at that prompt")
     try:
         text = paradevws.read_text(workspace, terminal)
     except Stop as exc:
         _refuse("the screen cannot be read (%s)" % exc)
     if promptdialog.reject_digest(text) != record["digest"]:
         _refuse("the dialog on the screen is not the one that was asked about; `ask` again")
-    # The read that judges the key afterwards must work before it: else the one key is spent on an unknown outcome.
-    if _status(wait["session"]) != ("waiting", wait["statusUpdatedAt"]):
-        _refuse("`orch-roster status` does not read the session as waiting at that prompt")
     subagent = promptdialog.read(text).subagent  # of the dialog on the screen before the key
     wait = _same_wait(records, token, seat, key)
     if not _claim(records, key, question):

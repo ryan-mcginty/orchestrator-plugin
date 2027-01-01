@@ -15,7 +15,8 @@ import promptdialog
 import promptreject
 
 MESSAGE = ("Rejected by the human. Do not get the same effect another way (another tool, a script, a subagent). Go on "
-           "with what does not need it, or use a way that does not do what was refused; if there is none, report that.")
+           "with what does not need it, or use a way that does not do what was refused; if there is none, report that. If "
+           "the call had already started, check what it did.")
 RULE = "\u2500" * 120
 IDLE_BOX = "  \u23bf  Interrupted\n\n%s\n\u276f \n%s\n  \u23f5\u23f5 auto mode on (shift+tab to cycle)\n" % (RULE, RULE)
 PLAN_BOX = IDLE_BOX.replace("\u23f5\u23f5 auto mode on", "\u23f8 plan mode on")
@@ -50,6 +51,12 @@ class DigestTests(unittest.TestCase):
         for what, text in cases.items():
             self.assertNotEqual(text, whole, what)
             self.assertIsNone(promptdialog.reject_digest(text), what)
+
+    def test_the_report_hint_on_the_title_row_does_not_change_the_digest(self):
+        whole = screen("prompt-wait-one-row.txt")
+        hinted = whole.replace(" Bash command\n", " Bash command    ctrl+x r to report unwanted prompt\n")
+        self.assertNotEqual(hinted, whole)
+        self.assertEqual(promptdialog.reject_digest(hinted), promptdialog.reject_digest(whole))
 
     def test_the_digest_covers_the_dialog_and_not_what_is_above_it(self):
         whole = screen("prompt-wait-one-row.txt")
@@ -274,6 +281,18 @@ class NoKeyTests(RejectCase):
         self.offer()
         self.assert_no_key(self.reject(old), "not asked for the prompt the seat waits at now")
 
+    def test_a_record_of_another_seat(self):
+        qid = self.offer()
+        self.answer(qid)
+        path = os.path.join(self.records, "prompt-asks.json")
+        with open(path) as fh:
+            body = json.load(fh)
+        record, = body["asks"].values()
+        record["seat"] = "other"
+        with open(path, "w") as fh:
+            json.dump(body, fh)
+        self.assert_no_key(self.reject(qid), "not asked for the prompt the seat waits at now")
+
     def test_a_question_that_offered_no_reject(self):
         self.assertEqual(self.run_cmd("ask").returncode, 0)
         qid = self.questions()[0]["id"]
@@ -365,13 +384,13 @@ class AskBesideRejectTests(RejectCase):
 
 class WaitEndedBeforeTheKeyTests(RejectCase):
     def test_the_wait_is_read_again_directly_before_the_key(self):
-        """The wait ends while the screen is read: the reads between the screen and the key see it."""
+        """The wait ends while the screen is read: the read of the wait between the screen and the key sees it."""
         qid = self.offer()
         self.answer(qid)
         env = self.after()
         proc = self.reject(qid, STUB_MODE="ends-at-read", STUB_AFTER_REG=env["STUB_AFTER_REG"],
                            STUB_REG=self.registry_file)
-        self.assert_no_key(proc, "does not read the session as waiting")
+        self.assert_no_key(proc, "the wait that was asked about is over")
 
 
 if __name__ == "__main__":
