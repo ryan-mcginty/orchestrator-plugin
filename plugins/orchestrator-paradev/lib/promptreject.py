@@ -3,8 +3,9 @@
 The only key this module can send is `KEY`, once for a wait. Everything is checked before it and any doubt sends
 nothing: the question is the one asked for this very wait, its recorded answer is "Reject it", the session runs in the
 seat row's terminal, the dialog on that screen is the one that was asked about, and the wait still stands when the key
-goes. Afterwards the session is read once; only an outcome a probe saw after a denial reads as rejected. No second key
-follows in any case: two Escs on an idle input box open Claude Code's Rewind dialog.
+goes. A send that fails is not judged. Otherwise the session is read once afterwards, and only an outcome a probe saw
+after a denial of that kind of dialog reads as rejected. No second key follows in any case: two Escs on an idle input box
+open Claude Code's Rewind dialog.
 """
 import json
 import time
@@ -76,7 +77,7 @@ def _status(session):
     return (found.group(1), int(found.group(2))) if found else None
 
 
-def _outcome(records, token, seat, wait, workspace, terminal):
+def _outcome(records, token, seat, wait, workspace, terminal, subagent):
     """`(None, screen lines)` when the session reads as the prompt denied, else `(why not, None)`."""
     status = _status(wait["session"])
     if status is None:
@@ -87,10 +88,13 @@ def _outcome(records, token, seat, wait, workspace, terminal):
         return "the screen cannot be read", None
     word, stamp = status
     if word == "busy":
+        # a subagent's parent works on; a main session's denial ends its turn, so there `busy` can be an approved call
+        if not subagent:
+            return "the session is busy, which can be a call approved in the same moment", None
         return None, lines
-    if word == "idle":
+    if word in ("idle", "shell"):  # `shell`: at rest beside a running background shell
         if screens.box_end(lines) is None:
-            return "the session is idle, but its screen shows no input box", None
+            return "the session's status is %s, but its screen shows no input box" % word, None
         return None, lines
     if word != "waiting":
         return "the session's status is %s" % shown(word), None
@@ -137,6 +141,7 @@ def reject(records, token, seat, question, env, sleep=time.sleep):
     # The read that judges the key afterwards must work before it: else the one key is spent on an unknown outcome.
     if _status(wait["session"]) != ("waiting", wait["statusUpdatedAt"]):
         _refuse("`orch-roster status` does not read the session as waiting at that prompt")
+    subagent = promptdialog.read(text).subagent  # of the dialog on the screen before the key
     wait = _same_wait(records, token, seat, key)
     if not _claim(records, key, question):
         _refuse("another run holds this wait's key")
@@ -148,11 +153,15 @@ def reject(records, token, seat, question, env, sleep=time.sleep):
         sent = False
     # flushed at once: a run cut off during the reads below has still said that the key went
     paradevws.out_line("esc sent" if sent else "the send of esc failed; it may have arrived")
-    sleep(SETTLE)
-    try:
-        why, screen = _outcome(records, token, seat, wait, workspace, terminal)
-    except (Stop, OSError) as exc:
-        why, screen = str(exc), None
+    if not sent:
+        # not judged: the session can read as after a denial because the person approved in the same moment
+        why, screen = "the send of esc failed, so what it did is not judged", None
+    else:
+        sleep(SETTLE)
+        try:
+            why, screen = _outcome(records, token, seat, wait, workspace, terminal, subagent)
+        except (Stop, OSError) as exc:
+            why, screen = str(exc), None
     if why:
         raise Stop(EXIT_FAILED, "look in the pane: %s. No second key is sent." % why)
     plan = PLAN_SENTENCE if screens.footer_mode(screen) == "plan mode" else ""

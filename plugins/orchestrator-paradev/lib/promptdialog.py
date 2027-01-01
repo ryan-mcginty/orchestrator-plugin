@@ -39,6 +39,11 @@ class Dialog(object):
     def __init__(self, title, of, rows, command):
         self.title, self.of, self.rows, self.command = title, of, rows, command
 
+    @property
+    def subagent(self):
+        """Whether the title names the agent that asks, as a subagent's dialog does."""
+        return " \u00b7 from " in self.title
+
 
 def _last(lines, pattern, before):
     for i in range(before - 1, -1, -1):

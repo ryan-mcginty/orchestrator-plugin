@@ -118,6 +118,17 @@ class RejectCase(AskCase):
         self.assertIn(why, proc.stderr)
         self.assertEqual(self.calls(("terminals", "send")), [])
 
+    def reset_sends(self):
+        for name in (self.log, self.log + ".sent"):
+            if os.path.exists(name):
+                os.unlink(name)
+
+    def assert_look(self, proc):
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("look in the pane", proc.stderr)
+        self.assertNotIn("Rejected by the human", proc.stdout)
+        self.assert_one_esc()
+
     def assert_one_esc(self):
         self.assertEqual(self.calls(("terminals", "send")), [
             ["terminals", "send", "--workspace", "ws1", "--local", "--terminal", "T-1", "--keys", "esc", "--json"]])
@@ -172,32 +183,34 @@ class RejectTests(RejectCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.splitlines()[-1], MESSAGE + promptreject.PLAN_SENTENCE)
 
-    def test_a_busy_session_and_a_new_prompt_read_as_rejected(self):
-        for n, after in enumerate((dict(status="busy"), dict(status="waiting", ago=1))):
-            with self.subTest(**after):
-                for name in (self.log, self.log + ".sent"):
-                    if os.path.exists(name):
-                        os.unlink(name)
+    def test_each_outcome_of_a_denial_reads_as_rejected(self):
+        # `busy` only after a subagent's dialog: its parent works on
+        cases = (("prompt-wait-subagent.txt", dict(status="busy")),
+                 ("prompt-wait-one-row.txt", dict(status="waiting", ago=1)),
+                 ("prompt-wait-one-row.txt", dict(status="shell")))
+        for n, (dialog, after) in enumerate(cases):
+            with self.subTest(dialog=dialog, **after):
+                self.reset_sends()
                 self.waiting(ago=600 + n)
-                self.show(screen("prompt-wait-one-row.txt"))
+                self.show(screen(dialog))
                 qid = self.offer()
                 self.answer(qid)
                 proc = self.reject(qid, **self.after(**after))
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(proc.stdout.splitlines()[-1], MESSAGE)
                 self.assert_one_esc()
 
     def test_any_other_outcome_says_look_in_the_pane_and_sends_no_second_key(self):
         cases = (dict(status="waiting", reason="dialog open", text=REWIND),
                  dict(status="waiting", reason="input needed"),
                  dict(status="waiting", reason="something new"),
-                 dict(status="shell"),
+                 dict(status="busy"),  # after a main session's dialog: can be a call approved in the same second
+                 dict(status="shell", text=REWIND),  # no input box
                  dict(status="idle", text=REWIND),
                  dict(status="waiting", ago=600))  # the same wait still stands
         for n, after in enumerate(cases):
             with self.subTest(n):
-                for name in (self.log, self.log + ".sent"):
-                    if os.path.exists(name):
-                        os.unlink(name)
+                self.reset_sends()
                 self.waiting(ago=600 + n * 5)
                 if after.get("ago") == 600:
                     after = dict(after, ago=600 + n * 5)
@@ -207,11 +220,7 @@ class RejectTests(RejectCase):
                 env = self.after(**after)
                 if after.get("ago") == 600 + n * 5:
                     del env["STUB_AFTER_REG"], env["STUB_AFTER_SCREEN"]  # the key changed nothing
-                proc = self.reject(qid, **env)
-                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-                self.assertIn("look in the pane", proc.stderr)
-                self.assertNotIn("Rejected by the human", proc.stdout)
-                self.assert_one_esc()
+                self.assert_look(self.reject(qid, **env))
 
     def test_a_second_run_for_the_same_wait_sends_nothing(self):
         qid = self.offer()
@@ -229,12 +238,19 @@ class RejectTests(RejectCase):
         self.assertEqual(len(self.questions()[-1]["question"]["options"]), 2)
         self.assertIn("sent_at", list(self.asks().values())[0])
 
-    def test_a_send_that_fails_is_not_repeated(self):
-        qid = self.offer()
-        self.answer(qid)
-        proc = self.reject(qid, STUB_MODE="send-fails", **self.after())
-        self.assertIn("the send of esc failed; it may have arrived", proc.stdout)
-        self.assert_one_esc()
+    def test_a_send_that_fails_is_not_judged_and_not_repeated(self):
+        # each session would read as rejected had the send gone
+        for n, (dialog, status) in enumerate((("prompt-wait-one-row.txt", "idle"),
+                                              ("prompt-wait-subagent.txt", "busy"))):
+            with self.subTest(status):
+                self.reset_sends()
+                self.waiting(ago=600 + n)
+                self.show(screen(dialog))
+                qid = self.offer()
+                self.answer(qid)
+                proc = self.reject(qid, STUB_MODE="send-fails", **self.after(status=status))
+                self.assertIn("the send of esc failed; it may have arrived", proc.stdout)
+                self.assert_look(proc)
 
 
 class NoKeyTests(RejectCase):

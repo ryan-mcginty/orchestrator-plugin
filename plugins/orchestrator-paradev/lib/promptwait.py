@@ -170,7 +170,7 @@ def _screen(workspace, terminal):
 
 
 def _reject_option(dialog):
-    if " \u00b7 from " in dialog.title:
+    if dialog.subagent:
         what = "The subagent's call alone is denied (not observed for a subagent in the foreground)"
     else:
         what = "Every stacked call of the turn is denied and the turn ends"
