@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.18.0 (2027-01-01)
+
+### Features
+
+- ask about a seat that waits at a prompt ([fdfbdb6](https://github.com/ryan-mcginty/orchestrator-plugin/commit/fdfbdb611f35cec8ca3aa30bd0526bf982e48898))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.17.2...v3.18.0
+
 ## 3.17.2 (2026-12-31)
 
 ### Fixes
