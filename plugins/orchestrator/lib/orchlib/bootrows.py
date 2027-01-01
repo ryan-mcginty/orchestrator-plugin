@@ -51,6 +51,23 @@ OTHER_FOLDER = ("WARNING another records folder names this session: %s (state=%s
                 "a tie, or a missing since, drives none); tell your partner, and run one session per records folder or close the effort "
                 "that is over")
 
+# The refusal's fixed lines, one per state, under their own lead, never `refused:`, which is the moved-epoch line's
+# word. The session acts on them, so they hold no name or path another effort chose: the data rows above them do.
+ONE_EFFORT = {
+    "online": ("one session, one effort: this session already runs the effort in the other-folder row(s) above with "
+               "state=online; nothing was written. Start this effort in a session of its own. If the other one is over, "
+               "close it out first, on your partner's word (orchestrator skill, references/effort-lifecycle.md; boot it again in this session "
+               "if its token is gone). Never go online by hand over this. Tell your partner"),
+    "reseating": ("one session, one effort: this session handed over the effort in the other-folder row(s) above with "
+                  "state=reseating and that hand-over is still in flight; nothing was written. Act on nothing there "
+                  "and tell your partner"),
+}
+
+
+def other_folder_row(domain):
+    """Another effort's folder as a data row, its name quoted: what a fixed line points at."""
+    return "other-folder: %s state=%s open=%d" % (pointer.quoted(domain.name), domain.state, len(domain.open_names))
+
 
 def stem(name):
     """A session name without its last `-<hex>` suffix."""
@@ -123,30 +140,46 @@ def _same_folder(a, b):
         return False
 
 
-def other_folder_lines(records, session, env):
-    """`WARNING` lines, one per other records folder under the records root whose address names `session`: only one
-    folder drives the question mark, the footer's here-part and the form (`questioncount._pick_here`), so a second
-    folder naming the same session is silently ignored. Every readable folder naming the session matches, whatever
-    its state, as in `_pick_here`; a closed address keeps no session id, so it never does. `records` itself (by
-    identity, so a re-boot after `/clear` or `--resume` never warns) is skipped. Empty with no session or no records
-    root. An unreadable folder (address or `questions/open`) is skipped on purpose, as `_pick_here`'s callers skip
-    it: it never drives a mark either."""
+def other_folders(records, session, env):
+    """The records folders under the records root, other than `records`, whose address names `session`, as
+    `questioncount.Domain`s. Every readable folder naming the session matches, whatever its state, as in `_pick_here`;
+    a closed address keeps no session id, so it never does. `records` itself (by identity, so a re-boot after `/clear`
+    or `--resume` never matches) is skipped. Empty with no session or no records root. An unreadable folder (address
+    or `questions/open`) is skipped on purpose, as `_pick_here`'s callers skip it: it never drives a mark either."""
     if not isinstance(session, str) or not session:
         return []
     root = questioncount.records_root(env)
     if root is None:
         return []
-    lines = []
-    seen = []
-    # a symlink alias sorts after the real folder, so the warning names the folder a partner can close
+    found = []
+    # a symlink alias sorts after the real folder, so a line names the folder a partner can close
     for domain in sorted(questioncount.scan(root), key=lambda d: (os.path.islink(d.path), d.name)):
         if domain.unreadable or domain.session != session or _same_folder(domain.path, records):
             continue
-        if any(_same_folder(domain.path, other) for other in seen):  # two names for one folder: say it once
+        if any(_same_folder(domain.path, other.path) for other in found):  # two names for one folder: say it once
             continue
-        seen.append(domain.path)
-        lines.append(OTHER_FOLDER % (pointer.mentioned(domain.name), domain.state or "unknown", len(domain.open_names)))
-    return lines
+        found.append(domain)
+    return found
+
+
+def refusal_lines(records, before, session, reopen, env):
+    """`orch-boot`'s refusal: a row per other effort that is `online` or `reseating` in `session`, then one fixed line
+    per state among them; empty when the boot may go on. A folder whose address already names `session` is never
+    refused, so a session that holds two can boot either again and close one. A closed folder booted without `reopen`
+    is left to say that it is closed."""
+    if before is not None and (before.get("session") == session or (before["state"] == "closed" and not reopen)):
+        return []
+    found = [d for d in other_folders(records, session, env) if d.state in ONE_EFFORT]
+    states = {d.state for d in found}
+    return [other_folder_row(d) for d in found] + [line for state, line in ONE_EFFORT.items() if state in states]
+
+
+def other_folder_lines(records, session, env):
+    """`WARNING` lines, one per folder of `other_folders`: only one folder drives the question mark, the footer's
+    here-part and the form (`questioncount._pick_here`), so a second folder naming the same session is silently
+    ignored."""
+    return [OTHER_FOLDER % (pointer.mentioned(d.name), d.state or "unknown", len(d.open_names))
+            for d in other_folders(records, session, env)]
 
 
 def inbox_row(kind, path, epoch):

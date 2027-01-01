@@ -21,9 +21,16 @@ session writes there with its own tools take the umask's mode, and an owner-only
 When `previous:` is online with the same name and ref but another session id, a `->` line after it says the name may
 be the pre-clear one (ListAgents can lag a `/clear`) and prints the `orch-inbox address rename` form.
 
+One session, one effort: only one folder drives the `?` mark, the footer's here-part and the form. Before anything
+is written, a boot of a folder whose address does not already name this session is refused (exit 3) when another
+records folder under the records root names it and is `online` or `reseating`: an `other-folder:` data row per such
+folder, then one fixed `one session, one effort:` line per state among them. A closed folder booted without `--reopen`
+says it is closed instead. Bad input that only going online finds may therefore exit 3 first. A check that fails lets
+the boot go on, with one `->` line.
+
 After the `previous:` lines it prints a `WARNING` line for each other records folder under the records root whose
-address names the same session (never a refusal: only one folder drives the `?` mark, the footer's here-part and the
-form); a re-boot of the same folder never warns.
+address names the same session: a session that already held both, a folder with no `state:` line, or two boots at the
+same moment. A re-boot of the same folder never warns.
 
 Then it prints one standalone `->` line (not indented: it belongs to no row) naming the workspace
 backend's own-workspace step, when the backend's adapter skill is installed at user scope; the generic wording when the
@@ -32,7 +39,8 @@ reads absent, so a missing line does not cancel the step). It is printed on exit
 
 Exit codes: 0 done; 1 a step after `online` failed (the line `stopped at <step>: ...` names the by-hand command);
 2 bad input, nothing written; 3 the epoch moved: someone else went online, so stop and never retry with a guessed epoch;
-or the effort is closed, so stop and tell your partner (not the moved-epoch case).
+or the effort is closed, so stop and tell your partner (not the moved-epoch case); or this session runs another effort
+(`one session, one effort:`), nothing written, so stop and tell your partner.
 """
 import os
 import sys
@@ -96,6 +104,18 @@ def main(argv):
         sys.stderr.write("orch-boot: cannot read the address: %s\n" % exc)
         return EXIT_BAD
     was = 0 if before is None or before["legacy"] else before["epoch"]
+    unchecked = None
+    try:
+        refusals = bootrows.refusal_lines(records, before, session, args.reopen, os.environ)
+    except Exception as exc:  # a broken neighbour folder must not stop an orchestrator
+        refusals, unchecked = [], exc.__class__.__name__
+    if refusals:
+        for line in refusals:
+            try:
+                print(line)
+            except UnicodeEncodeError:  # a traceback exits 1, which reads as online
+                print(line.encode("ascii", "backslashreplace").decode("ascii"))
+        return EXIT_REFUSED
     token = address.new_token()
     try:
         new = address.set_state(records, token=token, expected_epoch=was, state="online", name=args.name,
@@ -126,7 +146,9 @@ def main(argv):
         for line in bootrows.other_folder_lines(records, session, os.environ):
             print(line)
     except Exception as exc:
-        print("-> could not check for another records folder (%s)" % exc.__class__.__name__)
+        unchecked = exc.__class__.__name__
+    if unchecked:  # either check: one line
+        print("-> could not check for another records folder (%s)" % unchecked)
     step = bootrows.backend_step_line(os.environ)
     if step:  # before any step that can stop, so a boot that stops at the inbox has still printed it
         print(step)

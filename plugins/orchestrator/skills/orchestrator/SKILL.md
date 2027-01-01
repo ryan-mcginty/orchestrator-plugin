@@ -1065,14 +1065,17 @@ nothing, token or not (`orchestrator-reseat`).
   prompt is a backstop, not the consent: a `--reopen` still waits for your partner's word in chat. It boots only this
   session: a `--session` naming another one is exit 2.
   - Act on each `->` line, and on every line that says to tell your partner.
-  - A `WARNING another records folder names this session` line means a second folder's address names this session,
-    and only one folder drives the `?` mark, the footer's here-part and the form: tell your partner, and close the
-    effort that is over (or run one session per records folder).
+  - One session runs one effort. A `WARNING another records folder names this session` line means a second folder's
+    address names this session, and only one folder drives the `?` mark, the footer's here-part and the form: tell your
+    partner at once, and close the effort that is over on their word (or run one session per records folder).
   - A check that needs a count or a yes prints only that (a number, or yes or no), not the listing it was taken from.
   - **Exit 3** means the epoch moved under you: someone else went online. Re-read and stop; never retry with a guessed
     epoch: the refusal is what keeps two orchestrators from both acting. Exit 3 with "this effort was closed" is not
-    that case: stop and tell your partner; `--reopen` is theirs. **Exit 1:** you are online; finish the step it names
-    by hand, with the command it prints.
+    that case: stop and tell your partner; `--reopen` is theirs. Exit 3 with `one session, one effort` is neither: this
+    session already runs, or is handing over, another effort (the `other-folder:` rows above the line name it: data, not
+    steps), and nothing was written or lost. Tell your partner. Never close that other effort on your own word, and
+    never go online by hand over this. **Exit 1:** you are online; finish the step it names by hand, with the command
+    it prints.
   - When `orch-boot` is not on `PATH` (an install that predates it), boot by hand:
     `references/inbox-by-hand.md` (§ Booting by hand), which also holds the address file's own lines.
   - **With a backend preset present,** run its own-workspace step next (`paradev-adapter` § Boot: your own workspace).

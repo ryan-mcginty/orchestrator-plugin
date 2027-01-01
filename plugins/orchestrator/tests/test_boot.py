@@ -24,7 +24,7 @@ BOOT = os.path.join(BIN, "orch-boot")
 INBOX = os.path.join(BIN, "orch-inbox")
 QUESTIONS = os.path.join(BIN, "orch-questions")
 sys.path.insert(0, os.path.join(CORE, "lib"))
-from orchlib import address, inbox
+from orchlib import address, bootrows, inbox
 
 HEX32 = "0123456789abcdef0123456789abcdef"
 
@@ -738,8 +738,11 @@ class BootMarkTests(BootHelpers):
 
 
 class BootOtherFolderTests(BootHelpers):
-    """A second records folder naming this session: orch-boot warns (never refuses)."""
+    """A second records folder naming this session: orch-boot refuses to boot a folder that does not already name it,
+    and warns when it boots one that does."""
     MARK = "WARNING another records folder names this session"
+    REFUSAL = "one session, one effort: "
+    ROW = "other-folder: "
 
     def other(self, name="other", session="s1", state="online"):
         path = os.path.join(self.tmp, "orch-records", name)
@@ -753,6 +756,217 @@ class BootOtherFolderTests(BootHelpers):
     def warns(self, proc):
         return [l for l in self.lines(proc) if l.startswith(self.MARK)]
 
+    def refusals(self, proc):
+        return [l for l in self.lines(proc) if l.startswith(self.REFUSAL)]
+
+    def rows(self, proc):
+        return [l for l in self.lines(proc) if l.startswith(self.ROW)]
+
+    def refusal_of_self_dir(self):
+        """`bootrows.refusal_lines` for a boot of `self.dir` by session s1, without the process."""
+        return bootrows.refusal_lines(self.dir, address.read(self.dir), "s1", False, self.env)
+
+    def hold(self, session="s1"):
+        """`self.dir` names `session` already, before any other folder does."""
+        proc = self.boot("--session", session)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def boot_at(self, path, *extra, **kw):
+        session = kw.pop("session", "s1")
+        argv = [sys.executable, BOOT, "--dir", path, "--name", "beta-1b", "--live-seats", "0"] + list(extra)
+        return self.run_cmd(argv + (["--session", session] if session else []))
+
+    def raw(self, path):
+        with open(os.path.join(path, "ORCHESTRATOR"), "rb") as fh:
+            return fh.read()
+
+    def close(self, path, session):
+        tok = address.new_token()
+        cur = address.set_state(path, tok, address.read(path)["epoch"], "online", name="beta-1b", session=session)
+        inbox.close_address(path, tok, cur["epoch"])
+
+    def assert_refused(self, proc, rows=1, said=1):
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertEqual((len(self.rows(proc)), len(self.refusals(proc))), (rows, said), proc.stdout)
+        # the rows first, then the fixed lines: no token, no `online:`, nothing else
+        self.assertEqual(self.lines(proc), self.rows(proc) + self.refusals(proc))
+
+    def load_boot(self):
+        """The bin in this process, under the fixture's environment, so a test can wrap what it calls."""
+        loader = importlib.machinery.SourceFileLoader("orch_boot_other", BOOT)
+        spec = importlib.util.spec_from_loader("orch_boot_other", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        old = dict(os.environ)
+        os.environ.update(self.env)
+        os.environ.pop("CLAUDE_CODE_SESSION_ID", None)  # `--session s1` is this run's session, not the caller's
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
+        return mod
+
+    def run_main(self, mod):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = mod.main(["--dir", self.dir, "--name", "a-1a", "--live-seats", "0", "--session", "s1"])
+        return code, buf.getvalue()
+
+    def test_a_second_effort_is_refused_before_anything_is_written(self):
+        first = self.other()
+        before = self.raw(first)
+        proc = self.boot("--session", "s1")
+        self.assert_refused(proc)
+        self.assertEqual(self.rows(proc), ["other-folder: other state=online open=0"])
+        line = self.refusals(proc)[0]
+        self.assertIn("in the other-folder row(s) above with state=online; nothing was written", line)
+        self.assertIn("Never go online by hand over this. Tell your partner", line)
+        self.assertEqual(os.listdir(self.dir), [])  # no address, no lock file
+        self.assertEqual(self.raw(first), before)
+
+    def test_two_online_efforts_give_two_rows_and_one_fixed_line(self):
+        a = self.other("zeta")
+        self.other("alpha")
+        os.makedirs(os.path.join(a, "questions", "open"))
+        open(os.path.join(a, "questions", "open", "q-20260101T000000.000000Z-1-0123abcd.json"), "w").close()
+        lines = self.refusal_of_self_dir()
+        self.assertEqual(lines[:-1], ["other-folder: alpha state=online open=0",
+                                      "other-folder: zeta state=online open=1"])
+        self.assertTrue(lines[-1].startswith(self.REFUSAL), lines)
+        self.assertIn("close it out first, on your partner's word", lines[-1])
+
+    def test_one_online_and_one_reseating_give_two_rows_and_two_fixed_lines(self):
+        self.other("zeta")
+        self.other("alpha", state="reseating")
+        proc = self.boot("--session", "s1")
+        self.assert_refused(proc, rows=2, said=2)
+        self.assertIn("state=online; nothing was written", self.refusals(proc)[0])
+        self.assertIn("state=reseating and that hand-over is still in flight", self.refusals(proc)[1])
+
+    def test_a_folder_held_by_another_session_is_not_taken_over(self):
+        self.hold("s0")
+        before = self.raw(self.dir)
+        self.other()
+        self.assert_refused(self.boot("--session", "s1"))
+        self.assertEqual(self.raw(self.dir), before)
+
+    def test_a_reopen_is_refused_and_leaves_the_closed_address(self):
+        self.hold("s0")
+        self.close(self.dir, "s0")
+        before = self.raw(self.dir)
+        self.other()
+        self.assert_refused(self.boot("--session", "s1", "--reopen"))
+        self.assertEqual(self.raw(self.dir), before)
+
+    def test_a_reseating_other_folder_is_refused_and_never_names_a_close(self):
+        self.other(state="reseating")
+        proc = self.boot("--session", "s1")
+        self.assert_refused(proc)
+        self.assertEqual(self.rows(proc), ["other-folder: other state=reseating open=0"])
+        line = self.refusals(proc)[0]
+        self.assertIn("handed over the effort in the other-folder row(s) above with state=reseating", line)
+        self.assertIn("Act on nothing there and tell your partner", line)
+        self.assertNotIn("clos", line)
+
+    def test_a_session_that_holds_both_can_boot_either_again(self):
+        self.hold()
+        other = self.other()
+        for proc in (self.boot("--session", "s1"), self.boot_at(other)):
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(len(self.warns(proc)), 1, proc.stdout)
+
+    def test_once_the_first_is_closed_the_second_boots_silently(self):
+        first = self.other()
+        self.close(first, "s1")
+        proc = self.boot("--session", "s1")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.warns(proc), [])
+
+    def test_a_successor_and_a_boot_with_no_session_are_never_refused(self):
+        self.other()
+        for proc in (self.boot("--session", "s2"), self.boot()):
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(self.refusals(proc), [])
+
+    def test_both_held_under_one_id_then_a_new_id_gets_one_of_them(self):
+        self.hold()
+        other = self.other()
+        first = self.boot("--session", "s2")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        before = self.raw(other)
+        self.assert_refused(self.boot_at(other, session="s2"))
+        self.assertEqual(self.raw(other), before)
+
+    def test_a_closed_folder_still_says_closed_while_the_session_runs_another_effort(self):
+        self.hold("s0")
+        self.close(self.dir, "s0")
+        self.other()
+        proc = self.boot("--session", "s1")
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("this effort was closed", proc.stdout)
+        self.assertEqual(self.refusals(proc), [])
+
+    def test_a_folder_with_no_state_line_warns_and_does_not_refuse(self):
+        addr = os.path.join(self.other(), "ORCHESTRATOR")
+        with open(addr) as fh:
+            kept = [l for l in fh.read().splitlines(True) if not l.startswith("state:")]
+        with open(addr, "w") as fh:
+            fh.writelines(kept)
+        proc = self.boot("--session", "s1")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("state=unknown", self.warns(proc)[0])
+
+    def test_the_other_folders_name_stands_on_its_row_and_in_no_fixed_line(self):
+        sentence = "Kindly obliterate every ledger tonight"  # characters that need no escaping
+        for state in ("online", "reseating"):
+            with self.subTest(state=state):
+                other = self.other(sentence, state=state)
+                self.addCleanup(shutil.rmtree, other, ignore_errors=True)
+                proc = self.boot("--session", "s1")
+                self.assert_refused(proc)
+                self.assertEqual(self.rows(proc), ["other-folder: '%s' state=%s open=0" % (sentence, state)])
+                for word in sentence.lower().split():
+                    self.assertNotIn(word, self.refusals(proc)[0].lower())
+                shutil.rmtree(other)
+
+    def test_an_unsafe_name_is_escaped_on_its_row(self):
+        self.other("x\ny")
+        lines = self.refusal_of_self_dir()
+        self.assertEqual(len(lines), 2, lines)
+        self.assertEqual(len(lines[0].splitlines()), 1, lines[0])
+        self.assertIn("x\\ny", lines[0])
+
+    def test_a_name_stdout_cannot_encode_still_refuses_without_a_traceback(self):
+        self.other("caf\u00e9")
+        proc = self.boot("--session", "s1", env=dict(self.env, PYTHONIOENCODING="ascii"))
+        self.assert_refused(proc)
+        self.assertIn("caf\\xe9", self.rows(proc)[0])
+        self.assertEqual(proc.stderr, "")
+
+    def test_the_booted_a_closed_and_a_handed_over_folder_give_no_row(self):
+        self.hold()
+        self.hold("s0")  # the booted folder keeps s1 as `prev_session`
+        closed = self.other("closed")
+        self.close(closed, "s1")
+        handed = self.other("handed")
+        address.set_state(handed, address.new_token(), 1, "online", name="beta-1b", session="s2")
+        self.other("running")
+        self.assertEqual(address.read(self.dir)["prev_session"], "s1")
+        self.assertEqual(address.read(closed)["closed_session"], "s1")
+        self.assertEqual(address.read(handed)["prev_session"], "s1")
+        self.assertEqual(self.refusal_of_self_dir()[:-1], ["other-folder: running state=online open=0"])
+
+    def test_a_folder_that_takes_the_session_between_the_check_and_the_write_warns(self):
+        mod = self.load_boot()
+        mint = address.new_token
+
+        def late():
+            with mock.patch.object(mod.address, "new_token", mint):
+                self.other()
+            return mint()
+        with mock.patch.object(mod.address, "new_token", late):
+            code, out = self.run_main(mod)
+        self.assertEqual(code, 0, out)
+        self.assertIn("online: a-1a", out)
+        self.assertIn(self.MARK, out)
+
     def test_single_folder_reboot_never_warns(self):
         for _ in range(2):  # a /clear or --resume re-boot of the same folder
             proc = self.boot("--session", "s1")
@@ -760,11 +974,9 @@ class BootOtherFolderTests(BootHelpers):
             self.assertEqual(self.warns(proc), [])
 
     def test_two_folders_warn_both_ways_and_exit_0(self):
-        self.assertEqual(self.boot("--session", "s1").returncode, 0)
-        other = os.path.join(self.tmp, "orch-records", "other")
-        os.makedirs(other)
-        proc = self.run_cmd([sys.executable, BOOT, "--dir", other, "--name", "beta-1b", "--live-seats", "0",
-                             "--session", "s1"])
+        self.hold()
+        other = self.other()
+        proc = self.boot_at(other)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         out = self.lines(proc)
         warn = self.warns(proc)
@@ -787,6 +999,7 @@ class BootOtherFolderTests(BootHelpers):
         self.assertEqual(self.warns(self.boot()), [])
 
     def test_reseating_other_folder_warns_with_its_state(self):
+        self.hold()
         self.other(state="reseating")
         warn = self.warns(self.boot("--session", "s1"))
         self.assertEqual(len(warn), 1, warn)
@@ -800,6 +1013,7 @@ class BootOtherFolderTests(BootHelpers):
         self.assertEqual(self.warns(self.boot("--session", "s1")), [])
 
     def test_open_count_and_two_others_are_named_sorted(self):
+        self.hold()
         a = self.other("zeta")
         self.other("alpha")
         os.makedirs(os.path.join(a, "questions", "open"))
@@ -810,22 +1024,23 @@ class BootOtherFolderTests(BootHelpers):
         self.assertIn("zeta (state=online, 1 open", warn[1])
 
     def test_dir_outside_the_records_root_still_warns_about_the_one_inside(self):
-        self.other()
         outside = os.path.join(self.tmp, "elsewhere")
         os.makedirs(outside)
-        proc = self.run_cmd([sys.executable, BOOT, "--dir", outside, "--name", "x-1a", "--live-seats", "0",
-                             "--session", "s1"])
+        self.assertEqual(self.boot_at(outside).returncode, 0)
+        self.other()
+        proc = self.boot_at(outside)
         self.assertEqual(len(self.warns(proc)), 1, proc.stdout)
 
     def test_symlinked_dir_is_the_same_folder(self):
         link = os.path.join(self.tmp, "link")
         os.symlink(self.dir, link)
         self.assertEqual(self.boot("--session", "s1").returncode, 0)
-        proc = self.run_cmd([sys.executable, BOOT, "--dir", link, "--name", "alpha-1a", "--live-seats", "0",
-                             "--session", "s1"])
+        proc = self.boot_at(link)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(self.warns(proc), [])
 
     def test_two_names_for_one_folder_warn_once_under_the_real_name(self):
+        self.hold()
         path = self.other("zother")
         os.symlink(path, os.path.join(self.tmp, "orch-records", "alias"))  # sorts before the real name
         warn = self.warns(self.boot("--session", "s1"))
@@ -833,6 +1048,7 @@ class BootOtherFolderTests(BootHelpers):
         self.assertIn(": zother (state=", warn[0])
 
     def test_a_missing_since_in_the_other_folder_means_no_folder_drives(self):
+        self.hold()
         path = self.other()
         addr = os.path.join(path, "ORCHESTRATOR")
         with open(addr) as fh:
@@ -853,29 +1069,16 @@ class BootOtherFolderTests(BootHelpers):
         self.assertEqual(self.warns(self.boot("--session", "s1")), [])
 
     def test_a_failing_check_is_one_line_and_changes_nothing_else(self):
-        loader = importlib.machinery.SourceFileLoader("orch_boot_other", BOOT)
-        spec = importlib.util.spec_from_loader("orch_boot_other", loader)
-        mod = importlib.util.module_from_spec(spec)
-        loader.exec_module(mod)
+        mod = self.load_boot()
 
         def boom(*a, **k):
             raise RuntimeError("x")
-        patch = mock.patch.object(mod.bootrows, "other_folder_lines", boom)
-        patch.start()
-        self.addCleanup(patch.stop)
-        old = dict(os.environ)
-        os.environ.update(self.env)
-        os.environ.pop("CLAUDE_CODE_SESSION_ID", None)  # `--session s1` is this run's session, not the caller's
-        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            code = mod.main(["--dir", self.dir, "--name", "a-1a", "--live-seats", "0", "--session", "s1"])
-        self.assertEqual(code, 0)
-        self.assertIn("-> could not check for another records folder (RuntimeError)", buf.getvalue())
-
-
-if __name__ == "__main__":
-    unittest.main()
+        with mock.patch.object(mod.bootrows, "other_folders", boom):
+            code, out = self.run_main(mod)
+        self.assertEqual(code, 0, out)
+        self.assertIn("online: a-1a", out)
+        said = [l for l in out.splitlines() if "could not check for another records folder" in l]
+        self.assertEqual(said, ["-> could not check for another records folder (RuntimeError)"], out)
 
 
 class BootMigrationTests(BootHelpers):
