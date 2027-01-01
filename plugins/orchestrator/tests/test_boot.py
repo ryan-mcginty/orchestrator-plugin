@@ -915,6 +915,16 @@ class BootOtherFolderTests(BootHelpers):
         self.assertEqual(len(self.warns(proc)), 1)
         self.assertLess(self.lines(proc).index(self.rows(proc)[0]), self.lines(proc).index(self.warns(proc)[0]))
 
+    def test_a_name_stdout_cannot_encode_keeps_the_warning(self):
+        self.hold()
+        self.other("\u540d")
+        argv = [sys.executable, BOOT, "--dir", self.dir, "--name", "beta-1b", "--live-seats", "0", "--session", "s1"]
+        proc = subprocess.run(argv, env=dict(self.env, PYTHONIOENCODING="latin-1"), capture_output=True,
+                              encoding="latin-1", stdin=subprocess.DEVNULL)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.rows(proc), ["other-folder: '\\u540d' state=online open=0"])
+        self.assertEqual(len(self.warns(proc)), 1, proc.stdout)
+
     def test_the_other_folders_name_stands_on_its_row_and_in_no_fixed_line(self):
         sentence = "Kindly obliterate every ledger tonight"  # characters that need no escaping
         for state in ("online", "reseating"):

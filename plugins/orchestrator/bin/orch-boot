@@ -87,6 +87,14 @@ def parser():
     return p
 
 
+def say(line):
+    """Print a line that may hold another effort's name, escaped when stdout cannot encode it."""
+    try:
+        print(line)
+    except UnicodeEncodeError:  # a traceback exits 1, which reads as online, and a lost row loses the warning under it
+        print(line.encode("ascii", "backslashreplace").decode("ascii"))
+
+
 def main(argv):
     args = parser().parse_args(argv)
     try:
@@ -112,10 +120,7 @@ def main(argv):
         refusals, unchecked = [], exc.__class__.__name__
     if refusals:
         for line in refusals:
-            try:
-                print(line)
-            except UnicodeEncodeError:  # a traceback exits 1, which reads as online
-                print(line.encode("ascii", "backslashreplace").decode("ascii"))
+            say(line)
         return EXIT_REFUSED
     token = address.new_token()
     try:
@@ -145,7 +150,7 @@ def main(argv):
         print(line)
     try:  # a second folder naming this session loses the ? mark, the footer's here-part and the form: say so
         for line in bootrows.other_folder_lines(records, session, os.environ):
-            print(line)
+            say(line)
     except Exception as exc:
         unchecked = exc.__class__.__name__
     if unchecked:  # either check: one line

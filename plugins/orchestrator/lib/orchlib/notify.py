@@ -224,8 +224,9 @@ def _doorbell(path, dom, own_name, data_dir=None, clock=time.time):
     # Accepted by the owner (REVIEW.md § Security lens, Text into a session): the send needs the receiver's name, and
     # the other effort's holder sets it with no prompt (`address rename` is pre-allowed; `orch-boot`, which asks, sets it
     # too), so it is another effort's text.
-    # A wrong target receives only fixed words, our own label and our item's file name. The target is at most
-    # 80 + 20 characters, with no `"`, backslash, line break or hidden text (`pointer.unsafe`: a few joiners may stay).
+    # A wrong target receives only fixed words, our own label and our item's file name. The target holds at most 80
+    # characters of name and 20 of ref, plus the brackets, with no `"`, backslash, line break or hidden text
+    # (`pointer.unsafe`: a few joiners may stay).
     target = addr["name"] + (" [%s]" % addr["ref"] if addr["ref"] else "")
     if pointer.unsafe(target) or '"' in target or "\\" in target:
         return "; no doorbell: its address holds a character that cannot go into the line", [], since
