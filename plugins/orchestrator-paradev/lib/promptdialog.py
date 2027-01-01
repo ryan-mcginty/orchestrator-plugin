@@ -6,6 +6,7 @@ is quoted. A `Bash command` quotes the rows between the `╌` rows; any other di
 to the first `╌` (its path), since what stands between is file content. Text that may hold a credential is not quoted.
 The quote is what was drawn, never the exact command: a `⏎` at a row break may be a wrap.
 """
+import hashlib
 import re
 
 from shown import shown
@@ -27,6 +28,11 @@ CREDENTIAL = re.compile(
 # `-p<password>` is a password only to these clients; elsewhere it is an ordinary flag (`mkdir -p`, `find -print`).
 DB_CLIENT = re.compile(r"(?i)\b(?:mysql|mariadb|mongo)")
 ATTACHED_P = re.compile(r"(?<![\w-])-p\S")
+# A numbered choice under the question; `\u276f` marks the one the cursor is on.
+CHOICE = re.compile("^\\s*(?:\u276f\\s*)?(\\d+)\\. (.*)$")
+# The other dialog a probe saw Esc deny. A title not listed here (a plan approval's among them) is never rejected.
+FILE_TITLE = "Create file"
+CANCEL_HINT = "esc to cancel"
 
 
 class Dialog(object):
@@ -78,6 +84,45 @@ def read(text):
     else:
         rows = [row.strip() for row in lines[rule + 2:dashes[0]] if row.strip()]
     return Dialog(title, of, [CONTROL.sub("", row) for row in rows], command)
+
+
+def _last_choice(lines, question):
+    """The row index of the last row of the numbered choices under the question row, when they count 1, 2, ... with two
+    or more of them and the last is `No`, else None. A row without a number continues the choice above it (a long one
+    wraps)."""
+    choices, end = [], None
+    for i in range(question + 1, len(lines)):
+        if not lines[i]:
+            break
+        found = CHOICE.match(lines[i])
+        if found:
+            if int(found.group(1)) != len(choices) + 1:
+                return None
+            choices.append(found.group(2).strip())
+        elif choices:
+            choices[-1] += " " + lines[i].strip()
+        else:
+            return None
+        end = i
+    return end if len(choices) >= 2 and choices[-1] == "No" else None
+
+
+def reject_digest(text):
+    """The digest of the dialog block on `text` that one Esc may reject, or None: a dialog of another shape than a probe
+    saw gives no digest, and so no key. The block runs from the title row, without its hint, to the last choice row,
+    spaces collapsed; the spinner row above it blinks and is not in it."""
+    dialog = read(text)
+    if dialog is None or not (dialog.command or dialog.title == FILE_TITLE):
+        return None
+    lines = [line.rstrip() for line in text.split("\n")]
+    question = _last(lines, QUESTION, len(lines))
+    title = _last(lines, TOP_RULE, question) + 1
+    end = _last_choice(lines, question)
+    footer = next((i for i in range(len(lines) - 1, -1, -1) if lines[i]), None)
+    if end is None or footer <= end or CANCEL_HINT not in lines[footer].lower():
+        return None
+    block = [lines[title].replace(HINT, "")] + lines[title + 1:end + 1]
+    return hashlib.sha256("\n".join(" ".join(row.split()) for row in block).encode("utf-8")).hexdigest()
 
 
 def context(dialog):

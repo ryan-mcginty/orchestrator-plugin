@@ -491,17 +491,24 @@ def footer_reason(lines, hint_ok=False, agents_ok=False):
     return None
 
 
+def box_end(lines):
+    """The index of the input box's bottom rule (the last rule line, a `❯` row and a top rule above it), or None. The
+    shape alone: the row may be a numbered choice, and the footer is not judged."""
+    r = last_rule(lines)
+    if r is None or r < 2 or not lines[r - 1].startswith("❯") or not is_top_rule(lines[r - 2], lines[r]):
+        return None
+    return r
+
+
 def idle_tail(lines, hint_ok=False, agents_ok=False):
     """(top rule index, prompt row text, None) when the screen ends idle at Claude Code's input box, else (None, None,
     why). The ONE definition of that tail, shared by the strict path and the hand-over path: `r` is the last rule line,
     `lines[r-1]` starts with `❯` (not a numbered choice), `lines[r-2]` is a rule, and the lines after `r` are a short
     footer (`footer_reason`; `hint_ok` as there). Everything above is not judged here."""
-    r = last_rule(lines)
-    if r is None or r < 2:
+    r = box_end(lines)
+    if r is None:
         return None, None, NO_BOX
     prompt = lines[r - 1]
-    if not prompt.startswith("❯") or not is_top_rule(lines[r - 2], lines[r]):
-        return None, None, NO_BOX
     if PROMPT_NUMBERED.match(prompt):
         return None, None, "the `❯` row is a numbered choice, not the input box"
     why = footer_reason(lines[r + 1:], hint_ok, agents_ok)
