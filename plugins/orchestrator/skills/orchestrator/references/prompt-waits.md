@@ -41,11 +41,11 @@ the question is filed without the command and no row carries the sign: say which
 
 **Pass `--offer-reject` only where the personal policy allows you a key in a seat's terminal.** Read its
 `reseat-roster` line, and any other line on what you may do there, first. What allows it is the exception that setup's
-third option writes, `except one Esc through orch-prompt-wait reject after you chose Reject it for that prompt`, or a
-line of your partner's own that says the same in other words. A line that forbids a key wins (`reseat-roster`'s "never
-any other action" without that exception does), and a line without the exception, or no line, allows nothing: leave the
-flag off. `orch-prompt-wait` does not read the policy. If `ask` exits 2 naming `--offer-reject`, the preset is older
-than this skill: run it again without the flag.
+third option writes, `except one Esc through orch-prompt-wait reject after the human chose Reject it for that prompt`,
+or a line of your partner's own that says the same in other words. A line that forbids a key wins (`reseat-roster`'s
+"never any other action" without that exception does), and a line without the exception, or no line, allows nothing:
+leave the flag off. `orch-prompt-wait` does not read the policy. If `ask` exits 2 naming `--offer-reject`, the preset is
+older than this skill: run it again without the flag.
 
 **In a session that asks permission for your commands** (not auto or bypass mode), `orch-prompt-wait` itself stops at
 a prompt and files nothing until your partner answers it. Before you run `ask` there, tell them in prose which seat
