@@ -1,9 +1,10 @@
 """`orch-prompt-wait ask|clear`: ask the human about a seat that waits at a prompt, and put the waiting sign on its
-sidebar row; take both away when the prompt is gone.
+sidebar row; take both away when the prompt is gone. `promptreject` is the command's third action.
 
 The core is reached through its commands (`orch-wait-watch --check`, `orch-roster`, `orch-questions`), never imported:
 plugins install separately. `<records>/prompt-asks.json` is this command's own file: `{asks: {"<session>:<stamp>":
-{seat, session, stamp, question, asked_at, workspace}}}`. The watch only reads it.
+{seat, session, stamp, question, asked_at, workspace, digest, sent_at}}}`. `digest` is there when the question offers
+a reject, `sent_at` once its key has been sent. The watch only reads it.
 """
 import fcntl
 import json
@@ -26,6 +27,9 @@ ROUNDS = 3
 HEADER = "Prompt wait"
 ANSWER = "Answer in the pane"
 LEAVE = "Leave it for 2 hours"
+REJECT = "Reject it"
+# The registry's reason at a permission dialog: a form and any other dialog give another, and get no key.
+PROMPT_REASON = "permission prompt"
 
 
 def _holds(records, token):
@@ -71,23 +75,35 @@ def load(records):
 
 
 def _update(records, change):
-    """Apply `change(asks)` to the file under its lock: two calls of one turn must not drop each other's entry."""
+    """Apply `change(asks)` to the file under its lock: two calls of one turn must not drop each other's entry. Returns
+    what `change` returns."""
     fh = os.fdopen(privatefs.open_lock(os.path.join(records, LOCK)), "r+")
     with fh:
         fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
         asks = load(records)
-        change(asks)
+        result = change(asks)
         data = json.dumps({"version": 1, "asks": asks}, indent=1, sort_keys=True) + "\n"
         privatefs.write_replace(os.path.join(records, ASKS), data.encode("utf-8"))
+        return result
 
 
-def _is_open(records, qid):
+def wait_key(wait):
+    """The one name of a wait in `prompt-asks.json`, from what `check` gives."""
+    return "%s:%d" % (wait["session"], wait["statusUpdatedAt"])
+
+
+def question_lines(records):
+    """The lines of `orch-questions list`."""
     proc = paradevws.run(["orch-questions", "list", "--dir", records])
     if proc.returncode != 0:
         raise Stop(EXIT_FAILED, "orch-questions list failed: %s"
                    % paradevws.failure_text(proc.stderr, proc.returncode))
+    return proc.stdout.splitlines()
+
+
+def _is_open(records, qid):
     name = "%s.json " % qid
-    return any(line.startswith("open ") and name in line for line in proc.stdout.splitlines())
+    return any(line.startswith("open ") and name in line for line in question_lines(records))
 
 
 def _row(workspace):
@@ -144,16 +160,25 @@ def _age(seconds):
 
 
 def _screen(workspace, terminal):
+    """The text of the terminal's screen, or "" when it cannot be read."""
     if not terminal:
-        return None
+        return ""
     try:
-        text = paradevws.read_text(workspace, terminal)
+        return paradevws.read_text(workspace, terminal)
     except Stop:
-        return None
-    return promptdialog.read(text)
+        return ""
 
 
-def _add(records, token, seat, row_name, wait, context):
+def _reject_option(dialog):
+    if dialog.subagent:
+        what = "The subagent's call alone is denied (not observed for a subagent in the foreground)"
+    else:
+        what = "Every stacked call of the turn is denied and the turn ends"
+    return {"label": REJECT, "description": "The orchestrator sends Esc once. %s; a session in plan mode stays in it. "
+                                            "Nothing is approved." % what}
+
+
+def _add(records, token, seat, row_name, wait, context, reject=None):
     where = "the row %s" % shown(row_name) if row_name else "the pane of seat %s" % shown(seat)
     question = {
         "question": "Seat %s has waited %s at a prompt (%s): answer it in its pane?"
@@ -163,6 +188,8 @@ def _add(records, token, seat, row_name, wait, context):
             {"label": ANSWER, "description": "Open %s and answer its prompt there." % where},
             {"label": LEAVE, "description": "Nothing is sent. A prompt still waiting 2 hours after the answer is asked "
                                             "about again."}]}
+    if reject:
+        question["options"].append(reject)
     try:
         proc = subprocess.run(["orch-questions", "add", "--dir", records, "--token", token, "--file", "-",
                                "--context", context], input=json.dumps(question), capture_output=True, text=True,
@@ -178,9 +205,12 @@ def _add(records, token, seat, row_name, wait, context):
     return os.path.basename(path)[:-len(".json")], proc.stderr
 
 
-def ask(records, token, seat, env):
+def ask(records, token, seat, env, offer_reject=False):
     """File the question for the seat's wait, then sign its row. Returns `(lines, notes)`: what to print, and the
     core's own next steps for stderr. Safe to run again: an open question of this wait is not filed twice.
+
+    `offer_reject` adds "Reject it" when the screen shows a dialog one Esc is known to deny; the digest of that dialog
+    is stored with the question. It is never offered again for a wait whose key was already sent.
 
     A row that may not be signed still gets its question, without its screen: the question is what reaches the human.
     A failure after the question is filed carries `lines` and `notes`, so they are printed all the same."""
@@ -197,20 +227,40 @@ def ask(records, token, seat, env):
     except Stop as exc:
         why = str(exc)
     workspace = entry["id"] if entry else None
-    key = "%s:%d" % (wait["session"], wait["statusUpdatedAt"])
+    key = wait_key(wait)
     asked = load(records).get(key)
     lines, notes = [], ""
     try:
         if asked and asked.get("question") and _is_open(records, asked["question"]):
             lines.append("already asked: %s" % asked["question"])
         else:
-            screen = _screen(workspace, wait.get("terminal") or seat_row.get("terminal")) if entry else None
+            text = _screen(workspace, wait.get("terminal") or seat_row.get("terminal")) if entry else ""
+            screen = promptdialog.read(text)
+            sent = asked.get("sent_at") if asked else None
+            digest = None
+            if offer_reject and not sent and wait["reason"] == PROMPT_REASON:
+                digest = promptdialog.reject_digest(text)
             row_name = orcname.bare_name(entry["name"]) if entry else None
-            qid, notes = _add(records, token, seat, row_name, wait, promptdialog.context(screen))
+            qid, notes = _add(records, token, seat, row_name, wait, promptdialog.context(screen),
+                              _reject_option(screen) if digest else None)
             lines.append("asked: %s" % qid)
             record = {"seat": seat, "session": wait["session"], "stamp": wait["statusUpdatedAt"], "question": qid,
                       "asked_at": int(time.time()), "workspace": workspace}
-            _update(records, lambda asks: asks.__setitem__(key, record))
+            if digest:
+                record["digest"] = digest
+            if offer_reject and not digest:
+                lines.append("reject not offered: %s" % (
+                    "the key was already sent for this wait" if sent else
+                    "the wait's reason is not a permission prompt" if wait["reason"] != PROMPT_REASON else
+                    "the screen shows no dialog that one Esc is known to deny"))
+            def put(asks):
+                # read under the lock: a `reject` of this wait may have sent its key since the load above
+                earlier = asks.get(key) or {}
+                if earlier.get("sent_at"):
+                    record["sent_at"] = earlier["sent_at"]
+                    record.pop("digest", None)
+                asks[key] = record
+            _update(records, put)
         if entry is None:
             lines.append("not signed: %s" % why)
         else:
@@ -247,7 +297,7 @@ def clear(records, token, seat, env):
         lines.append("row gone" if status == "gone" else
                      "%s: %s" % ("unsigned" if status == "changed" else "unchanged", shown(name)))
     wait = check(records, token, seat)
-    current = "%s:%d" % (wait["session"], wait["statusUpdatedAt"]) if wait else None
+    current = wait_key(wait) if wait else None
     for key, record in sorted(mine.items()):
         if key == current:
             continue

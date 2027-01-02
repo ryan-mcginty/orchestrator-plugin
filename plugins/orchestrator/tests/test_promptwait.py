@@ -27,7 +27,7 @@ PROMPT_WAIT = os.path.join(PARADEV, "bin", "orch-prompt-wait")
 
 STUB = textwrap.dedent(r'''
     #!/usr/bin/env python3
-    import json, os, sys
+    import json, os, shutil, sys
     with open(os.environ["STUB_LOG"], "a") as fh:
         fh.write(json.dumps(sys.argv[1:]) + "\n")
     args = sys.argv[1:]
@@ -56,9 +56,30 @@ STUB = textwrap.dedent(r'''
         print(json.dumps({"id": args[2], "name": name}))
         sys.exit(0)
     if args[:2] == ["terminals", "read"]:
+        if mode == "claims-at-read":  # another run sends this wait's key while this one reads the screen
+            with open(os.environ["STUB_ASKS"]) as fh:
+                asks = json.load(fh)
+            for record in asks["asks"].values():
+                record["sent_at"] = 1
+            with open(os.environ["STUB_ASKS"], "w") as fh:
+                json.dump(asks, fh)
+        if mode == "ends-at-read":
+            shutil.copyfile(os.environ["STUB_AFTER_REG"], os.environ["STUB_REG"])
         with open(os.environ["STUB_SCREEN"], encoding="utf-8") as fh:
             print(json.dumps({"text": fh.read(), "rows": 32, "cols": 120}))
         sys.exit(0)
+    if args[:2] == ["terminals", "send"]:
+        # The one send this plugin may make: one Esc, once. Text, another key or a second send fails loudly.
+        exact = ["terminals", "send", "--workspace", "ws1", "--local", "--terminal", "T-1", "--keys", "esc", "--json"]
+        sent = os.environ["STUB_LOG"] + ".sent"
+        if args == exact and not os.path.exists(sent):
+            open(sent, "w").close()
+            for source, target in (("STUB_AFTER_REG", "STUB_REG"), ("STUB_AFTER_SCREEN", "STUB_SCREEN")):
+                if os.environ.get(source):
+                    shutil.copyfile(os.environ[source], os.environ[target])
+            print("{}")
+            sys.exit(1 if mode == "send-fails" else 0)
+        open(os.environ["STUB_LOG"] + ".forbidden", "w").close()
     sys.stderr.write("stub: forbidden call %r\n" % args)
     sys.exit(99)
 ''').lstrip()
@@ -202,7 +223,7 @@ class AskCase(WaitFixture):
         with open(os.path.join(self.registry, "%d.json" % os.getpid()), "w") as fh:
             json.dump(body, fh)
 
-    def run_cmd(self, action, seat="slice-1", token=TOKEN, **env):
+    def run_cmd(self, action, *extra, seat="slice-1", token=TOKEN, **env):
         full = dict(os.environ)
         full.pop("SUPERSET_TERMINAL_ID", None)
         full.update({"PATH": os.pathsep.join([self.stubdir, CORE_BIN, os.environ.get("PATH", "")]),
@@ -210,7 +231,7 @@ class AskCase(WaitFixture):
                      "CLAUDE_PLUGIN_DATA": self.data, "SUPERSET_WORKSPACE_ID": "own"})
         full.update(env)
         return subprocess.run([sys.executable, PROMPT_WAIT, action, "--dir", self.records, "--token", token,
-                               "--seat", seat], capture_output=True, text=True, env=full, timeout=120)
+                               "--seat", seat] + list(extra), capture_output=True, text=True, env=full, timeout=120)
 
     def calls(self, head=()):
         if not os.path.exists(self.log):

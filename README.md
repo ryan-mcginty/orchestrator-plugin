@@ -332,7 +332,7 @@ the skills fall back to conservative defaults: you merge, and nothing is pre-aut
 | Key | Decides |
 | --- | --- |
 | `merge` | Whether only you merge, or an explicit "merge it" lets the orchestrator run that one PR's prepared merge |
-| `reseat-roster` | Whether the orchestrator may re-seat its own roster seats without asking each time |
+| `reseat-roster` | Whether the orchestrator may re-seat its own roster seats without asking each time, and, as an exception you can add, send the one Esc of your "Reject it" |
 | `reseat-self` | Whether the orchestrator may re-seat itself at a boundary (off unless you say yes) |
 | `standing-authorisations` | Recurring outward-facing actions authorised in advance |
 | `records-root` | The directory holding each effort's records folder (created at `<root>/<domain>`), as an absolute path, `~` or `$HOME` (a relative one gives no records root, not the default); default `$HOME/orch-records` |

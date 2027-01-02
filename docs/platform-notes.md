@@ -207,6 +207,15 @@ observed; the Linux value is unverified). `orch-wait-watch` reads them; `(sessio
 The host read its `agent.state` as `blocked` during the first and third. A row name keeps `⚠️ ` (U+26A0 U+FE0F) as
 sent, alone, after `? ` and after `💬 `.
 
+A second Esc (probed once per case, the same version): two Escs at a permission prompt, together or 5 s apart, end in
+the denied call, `idle` and an empty input box. Two Escs on an idle input box open Claude Code's Rewind dialog, and the
+entry then reads `waiting`, `dialog open`, with a new `statusUpdatedAt`: a new stamp alone does not mean a prompt was
+denied. One Esc closed that dialog.
+
+After one Esc at a main session's prompt the entry read `idle`, and beside a running background shell `shell`, both
+with a new `statusUpdatedAt` and an empty input box; `busy` was read after neither (probed once per case on Claude Code
+2.1.358, auto mode, macOS).
+
 Not observed: any approval (so what the entry reads while an approved call runs), a plan approval, a dialog's amend
 field, a foreground subagent's prompt, a command with real line breaks, a dialog taller than the screen read, another
 width, a crashed session.
