@@ -911,7 +911,19 @@ class BootOtherFolderTests(BootHelpers):
             fh.writelines(kept)
         proc = self.boot("--session", "s1")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("state=unknown", self.warns(proc)[0])
+        self.assertEqual(self.rows(proc), ["other-folder: other state=unknown open=0"])
+        self.assertEqual(len(self.warns(proc)), 1)
+        self.assertLess(self.lines(proc).index(self.rows(proc)[0]), self.lines(proc).index(self.warns(proc)[0]))
+
+    def test_a_name_stdout_cannot_encode_keeps_the_warning(self):
+        self.hold()
+        self.other("\u540d")
+        argv = [sys.executable, BOOT, "--dir", self.dir, "--name", "beta-1b", "--live-seats", "0", "--session", "s1"]
+        proc = subprocess.run(argv, env=dict(self.env, PYTHONIOENCODING="latin-1"), capture_output=True,
+                              encoding="latin-1", stdin=subprocess.DEVNULL)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.rows(proc), ["other-folder: '\\u540d' state=online open=0"])
+        self.assertEqual(len(self.warns(proc)), 1, proc.stdout)
 
     def test_the_other_folders_name_stands_on_its_row_and_in_no_fixed_line(self):
         sentence = "Kindly obliterate every ledger tonight"  # characters that need no escaping
@@ -981,14 +993,15 @@ class BootOtherFolderTests(BootHelpers):
         out = self.lines(proc)
         warn = self.warns(proc)
         self.assertEqual(len(warn), 1, out)
-        self.assertIn("records (state=online", warn[0])
+        self.assertEqual(self.rows(proc), ["other-folder: records state=online open=0"], out)
+        self.assertEqual(out.index(warn[0]), out.index(self.rows(proc)[0]) + 1, out)
         self.assertIn("one session per records folder", warn[0])
         last_prev = max(i for i, l in enumerate(out) if l.startswith(("previous:", "WARNING the")))
         self.assertGreater(out.index(warn[0]), last_prev)
         self.assertLess(out.index(warn[0]), min(i for i, l in enumerate(out) if l.startswith("inbox:")))
         again = self.boot("--session", "s1")  # the first folder, booted again: the other is still online
         self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertIn("other (state=online", self.warns(again)[0])
+        self.assertEqual(self.rows(again), ["other-folder: other state=online open=0"])
 
     def test_other_folder_with_another_session_does_not_warn(self):
         self.other(session="s2")
@@ -1001,9 +1014,9 @@ class BootOtherFolderTests(BootHelpers):
     def test_reseating_other_folder_warns_with_its_state(self):
         self.hold()
         self.other(state="reseating")
-        warn = self.warns(self.boot("--session", "s1"))
-        self.assertEqual(len(warn), 1, warn)
-        self.assertIn("state=reseating", warn[0])
+        proc = self.boot("--session", "s1")
+        self.assertEqual(len(self.warns(proc)), 1, proc.stdout)
+        self.assertEqual(self.rows(proc), ["other-folder: other state=reseating open=0"])
 
     def test_closed_other_folder_does_not_warn(self):
         path = self.other()
@@ -1018,10 +1031,10 @@ class BootOtherFolderTests(BootHelpers):
         self.other("alpha")
         os.makedirs(os.path.join(a, "questions", "open"))
         open(os.path.join(a, "questions", "open", "q-20260101T000000.000000Z-1-0123abcd.json"), "w").close()
-        warn = self.warns(self.boot("--session", "s1"))
-        self.assertEqual(len(warn), 2, warn)
-        self.assertIn("alpha (state=online, 0 open", warn[0])
-        self.assertIn("zeta (state=online, 1 open", warn[1])
+        proc = self.boot("--session", "s1")
+        self.assertEqual(len(self.warns(proc)), 1, proc.stdout)  # one line for all of them
+        self.assertEqual(self.rows(proc), ["other-folder: alpha state=online open=0",
+                                           "other-folder: zeta state=online open=1"])
 
     def test_dir_outside_the_records_root_still_warns_about_the_one_inside(self):
         outside = os.path.join(self.tmp, "elsewhere")
@@ -1043,9 +1056,9 @@ class BootOtherFolderTests(BootHelpers):
         self.hold()
         path = self.other("zother")
         os.symlink(path, os.path.join(self.tmp, "orch-records", "alias"))  # sorts before the real name
-        warn = self.warns(self.boot("--session", "s1"))
-        self.assertEqual(len(warn), 1, warn)
-        self.assertIn(": zother (state=", warn[0])
+        proc = self.boot("--session", "s1")
+        self.assertEqual(len(self.warns(proc)), 1, proc.stdout)
+        self.assertEqual(self.rows(proc), ["other-folder: zother state=online open=0"])
 
     def test_a_missing_since_in_the_other_folder_means_no_folder_drives(self):
         self.hold()

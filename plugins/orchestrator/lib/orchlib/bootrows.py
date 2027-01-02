@@ -46,7 +46,8 @@ def stale_name_line(before, name, ref, session):
     return STALE_NAME % session
 
 
-OTHER_FOLDER = ("WARNING another records folder names this session: %s (state=%s, %d open question(s)): at most one "
+# Fixed text: the session acts on this line, so the other folders' names stay on the rows above it.
+OTHER_FOLDER = ("WARNING another records folder names this session (the other-folder rows above): at most one "
                 "folder drives the ? mark, the footer's here-part and the form (the one whose address was set last; "
                 "a tie, or a missing since, drives none); tell your partner, and run one session per records folder or close the effort "
                 "that is over")
@@ -64,9 +65,9 @@ ONE_EFFORT = {
 }
 
 
-def other_folder_row(domain):
+def other_folder_row(name, state, open_count):
     """Another effort's folder as a data row, its name quoted: what a fixed line points at."""
-    return "other-folder: %s state=%s open=%d" % (pointer.quoted(domain.name), domain.state, len(domain.open_names))
+    return "other-folder: %s state=%s open=%d" % (pointer.quoted(name), state, open_count)
 
 
 def stem(name):
@@ -171,15 +172,17 @@ def refusal_lines(records, before, session, reopen, env):
         return []
     found = [d for d in other_folders(records, session, env) if d.state in ONE_EFFORT]
     states = {d.state for d in found}
-    return [other_folder_row(d) for d in found] + [line for state, line in ONE_EFFORT.items() if state in states]
+    rows = [other_folder_row(d.name, d.state, len(d.open_names)) for d in found]
+    return rows + [line for state, line in ONE_EFFORT.items() if state in states]
 
 
 def other_folder_lines(records, session, env):
-    """`WARNING` lines, one per folder of `other_folders`: only one folder drives the question mark, the footer's
-    here-part and the form (`questioncount._pick_here`), so a second folder naming the same session is silently
-    ignored."""
-    return [OTHER_FOLDER % (pointer.mentioned(d.name), d.state or "unknown", len(d.open_names))
-            for d in other_folders(records, session, env)]
+    """One `other-folder:` row per folder of `other_folders`, then one fixed `WARNING` line: only one folder drives the
+    question mark, the footer's here-part and the form (`questioncount._pick_here`), so a second folder naming the same
+    session is silently ignored."""
+    lines = [other_folder_row(d.name, d.state or "unknown", len(d.open_names))
+             for d in other_folders(records, session, env)]
+    return lines + [OTHER_FOLDER] if lines else []
 
 
 def inbox_row(kind, path, epoch):
